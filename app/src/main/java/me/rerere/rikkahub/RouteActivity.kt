@@ -412,6 +412,15 @@ class RouteActivity : ComponentActivity() {
                             ) {
                                 InfoSetDesktopPage(
                                     infoOsSettings = settings.infoOsSettings,
+                                    onUpdateInfoOsSettings = { transform ->
+                                        lifecycleScope.launch {
+                                            settingsStore.update { latest ->
+                                                latest.copy(
+                                                    infoOsSettings = transform(latest.infoOsSettings)
+                                                )
+                                            }
+                                        }
+                                    },
                                     onOpenChat = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(initialChatScreen)

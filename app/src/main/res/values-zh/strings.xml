@@ -10,6 +10,8 @@
   <string name="app_name">InfoSET</string>
   <string name="infoset_desktop_chat">聊天</string>
   <string name="infoset_desktop_memory">记忆</string>
+  <string name="infoset_desktop_mailbox">信箱</string>
+  <string name="infoset_desktop_settings">设置</string>
   <string name="infoset_lock_camera">相机</string>
   <string name="infoset_lock_flashlight">手电筒</string>
   <string name="infoset_lock_swipe_up">上滑解锁</string>
@@ -2118,6 +2120,17 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_lock_unlock">解锁</string>
   <string name="infoos_lock_fingerprint_title">解锁 InfoSET</string>
   <string name="infoos_lock_use_password">使用密码</string>
+  <string name="infoos_lock_delete_digit">删除一位</string>
+  <string name="infoos_desktop_minus_one">负一屏</string>
+  <string name="infoos_desktop_add_widget">添加小组件</string>
+  <string name="infoos_desktop_minus_one_empty">添加小组件，组成属于你的速览页</string>
+  <string name="infoos_desktop_all_apps">全部应用</string>
+  <string name="infoos_desktop_widgets">小组件</string>
+  <string name="infoos_desktop_search_apps">搜索 App</string>
+  <string name="infoos_desktop_add_to_home">添加到主屏幕</string>
+  <string name="infoos_desktop_home">主屏幕</string>
+  <string name="infoos_desktop_move_out">移出文件夹</string>
+  <string name="infoos_desktop_quick_widget">快速访问</string>
     <string name="chat_page_stickers">表情</string>
     <string name="chat_page_split_bubble_send">分气泡发送</string>
     <string name="chat_page_reply">回复</string>

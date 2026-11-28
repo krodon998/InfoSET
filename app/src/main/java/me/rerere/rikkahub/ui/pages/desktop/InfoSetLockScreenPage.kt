@@ -31,12 +31,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,8 +62,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -424,28 +419,25 @@ fun InfoSetLockScreenPage(
                 Column(
                     modifier = Modifier.padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = stringResource(R.string.infoos_lock_enter_password),
                         style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
                         color = LockInk,
                     )
-                    OutlinedTextField(
-                        value = passcode,
-                        onValueChange = {
-                            passcode = it.filter(Char::isDigit).take(6)
+                    InfoOsPasscodePad(
+                        passcodeLength = passcode.length,
+                        isError = passcodeError,
+                        onDigit = { digit ->
+                            if (passcode.length < 6) passcode += digit
                             passcodeError = false
                         },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        isError = passcodeError,
-                        supportingText = if (passcodeError) {
-                            { Text(stringResource(R.string.infoos_lock_wrong_password)) }
-                        } else null,
-                        singleLine = true,
-                    )
-                    Button(
-                        onClick = {
+                        onDelete = {
+                            passcode = passcode.dropLast(1)
+                            passcodeError = false
+                        },
+                        onSubmit = {
                             val salt = runCatching {
                                 Base64.getDecoder().decode(infoOsSettings.passcodeSalt)
                             }.getOrDefault(ByteArray(0))
@@ -460,9 +452,66 @@ fun InfoSetLockScreenPage(
                                 passcodeError = true
                             }
                         },
-                        modifier = Modifier.align(Alignment.End),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoOsPasscodePad(
+    passcodeLength: Int,
+    isError: Boolean,
+    onDigit: (Char) -> Unit,
+    onDelete: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(13.dp),
+        modifier = Modifier.padding(vertical = 6.dp),
+    ) {
+        repeat(6) { index ->
+            Box(
+                Modifier.size(12.dp).clip(CircleShape).background(
+                    if (index < passcodeLength) LockInk else LockInk.copy(alpha = 0.16f)
+                )
+            )
+        }
+    }
+    if (isError) {
+        Text(
+            stringResource(R.string.infoos_lock_wrong_password),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+            fontSize = 13.sp,
+        )
+    }
+    val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓")
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        keys.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { key ->
+                    val label = when (key) {
+                        "⌫" -> stringResource(R.string.infoos_lock_delete_digit)
+                        "✓" -> stringResource(R.string.infoos_lock_unlock)
+                        else -> key
+                    }
+                    Surface(
+                        modifier = Modifier.size(66.dp).semantics { contentDescription = label }
+                            .clickable(role = Role.Button) {
+                                when (key) {
+                                    "⌫" -> onDelete()
+                                    "✓" -> onSubmit()
+                                    else -> onDigit(key.single())
+                                }
+                            },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.62f),
+                        tonalElevation = 1.dp,
                     ) {
-                        Text(stringResource(R.string.infoos_lock_unlock))
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(key, color = LockInk, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

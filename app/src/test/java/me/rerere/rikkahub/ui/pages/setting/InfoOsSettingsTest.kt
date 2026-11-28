@@ -24,6 +24,9 @@ class InfoOsSettingsTest {
 
         assertEquals(AutomaticUpdates.WIFI_ONLY, settings.automaticUpdates)
         assertEquals(HomeGrid.FOUR_BY_SEVEN, settings.homeGrid)
+        assertTrue(settings.desktopPages.isEmpty())
+        assertTrue(settings.knownDesktopAppIds.isEmpty())
+        assertTrue(settings.minusOneItems.isEmpty())
         assertTrue(settings.desktopFolders.isEmpty())
         val folder = InfoOsDesktopFolder(id = "folder", name = "衡准")
         assertEquals(FolderCoverSize.ONE_BY_ONE, folder.coverSize)
