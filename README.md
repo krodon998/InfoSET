@@ -1,21 +1,34 @@
 # InfoSET
 
 InfoSET is an independently maintained Android AI client built from the mature RikkaHub codebase.
-The first milestone keeps the existing chat, providers, model configuration, local conversations,
-settings, tools, and backup foundation while establishing an installable identity owned by InfoSET.
+It keeps RikkaHub's provider/chat/tool foundation while adding InfoSET-owned continuity, memory,
+InfoOS shell, shared-life state, capability control, and durable backup/runtime features.
 
 ## Current baseline
 
 - Upstream source: [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub)
-- Fixed upstream revision: `1fb09152942a0f3ae46bf796fe17eeaf2b022f19`
+- Fixed upstream revision: 1fb09152942a0f3ae46bf796fe17eeaf2b022f19
 - License: GNU AGPL-3.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE)
-- Android application ID: `com.infoset.app` (`com.infoset.app.debug` for debug builds)
-- Version: `0.1.0` (`versionCode 1`)
-- Upstream update checks and update-reminder UI: disabled
-- Upstream automatic release/nightly workflows: removed
+- Android application ID: com.infoset.app
+- Current main milestone: Room v41 with durable Mood/Moment shared state and dynamic-post core
+- Upstream updates are reviewed and ported manually; InfoSET does not auto-merge upstream releases
 
-InfoSET does not automatically merge or track future upstream releases. Desired upstream changes are
-reviewed and ported manually.
+## InfoSET-owned capabilities already in main
+
+- InfoOS lock screen / desktop / Settings shell and persistent backup foundation
+- Single-timeline conversation/archive work, structured reply/reference, stickers, split bubbles, tap interaction, questionnaires
+- Context Composer, usage/cost telemetry, atomic memory and observable recall
+- Memory Universe data foundation and archive/memory migration coverage
+- Mailbox / future-letter foundation and protected tool-detail rendering
+- Daddy Home identity/capability/GitHub/Workspace/Activity Journal foundation
+- ChatGPT/Codex and GitHub OAuth credential isolation
+- Durable Mood + Moment shared-state core
+- Durable dynamic-post core for 「此刻」
+- Room migration and Android instrumentation coverage through v41
+
+The repository still contains inherited RikkaHub modules and historical architecture notes. Product
+requirements and final InfoOS visual direction evolve separately from the current implementation baseline;
+do not treat upstream UI defaults as the final InfoSET design.
 
 ## Build
 
