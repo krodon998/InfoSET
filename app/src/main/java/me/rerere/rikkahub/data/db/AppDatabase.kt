@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
+import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
 import me.rerere.rikkahub.data.db.dao.SharedStateDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.dao.TranslationHistoryDAO
@@ -45,6 +46,8 @@ import me.rerere.rikkahub.data.db.entity.MediaCreationSessionEntity
 import me.rerere.rikkahub.data.db.entity.MemoryConsolidationEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
+import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
@@ -83,8 +86,10 @@ import me.rerere.rikkahub.utils.JsonInstant
         DynamicPostEntity::class,
         DynamicPostObjectEntity::class,
         DynamicPostInteractionEntity::class,
+        ObjectReferenceEdgeEntity::class,
+        ObjectSourceStateEntity::class,
     ],
-    version = 41,
+    version = 42,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -114,6 +119,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 37, to = 38),
         AutoMigration(from = 39, to = 40),
         AutoMigration(from = 40, to = 41),
+        AutoMigration(from = 41, to = 42),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -151,6 +157,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sharedStateDao(): SharedStateDAO
 
     abstract fun dynamicPostDao(): DynamicPostDAO
+
+    abstract fun objectReferenceDao(): ObjectReferenceDAO
 }
 
 object TokenUsageConverter {

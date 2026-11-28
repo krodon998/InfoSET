@@ -8,6 +8,17 @@
   <string name="about_page_website">官网</string>
   <string name="add">添加</string>
   <string name="app_name">InfoSET</string>
+  <string name="object_reference_page_title">数据引用</string>
+  <string name="object_reference_setting_description">查看 InfoSET 各 App 之间的稳定引用</string>
+  <string name="object_reference_page_description">引用只保存稳定身份。标题与摘要每次从源 App 读取；移除引用不会删除源对象。</string>
+  <string name="object_reference_empty">目前没有跨 App 引用。</string>
+  <string name="object_reference_refresh">刷新引用</string>
+  <string name="object_reference_unlink">移除引用</string>
+  <string name="object_reference_available">可用</string>
+  <string name="object_reference_unrestored">尚未恢复</string>
+  <string name="object_reference_deleted">已删除</string>
+  <string name="object_reference_restricted">暂不可访问</string>
+  <string name="object_reference_unsupported">暂不支持的对象</string>
   <string name="infoset_desktop_chat">聊天</string>
   <string name="infoset_desktop_memory">记忆</string>
   <string name="infoset_lock_camera">相机</string>

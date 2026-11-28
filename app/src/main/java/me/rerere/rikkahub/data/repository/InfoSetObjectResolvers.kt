@@ -1,0 +1,63 @@
+package me.rerere.rikkahub.data.repository
+
+import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
+import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+
+object InfoSetObjectTypes {
+    const val NOW_APP = "infoset.now"
+    const val NOW_POST = "post"
+    const val MAILBOX_APP = "infoset.mailbox"
+    const val MAILBOX_LETTER = "letter"
+}
+
+class DynamicPostObjectResolver(
+    private val dao: DynamicPostDAO,
+) : ObjectSourceResolver {
+    override val sourceAppId = InfoSetObjectTypes.NOW_APP
+    override val objectType = InfoSetObjectTypes.NOW_POST
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val post = dao.getPost(ref.objectId) ?: return null
+        if (post.deletedAt != null || post.status == DynamicPostStatuses.DELETED) {
+            return ObjectResolution(ref, ObjectAvailability.DELETED, "已删除", updatedAt = post.updatedAt)
+        }
+        if (
+            requestingActorId != INFOSET_USER_ACTOR_ID &&
+            requestingActorId != post.authorId &&
+            post.status != DynamicPostStatuses.PUBLISHED
+        ) {
+            return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问", updatedAt = post.updatedAt)
+        }
+        return ObjectResolution(
+            ref = ref,
+            availability = ObjectAvailability.AVAILABLE,
+            title = "${post.authorLabel}的此刻",
+            summary = post.body,
+            updatedAt = post.updatedAt,
+        )
+    }
+}
+
+class MailboxLetterObjectResolver(
+    private val dao: MailboxLetterDAO,
+) : ObjectSourceResolver {
+    override val sourceAppId = InfoSetObjectTypes.MAILBOX_APP
+    override val objectType = InfoSetObjectTypes.MAILBOX_LETTER
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val availability = dao.getReferenceAvailability(ref.objectId) ?: return null
+        val now = System.currentTimeMillis()
+        if (requestingActorId != INFOSET_USER_ACTOR_ID || availability.unlockAt > now) {
+            return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
+        }
+        val letter = dao.getUnlocked(ref.objectId, now) ?: return null
+        return ObjectResolution(
+            ref = ref,
+            availability = ObjectAvailability.AVAILABLE,
+            title = letter.title,
+            summary = letter.summary,
+            updatedAt = letter.openedAt ?: letter.unlockAt,
+        )
+    }
+}

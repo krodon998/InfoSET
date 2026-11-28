@@ -155,6 +155,10 @@ val dataSourceModule = module {
         get<AppDatabase>().dynamicPostDao()
     }
 
+    single {
+        get<AppDatabase>().objectReferenceDao()
+    }
+
     single { DaddyHomeRepository(dao = get()) }
 
     single {

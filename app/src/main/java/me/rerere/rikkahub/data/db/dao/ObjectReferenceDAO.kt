@@ -1,0 +1,85 @@
+package me.rerere.rikkahub.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
+import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
+
+@Dao
+interface ObjectReferenceDAO {
+    @Query("SELECT * FROM object_reference_edge ORDER BY created_at DESC, id")
+    fun observeAllEdges(): Flow<List<ObjectReferenceEdgeEntity>>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :ownerActorId " +
+            "ORDER BY created_at DESC, id"
+    )
+    fun observeActorEdges(ownerActorId: String): Flow<List<ObjectReferenceEdgeEntity>>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :ownerActorId " +
+            "ORDER BY created_at DESC, id"
+    )
+    suspend fun getActorEdges(ownerActorId: String): List<ObjectReferenceEdgeEntity>
+
+    @Query("SELECT * FROM object_reference_edge WHERE id = :id LIMIT 1")
+    suspend fun getEdge(id: String): ObjectReferenceEdgeEntity?
+
+    @Query(
+        "DELETE FROM object_reference_edge WHERE owner_actor_id = :ownerActorId " +
+            "AND owner_app_id = :ownerAppId AND owner_object_type = :ownerObjectType " +
+            "AND owner_object_id = :ownerObjectId AND slot_key = :slotKey"
+    )
+    suspend fun deleteOwnerSlot(
+        ownerActorId: String,
+        ownerAppId: String,
+        ownerObjectType: String,
+        ownerObjectId: String,
+        slotKey: String,
+    ): Int
+
+    @Insert
+    suspend fun insertEdge(edge: ObjectReferenceEdgeEntity)
+
+    @Transaction
+    suspend fun replaceOwnerSlot(edge: ObjectReferenceEdgeEntity) {
+        deleteOwnerSlot(
+            ownerActorId = edge.ownerActorId,
+            ownerAppId = edge.ownerAppId,
+            ownerObjectType = edge.ownerObjectType,
+            ownerObjectId = edge.ownerObjectId,
+            slotKey = edge.slotKey,
+        )
+        insertEdge(edge)
+    }
+
+    @Query("DELETE FROM object_reference_edge WHERE id = :id")
+    suspend fun deleteEdge(id: String): Int
+
+    @Query(
+        "SELECT * FROM object_source_state WHERE source_app_id = :sourceAppId " +
+            "AND source_object_type = :sourceObjectType AND source_object_id = :sourceObjectId LIMIT 1"
+    )
+    suspend fun getSourceState(
+        sourceAppId: String,
+        sourceObjectType: String,
+        sourceObjectId: String,
+    ): ObjectSourceStateEntity?
+
+    @Upsert
+    suspend fun upsertSourceState(state: ObjectSourceStateEntity)
+
+    @Query(
+        "DELETE FROM object_source_state WHERE source_app_id = :sourceAppId " +
+            "AND source_object_type = :sourceObjectType AND source_object_id = :sourceObjectId"
+    )
+    suspend fun deleteSourceState(
+        sourceAppId: String,
+        sourceObjectType: String,
+        sourceObjectId: String,
+    ): Int
+}
