@@ -2116,6 +2116,17 @@
     <string name="infoos_lock_unlock">Unlock</string>
     <string name="infoos_lock_fingerprint_title">Unlock InfoSET</string>
     <string name="infoos_lock_use_password">Use Password</string>
+    <string name="infoos_lock_delete_digit">Delete digit</string>
+    <string name="infoos_desktop_minus_one">Minus One</string>
+    <string name="infoos_desktop_add_widget">Add Widget</string>
+    <string name="infoos_desktop_minus_one_empty">Add widgets for a personal glance view</string>
+    <string name="infoos_desktop_all_apps">All Apps</string>
+    <string name="infoos_desktop_widgets">Widgets</string>
+    <string name="infoos_desktop_search_apps">Search apps</string>
+    <string name="infoos_desktop_add_to_home">Add to Home</string>
+    <string name="infoos_desktop_home">Home Screen</string>
+    <string name="infoos_desktop_move_out">Move out</string>
+    <string name="infoos_desktop_quick_widget">Quick Access</string>
     <string name="chat_page_stickers">Stickers</string>
     <string name="chat_page_split_bubble_send">Send as split bubbles</string>
     <string name="chat_page_reply">Reply</string>

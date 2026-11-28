@@ -74,6 +74,7 @@ import me.rerere.rikkahub.data.datastore.InfoOsDesktopFolder
 import me.rerere.rikkahub.data.datastore.InfoOsWallpaper
 import me.rerere.rikkahub.data.datastore.NewAppPlacement
 import me.rerere.rikkahub.data.datastore.RequirePasscode
+import me.rerere.rikkahub.ui.pages.desktop.deleteDesktopFolder
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
@@ -828,9 +829,7 @@ fun InfoOsSettingsPage(
                                 }
                                 item(
                                     onClick = {
-                                        updateInfo { current ->
-                                            current.copy(desktopFolders = current.desktopFolders.filterNot { it.id == folder.id })
-                                        }
+                                        updateInfo { current -> deleteDesktopFolder(current, folder.id) }
                                     },
                                     headlineContent = { Text(stringResource(R.string.delete)) },
                                 )

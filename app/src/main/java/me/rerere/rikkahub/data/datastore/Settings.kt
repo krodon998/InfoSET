@@ -106,7 +106,14 @@ data class InfoOsSettings(
     val boldText: Boolean = false,
     val homeGrid: HomeGrid = HomeGrid.FOUR_BY_SEVEN,
     val layoutLocked: Boolean = false,
+    /**
+     * The desktop is a persisted operating-system surface rather than a projection of the
+     * current app registry. Empty means an older backup which still needs a one-time bootstrap.
+     */
+    val desktopPages: List<InfoOsDesktopPage> = emptyList(),
+    val knownDesktopAppIds: List<String> = emptyList(),
     val desktopFolders: List<InfoOsDesktopFolder> = emptyList(),
+    val minusOneItems: List<InfoOsDesktopItem> = emptyList(),
     val largeAppIcons: Boolean = false,
     val newAppPlacement: NewAppPlacement = NewAppPlacement.HOME_AND_DRAWER,
     val dockVisible: Boolean = false,
@@ -163,6 +170,25 @@ data class InfoOsDesktopFolder(
     val appIds: List<String> = emptyList(),
     val coverSize: FolderCoverSize = FolderCoverSize.ONE_BY_ONE,
     val expandedGrid: FolderGrid = FolderGrid.THREE_BY_THREE,
+)
+
+@Serializable
+enum class InfoOsDesktopItemKind { APP, FOLDER, WIDGET }
+
+@Serializable
+data class InfoOsDesktopItem(
+    val id: String,
+    val kind: InfoOsDesktopItemKind,
+    /** App id, folder id, or widget registry id according to [kind]. */
+    val targetId: String,
+    val spanColumns: Int = 1,
+    val spanRows: Int = 1,
+)
+
+@Serializable
+data class InfoOsDesktopPage(
+    val id: String,
+    val items: List<InfoOsDesktopItem> = emptyList(),
 )
 
 @Serializable
