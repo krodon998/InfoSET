@@ -46,16 +46,18 @@ class MailboxLetterObjectResolver(
     override val objectType = InfoSetObjectTypes.MAILBOX_LETTER
 
     override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
-        val state = dao.getReferenceState(ref.objectId) ?: return null
-        if (requestingActorId != INFOSET_USER_ACTOR_ID || state.unlockAt > System.currentTimeMillis()) {
+        val availability = dao.getReferenceAvailability(ref.objectId) ?: return null
+        val now = System.currentTimeMillis()
+        if (requestingActorId != INFOSET_USER_ACTOR_ID || availability.unlockAt > now) {
             return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
         }
+        val letter = dao.getUnlocked(ref.objectId, now) ?: return null
         return ObjectResolution(
             ref = ref,
             availability = ObjectAvailability.AVAILABLE,
-            title = state.title,
-            summary = state.summary,
-            updatedAt = state.openedAt ?: state.unlockAt,
+            title = letter.title,
+            summary = letter.summary,
+            updatedAt = letter.openedAt ?: letter.unlockAt,
         )
     }
 }

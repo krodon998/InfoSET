@@ -92,7 +92,7 @@ class ObjectReferenceDAOTest {
         assertEquals(1, database.dynamicPostDao().editPublishedBody("post-1", "assistant:aire", "after", 200))
         val after = repository.resolve(ref, INFOSET_USER_ACTOR_ID)
         assertEquals("after", after.summary)
-        assertEquals(200, after.updatedAt)
+        assertEquals(200L, after.updatedAt)
     }
 
     @Test
