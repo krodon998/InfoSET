@@ -32,6 +32,14 @@ data class ArchivedLetterProjection(
     @ColumnInfo("opened_at") val openedAt: Long,
 )
 
+data class LetterReferenceProjection(
+    val id: String,
+    val title: String,
+    val summary: String?,
+    @ColumnInfo("unlock_at") val unlockAt: Long,
+    @ColumnInfo("opened_at") val openedAt: Long?,
+)
+
 @Dao
 interface MailboxLetterDAO {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -67,6 +75,10 @@ interface MailboxLetterDAO {
             "WHERE id = :id AND unlock_at <= :now LIMIT 1"
     )
     suspend fun getUnlocked(id: String, now: Long): MailboxLetterEntity?
+
+    /** Resolver metadata. Callers must enforce actor and unlock policy before exposing text. */
+    @Query("SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters WHERE id = :id LIMIT 1")
+    suspend fun getReferenceState(id: String): LetterReferenceProjection?
 
     @Query(
         "UPDATE mailbox_letters SET opened_at = :openedAt " +

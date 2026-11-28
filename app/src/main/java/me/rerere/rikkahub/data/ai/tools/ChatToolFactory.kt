@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -46,6 +47,7 @@ class ChatToolFactory(
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
+    private val objectReferenceRepository: ObjectReferenceRepository,
     private val conversationRepository: ConversationRepository,
     private val localTools: LocalTools,
     private val mcpManager: McpManager,
@@ -85,6 +87,7 @@ class ChatToolFactory(
             )
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
+            addAll(buildObjectReferenceTools(assistant = assistant, repository = objectReferenceRepository))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
             }

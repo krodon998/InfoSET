@@ -1,0 +1,130 @@
+package me.rerere.rikkahub.data.db.dao
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.InfoSetObjectTypes
+import me.rerere.rikkahub.data.repository.ObjectAvailability
+import me.rerere.rikkahub.data.repository.ObjectRef
+import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
+import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ObjectReferenceDAOTest {
+    private lateinit var database: AppDatabase
+    private lateinit var repository: ObjectReferenceRepository
+    private val ref = ObjectRef(InfoSetObjectTypes.NOW_APP, InfoSetObjectTypes.NOW_POST, "post-1")
+
+    @Before
+    fun setUp() {
+        database = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            AppDatabase::class.java,
+        ).allowMainThreadQueries().build()
+        repository = ObjectReferenceRepository(
+            dao = database.objectReferenceDao(),
+            resolverRegistry = ObjectSourceResolverRegistry(
+                listOf(DynamicPostObjectResolver(database.dynamicPostDao()))
+            ),
+        )
+    }
+
+    @After
+    fun tearDown() = database.close()
+
+    @Test
+    fun replacingSlotKeepsOneStableEdgeAndUnlinkDoesNotDeleteSource() = runBlocking {
+        insertPost("post-1", "first")
+        insertPost("post-2", "second")
+        val first = repository.link(
+            ownerActorId = INFOSET_USER_ACTOR_ID,
+            ownerAppId = "infoset.calendar",
+            ownerObjectType = "event",
+            ownerObjectId = "event-1",
+            slotKey = "attachment:0",
+            source = ref,
+            requestingActorId = INFOSET_USER_ACTOR_ID,
+            now = 10,
+        )
+        val replacement = repository.link(
+            ownerActorId = INFOSET_USER_ACTOR_ID,
+            ownerAppId = "infoset.calendar",
+            ownerObjectType = "event",
+            ownerObjectId = "event-1",
+            slotKey = "attachment:0",
+            source = ObjectRef(InfoSetObjectTypes.NOW_APP, InfoSetObjectTypes.NOW_POST, "post-2"),
+            requestingActorId = INFOSET_USER_ACTOR_ID,
+            now = 20,
+        )
+
+        val edges = repository.observeAllEdges().first()
+        assertEquals(1, edges.size)
+        assertEquals(replacement.id, edges.single().id)
+        assertNull(database.objectReferenceDao().getEdge(first.id))
+
+        assertTrue(repository.unlink(replacement.id, INFOSET_USER_ACTOR_ID))
+        assertFalse(repository.unlink(replacement.id, INFOSET_USER_ACTOR_ID))
+        assertEquals("second", database.dynamicPostDao().getPost("post-2")?.body)
+    }
+
+    @Test
+    fun resolutionAlwaysReadsLatestSourceContent() = runBlocking {
+        insertPost("post-1", "before")
+        val before = repository.resolve(ref, INFOSET_USER_ACTOR_ID)
+        assertEquals(ObjectAvailability.AVAILABLE, before.availability)
+        assertEquals("before", before.summary)
+
+        assertEquals(1, database.dynamicPostDao().editPublishedBody("post-1", "assistant:aire", "after", 200))
+        val after = repository.resolve(ref, INFOSET_USER_ACTOR_ID)
+        assertEquals("after", after.summary)
+        assertEquals(200, after.updatedAt)
+    }
+
+    @Test
+    fun lifecycleMarkersAndActorPolicyProduceSafePlaceholders() = runBlocking {
+        insertPost("post-1", "secret", status = DynamicPostStatuses.DRAFT)
+        val restricted = repository.resolve(ref, "assistant:other")
+        assertEquals(ObjectAvailability.RESTRICTED, restricted.availability)
+        assertNull(restricted.summary)
+
+        repository.markUnrestored(ref, now = 300)
+        assertEquals(ObjectAvailability.UNRESTORED, repository.resolve(ref, INFOSET_USER_ACTOR_ID).availability)
+        repository.markAvailable(ref)
+        assertEquals(ObjectAvailability.AVAILABLE, repository.resolve(ref, INFOSET_USER_ACTOR_ID).availability)
+        repository.markDeleted(ref, now = 400)
+        val deleted = repository.resolve(ref, INFOSET_USER_ACTOR_ID)
+        assertEquals(ObjectAvailability.DELETED, deleted.availability)
+        assertNull(deleted.summary)
+    }
+
+    private suspend fun insertPost(id: String, body: String, status: String = DynamicPostStatuses.PUBLISHED) {
+        database.dynamicPostDao().insertPost(
+            DynamicPostEntity(
+                id = id,
+                authorId = "assistant:aire",
+                authorLabel = "Aire",
+                body = body,
+                status = status,
+                publishedAt = if (status == DynamicPostStatuses.PUBLISHED) 100 else null,
+                sourceKind = "TEST",
+                createdAt = 100,
+                updatedAt = 100,
+            )
+        )
+    }
+}

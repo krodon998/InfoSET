@@ -12,6 +12,10 @@ import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.GenMediaRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
+import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
+import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
+import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -49,6 +53,19 @@ val repositoryModule = module {
 
     single {
         DynamicPostRepository(get())
+    }
+
+    single {
+        ObjectSourceResolverRegistry(
+            listOf(
+                DynamicPostObjectResolver(get()),
+                MailboxLetterObjectResolver(get()),
+            )
+        )
+    }
+
+    single {
+        ObjectReferenceRepository(get(), get())
     }
 
     single {

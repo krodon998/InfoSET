@@ -8,6 +8,17 @@
   <string name="about_page_website">Website</string>
   <string name="add">Add</string>
   <string name="app_name">InfoSET</string>
+  <string name="object_reference_page_title">Data References</string>
+  <string name="object_reference_setting_description">Inspect stable links between InfoSET apps</string>
+  <string name="object_reference_page_description">References store stable identity only. Titles and summaries are read from the source app each time; removing a reference never deletes the source.</string>
+  <string name="object_reference_empty">No cross-app references yet.</string>
+  <string name="object_reference_refresh">Refresh references</string>
+  <string name="object_reference_unlink">Remove reference</string>
+  <string name="object_reference_available">Available</string>
+  <string name="object_reference_unrestored">Not restored</string>
+  <string name="object_reference_deleted">Deleted</string>
+  <string name="object_reference_restricted">Temporarily inaccessible</string>
+  <string name="object_reference_unsupported">Unsupported object</string>
   <string name="infoset_desktop_chat">Chat</string>
   <string name="infoset_desktop_memory">Memory</string>
   <string name="infoset_lock_camera">Camera</string>
