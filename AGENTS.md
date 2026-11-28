@@ -12,8 +12,14 @@ explicitly selected. Preserve `LICENSE`, `NOTICE`, and upstream attribution.
 
 ## Design Language
 
-The UI follows Material 3 Expressive. New and reworked screens should match it rather than the older baseline
-Material 3 look (cards with dividers, plain forms).
+> **Implementation baseline, not final visual authority:** the current codebase uses Material 3 Expressive
+> as its coherent Compose baseline. InfoSET's final visual phase is intentionally later and may replace or
+> substantially restyle this layer (including Liquid Glass / InfoOS-specific materials). Do not infer that
+> inherited MD3 Expressive styling is a permanent product decision.
+
+The UI currently follows Material 3 Expressive. Until a visual-migration task explicitly says otherwise,
+new and reworked screens should match it rather than the older baseline Material 3 look (cards with dividers,
+plain forms).
 
 - The app theme is `MaterialExpressiveTheme` (app/src/main/java/me/rerere/rikkahub/ui/theme/Theme.kt); prefer the
   expressive variants of components, shapes (`MaterialShapes`), emphasized typography (e.g. `titleSmallEmphasized`)
