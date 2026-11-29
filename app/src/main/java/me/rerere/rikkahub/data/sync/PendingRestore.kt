@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.sync
 
+import android.content.Context
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -17,6 +18,7 @@ internal class PendingRestore(
     private val root: File,
     private val databaseFile: File,
     private val filesDir: File,
+    private val context: Context? = null,
 ) {
     private val pending get() = File(root, "pending")
 
@@ -51,6 +53,7 @@ internal class PendingRestore(
                 throw RestoreFailedException(e)
             }
         }
+        var selectiveOriginal: File? = null
         try {
             entries.forEach { entry ->
                 val target = targetFile(entry.path)
@@ -64,10 +67,34 @@ internal class PendingRestore(
                     if (entry.install) move(source, target)
                 }
             }
+            val selectiveSelection = File(pending, BackupManager.SELECTIVE_SELECTION_FILE)
+            if (selectiveSelection.isFile) {
+                val selectedApps = Json.decodeFromString<List<String>>(selectiveSelection.readText())
+                val selectedDatabase = File(
+                    pending,
+                    "payload/selective/${databaseFile.name}",
+                )
+                val original = File(pending, "originals/selective/${databaseFile.name}")
+                check(original.parentFile!!.isDirectory || original.parentFile!!.mkdirs()) {
+                    "Cannot create selective restore rollback directory"
+                }
+                val appContext = requireNotNull(context) {
+                    "Selective restore requires an Android context"
+                }
+                DatabaseBackup.createFileSnapshot(appContext, databaseFile, original)
+                selectiveOriginal = original
+                SelectiveDatabaseRestore.merge(
+                    context = appContext,
+                    liveDatabase = databaseFile,
+                    backupDatabase = selectedDatabase,
+                    selectedAppIds = selectedApps,
+                )
+            }
             val settings = File(pending, "settings.json")
             if (settings.isFile) restoreSettings(settings.readText())
         } catch (e: Exception) {
             try {
+                selectiveOriginal?.takeIf(File::exists)?.let(::restoreOriginalDatabase)
                 rollback(entries)
             } catch (rollbackError: Exception) {
                 e.addSuppressed(rollbackError)
@@ -88,7 +115,9 @@ internal class PendingRestore(
 
     private fun buildEntries(): List<RestoreEntry> {
         val payload = File(pending, "payload")
-        val paths = payload.walkTopDown().filter { it.isFile }.map {
+        val paths = payload.walkTopDown().filter {
+            it.isFile && !it.relativeTo(payload).invariantSeparatorsPath.startsWith("selective/")
+        }.map {
             it.relativeTo(payload).invariantSeparatorsPath
         }.toList().sorted()
         val entries = paths.map { path ->
@@ -112,6 +141,14 @@ internal class PendingRestore(
             if (entry.install && !source.exists() && target.exists()) move(target, source)
             if (original.exists()) move(original, target)
         }
+    }
+
+    private fun restoreOriginalDatabase(original: File) {
+        for (suffix in listOf("", "-wal", "-shm", "-journal")) {
+            val target = File(databaseFile.path + suffix)
+            check(!target.exists() || target.delete()) { "Cannot remove failed selective database" }
+        }
+        move(original, databaseFile)
     }
 
     private fun targetFile(path: String): File {

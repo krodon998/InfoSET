@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
@@ -121,6 +122,134 @@ class BackupManagerTest {
         }
         manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
         assertEquals("live", probe(liveDatabase))
+    }
+
+    @Test(timeout = 120_000) fun singleAppExportContainsOnlyCanonicalAppRows() = runBlocking {
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-export", "mailbox-secret"))
+        liveDatabase.dynamicPostDao().insertPost(
+            DynamicPostEntity(
+                id = "now-private",
+                authorId = "assistant:aire",
+                authorLabel = "Aire",
+                body = "must not enter mailbox export",
+                status = DynamicPostStatuses.PUBLISHED,
+                publishedAt = 2,
+                sourceKind = "TEST",
+                createdAt = 2,
+                updatedAt = 2,
+            )
+        )
+        liveDatabase.openHelper.writableDatabase.execSQL(
+            """
+            INSERT INTO message_fts(text, node_id, message_id, conversation_id, title, update_at)
+            VALUES ('chat-secret', 'node', 'message', 'conversation', '', 0)
+            """.trimIndent()
+        )
+        liveDatabase.objectReferenceDao().insertEdge(
+            ObjectReferenceEdgeEntity(
+                id = "mailbox-stable-ref",
+                ownerActorId = "user:self",
+                ownerAppId = "infoset.mailbox",
+                ownerObjectType = "letter",
+                ownerObjectId = "mailbox-export",
+                slotKey = "attachment",
+                sourceAppId = "infoset.media",
+                sourceObjectType = "photo",
+                sourceObjectId = "photo-stable-id",
+                createdByActorId = "user:self",
+                createdAt = 3,
+            )
+        )
+        liveDatabase.objectReferenceDao().insertEdge(
+            ObjectReferenceEdgeEntity(
+                id = "now-private-ref",
+                ownerActorId = "user:self",
+                ownerAppId = "infoset.now",
+                ownerObjectType = "post",
+                ownerObjectId = "now-private",
+                slotKey = "attachment",
+                sourceAppId = "infoset.media",
+                sourceObjectType = "photo",
+                sourceObjectId = "private-photo",
+                createdByActorId = "user:self",
+                createdAt = 4,
+            )
+        )
+
+        val archive = manager.createBackup(
+            BackupSelection(
+                categories = listOf(BackupCategory.APP_DATA),
+                appIds = listOf(InfoSetBackupApp.MAILBOX.appId),
+            )
+        )
+        ZipFile(archive).use { zip ->
+            assertEquals(null, zip.getEntry("settings.json"))
+            val manifest = JsonInstant.decodeFromString<InfoSetBackupManifest>(
+                zip.getInputStream(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+                    .readBytes().decodeToString()
+            )
+            assertEquals(listOf("infoset.mailbox"), manifest.selection.appIds)
+            val snapshot = File(directory, "mailbox-export.db")
+            zip.getInputStream(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE)).use { input ->
+                snapshot.outputStream().use(input::copyTo)
+            }
+            withRoom(snapshot) { room ->
+                assertEquals(1, rowCount(room, "mailbox_letters"))
+                assertEquals(0, rowCount(room, "dynamic_post"))
+                assertEquals(0, rowCount(room, "navigation_origin"))
+                assertEquals(0, rowCount(room, "message_fts"))
+                assertEquals(1, rowCount(room, "object_reference_edge"))
+                val sourceId = room.openHelper.readableDatabase.query(
+                    "SELECT source_object_id FROM object_reference_edge"
+                ).use {
+                    check(it.moveToFirst())
+                    it.getString(0)
+                }
+                assertEquals("photo-stable-id", sourceId)
+            }
+        }
+    }
+
+    @Test(timeout = 120_000) fun selectiveRestoreChangesOnlyChosenApps() = runBlocking {
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-selected", "from-backup"))
+        liveDatabase.dynamicPostDao().insertPost(
+            DynamicPostEntity(
+                id = "now-kept",
+                authorId = "assistant:aire",
+                authorLabel = "Aire",
+                body = "before-backup",
+                status = DynamicPostStatuses.PUBLISHED,
+                publishedAt = 2,
+                sourceKind = "TEST",
+                createdAt = 2,
+                updatedAt = 2,
+            )
+        )
+        val selection = BackupSelection(
+            categories = listOf(BackupCategory.APP_DATA),
+            appIds = listOf(InfoSetBackupApp.MAILBOX.appId),
+        )
+        val archive = manager.createBackup(selection)
+
+        liveDatabase.openHelper.writableDatabase.execSQL("DELETE FROM mailbox_letters")
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-local", "replace-me"))
+        liveDatabase.openHelper.writableDatabase.execSQL(
+            "UPDATE dynamic_post SET body = 'after-backup' WHERE id = 'now-kept'"
+        )
+
+        manager.stageRestore(archive, BackupSelection.all())
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        assertEquals("from-backup", liveDatabase.mailboxLetterDao()
+            .getUnlocked("mailbox-selected", Long.MAX_VALUE)!!.body)
+        assertEquals(null, liveDatabase.mailboxLetterDao()
+            .getUnlocked("mailbox-local", Long.MAX_VALUE))
+        assertEquals(
+            "after-backup",
+            liveDatabase.dynamicPostDao().getPost("now-kept")!!.body,
+        )
     }
 
     @Test fun launchCountStaysInSettingsJsonThroughBackupAndStaging() = runBlocking {
@@ -609,6 +738,26 @@ class BackupManagerTest {
 
     private fun probe(database: AppDatabase): String = database.openHelper.readableDatabase
         .query("SELECT text FROM backup_probe").use { check(it.moveToFirst()); it.getString(0) }
+
+    private fun rowCount(database: AppDatabase, table: String): Int =
+        database.openHelper.readableDatabase.query("""SELECT COUNT(*) FROM `$table`""").use {
+            check(it.moveToFirst())
+            it.getInt(0)
+        }
+
+    private fun mailboxLetter(id: String, body: String) = MailboxLetterEntity(
+        id = id,
+        title = id,
+        summary = null,
+        salutation = null,
+        body = body,
+        signature = null,
+        unlockAt = 0,
+        writtenAt = 1,
+        openedAt = null,
+        source = "test",
+        sourceRef = null,
+    )
 
     private fun addFile(zip: ZipOutputStream, name: String, file: File) {
         zip.putNextEntry(ZipEntry(name))

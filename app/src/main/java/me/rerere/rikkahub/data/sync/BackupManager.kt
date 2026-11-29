@@ -42,23 +42,37 @@ class BackupManager(
 ) {
     private val restoreMutex = Mutex()
 
-    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File = withContext(Dispatchers.IO) {
+    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File =
+        createBackup(BackupSelection.legacy(includeDatabase, includeFiles))
+
+    suspend fun createBackup(selection: BackupSelection): File = withContext(Dispatchers.IO) {
+        val safeSelection = selection.validated()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
         val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
         try {
             val settings = settingsStore.awaitLoaded()
+            var schemaVersion: Int? = null
             ZipOutputStream(FileOutputStream(archive)).use { zip ->
-                zip.putNextEntry(ZipEntry("settings.json"))
-                val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
-                zip.write(settingsJson.toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-                if (includeDatabase) {
+                if (BackupCategory.SETTINGS in safeSelection.categories) {
+                    zip.putNextEntry(ZipEntry("settings.json"))
+                    val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
+                    zip.write(settingsJson.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+                if (BackupCategory.APP_DATA in safeSelection.categories) {
                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                     createDatabaseSnapshot(snapshot)
+                    schemaVersion = database.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
+                        check(cursor.moveToFirst()) { "Unable to read database schema version" }
+                        cursor.getInt(0)
+                    }
+                    if (!safeSelection.isAllApps) {
+                        SelectiveDatabaseRestore.pruneForExport(context, snapshot, safeSelection.appIds)
+                    }
                     addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
                 }
-                if (includeFiles) {
+                if (BackupCategory.FILES in safeSelection.categories) {
                     for (folder in ATTACHMENT_FOLDERS) {
                         val directory = File(context.filesDir, folder)
                         val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
@@ -80,6 +94,17 @@ class BackupManager(
                         }
                     }
                 }
+                zip.putNextEntry(ZipEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+                zip.write(
+                    json.encodeToString(
+                        InfoSetBackupManifest(
+                            createdAt = System.currentTimeMillis(),
+                            databaseSchemaVersion = schemaVersion,
+                            selection = safeSelection,
+                        )
+                    ).toByteArray(Charsets.UTF_8)
+                )
+                zip.closeEntry()
             }
             archive
         } catch (e: Throwable) {
@@ -91,26 +116,73 @@ class BackupManager(
     }
 
     suspend fun stageRestore(archive: File, includeDatabase: Boolean, includeFiles: Boolean) =
+        stageRestore(archive, BackupSelection.legacy(includeDatabase, includeFiles))
+
+    suspend fun stageRestore(archive: File, selection: BackupSelection) =
         withContext(Dispatchers.IO) {
             restoreMutex.withLock {
+                val requested = selection.validated()
                 val restore = pendingRestore(context)
                 val staging = restore.createStagingDirectory()
                 try {
                     val payload = File(staging, "payload")
                     val stagedDatabase = File(payload, "database/${SQLiteConfiguration.DATABASE_NAME}")
-                    val stagedWal = File(stagedDatabase.path + "-wal")
+                    val stagedSelectiveDatabase = File(
+                        payload,
+                        "selective/${SQLiteConfiguration.DATABASE_NAME}",
+                    )
                     val seen = mutableSetOf<String>()
                     var restoredEntries = 0
                     ZipFile(archive).use { zip ->
+                        val manifest = zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH)?.let { entry ->
+                            zip.getInputStream(entry).bufferedReader().use { reader ->
+                                json.decodeFromString<InfoSetBackupManifest>(reader.readText())
+                            }
+                        }
+                        val available = manifest?.selection?.validated() ?: BackupSelection(
+                            categories = buildList {
+                                if (zip.getEntry("settings.json") != null) add(BackupCategory.SETTINGS)
+                                if (zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE) != null) {
+                                    add(BackupCategory.APP_DATA)
+                                }
+                                if (zip.entries().asSequence().any { isAttachmentOrFalse(it.name) }) {
+                                    add(BackupCategory.FILES)
+                                }
+                            },
+                        )
+                        val effective = BackupSelection(
+                            categories = requested.categories.filter { it in available.categories },
+                            appIds = requested.appIds.filter { it in available.appIds },
+                        ).validated()
+                        val selectiveDatabase = BackupCategory.APP_DATA in effective.categories &&
+                            !effective.isAllApps
+                        val selectedDatabase = if (selectiveDatabase) {
+                            stagedSelectiveDatabase
+                        } else {
+                            stagedDatabase
+                        }
                         for (entry in zip.entries()) {
                             currentCoroutineContext().ensureActive()
                             if (entry.isDirectory) continue
                             val target = when (entry.name) {
-                                "settings.json" -> File(staging, "settings.json")
-                                DatabaseBackup.ARCHIVE_DATABASE -> if (includeDatabase) stagedDatabase else null
-                                DatabaseBackup.WAL -> if (includeDatabase) stagedWal else null
+                                InfoSetBackupManifest.ARCHIVE_PATH -> null
+                                "settings.json" -> if (BackupCategory.SETTINGS in effective.categories) {
+                                    File(staging, "settings.json")
+                                } else {
+                                    null
+                                }
+                                DatabaseBackup.ARCHIVE_DATABASE ->
+                                    if (BackupCategory.APP_DATA in effective.categories) selectedDatabase else null
+                                DatabaseBackup.WAL ->
+                                    if (BackupCategory.APP_DATA in effective.categories) {
+                                        File(selectedDatabase.path + "-wal")
+                                    } else {
+                                        null
+                                    }
                                 DatabaseBackup.SHM -> null // Rebuilt by SQLite; never restore shared-memory state.
-                                else -> if (includeFiles && isAttachment(entry.name)) {
+                                else -> if (BackupCategory.FILES in effective.categories &&
+                                    isAttachment(entry.name)
+                                ) {
                                     PendingRestore.resolveInside(File(payload, "files"), entry.name)
                                 } else {
                                     null
@@ -128,19 +200,30 @@ class BackupManager(
                             }
                             restoredEntries++
                         }
+                        if (selectiveDatabase) {
+                            PendingRestore.writeDurably(
+                                File(staging, SELECTIVE_SELECTION_FILE),
+                                json.encodeToString(effective.appIds),
+                            )
+                        }
                     }
                     require(restoredEntries > 0) { "No selected data found in the backup" }
-                    require(!stagedWal.exists() || stagedDatabase.exists()) { "Backup WAL has no matching database" }
-                    if (stagedDatabase.exists()) {
-                        DatabaseBackup.normalize(context, stagedDatabase)
+                    val databaseForRestore = listOf(stagedDatabase, stagedSelectiveDatabase)
+                        .firstOrNull(File::exists)
+                    val databaseWal = databaseForRestore?.let { File(it.path + "-wal") }
+                    require(databaseWal == null || !databaseWal.exists() || databaseForRestore?.exists() == true) {
+                        "Backup WAL has no matching database"
+                    }
+                    if (databaseForRestore != null) {
+                        DatabaseBackup.normalize(context, databaseForRestore)
                         // Reject unsupported schemas before publishing; run supported old migrations on the copy.
-                        val room = AppDatabaseFactory.create(context, stagedDatabase.absolutePath)
+                        val room = AppDatabaseFactory.create(context, databaseForRestore.absolutePath)
                         try {
                             DatabaseBackup.checkpoint(room.openHelper.writableDatabase)
                         } finally {
                             room.close()
                         }
-                        DatabaseBackup.removeSidecars(stagedDatabase)
+                        DatabaseBackup.removeSidecars(databaseForRestore)
                     }
 
                     val settingsFile = File(staging, "settings.json")
@@ -192,6 +275,9 @@ class BackupManager(
         return true
     }
 
+    private fun isAttachmentOrFalse(name: String): Boolean =
+        runCatching { isAttachment(name) }.getOrDefault(false)
+
     private fun addFile(zip: ZipOutputStream, file: File, name: String) {
         zip.putNextEntry(ZipEntry(name))
         file.inputStream().use { it.copyTo(zip) }
@@ -200,6 +286,7 @@ class BackupManager(
 
     companion object {
         private const val TAG = "BackupManager"
+        internal const val SELECTIVE_SELECTION_FILE = "selective-selection.json"
 
         internal val ATTACHMENT_FOLDERS =
             listOf(
@@ -228,6 +315,7 @@ class BackupManager(
             parseToJsonElement(settingsJson).jsonObject[LAUNCH_COUNT_KEY]?.jsonPrimitive?.intOrNull ?: 0
 
         private fun pendingRestore(context: Context) = PendingRestore(
+            context = context,
             root = File(context.noBackupFilesDir, "backup-restore"),
             databaseFile = context.getDatabasePath(SQLiteConfiguration.DATABASE_NAME),
             filesDir = context.filesDir,

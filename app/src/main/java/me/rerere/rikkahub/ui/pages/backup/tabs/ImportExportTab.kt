@@ -28,7 +28,8 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.WebDavConfig
+import me.rerere.rikkahub.data.sync.BackupCategory
+import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -49,7 +50,8 @@ fun ImportExportTab(
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
+    val selectedCategories by vm.localBackupCategories.collectAsStateWithLifecycle()
+    val selectedApps by vm.localBackupApps.collectAsStateWithLifecycle()
     var isExporting by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
@@ -193,15 +195,21 @@ fun ImportExportTab(
             title = { Text(stringResource(R.string.backup_page_local_backup_export)) },
         ) {
             backupContentItem(
-                options = WebDavConfig.BackupItem.entries,
-                selected = selectedBackupItems,
-                onChange = { vm.updateLocalBackupItems(it) },
-            ) { item ->
-                when (item) {
-                    WebDavConfig.BackupItem.DATABASE -> stringResource(R.string.backup_page_chat_records)
-                    WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
+                options = BackupCategory.entries,
+                selected = selectedCategories,
+                onChange = vm::updateLocalBackupCategories,
+            ) { category ->
+                when (category) {
+                    BackupCategory.SETTINGS -> stringResource(R.string.backup_scope_settings)
+                    BackupCategory.APP_DATA -> stringResource(R.string.backup_scope_app_data)
+                    BackupCategory.FILES -> stringResource(R.string.backup_page_files)
                 }
             }
+            backupContentItem(
+                options = InfoSetBackupApp.entries,
+                selected = selectedApps,
+                onChange = vm::updateLocalBackupApps,
+            ) { app -> app.displayName }
             item(
                 onClick = if (!isExporting) {
                     {

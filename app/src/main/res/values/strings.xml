@@ -229,6 +229,8 @@
   <string name="back">Back</string>
   <string name="backup_page_backing_up">Backing up...</string>
   <string name="backup_page_backup_items">Backup Items</string>
+  <string name="backup_scope_settings">Settings</string>
+  <string name="backup_scope_app_data">App data</string>
   <string name="backup_page_backup_now">Backup Now</string>
   <string name="backup_page_backup_success">Backup successful</string>
   <string name="backup_page_chat_records">Chat Records</string>

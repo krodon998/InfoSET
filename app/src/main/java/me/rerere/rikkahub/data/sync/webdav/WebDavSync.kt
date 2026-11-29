@@ -6,6 +6,7 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.sync.BackupManager
+import me.rerere.rikkahub.data.sync.BackupSelection
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.utils.fileSizeToString
 import java.io.File
@@ -102,10 +103,17 @@ class WebDavSync(
         restoreFromBackupFile(file, config)
     }
 
+    suspend fun restoreFromLocalFile(file: File, selection: BackupSelection) {
+        backupManager.stageRestore(file, selection)
+    }
+
     suspend fun prepareBackupFile(config: WebDavConfig): File = backupManager.createBackup(
         includeDatabase = WebDavConfig.BackupItem.DATABASE in config.items,
         includeFiles = WebDavConfig.BackupItem.FILES in config.items,
     )
+
+    suspend fun prepareBackupFile(selection: BackupSelection): File =
+        backupManager.createBackup(selection)
 
     private suspend fun restoreFromBackupFile(backupFile: File, config: WebDavConfig) = backupManager.stageRestore(
         archive = backupFile,
