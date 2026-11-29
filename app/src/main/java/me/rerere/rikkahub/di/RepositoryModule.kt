@@ -4,6 +4,8 @@ import android.content.Context
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
+import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
@@ -12,6 +14,7 @@ import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.GenMediaRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
@@ -66,6 +69,16 @@ val repositoryModule = module {
 
     single {
         ObjectReferenceRepository(get(), get())
+    }
+
+    single {
+        CrossAppOperationHandlerRegistry(
+            listOf(MoveObjectReferenceOperationHandler(get()))
+        )
+    }
+
+    single {
+        CrossAppOperationRepository(database = get(), dao = get(), handlers = get())
     }
 
     single {

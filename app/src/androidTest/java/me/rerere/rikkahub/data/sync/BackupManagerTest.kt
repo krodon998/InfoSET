@@ -16,6 +16,10 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppOperationAttemptEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppOperationEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppOperationResultEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
@@ -24,6 +28,7 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.model.MemoryAccessMode
@@ -275,6 +280,92 @@ class BackupManagerTest {
         assertEquals(400L, restoredActivity.waitingDurationMs)
         assertEquals(null, restoredActivity.executionOrganizationRef)
         assertEquals(null, restoredActivity.outputRefsJson)
+    }
+
+    @Test fun crossAppOperationEvidenceSurvivesWholeHouseRestore() = runBlocking {
+        val dao = liveDatabase.crossAppOperationDao()
+        val operation = CrossAppOperationEntity(
+            id = "operation-across-restore",
+            actorId = "assistant:aire",
+            originAppId = "infoset.shopping",
+            originObjectType = "cart",
+            originObjectId = "cart-1",
+            actionKey = "checkout",
+            payloadJson = "{\"cart_id\":\"cart-1\"}",
+            title = "购物结算",
+            status = "FAILED",
+            riskLevel = "REVERSIBLE_LOW",
+            maxAttempts = 2,
+            attemptCount = 2,
+            failureReason = "wallet unavailable",
+            createdAt = 1_000,
+            updatedAt = 2_000,
+            completedAt = 2_000,
+        )
+        dao.createOperation(
+            operation,
+            listOf(
+                CrossAppConfirmationEntity(
+                    operationId = operation.id,
+                    stepKey = "remove_cart_item",
+                    targetAppId = "infoset.shopping",
+                    riskLevel = "REVERSIBLE_HIGH",
+                    status = "APPROVED",
+                    requestedAt = 1_000,
+                    decidedAt = 1_100,
+                    decidedByActorId = "user:self",
+                )
+            ),
+        )
+        dao.upsertAttempt(
+            CrossAppOperationAttemptEntity(
+                operationId = operation.id,
+                attemptNumber = 2,
+                status = "FAILED",
+                failureReason = operation.failureReason,
+                startedAt = 1_900,
+                finishedAt = 2_000,
+            )
+        )
+        dao.upsertResult(
+            CrossAppOperationResultEntity(
+                operationId = operation.id,
+                originAppId = operation.originAppId,
+                originObjectType = operation.originObjectType,
+                originObjectId = operation.originObjectId,
+                outcome = "FAILED",
+                message = "已进入维修队列",
+                createdAt = 2_000,
+            )
+        )
+        dao.insertIncident(
+            HomeMaintenanceIncidentEntity(
+                id = "incident-across-restore",
+                operationId = operation.id,
+                actorId = operation.actorId,
+                originAppId = operation.originAppId,
+                reasonCode = "wallet unavailable",
+                status = "OPEN",
+                createdAt = 2_000,
+                updatedAt = 2_000,
+            )
+        )
+
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        val restoredDao = liveDatabase.crossAppOperationDao()
+        val restored = restoredDao.getOperation(operation.id)!!
+        assertEquals(operation.id, restored.id)
+        assertEquals(2, restored.attemptCount)
+        assertEquals("cart-1", restored.originObjectId)
+        assertEquals(1, restoredDao.getAttempts(operation.id).size)
+        assertEquals("APPROVED", restoredDao.getConfirmations(operation.id).single().status)
+        assertEquals("FAILED", restoredDao.getResult(operation.id)!!.outcome)
+        assertEquals("incident-across-restore", restoredDao.getIncident(operation.id)!!.id)
     }
 
     @Test fun sharedStateHistoryAndVisibilitySurviveWholeHouseRestore() = runBlocking {

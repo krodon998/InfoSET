@@ -81,6 +81,12 @@ class ObjectReferenceRepository(
             dao.getActorEdges(actorId)
         }
 
+    suspend fun getEdge(edgeId: String, requestingActorId: String): ObjectReferenceEdgeEntity? {
+        val edge = dao.getEdge(edgeId) ?: return null
+        requireOwnerAccess(edge.ownerActorId, requestingActorId)
+        return edge
+    }
+
     suspend fun link(
         ownerActorId: String,
         ownerAppId: String,

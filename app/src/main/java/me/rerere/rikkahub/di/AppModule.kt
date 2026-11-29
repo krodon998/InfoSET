@@ -115,6 +115,7 @@ val appModule = module {
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
             objectReferenceRepository = get(),
+            crossAppOperationRepository = get(),
             conversationRepository = get(),
             localTools = get(),
             mcpManager = get(),

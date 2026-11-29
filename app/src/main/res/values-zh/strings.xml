@@ -19,6 +19,15 @@
   <string name="object_reference_deleted">已删除</string>
   <string name="object_reference_restricted">暂不可访问</string>
   <string name="object_reference_unsupported">暂不支持的对象</string>
+  <string name="cross_app_operation_page_title">跨 App 操作</string>
+  <string name="cross_app_operation_setting_description">查看原子操作、重试与维修事件</string>
+  <string name="cross_app_operation_page_description">一次业务意图在多个 App 之间共用同一个 operationId。数据库改动原子提交；安全失败只重试一次，最终失败进入 Aire 维修队列。</string>
+  <string name="cross_app_operation_empty">目前没有跨 App 操作。</string>
+  <string name="cross_app_operation_attempts">尝试次数：%1$d / %2$d</string>
+  <string name="cross_app_operation_in_repair_queue">已进入 Aire 维修队列</string>
+  <string name="cross_app_operation_confirmation">确认 %1$s 的操作（%2$s）</string>
+  <string name="cross_app_operation_deny">拒绝</string>
+  <string name="cross_app_operation_approve">确认</string>
   <string name="infoset_desktop_chat">聊天</string>
   <string name="infoset_desktop_memory">记忆</string>
   <string name="infoset_lock_camera">相机</string>

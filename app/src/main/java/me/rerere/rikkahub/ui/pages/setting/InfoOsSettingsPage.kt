@@ -423,6 +423,14 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
+                            onClick = { navController.navigate(Screen.CrossAppOperations) },
+                            headlineContent = { Text(stringResource(R.string.cross_app_operation_page_title)) },
+                            supportingContent = {
+                                Text(stringResource(R.string.cross_app_operation_setting_description))
+                            },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.SettingFiles) },
                             headlineContent = { Text(stringResource(R.string.setting_page_chat_storage)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },

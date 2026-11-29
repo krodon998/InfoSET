@@ -7,6 +7,7 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import me.rerere.ai.core.TokenUsage
 import me.rerere.rikkahub.data.db.dao.ConversationDAO
+import me.rerere.rikkahub.data.db.dao.CrossAppOperationDAO
 import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
 import me.rerere.rikkahub.data.db.dao.FavoriteDAO
@@ -25,6 +26,10 @@ import me.rerere.rikkahub.data.db.dao.TranslationHistoryDAO
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppOperationAttemptEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppOperationEntity
+import me.rerere.rikkahub.data.db.entity.CrossAppOperationResultEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
@@ -35,6 +40,7 @@ import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.db.entity.FolderEntity
 import me.rerere.rikkahub.data.db.entity.GenMediaEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
+import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
@@ -88,8 +94,13 @@ import me.rerere.rikkahub.utils.JsonInstant
         DynamicPostInteractionEntity::class,
         ObjectReferenceEdgeEntity::class,
         ObjectSourceStateEntity::class,
+        CrossAppOperationEntity::class,
+        CrossAppOperationAttemptEntity::class,
+        CrossAppConfirmationEntity::class,
+        CrossAppOperationResultEntity::class,
+        HomeMaintenanceIncidentEntity::class,
     ],
-    version = 42,
+    version = 43,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -120,6 +131,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 39, to = 40),
         AutoMigration(from = 40, to = 41),
         AutoMigration(from = 41, to = 42),
+        AutoMigration(from = 42, to = 43),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -159,6 +171,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dynamicPostDao(): DynamicPostDAO
 
     abstract fun objectReferenceDao(): ObjectReferenceDAO
+
+    abstract fun crossAppOperationDao(): CrossAppOperationDAO
 }
 
 object TokenUsageConverter {
