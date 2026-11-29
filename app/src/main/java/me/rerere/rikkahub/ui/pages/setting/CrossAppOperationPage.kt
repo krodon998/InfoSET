@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.CrossAppOperationEntity
 import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
+import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.repository.CrossAppConfirmationStatuses
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
@@ -76,7 +77,7 @@ fun CrossAppOperationPage(vm: CrossAppOperationVM = koinViewModel()) {
     val operations by vm.operations.collectAsStateWithLifecycle()
     val incidents by vm.incidents.collectAsStateWithLifecycle()
     val confirmations by vm.confirmations.collectAsStateWithLifecycle()
-    val incidentOperationIds = incidents.mapTo(mutableSetOf()) { it.operationId }
+    val incidentByOperation = incidents.associateBy(HomeMaintenanceIncidentEntity::operationId)
     val pendingByOperation = confirmations
         .filter { it.status == CrossAppConfirmationStatuses.PENDING }
         .groupBy { it.operationId }
@@ -109,7 +110,7 @@ fun CrossAppOperationPage(vm: CrossAppOperationVM = koinViewModel()) {
                     OperationCard(
                         operation = operation,
                         pendingConfirmations = pendingByOperation[operation.id].orEmpty(),
-                        hasIncident = operation.id in incidentOperationIds,
+                        incident = incidentByOperation[operation.id],
                         onDecision = { stepKey, approved -> vm.decide(operation.id, stepKey, approved) },
                     )
                 }
@@ -122,7 +123,7 @@ fun CrossAppOperationPage(vm: CrossAppOperationVM = koinViewModel()) {
 private fun OperationCard(
     operation: CrossAppOperationEntity,
     pendingConfirmations: List<CrossAppConfirmationEntity>,
-    hasIncident: Boolean,
+    incident: HomeMaintenanceIncidentEntity?,
     onDecision: (String, Boolean) -> Unit,
 ) {
     Surface(
@@ -194,12 +195,26 @@ private fun OperationCard(
                     }
                 }
             }
-            if (hasIncident) {
+            if (incident != null) {
+                val repairQueueLabel = stringResource(R.string.cross_app_operation_in_repair_queue)
                 Text(
-                    stringResource(R.string.cross_app_operation_in_repair_queue),
+                    buildString {
+                        append(repairQueueLabel)
+                        append(" · ${incident.status}")
+                        incident.diagnosticStatus?.let { append(" · $it") }
+                        append(" · recovery ${incident.recoveryAttemptCount}/1")
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
+                incident.diagnosticReason?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
             }
         }
     }

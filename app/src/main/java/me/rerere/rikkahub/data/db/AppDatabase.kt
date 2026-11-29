@@ -112,7 +112,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
     ],
-    version = 46,
+    version = 47,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -147,6 +147,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 43, to = 44),
         AutoMigration(from = 44, to = 45),
         AutoMigration(from = 45, to = 46),
+        AutoMigration(from = 46, to = 47),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)

@@ -41,6 +41,16 @@ object CrossAppAttemptStatuses {
     const val FAILED = "FAILED"
 }
 
+object CrossAppAttemptTriggers {
+    const val INITIAL = "INITIAL"
+    const val RESTORE_RECOVERY = "RESTORE_RECOVERY"
+}
+
+object CrossAppRollbackStatuses {
+    const val ROLLED_BACK = "ROLLED_BACK"
+    const val PARTIAL = "PARTIAL"
+}
+
 object CrossAppConfirmationStatuses {
     const val PENDING = "PENDING"
     const val APPROVED = "APPROVED"
@@ -49,7 +59,29 @@ object CrossAppConfirmationStatuses {
 
 object MaintenanceIncidentStatuses {
     const val OPEN = "OPEN"
+    const val RESOLVED_NOT_REPRODUCED = "RESOLVED_NOT_REPRODUCED"
+    const val RESOLVED_REPAIRED = "RESOLVED_REPAIRED"
+    const val NEEDS_MANUAL = "NEEDS_MANUAL"
 }
+
+object MaintenanceDiagnosticStatuses {
+    const val STILL_PRESENT = "STILL_PRESENT"
+    const val NOT_REPRODUCED = "NOT_REPRODUCED"
+    const val BLOCKED = "BLOCKED"
+}
+
+data class CrossAppIncidentDiagnosis(
+    val status: String,
+    val reason: String,
+)
+
+data class CrossAppIncidentRecoveryResult(
+    val diagnosed: Int,
+    val notReproduced: Int,
+    val retried: Int,
+    val repaired: Int,
+    val needsManual: Int,
+)
 
 data class CrossAppOperationRequest(
     val actorId: String,
@@ -91,6 +123,12 @@ interface CrossAppOperationHandler {
     val actionKey: String
 
     suspend fun plan(request: CrossAppOperationRequest): CrossAppOperationPlan
+
+    suspend fun diagnose(request: CrossAppOperationRequest): CrossAppIncidentDiagnosis =
+        CrossAppIncidentDiagnosis(
+            MaintenanceDiagnosticStatuses.BLOCKED,
+            "Handler does not provide a recovery diagnostic",
+        )
 }
 
 class CrossAppOperationHandlerRegistry(handlers: List<CrossAppOperationHandler>) {
@@ -235,6 +273,7 @@ class CrossAppOperationRepository(
     suspend fun execute(
         operationId: String,
         requestingActorId: String,
+        trigger: String = CrossAppAttemptTriggers.INITIAL,
     ): CrossAppOperationSnapshot {
         var operation = requireNotNull(dao.getOperation(operationId)) { "Operation not found" }
         requireActorAccess(operation.actorId, requestingActorId)
@@ -267,6 +306,7 @@ class CrossAppOperationRepository(
                     operationId = operationId,
                     attemptNumber = attemptNumber,
                     status = CrossAppAttemptStatuses.RUNNING,
+                    trigger = trigger,
                     startedAt = startedAt,
                 )
             )
@@ -290,9 +330,10 @@ class CrossAppOperationRepository(
                 database.withTransaction {
                     dao.upsertAttempt(
                         CrossAppOperationAttemptEntity(
-                            operationId,
-                            attemptNumber,
-                            CrossAppAttemptStatuses.SUCCEEDED,
+                            operationId = operationId,
+                            attemptNumber = attemptNumber,
+                            status = CrossAppAttemptStatuses.SUCCEEDED,
+                            trigger = trigger,
                             startedAt = startedAt,
                             finishedAt = finishedAt,
                         )
@@ -311,21 +352,31 @@ class CrossAppOperationRepository(
             }
 
             var failureReason = failure.safeReason()
+            val rollbackFailures = mutableListOf<String>()
             enteredSteps.asReversed().forEach { step ->
                 step.compensateAfterFailure?.let { compensate ->
                     runCatching { compensate() }.onFailure { compensationError ->
-                        failureReason += "; compensation:${step.key}:${compensationError.safeReason()}"
+                        val detail = "compensation:${step.key}:${compensationError.safeReason()}"
+                        rollbackFailures += detail
+                        failureReason += "; $detail"
                     }
                 }
             }
             dao.upsertAttempt(
                 CrossAppOperationAttemptEntity(
-                    operationId,
-                    attemptNumber,
-                    CrossAppAttemptStatuses.FAILED,
-                    failureReason,
-                    startedAt,
-                    finishedAt,
+                    operationId = operationId,
+                    attemptNumber = attemptNumber,
+                    status = CrossAppAttemptStatuses.FAILED,
+                    trigger = trigger,
+                    failureReason = failureReason,
+                    rollbackStatus = if (rollbackFailures.isEmpty()) {
+                        CrossAppRollbackStatuses.ROLLED_BACK
+                    } else {
+                        CrossAppRollbackStatuses.PARTIAL
+                    },
+                    rollbackDetail = rollbackFailures.takeIf { it.isNotEmpty() }?.joinToString("; "),
+                    startedAt = startedAt,
+                    finishedAt = finishedAt,
                 )
             )
             operation = operation.copy(attemptCount = attemptNumber, updatedAt = finishedAt)
@@ -344,6 +395,142 @@ class CrossAppOperationRepository(
             return snapshot(operationId, requestingActorId)
         }
         error("Operation exhausted its attempts")
+    }
+
+    suspend fun reconcileRestoredIncidents(
+        now: Long = System.currentTimeMillis(),
+    ): CrossAppIncidentRecoveryResult {
+        var diagnosed = 0
+        var notReproduced = 0
+        var retried = 0
+        var repaired = 0
+        var needsManual = 0
+        dao.getOpenIncidents().forEach { incident ->
+            val operation = dao.getOperation(incident.operationId)
+            val handler = operation?.let { runCatching { handlers.require(it.actionKey) }.getOrNull() }
+            val request = operation?.toRequest()
+            val diagnosis = if (handler == null || request == null) {
+                CrossAppIncidentDiagnosis(
+                    MaintenanceDiagnosticStatuses.BLOCKED,
+                    "Operation or handler is unavailable in this environment",
+                )
+            } else {
+                runCatching { handler.diagnose(request) }.getOrElse { error ->
+                    CrossAppIncidentDiagnosis(
+                        MaintenanceDiagnosticStatuses.BLOCKED,
+                        error.safeReason(),
+                    )
+                }
+            }
+            check(
+                diagnosis.status in setOf(
+                    MaintenanceDiagnosticStatuses.STILL_PRESENT,
+                    MaintenanceDiagnosticStatuses.NOT_REPRODUCED,
+                    MaintenanceDiagnosticStatuses.BLOCKED,
+                )
+            ) { "Unsupported incident diagnostic status" }
+            dao.recordIncidentDiagnostic(
+                incident.id,
+                diagnosis.status,
+                diagnosis.reason.take(500),
+                now,
+            )
+            diagnosed++
+            when (diagnosis.status) {
+                MaintenanceDiagnosticStatuses.NOT_REPRODUCED -> {
+                    dao.finishIncident(
+                        incident.id,
+                        MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED,
+                        now,
+                        now,
+                    )
+                    notReproduced++
+                }
+                MaintenanceDiagnosticStatuses.BLOCKED -> {
+                    dao.finishIncident(
+                        incident.id,
+                        MaintenanceIncidentStatuses.NEEDS_MANUAL,
+                        now,
+                        null,
+                    )
+                    needsManual++
+                }
+                MaintenanceDiagnosticStatuses.STILL_PRESENT -> {
+                    val safePlan = if (handler == null || request == null || operation == null) {
+                        null
+                    } else {
+                        runCatching { handler.plan(request).validated() }.getOrNull()
+                    }
+                    val canRetry = operation?.let { candidate ->
+                        candidate.status == CrossAppOperationStatuses.FAILED &&
+                            candidate.riskLevel == OperationRiskLevel.REVERSIBLE_LOW.name &&
+                            safePlan?.let { plan ->
+                                plan.steps.all { it.riskLevel.allowsAutomaticRetry } &&
+                                    CrossAppOperationPolicy.confirmationKeys(plan.steps).isEmpty()
+                            } == true &&
+                            dao.getConfirmations(candidate.id).none {
+                                it.status != CrossAppConfirmationStatuses.APPROVED
+                            }
+                    } == true
+                    if (!canRetry) {
+                        dao.finishIncident(
+                            incident.id,
+                            MaintenanceIncidentStatuses.NEEDS_MANUAL,
+                            now,
+                            null,
+                        )
+                        needsManual++
+                    } else {
+                        val recoveryOperation = requireNotNull(operation)
+                        if (dao.claimIncidentRecovery(incident.id, now) != 1 ||
+                            dao.prepareRecoveryRetry(recoveryOperation.id, now) != 1
+                        ) {
+                            dao.finishIncident(
+                                incident.id,
+                                MaintenanceIncidentStatuses.NEEDS_MANUAL,
+                                now,
+                                null,
+                            )
+                            needsManual++
+                        } else {
+                            retried++
+                            val recovered = runCatching {
+                                execute(
+                                    recoveryOperation.id,
+                                    recoveryOperation.actorId,
+                                    CrossAppAttemptTriggers.RESTORE_RECOVERY,
+                                )
+                            }.getOrNull()
+                            val finishedAt = System.currentTimeMillis()
+                            if (recovered?.operation?.status == CrossAppOperationStatuses.SUCCEEDED) {
+                                dao.finishIncident(
+                                    incident.id,
+                                    MaintenanceIncidentStatuses.RESOLVED_REPAIRED,
+                                    finishedAt,
+                                    finishedAt,
+                                )
+                                repaired++
+                            } else {
+                                dao.finishIncident(
+                                    incident.id,
+                                    MaintenanceIncidentStatuses.NEEDS_MANUAL,
+                                    finishedAt,
+                                    null,
+                                )
+                                needsManual++
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return CrossAppIncidentRecoveryResult(
+            diagnosed = diagnosed,
+            notReproduced = notReproduced,
+            retried = retried,
+            repaired = repaired,
+            needsManual = needsManual,
+        )
     }
 
     suspend fun consumeOriginResult(
@@ -476,6 +663,22 @@ class MoveObjectReferenceOperationHandler(
                 ),
             ),
         )
+    }
+
+    override suspend fun diagnose(request: CrossAppOperationRequest): CrossAppIncidentDiagnosis {
+        val payload = JsonInstant.parseToJsonElement(request.payloadJson).jsonObject
+        val edgeId = payload.requiredString("edge_id")
+        return if (references.getEdge(edgeId, request.actorId) == null) {
+            CrossAppIncidentDiagnosis(
+                MaintenanceDiagnosticStatuses.NOT_REPRODUCED,
+                "Source edge is no longer present",
+            )
+        } else {
+            CrossAppIncidentDiagnosis(
+                MaintenanceDiagnosticStatuses.STILL_PRESENT,
+                "Source edge still requires the recorded move",
+            )
+        }
     }
 
     companion object {

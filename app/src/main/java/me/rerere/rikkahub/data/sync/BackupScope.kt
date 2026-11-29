@@ -61,6 +61,11 @@ enum class InfoSetBackupApp(
             "reminder_schedule",
             "reminder_delivery_event",
             "scheduler_dependency",
+            "cross_app_operation",
+            "cross_app_operation_attempt",
+            "cross_app_confirmation",
+            "cross_app_operation_result",
+            "home_maintenance_incident",
         ),
     );
 

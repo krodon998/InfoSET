@@ -30,7 +30,8 @@ fun buildCrossAppOperationTools(
             Run or inspect durable cross-app operations owned by you. move_reference atomically moves one
             stable object-reference edge to another InfoSET app slot under one operation_id. Safe reversible
             failures roll back and retry once; final failures create one Aire maintenance incident and one
-            result for the origin app. This tool cannot approve high-risk confirmations.
+            result for the origin app. Restored incident status includes the new-environment diagnostic and
+            its at-most-once safe recovery attempt. This tool cannot approve high-risk confirmations.
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
@@ -116,6 +117,12 @@ fun buildCrossAppOperationTools(
                                 put("operation_id", incident.operationId)
                                 put("status", incident.status.lowercase())
                                 put("reason_code", incident.reasonCode)
+                                incident.diagnosticStatus?.let { put("diagnostic_status", it.lowercase()) }
+                                incident.diagnosticReason?.let { put("diagnostic_reason", it) }
+                                incident.diagnosedAt?.let { put("diagnosed_at", it) }
+                                put("recovery_attempt_count", incident.recoveryAttemptCount)
+                                incident.recoveryAttemptedAt?.let { put("recovery_attempted_at", it) }
+                                incident.resolvedAt?.let { put("resolved_at", it) }
                             })
                         }
                     })

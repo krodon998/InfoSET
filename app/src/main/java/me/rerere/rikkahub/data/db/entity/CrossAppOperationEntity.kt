@@ -50,7 +50,10 @@ data class CrossAppOperationAttemptEntity(
     @ColumnInfo("operation_id") val operationId: String,
     @ColumnInfo("attempt_number") val attemptNumber: Int,
     val status: String,
+    @ColumnInfo(name = "trigger", defaultValue = "'INITIAL'") val trigger: String = "INITIAL",
     @ColumnInfo("failure_reason") val failureReason: String? = null,
+    @ColumnInfo("rollback_status") val rollbackStatus: String? = null,
+    @ColumnInfo("rollback_detail") val rollbackDetail: String? = null,
     @ColumnInfo("started_at") val startedAt: Long,
     @ColumnInfo("finished_at") val finishedAt: Long? = null,
 )
@@ -127,6 +130,12 @@ data class HomeMaintenanceIncidentEntity(
     @ColumnInfo("origin_app_id") val originAppId: String,
     @ColumnInfo("reason_code") val reasonCode: String,
     val status: String,
+    @ColumnInfo("diagnostic_status") val diagnosticStatus: String? = null,
+    @ColumnInfo("diagnostic_reason") val diagnosticReason: String? = null,
+    @ColumnInfo("diagnosed_at") val diagnosedAt: Long? = null,
+    @ColumnInfo(name = "recovery_attempt_count", defaultValue = "0") val recoveryAttemptCount: Int = 0,
+    @ColumnInfo("recovery_attempted_at") val recoveryAttemptedAt: Long? = null,
+    @ColumnInfo("resolved_at") val resolvedAt: Long? = null,
     @ColumnInfo("created_at") val createdAt: Long,
     @ColumnInfo("updated_at") val updatedAt: Long,
 )
