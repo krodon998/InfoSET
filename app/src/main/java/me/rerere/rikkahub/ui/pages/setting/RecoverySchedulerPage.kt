@@ -79,7 +79,7 @@ fun RecoverySchedulerPage(
                     Button(onClick = {
                         scope.launch {
                             val result = repository.reconcile(RecoveryReconcileReason.APP_START)
-                            summary = "待执行 ${result.pending} · 错过 ${result.missed} · 已送达 ${result.delivered} · 已发布 ${result.published}"
+                            summary = "待执行 ${result.pending} · 等权限 ${result.waitingPermission} · 等依赖 ${result.waitingDependency} · 错过 ${result.missed} · 已送达 ${result.delivered} · 已发布 ${result.published}"
                         }
                     }) {
                         Text(stringResource(R.string.recovery_scheduler_reconcile_now))
@@ -117,7 +117,10 @@ fun RecoverySchedulerPage(
 private fun CheckpointCard(checkpoint: SchedulerCheckpointEntity) {
     SchedulerSurface(
         title = "${checkpoint.sourceKind} · ${checkpoint.sourceObjectId}",
-        subtitle = "${formatTime(checkpoint.scheduledAt)} · occurrence ${checkpoint.occurrenceId}",
+        subtitle = buildString {
+            append("${formatTime(checkpoint.scheduledAt)} · occurrence ${checkpoint.occurrenceId}")
+            checkpoint.requiredPermission?.let { append(" · $it") }
+        },
         status = checkpoint.status,
     )
 }

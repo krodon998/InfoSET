@@ -11,7 +11,9 @@ import me.rerere.rikkahub.data.db.entity.ReminderScheduleEntity
 import me.rerere.rikkahub.data.db.entity.ReminderScheduleStatuses
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointStatuses
+import me.rerere.rikkahub.data.db.entity.SchedulerDependencyEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerSourceKinds
+import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -24,6 +26,8 @@ enum class RecoveryReconcileReason {
 
 data class RecoveryReconcileResult(
     val pending: Int,
+    val waitingPermission: Int,
+    val waitingDependency: Int,
     val missed: Int,
     val delivered: Int,
     val published: Int,
@@ -38,12 +42,18 @@ fun interface ReminderNotifier {
     fun notify(reminder: ReminderScheduleEntity, occurrenceAt: Long): Boolean
 }
 
+fun interface RuntimePermissionGate {
+    /** Returns the missing runtime permission key, or null when execution is allowed. */
+    fun missingPermission(reminder: ReminderScheduleEntity): String?
+}
+
 class RecoverySchedulerRepository(
     private val database: AppDatabase,
     private val dao: RecoveryScheduleDAO,
     private val dynamicPostDao: DynamicPostDAO,
     private val alarmScheduler: RecoveryAlarmScheduler = RecoveryAlarmScheduler { },
     private val notifier: ReminderNotifier = ReminderNotifier { _, _ -> true },
+    private val permissionGate: RuntimePermissionGate = RuntimePermissionGate { null },
 ) {
     fun observeReminders(actorId: String): Flow<List<ReminderScheduleEntity>> {
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -82,6 +92,7 @@ class RecoverySchedulerRepository(
             "recurrence interval must be positive"
         }
         require(originalTimeZoneId.isNotBlank()) { "originalTimeZoneId must not be blank" }
+        ZoneId.of(originalTimeZoneId)
         val reminder = ReminderScheduleEntity(
             id = id,
             ownerActorId = actorId,
@@ -108,6 +119,75 @@ class RecoverySchedulerRepository(
         reconcile(RecoveryReconcileReason.APP_START, now)
     }
 
+    suspend fun updateReminderInOriginalTimeZone(
+        reminderId: String,
+        actorId: String,
+        localDateTime: LocalDateTime,
+        now: Long = Clock.System.now().toEpochMilliseconds(),
+    ): ReminderScheduleEntity {
+        val current = dao.getReminder(reminderId)
+            ?: error("Reminder does not exist")
+        check(current.ownerActorId == actorId && current.status == ReminderScheduleStatuses.ACTIVE) {
+            "Only your active reminder can be edited"
+        }
+        val dueAt = localDateTime.atZone(ZoneId.of(current.originalTimeZoneId))
+            .toInstant()
+            .toEpochMilli()
+        require(dueAt > now) { "Edited due time must be in the future" }
+        check(dao.updateReminderDueAt(reminderId, actorId, dueAt, now) == 1) {
+            "Reminder changed before the edit could be saved"
+        }
+        reconcile(RecoveryReconcileReason.APP_START, now)
+        return requireNotNull(dao.getReminder(reminderId))
+    }
+
+    suspend fun addDependency(
+        actorId: String,
+        dependentKind: String,
+        dependentId: String,
+        prerequisiteKind: String,
+        prerequisiteId: String,
+        now: Long = Clock.System.now().toEpochMilliseconds(),
+    ) {
+        require(actorId.isNotBlank()) { "actorId must not be blank" }
+        require(dependentKind to dependentId != prerequisiteKind to prerequisiteId) {
+            "A source cannot depend on itself"
+        }
+        check(ownsSource(actorId, dependentKind, dependentId)) { "Dependent source is not owned by actor" }
+        check(ownsSource(actorId, prerequisiteKind, prerequisiteId)) { "Prerequisite source is not owned by actor" }
+        val proposed = SchedulerDependencyEntity(
+            dependentSourceKind = dependentKind,
+            dependentSourceObjectId = dependentId,
+            prerequisiteSourceKind = prerequisiteKind,
+            prerequisiteSourceObjectId = prerequisiteId,
+            ownerActorId = actorId,
+            createdAt = now,
+        )
+        check(!createsCycle(proposed)) { "Dependency would create a cycle" }
+        dao.insertDependency(proposed)
+        reconcile(RecoveryReconcileReason.APP_START, now)
+    }
+
+    suspend fun removeDependency(
+        actorId: String,
+        dependentKind: String,
+        dependentId: String,
+        prerequisiteKind: String,
+        prerequisiteId: String,
+        now: Long = Clock.System.now().toEpochMilliseconds(),
+    ) {
+        check(
+            dao.deleteDependency(
+                dependentKind,
+                dependentId,
+                prerequisiteKind,
+                prerequisiteId,
+                actorId,
+            ) == 1
+        ) { "Dependency does not exist or is not owned by actor" }
+        reconcile(RecoveryReconcileReason.APP_START, now)
+    }
+
     suspend fun listCheckpoints(actorId: String, limit: Int = 100): List<SchedulerCheckpointEntity> {
         require(actorId.isNotBlank()) { "actorId must not be blank" }
         return dao.listCheckpoints(limit).filter { it.ownerActorId == actorId }
@@ -118,6 +198,8 @@ class RecoverySchedulerRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
     ): RecoveryReconcileResult {
         var pending = 0
+        var waitingPermission = 0
+        var waitingDependency = 0
         var missed = 0
         var delivered = 0
         var published = 0
@@ -136,6 +218,19 @@ class RecoverySchedulerRepository(
                     existing?.status == SchedulerCheckpointStatuses.PUBLISHED -> {
                         val actualAt = requireNotNull(existing.processedAt)
                         dynamicPostDao.publishDue(post.id, actualAt, actualAt)
+                    }
+                    isBlocked(SchedulerSourceKinds.DYNAMIC_POST, post.id) -> {
+                        dao.upsertCheckpoint(
+                            checkpoint(
+                                sourceKind = SchedulerSourceKinds.DYNAMIC_POST,
+                                sourceObjectId = post.id,
+                                occurrenceAt = scheduledAt,
+                                actorId = post.authorId,
+                                status = SchedulerCheckpointStatuses.WAITING_DEPENDENCY,
+                                now = now,
+                            )
+                        )
+                        waitingDependency++
                     }
                     scheduledAt <= now -> {
                         if (dynamicPostDao.publishDue(post.id, now, now) == 1) {
@@ -174,18 +269,38 @@ class RecoverySchedulerRepository(
                 if (interval == null) {
                     val outcome = reconcileOneShot(reminder, reason, now)
                     pending += outcome.pending
+                    waitingPermission += outcome.waitingPermission
+                    waitingDependency += outcome.waitingDependency
                     missed += outcome.missed
                     delivered += outcome.delivered
                 } else {
                     val outcome = reconcileRecurring(reminder, interval, reason, now)
                     pending += outcome.pending
+                    waitingPermission += outcome.waitingPermission
+                    waitingDependency += outcome.waitingDependency
                     delivered += outcome.delivered
                 }
             }
-            dao.getNextPending()?.scheduledAt
+            var next = dao.getNextPending()?.scheduledAt
+            for (waiting in dao.getWaitingDependencies()) {
+                if (!isBlocked(waiting.sourceKind, waiting.sourceObjectId)) {
+                    val retryAt = now + 1_000L
+                    next = next?.let { minOf(it, retryAt) } ?: retryAt
+                    break
+                }
+            }
+            next
         }
         alarmScheduler.replace(nextAt)
-        return RecoveryReconcileResult(pending, missed, delivered, published, nextAt)
+        return RecoveryReconcileResult(
+            pending,
+            waitingPermission,
+            waitingDependency,
+            missed,
+            delivered,
+            published,
+            nextAt,
+        )
     }
 
     private suspend fun reconcileOneShot(
@@ -205,6 +320,10 @@ class RecoverySchedulerRepository(
                 return ReminderOutcome()
             }
         }
+        if (isBlocked(SchedulerSourceKinds.REMINDER, reminder.id)) {
+            dao.upsertCheckpoint(waitingDependencyCheckpoint(reminder, reminder.dueAt, now))
+            return ReminderOutcome(waitingDependency = 1)
+        }
         if (reminder.dueAt > now) {
             dao.upsertCheckpoint(pendingCheckpoint(reminder, reminder.dueAt, now))
             return ReminderOutcome(pending = 1)
@@ -213,6 +332,21 @@ class RecoverySchedulerRepository(
             recordReminderFinal(reminder, reminder.dueAt, SchedulerCheckpointStatuses.MISSED, now)
             dao.finishReminder(reminder.id, ReminderScheduleStatuses.MISSED, now)
             return ReminderOutcome(missed = 1)
+        }
+        val missingPermission = permissionGate.missingPermission(reminder)
+        if (missingPermission != null) {
+            dao.upsertCheckpoint(
+                checkpoint(
+                    sourceKind = SchedulerSourceKinds.REMINDER,
+                    sourceObjectId = reminder.id,
+                    occurrenceAt = reminder.dueAt,
+                    actorId = reminder.ownerActorId,
+                    status = SchedulerCheckpointStatuses.WAITING_PERMISSION,
+                    now = now,
+                    requiredPermission = missingPermission,
+                )
+            )
+            return ReminderOutcome(waitingPermission = 1)
         }
         return if (notifier.notify(reminder, reminder.dueAt)) {
             recordReminderFinal(reminder, reminder.dueAt, SchedulerCheckpointStatuses.DELIVERED, now)
@@ -229,7 +363,7 @@ class RecoverySchedulerRepository(
                     now = now,
                 )
             )
-            ReminderOutcome()
+            ReminderOutcome(waitingPermission = 1)
         }
     }
 
@@ -240,6 +374,16 @@ class RecoverySchedulerRepository(
         now: Long,
     ): ReminderOutcome {
         var delivered = 0
+        if (isBlocked(SchedulerSourceKinds.REMINDER, reminder.id)) {
+            val occurrenceAt = if (reminder.dueAt > now) {
+                reminder.dueAt
+            } else {
+                latestOccurrenceAtOrBefore(reminder.dueAt, interval, now)
+            }
+            dao.upsertCheckpoint(waitingDependencyCheckpoint(reminder, occurrenceAt, now))
+            return ReminderOutcome(waitingDependency = 1)
+        }
+        var waitingPermission = 0
         if (reminder.dueAt <= now && reason != RecoveryReconcileReason.RESTORE) {
             val currentAt = latestOccurrenceAtOrBefore(reminder.dueAt, interval, now)
             val existing = dao.getCheckpoint(
@@ -248,7 +392,21 @@ class RecoverySchedulerRepository(
                 occurrenceId(currentAt),
             )
             if (existing == null || existing.status !in SchedulerCheckpointStatuses.FINAL) {
-                if (notifier.notify(reminder, currentAt)) {
+                val missingPermission = permissionGate.missingPermission(reminder)
+                if (missingPermission != null) {
+                    dao.upsertCheckpoint(
+                        checkpoint(
+                            sourceKind = SchedulerSourceKinds.REMINDER,
+                            sourceObjectId = reminder.id,
+                            occurrenceAt = currentAt,
+                            actorId = reminder.ownerActorId,
+                            status = SchedulerCheckpointStatuses.WAITING_PERMISSION,
+                            now = now,
+                            requiredPermission = missingPermission,
+                        )
+                    )
+                    waitingPermission = 1
+                } else if (notifier.notify(reminder, currentAt)) {
                     recordReminderFinal(reminder, currentAt, SchedulerCheckpointStatuses.DELIVERED, now)
                     delivered = 1
                 } else {
@@ -262,12 +420,17 @@ class RecoverySchedulerRepository(
                             now = now,
                         )
                     )
+                    waitingPermission = 1
                 }
             }
         }
         val nextAt = nextOccurrenceAfter(reminder.dueAt, interval, now)
         dao.upsertCheckpoint(pendingCheckpoint(reminder, nextAt, now))
-        return ReminderOutcome(pending = 1, delivered = delivered)
+        return ReminderOutcome(
+            pending = 1,
+            waitingPermission = waitingPermission,
+            delivered = delivered,
+        )
     }
 
     private suspend fun recordReminderFinal(
@@ -315,6 +478,19 @@ class RecoverySchedulerRepository(
         now = now,
     )
 
+    private fun waitingDependencyCheckpoint(
+        reminder: ReminderScheduleEntity,
+        occurrenceAt: Long,
+        now: Long,
+    ) = checkpoint(
+        sourceKind = SchedulerSourceKinds.REMINDER,
+        sourceObjectId = reminder.id,
+        occurrenceAt = occurrenceAt,
+        actorId = reminder.ownerActorId,
+        status = SchedulerCheckpointStatuses.WAITING_DEPENDENCY,
+        now = now,
+    )
+
     private fun checkpoint(
         sourceKind: String,
         sourceObjectId: String,
@@ -322,6 +498,7 @@ class RecoverySchedulerRepository(
         actorId: String,
         status: String,
         now: Long,
+        requiredPermission: String? = null,
         processedAt: Long? = null,
     ) = SchedulerCheckpointEntity(
         sourceKind = sourceKind,
@@ -330,6 +507,7 @@ class RecoverySchedulerRepository(
         ownerActorId = actorId,
         scheduledAt = occurrenceAt,
         status = status,
+        requiredPermission = requiredPermission,
         processedAt = processedAt,
         updatedAt = now,
     )
@@ -347,8 +525,44 @@ class RecoverySchedulerRepository(
 
     private fun occurrenceId(at: Long): String = at.toString()
 
+    private suspend fun isBlocked(sourceKind: String, sourceObjectId: String): Boolean =
+        dao.getDependencies(sourceKind, sourceObjectId).any { dependency ->
+            dao.countFinalCheckpoints(
+                dependency.prerequisiteSourceKind,
+                dependency.prerequisiteSourceObjectId,
+            ) == 0
+        }
+
+    private suspend fun ownsSource(actorId: String, sourceKind: String, sourceObjectId: String): Boolean =
+        when (sourceKind) {
+            SchedulerSourceKinds.REMINDER -> dao.getReminder(sourceObjectId)?.ownerActorId == actorId
+            SchedulerSourceKinds.DYNAMIC_POST -> dynamicPostDao.getPost(sourceObjectId)?.authorId == actorId
+            else -> false
+        }
+
+    private suspend fun createsCycle(proposed: SchedulerDependencyEntity): Boolean {
+        val edges = dao.getAllDependencies() + proposed
+        val target = proposed.dependentSourceKind to proposed.dependentSourceObjectId
+        val queue = ArrayDeque<Pair<String, String>>()
+        val visited = mutableSetOf<Pair<String, String>>()
+        queue += proposed.prerequisiteSourceKind to proposed.prerequisiteSourceObjectId
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (current == target) return true
+            if (!visited.add(current)) continue
+            edges.filter {
+                it.dependentSourceKind == current.first && it.dependentSourceObjectId == current.second
+            }.forEach {
+                queue += it.prerequisiteSourceKind to it.prerequisiteSourceObjectId
+            }
+        }
+        return false
+    }
+
     private data class ReminderOutcome(
         val pending: Int = 0,
+        val waitingPermission: Int = 0,
+        val waitingDependency: Int = 0,
         val missed: Int = 0,
         val delivered: Int = 0,
     )

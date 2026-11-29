@@ -19,6 +19,7 @@ object SchedulerSourceKinds {
 object SchedulerCheckpointStatuses {
     const val PENDING = "PENDING"
     const val WAITING_PERMISSION = "WAITING_PERMISSION"
+    const val WAITING_DEPENDENCY = "WAITING_DEPENDENCY"
     const val DELIVERED = "DELIVERED"
     const val MISSED = "MISSED"
     const val PUBLISHED = "PUBLISHED"
@@ -71,8 +72,32 @@ data class SchedulerCheckpointEntity(
     @ColumnInfo("owner_actor_id") val ownerActorId: String,
     @ColumnInfo("scheduled_at") val scheduledAt: Long,
     val status: String,
+    @ColumnInfo("required_permission") val requiredPermission: String? = null,
     @ColumnInfo("processed_at") val processedAt: Long? = null,
     @ColumnInfo("updated_at") val updatedAt: Long,
+)
+
+/** Canonical dependency edge between two durable scheduled business objects. */
+@Entity(
+    tableName = "scheduler_dependency",
+    primaryKeys = [
+        "dependent_source_kind",
+        "dependent_source_object_id",
+        "prerequisite_source_kind",
+        "prerequisite_source_object_id",
+    ],
+    indices = [
+        Index(value = ["owner_actor_id", "created_at"]),
+        Index(value = ["prerequisite_source_kind", "prerequisite_source_object_id"]),
+    ],
+)
+data class SchedulerDependencyEntity(
+    @ColumnInfo("dependent_source_kind") val dependentSourceKind: String,
+    @ColumnInfo("dependent_source_object_id") val dependentSourceObjectId: String,
+    @ColumnInfo("prerequisite_source_kind") val prerequisiteSourceKind: String,
+    @ColumnInfo("prerequisite_source_object_id") val prerequisiteSourceObjectId: String,
+    @ColumnInfo("owner_actor_id") val ownerActorId: String,
+    @ColumnInfo("created_at") val createdAt: Long,
 )
 
 /** User-visible delivery fact; reminder text stays on the canonical reminder row. */

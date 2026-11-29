@@ -15,6 +15,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 object RecoverySchedulerToolNames {
@@ -35,12 +36,32 @@ fun buildRecoverySchedulerTools(
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", recoveryEnumSchema("list", "status", "create_one_shot", "create_recurring", "cancel"))
+                    put(
+                        "action",
+                        recoveryEnumSchema(
+                            "list",
+                            "status",
+                            "create_one_shot",
+                            "create_recurring",
+                            "edit_local_time",
+                            "add_dependency",
+                            "remove_dependency",
+                            "cancel",
+                        ),
+                    )
                     put("reminder_id", recoveryStringSchema("Existing reminder id."))
                     put("title", recoveryStringSchema("Reminder title."))
                     put("due_at_epoch_ms", recoveryIntegerSchema("First future occurrence in epoch milliseconds."))
                     put("recurrence_interval_ms", recoveryIntegerSchema("Positive fixed recurrence interval in milliseconds."))
                     put("time_zone_id", recoveryStringSchema("IANA time zone id captured at creation."))
+                    put(
+                        "local_date_time",
+                        recoveryStringSchema("ISO local date-time interpreted in the reminder's original time zone."),
+                    )
+                    put("dependent_kind", recoveryStringSchema("REMINDER or DYNAMIC_POST."))
+                    put("dependent_id", recoveryStringSchema("Dependent source object id."))
+                    put("prerequisite_kind", recoveryStringSchema("REMINDER or DYNAMIC_POST."))
+                    put("prerequisite_id", recoveryStringSchema("Prerequisite source object id."))
                 },
                 required = listOf("action"),
             )
@@ -59,6 +80,7 @@ fun buildRecoverySchedulerTools(
                                 put("title", reminder.title)
                                 put("due_at", reminder.dueAt)
                                 put("status", reminder.status)
+                                put("time_zone_id", reminder.originalTimeZoneId)
                                 reminder.recurrenceIntervalMillis?.let { put("recurrence_interval_ms", it) }
                             })
                         }
@@ -74,6 +96,7 @@ fun buildRecoverySchedulerTools(
                             put("occurrence_id", row.occurrenceId)
                             put("scheduled_at", row.scheduledAt)
                             put("state", row.status)
+                            row.requiredPermission?.let { put("required_permission", it) }
                             row.processedAt?.let { put("processed_at", it) }
                         }
                     }))
@@ -97,6 +120,48 @@ fun buildRecoverySchedulerTools(
                         put("reminder_id", reminder.id)
                         put("due_at", reminder.dueAt)
                         reminder.recurrenceIntervalMillis?.let { put("recurrence_interval_ms", it) }
+                    }
+                }
+                "edit_local_time" -> {
+                    val reminder = repository.updateReminderInOriginalTimeZone(
+                        reminderId = obj.recoveryString("reminder_id"),
+                        actorId = actorId,
+                        localDateTime = LocalDateTime.parse(obj.recoveryString("local_date_time")),
+                    )
+                    buildJsonObject {
+                        put("status", "updated")
+                        put("reminder_id", reminder.id)
+                        put("due_at", reminder.dueAt)
+                        put("time_zone_id", reminder.originalTimeZoneId)
+                    }
+                }
+                "add_dependency", "remove_dependency" -> {
+                    val add = obj.recoveryString("action") == "add_dependency"
+                    val dependentKind = obj.recoveryString("dependent_kind")
+                    val dependentId = obj.recoveryString("dependent_id")
+                    val prerequisiteKind = obj.recoveryString("prerequisite_kind")
+                    val prerequisiteId = obj.recoveryString("prerequisite_id")
+                    if (add) {
+                        repository.addDependency(
+                            actorId,
+                            dependentKind,
+                            dependentId,
+                            prerequisiteKind,
+                            prerequisiteId,
+                        )
+                    } else {
+                        repository.removeDependency(
+                            actorId,
+                            dependentKind,
+                            dependentId,
+                            prerequisiteKind,
+                            prerequisiteId,
+                        )
+                    }
+                    buildJsonObject {
+                        put("status", if (add) "dependency_added" else "dependency_removed")
+                        put("dependent_id", dependentId)
+                        put("prerequisite_id", prerequisiteId)
                     }
                 }
                 "cancel" -> {
