@@ -17,6 +17,13 @@ class VaultMessageBoundaryTest {
         assertEquals(listOf(UIMessagePart.Text("受保护的私密操作", partId = id)), message.sealPrivateVaultParts().parts)
     }
 
+    @Test fun onlyFixedOperationStatusCanSurvive() {
+        val part = UIMessagePart.Tool("fixture", "infoset_vault_append", "synthetic private argument",
+            listOf(UIMessagePart.Text("已写入")))
+        assertEquals("已写入", safeVaultStatus(part))
+        assertEquals("受保护的私密操作", safeVaultStatus(part.copy(output = listOf(UIMessagePart.Text("已写入 extra")))))
+    }
+
     @Test fun ordinaryToolAndTextRemainIntact() {
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
             UIMessagePart.Tool("call", "time", "{}"), UIMessagePart.Text("public")

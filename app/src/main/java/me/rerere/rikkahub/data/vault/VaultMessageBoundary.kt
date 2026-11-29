@@ -4,12 +4,25 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
 private val privateVaultTools = setOf(
+    "infoset_vault_read", "infoset_vault_append",
     "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
     "list_vault_categories", "revise_entry_metadata",
 )
 
 internal fun isPrivateVaultTool(name: String): Boolean = name.substringAfterLast("__") in privateVaultTools
 
+
+internal fun safeVaultStatus(part: UIMessagePart): String {
+    if (part is UIMessagePart.Tool && part.toolName in setOf("infoset_vault_read", "infoset_vault_append")) {
+        val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
+        when (result) {
+            "已阅读" -> if (part.toolName == "infoset_vault_read") return "已阅读"
+            "已写入" -> if (part.toolName == "infoset_vault_append") return "已写入"
+            "私密操作暂不可用" -> return "私密操作暂不可用"
+        }
+    }
+    return "受保护的私密操作"
+}
 
 @Suppress("DEPRECATION")
 internal fun UIMessage.sealPrivateVaultParts(): UIMessage {
@@ -22,6 +35,6 @@ internal fun UIMessage.sealPrivateVaultParts(): UIMessage {
     }
     if (parts.none(::vaultPart)) return this
     return copy(parts = parts.map {
-        if (vaultPart(it)) UIMessagePart.Text("受保护的私密操作", partId = it.partId) else it
+        if (vaultPart(it)) UIMessagePart.Text(safeVaultStatus(it), partId = it.partId) else it
     })
 }
