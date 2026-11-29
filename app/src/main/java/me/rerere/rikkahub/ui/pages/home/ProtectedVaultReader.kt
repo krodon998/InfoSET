@@ -52,6 +52,8 @@ internal fun ProtectedVaultReader(
     var failed by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val link = remember(context) { VaultObjectLink(context.applicationContext) }
+    val target = remember(grant) { grant?.ref ?: link.resolve() }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -80,11 +82,11 @@ internal fun ProtectedVaultReader(
                 when {
                     !permitted -> Text("暂不可访问。阅读需要 Daddy Home 的私密阅读与活动账本授权。")
                     !foreground -> Text("受保护")
-                    reading && validGrant != null -> {
+                    reading && validGrant != null && target != null -> {
                         var entry by remember(validGrant) { mutableStateOf<PrivateVaultEntry?>(null) }
                         LaunchedEffect(validGrant, entrance) {
                             try {
-                                entry = PrivateVaultReader(home, validGrant::read).open(validGrant.ref, entrance)
+                                entry = PrivateVaultReader(home, validGrant::read).open(target, entrance)
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { failed = true; reading = false }
                         }
@@ -97,7 +99,8 @@ internal fun ProtectedVaultReader(
                         scope.launch {
                             try {
                                 check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
-                                AireVaultGateway.authorize(context)
+                                val authorized = AireVaultGateway.authorize(context)
+                                link.bind(authorized.ref)
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { failed = true }
                             finally { busy = false }
