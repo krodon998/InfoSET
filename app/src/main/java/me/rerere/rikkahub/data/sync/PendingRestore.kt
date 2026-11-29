@@ -15,10 +15,10 @@ import java.util.UUID
  * The journal and atomic moves allow an interrupted installation to resume on the next launch.
  */
 internal class PendingRestore(
-    private val context: Context,
     private val root: File,
     private val databaseFile: File,
     private val filesDir: File,
+    private val context: Context? = null,
 ) {
     private val pending get() = File(root, "pending")
 
@@ -78,10 +78,13 @@ internal class PendingRestore(
                 check(original.parentFile!!.isDirectory || original.parentFile!!.mkdirs()) {
                     "Cannot create selective restore rollback directory"
                 }
-                DatabaseBackup.createFileSnapshot(context, databaseFile, original)
+                val appContext = requireNotNull(context) {
+                    "Selective restore requires an Android context"
+                }
+                DatabaseBackup.createFileSnapshot(appContext, databaseFile, original)
                 selectiveOriginal = original
                 SelectiveDatabaseRestore.merge(
-                    context = context,
+                    context = appContext,
                     liveDatabase = databaseFile,
                     backupDatabase = selectedDatabase,
                     selectedAppIds = selectedApps,
