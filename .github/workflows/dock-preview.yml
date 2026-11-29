@@ -24,7 +24,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dock-results
-          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' </dev/null > dock-results/sdk.log 2>&1 || { tail -40 dock-results/sdk.log; exit 1; }
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+          if [[ ! -f "$sdk_root/platforms/android-37.2/android.jar" || ! -x "$sdk_root/build-tools/37.0.0/aapt2" ]]; then
+            sdkmanager_bin="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$sdkmanager_bin" ]]; then sdkmanager_bin="$(command -v sdkmanager || true)"; fi
+            if [[ -z "$sdkmanager_bin" ]]; then
+              printf "Android SDK manager not found in %s or PATH\n" "$sdk_root" | tee dock-results/sdk.log
+              exit 1
+            fi
+            "$sdkmanager_bin" --sdk_root="$sdk_root" 'platforms;android-37.2' 'build-tools;37.0.0' </dev/null > dock-results/sdk.log 2>&1 || { tail -40 dock-results/sdk.log; exit 1; }
+          fi
+          chmod +x gradlew
           ./gradlew -p tools/dock-preview assembleDebug --console=plain 2>&1 | tee dock-results/build.log
       - name: Prepare screenshot runner
         shell: bash
