@@ -11,6 +11,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.AppLocalSearchState
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
@@ -124,6 +126,46 @@ class BackupManagerTest {
         }
         manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
         assertEquals("live", probe(liveDatabase))
+    }
+
+    @Test fun settingsBackupStagesAppLocalSearchNavigationStateWithoutResults() = runBlocking {
+        val settingsStore = GlobalContext.get().get<SettingsStore>()
+        val originalInfoOs = settingsStore.awaitLoaded().infoOsSettings
+        try {
+            settingsStore.update { settings ->
+                settings.copy(
+                    infoOsSettings = settings.infoOsSettings.copy(
+                        appLocalSearchStates = listOf(
+                            AppLocalSearchState(
+                                actorId = "human:user",
+                                appId = "infoset.chat",
+                                query = "nest",
+                                mode = "TEXT:CURRENT_ASSISTANT:RELEVANCE",
+                                anchorKey = "message-7",
+                                updatedAt = 7L,
+                            )
+                        )
+                    )
+                )
+            }
+            val selection = BackupSelection(categories = listOf(BackupCategory.SETTINGS))
+            val archive = manager.createBackup(selection)
+            ZipFile(archive).use { zip ->
+                val restored = JsonInstant.decodeFromString<Settings>(
+                    zip.getInputStream(zip.getEntry("settings.json")).readBytes().decodeToString()
+                )
+                assertEquals("nest", restored.infoOsSettings.appLocalSearchStates.single().query)
+                assertEquals("message-7", restored.infoOsSettings.appLocalSearchStates.single().anchorKey)
+            }
+
+            manager.stageRestore(archive, selection)
+            val staged = File(context.noBackupFilesDir, "backup-restore/pending/settings.json")
+            val restored = JsonInstant.decodeFromString<Settings>(staged.readText())
+            assertEquals("infoset.chat", restored.infoOsSettings.appLocalSearchStates.single().appId)
+            assertFalse(staged.readText().contains("search_results"))
+        } finally {
+            settingsStore.update { it.copy(infoOsSettings = originalInfoOs) }
+        }
     }
 
     @Test(timeout = 120_000) fun singleAppExportContainsOnlyCanonicalAppRows() = runBlocking {

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.search
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,11 +26,15 @@ import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
+import me.rerere.rikkahub.data.search.AppLocalSearchActors
+import me.rerere.rikkahub.data.search.AppLocalSearchApps
+import me.rerere.rikkahub.data.search.AppLocalSearchRuntime
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import kotlin.uuid.Uuid
 
 private const val SORT_ORDER_PREF_KEY = "search_page_sort_order"
+private const val TAG = "SearchVM"
 
 enum class MessageSearchScope {
     CURRENT_ASSISTANT,
@@ -57,6 +62,7 @@ class SearchVM(
     private val context: Application,
     private val conversationRepo: ConversationRepository,
     private val settingsStore: SettingsStore,
+    private val appLocalSearchRuntime: AppLocalSearchRuntime,
 ) : ViewModel() {
     private val searchRequests = Channel<SearchRequest>(Channel.CONFLATED)
     private var currentAssistantId: Uuid? = null
@@ -92,6 +98,16 @@ class SearchVM(
         private set
 
     init {
+        viewModelScope.launch {
+            runCatching {
+                appLocalSearchRuntime.state(AppLocalSearchActors.HUMAN, AppLocalSearchApps.CHAT)
+            }.onSuccess { state ->
+                if (searchQuery.isBlank() && state?.query?.isNotBlank() == true) {
+                    searchQuery = state.query
+                    requestSearch()
+                }
+            }.onFailure { Log.w(TAG, "Unable to restore App-local search state", it) }
+        }
         viewModelScope.launch {
             searchRequests.receiveAsFlow().collectLatest { request -> performSearch(request) }
         }
@@ -188,6 +204,7 @@ class SearchVM(
                     date = selectedDate.takeIf { searchMode == ArchiveSearchMode.DATE },
                     assistantId = assistantId,
                 )
+                persistNavigationState()
             } finally {
                 isLoading = false
             }
@@ -210,17 +227,33 @@ class SearchVM(
 
     private suspend fun performSearch(request: SearchRequest) {
         results = emptyList()
-        if (request.query.isBlank() ||
-            (request.scope == MessageSearchScope.CURRENT_ASSISTANT && request.assistantId == null)
-        ) {
+        if (request.query.isBlank()) {
+            persistNavigationState()
+            return
+        }
+        if (request.scope == MessageSearchScope.CURRENT_ASSISTANT && request.assistantId == null) {
             return
         }
         isLoading = true
         try {
             if (request.debounce) delay(300L)
             results = conversationRepo.searchMessages(request.query, request.sort, request.assistantId)
+            persistNavigationState(anchorKey = results.firstOrNull()?.messageId)
         } finally {
             isLoading = false
         }
+    }
+
+    private suspend fun persistNavigationState(anchorKey: String? = null) {
+        runCatching {
+            appLocalSearchRuntime.recordNavigationState(
+                actorId = AppLocalSearchActors.HUMAN,
+                appId = AppLocalSearchApps.CHAT,
+                query = searchQuery,
+                mode = listOf(searchMode.name, searchScope.name, sortOrder.name, selectedDate.toString())
+                    .joinToString(":"),
+                anchorKey = anchorKey,
+            )
+        }.onFailure { Log.w(TAG, "Unable to persist App-local search state", it) }
     }
 }

@@ -135,6 +135,21 @@ data class InfoOsSettings(
     val requirePasscodeAfterMinutes: Int = 5,
     val lastLeftAtEpochMillis: Long = 0L,
     val dismissedUpdateVersion: String = "",
+    /**
+     * Per-actor, per-App search navigation state. Search results and business content are never
+     * copied here; every App continues to query its own canonical repository or navigation catalog.
+     */
+    val appLocalSearchStates: List<AppLocalSearchState> = emptyList(),
+)
+
+@Serializable
+data class AppLocalSearchState(
+    val actorId: String,
+    val appId: String,
+    val query: String = "",
+    val mode: String = "",
+    val anchorKey: String? = null,
+    val updatedAt: Long = 0L,
 )
 
 @Serializable

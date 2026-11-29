@@ -55,6 +55,13 @@ internal fun Settings.withoutInvalidReferences(): Settings {
     val validQuickMessageIds = settings.quickMessages.map { it.id }.toSet()
     val validModelIds by lazy { settings.providers.flatMap { it.models }.mapTo(HashSet()) { it.id } }
     val asrProviders = settings.asrProviders.distinctBy { it.id }
+    val appLocalSearchStates = settings.infoOsSettings.appLocalSearchStates
+        .asReversed()
+        .filter { it.actorId.isNotBlank() && it.appId.isNotBlank() }
+        .distinctBy { it.actorId to it.appId }
+        .take(MAX_APP_LOCAL_SEARCH_STATES)
+        .map { it.copy(query = it.query.take(MAX_APP_LOCAL_SEARCH_QUERY_CHARS)) }
+        .sortedWith(compareBy(AppLocalSearchState::actorId, AppLocalSearchState::appId))
     return settings.copy(
         // 选中的助手被删除后改选第一个，避免直接读 assistantId 的地方拿到失效的 ID
         assistantId = settings.assistantId
@@ -96,6 +103,7 @@ internal fun Settings.withoutInvalidReferences(): Settings {
         modeInjections = settings.modeInjections.distinctBy { it.id },
         lorebooks = settings.lorebooks.distinctBy { it.id },
         quickMessages = settings.quickMessages.distinctBy { it.id },
+        infoOsSettings = settings.infoOsSettings.copy(appLocalSearchStates = appLocalSearchStates),
     )
 }
 
@@ -109,3 +117,6 @@ private fun Settings.withValuesInRange(): Settings = copy(
 
 /** 自动压缩触发比例的可选范围，设置页的滑块也用它 */
 val AUTO_COMPRESS_THRESHOLD_RANGE = 0.5f..0.95f
+
+private const val MAX_APP_LOCAL_SEARCH_STATES = 128
+private const val MAX_APP_LOCAL_SEARCH_QUERY_CHARS = 256

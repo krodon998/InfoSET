@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.search.AppLocalSearchRuntime
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.service.BackgroundShellManager
@@ -54,6 +55,7 @@ class ChatToolFactory(
     private val crossAppOperationRepository: CrossAppOperationRepository,
     private val navigationOriginRepository: NavigationOriginRepository,
     private val recoverySchedulerRepository: RecoverySchedulerRepository,
+    private val appLocalSearchRuntime: AppLocalSearchRuntime,
     private val conversationRepository: ConversationRepository,
     private val localTools: LocalTools,
     private val mcpManager: McpManager,
@@ -97,6 +99,7 @@ class ChatToolFactory(
             addAll(buildCrossAppOperationTools(assistant = assistant, repository = crossAppOperationRepository))
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
             addAll(buildRecoverySchedulerTools(assistant = assistant, repository = recoverySchedulerRepository))
+            addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
             addAll(buildBackupScopeTools(assistant))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
