@@ -3,9 +3,11 @@ package me.rerere.rikkahub.data.db.dao
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.NavigationOriginStatuses
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
@@ -57,11 +59,32 @@ class NavigationOriginDAOTest {
             requestingActorId = actor,
             now = 20,
         )
+        database.objectReferenceDao().insertEdge(
+            ObjectReferenceEdgeEntity(
+                id = "edge-attachment",
+                ownerActorId = actor,
+                ownerAppId = letter.appId,
+                ownerObjectType = letter.objectType!!,
+                ownerObjectId = letter.objectId!!,
+                slotKey = "attachment-1",
+                sourceAppId = photo.appId,
+                sourceObjectType = photo.objectType!!,
+                sourceObjectId = photo.objectId!!,
+                createdByActorId = actor,
+                createdAt = 15,
+            )
+        )
 
         val path = repository.pathTo(child.entity.id, actor)
+        val outgoing = database.objectReferenceDao().observeOwnerEdges(
+            letter.appId,
+            letter.objectType!!,
+            letter.objectId!!,
+        ).first()
         assertEquals(listOf(root.entity.id, child.entity.id), path.map { it.entity.id })
         assertEquals("edge-1", path.first().sourceState.anchor)
         assertEquals("paragraph-8", path.last().sourceState.anchor)
+        assertEquals("photo-1", outgoing.single().sourceObjectId)
     }
 
     @Test
