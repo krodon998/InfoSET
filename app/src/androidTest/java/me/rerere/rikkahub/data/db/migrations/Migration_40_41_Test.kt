@@ -37,7 +37,7 @@ class Migration_40_41_Test {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
                 // Opening through the production factory always migrates through to the current schema.
-                assertEquals(42, cursor.getInt(0))
+                assertEquals(43, cursor.getInt(0))
             }
             for (table in listOf("dynamic_post", "dynamic_post_object", "dynamic_post_interaction")) {
                 room.openHelper.writableDatabase.query(

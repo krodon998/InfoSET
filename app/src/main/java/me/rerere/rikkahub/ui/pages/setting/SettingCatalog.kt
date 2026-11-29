@@ -37,6 +37,7 @@ enum class SettingDestination {
     MEDIA,
     MCP,
     WEB_SERVER,
+    CROSS_APP_OPERATIONS,
     BACKUP,
     STORAGE,
     ABOUT,
@@ -430,6 +431,9 @@ object SettingCatalog {
         entry("web.password", R.string.setting_page_web_server_password, SettingDestination.WEB_SERVER, connections,
             R.string.setting_page_web_server, aliases = setOf("访问密码", "password")),
 
+        entry("cross_app_operations.page", R.string.cross_app_operation_page_title,
+            SettingDestination.CROSS_APP_OPERATIONS, data,
+            aliases = setOf("跨 App 操作", "原子操作", "维修队列", "cross app operations")),
         entry("backup.page", R.string.setting_page_data_backup, SettingDestination.BACKUP, data,
             aliases = setOf("备份恢复", "整屋备份", "backup", "restore")),
         entry("backup.local_export", R.string.backup_page_local_backup_export, SettingDestination.BACKUP, data,

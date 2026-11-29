@@ -62,6 +62,10 @@ class SettingCatalogTest {
             SettingDestination.PROVIDERS,
             SettingCatalog.search("Codex 订阅额度", emptyResolver).first().destination,
         )
+        assertEquals(
+            SettingDestination.CROSS_APP_OPERATIONS,
+            SettingCatalog.search("维修队列", emptyResolver).first().destination,
+        )
     }
 
     @Test

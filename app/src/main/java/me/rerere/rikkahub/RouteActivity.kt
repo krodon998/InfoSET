@@ -124,6 +124,7 @@ import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferencePage
+import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
@@ -560,6 +561,10 @@ class RouteActivity : ComponentActivity() {
                                 ObjectReferencePage()
                             }
 
+                            entry<Screen.CrossAppOperations> {
+                                CrossAppOperationPage()
+                            }
+
                             entry<Screen.Backup> {
                                 BackupPage()
                             }
@@ -881,6 +886,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object ObjectReferences : Screen
+
+    @Serializable
+    data object CrossAppOperations : Screen
 
     @Serializable
     data object Backup : Screen

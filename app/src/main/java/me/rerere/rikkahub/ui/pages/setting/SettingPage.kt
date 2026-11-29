@@ -553,6 +553,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.MEDIA -> Screen.SettingMedia
         SettingDestination.MCP -> Screen.SettingMcp
         SettingDestination.WEB_SERVER -> Screen.SettingWeb
+        SettingDestination.CROSS_APP_OPERATIONS -> Screen.CrossAppOperations
         SettingDestination.BACKUP -> Screen.Backup
         SettingDestination.STORAGE -> Screen.SettingFiles
         SettingDestination.ABOUT -> Screen.SettingAbout

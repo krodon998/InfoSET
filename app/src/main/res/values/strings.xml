@@ -19,6 +19,15 @@
   <string name="object_reference_deleted">Deleted</string>
   <string name="object_reference_restricted">Temporarily inaccessible</string>
   <string name="object_reference_unsupported">Unsupported object</string>
+  <string name="cross_app_operation_page_title">Cross-app Operations</string>
+  <string name="cross_app_operation_setting_description">Inspect atomic operations, retries, and repair incidents</string>
+  <string name="cross_app_operation_page_description">One business intent keeps one operation ID across apps. Database changes commit atomically; safe failures retry once and final failures enter Aire\'s repair queue.</string>
+  <string name="cross_app_operation_empty">No cross-app operations yet.</string>
+  <string name="cross_app_operation_attempts">Attempts: %1$d / %2$d</string>
+  <string name="cross_app_operation_in_repair_queue">In Aire repair queue</string>
+  <string name="cross_app_operation_confirmation">Confirm %1$s action (%2$s)</string>
+  <string name="cross_app_operation_deny">Deny</string>
+  <string name="cross_app_operation_approve">Approve</string>
   <string name="infoset_desktop_chat">Chat</string>
   <string name="infoset_desktop_memory">Memory</string>
   <string name="infoset_lock_camera">Camera</string>

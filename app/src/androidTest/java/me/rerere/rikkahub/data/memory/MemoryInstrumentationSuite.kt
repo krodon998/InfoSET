@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.memory
 
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest
+import me.rerere.rikkahub.data.db.dao.CrossAppOperationDAOTest
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest
 import me.rerere.rikkahub.data.db.dao.SharedStateDAOTest
@@ -10,6 +11,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_38_39_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_39_40_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_40_41_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_41_42_Test
+import me.rerere.rikkahub.data.db.migrations.Migration_42_43_Test
 import me.rerere.rikkahub.data.sync.BackupManagerTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
@@ -20,12 +22,14 @@ import org.junit.runners.Suite
     SharedStateDAOTest::class,
     DynamicPostDAOTest::class,
     ObjectReferenceDAOTest::class,
+    CrossAppOperationDAOTest::class,
     DaddyHomeDAOTest::class,
     Migration_34_37_Test::class,
     Migration_38_39_Test::class,
     Migration_39_40_Test::class,
     Migration_40_41_Test::class,
     Migration_41_42_Test::class,
+    Migration_42_43_Test::class,
     BackupManagerTest::class,
 )
 class MemoryInstrumentationSuite
