@@ -740,7 +740,7 @@ class BackupManagerTest {
         .query("SELECT text FROM backup_probe").use { check(it.moveToFirst()); it.getString(0) }
 
     private fun rowCount(database: AppDatabase, table: String): Int =
-        database.openHelper.readableDatabase.query("SELECT COUNT(*) FROM \`$table\`").use {
+        database.openHelper.readableDatabase.query("""SELECT COUNT(*) FROM `$table`""").use {
             check(it.moveToFirst())
             it.getInt(0)
         }
