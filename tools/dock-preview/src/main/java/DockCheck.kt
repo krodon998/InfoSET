@@ -67,7 +67,7 @@ private fun DesktopDock(
             base.then {
                 optics {
                     copy(
-                        blurRadius = OpticalSizeValue.Fixed(0.75.dp),
+                        blurRadius = OpticalSizeValue.Fixed(0.50.dp),
                         refractionStrength = 0.85f,
                         refractionDisplacement = 18.dp,
                     )
