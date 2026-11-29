@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.rikkahub.data.vault.isPrivateVaultTool
 import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.client.HttpClient
@@ -229,11 +230,3 @@ class McpManager(
 
 internal fun McpServerConfig.isOfficialGitHubMcp(): Boolean =
     serverUrl.trimEnd('/') == GitHubAuth.MCP_ENDPOINT.trimEnd('/')
-
-
-private val privateVaultTools = setOf(
-    "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
-    "list_vault_categories", "revise_entry_metadata",
-)
-
-internal fun isPrivateVaultTool(name: String): Boolean = name.substringAfterLast("__") in privateVaultTools
