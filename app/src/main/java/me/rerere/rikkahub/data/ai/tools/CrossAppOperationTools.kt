@@ -71,12 +71,29 @@ fun buildCrossAppOperationTools(
                         ),
                         requestingActorId = actorId,
                     )
-                    snapshot.toJson(includeResultMessage = true)
+                    val presentedResult = snapshot.result?.let {
+                        repository.consumeOriginResult(
+                            operationId = snapshot.operation.id,
+                            originAppId = snapshot.operation.originAppId,
+                            requestingActorId = actorId,
+                        )
+                    }
+                    snapshot.toJson(presentedResult?.message)
                 }
-                "status" -> repository.snapshot(
-                    operationId = obj.requiredString("operation_id"),
-                    requestingActorId = actorId,
-                ).toJson(includeResultMessage = false)
+                "status" -> {
+                    val snapshot = repository.snapshot(
+                        operationId = obj.requiredString("operation_id"),
+                        requestingActorId = actorId,
+                    )
+                    val presentedResult = snapshot.result?.let {
+                        repository.consumeOriginResult(
+                            operationId = snapshot.operation.id,
+                            originAppId = snapshot.operation.originAppId,
+                            requestingActorId = actorId,
+                        )
+                    }
+                    snapshot.toJson(presentedResult?.message)
+                }
                 "list" -> buildJsonObject {
                     put("status", "listed")
                     put("operations", buildJsonArray {
@@ -111,7 +128,7 @@ fun buildCrossAppOperationTools(
 )
 
 private fun me.rerere.rikkahub.data.repository.CrossAppOperationSnapshot.toJson(
-    includeResultMessage: Boolean,
+    presentedResultMessage: String?,
 ) = buildJsonObject {
     put("operation_id", operation.id)
     put("status", operation.status.lowercase())
@@ -120,7 +137,7 @@ private fun me.rerere.rikkahub.data.repository.CrossAppOperationSnapshot.toJson(
     put("risk_level", operation.riskLevel.lowercase())
     result?.let {
         put("outcome", it.outcome.lowercase())
-        if (includeResultMessage) put("message", it.message)
+        presentedResultMessage?.let { message -> put("message", message) }
     }
     incident?.let { put("maintenance_incident_id", it.id) }
     put("pending_confirmations", confirmations.count { it.status == "PENDING" })
