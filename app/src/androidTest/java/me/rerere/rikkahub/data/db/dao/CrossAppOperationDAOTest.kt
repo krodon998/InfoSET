@@ -233,6 +233,7 @@ class CrossAppOperationDAOTest {
                 repository.consumeOriginResult(snapshot.operation.id, "infoset.other", ACTOR)
             }
         }
+        Unit
     }
 
     private fun operationRepository(vararg handlers: CrossAppOperationHandler) =
