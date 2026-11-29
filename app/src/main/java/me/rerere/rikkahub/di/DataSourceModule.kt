@@ -163,6 +163,10 @@ val dataSourceModule = module {
         get<AppDatabase>().crossAppOperationDao()
     }
 
+    single {
+        get<AppDatabase>().navigationOriginDao()
+    }
+
     single { DaddyHomeRepository(dao = get()) }
 
     single {

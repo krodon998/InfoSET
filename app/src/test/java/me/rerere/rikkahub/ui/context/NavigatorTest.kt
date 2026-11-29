@@ -31,4 +31,22 @@ class NavigatorTest {
 
         assertEquals(listOf(Screen.Chat("chat")), stack)
     }
+
+    @Test
+    fun crossAppBackReportsTheExactPoppedOrigin() {
+        val stack = mutableListOf<NavKey>(
+            Screen.Desktop,
+            Screen.ObjectReferences(),
+            Screen.CrossAppRoute("root"),
+            Screen.CrossAppRoute("child"),
+        )
+        val popped = mutableListOf<String>()
+        val navigator = Navigator(stack, popped::add)
+
+        navigator.popBackStack()
+        navigator.popBackStack()
+
+        assertEquals(listOf("child", "root"), popped)
+        assertEquals(listOf(Screen.Desktop, Screen.ObjectReferences()), stack)
+    }
 }

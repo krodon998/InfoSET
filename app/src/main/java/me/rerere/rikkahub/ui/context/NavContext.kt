@@ -4,7 +4,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.Screen
 
-class Navigator(private val backStack: MutableList<NavKey>) {
+class Navigator(
+    private val backStack: MutableList<NavKey>,
+    private val onOriginPopped: (String) -> Unit = {},
+) {
     fun navigate(screen: Screen, builder: NavigateOptionsBuilder.() -> Unit = {}) {
         val options = NavigateOptionsBuilder().apply(builder)
 
@@ -49,8 +52,17 @@ class Navigator(private val backStack: MutableList<NavKey>) {
     }
 
     fun popBackStack() {
-        if (backStack.size > 1) backStack.removeLastOrNull()
+        if (backStack.size > 1) {
+            val removed = backStack.removeLastOrNull()
+            if (removed is Screen.CrossAppRoute) onOriginPopped(removed.originId)
+        }
     }
+
+    fun navigateCrossApp(originId: String) {
+        navigate(Screen.CrossAppRoute(originId = originId))
+    }
+
+    fun backStackSnapshot(): List<NavKey> = backStack.toList()
 }
 
 class NavigateOptionsBuilder {

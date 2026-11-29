@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -18,11 +19,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -39,10 +45,16 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectResolution
+import me.rerere.rikkahub.data.repository.NavigationOriginRepository
+import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.sourceRef
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.context.NavigationRoutes
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 
 data class ObjectReferenceRow(
@@ -52,10 +64,12 @@ data class ObjectReferenceRow(
 
 class ObjectReferenceVM(
     private val repository: ObjectReferenceRepository,
+    private val navigationOriginRepository: NavigationOriginRepository,
 ) : ViewModel() {
     private val _rows = MutableStateFlow<List<ObjectReferenceRow>>(emptyList())
     val rows = _rows.asStateFlow()
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val openRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     init {
         viewModelScope.launch {
@@ -74,6 +88,30 @@ class ObjectReferenceVM(
         }
     }
 
+    suspend fun restoreState(originId: String): NavigationSourceState? = runCatching {
+        navigationOriginRepository.get(originId, INFOSET_USER_ACTOR_ID)?.sourceState
+    }.getOrNull()
+
+    fun open(
+        row: ObjectReferenceRow,
+        sourceState: NavigationSourceState,
+        sourceBackStack: List<NavKey>,
+    ) {
+        if (row.resolution.availability != ObjectAvailability.AVAILABLE) return
+        viewModelScope.launch {
+            runCatching {
+                navigationOriginRepository.create(
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    source = NavigationRoutes.objectReferences(sourceBackStack),
+                    sourceState = sourceState,
+                    destination = NavigationRoutes.destination(row.edge.sourceRef()),
+                    requestingActorId = INFOSET_USER_ACTOR_ID,
+                )
+            }.onSuccess { openRequests.tryEmit(it.entity.id) }
+                .onFailure { messages.tryEmit(it.message ?: "打开来源失败") }
+        }
+    }
+
     private suspend fun load(edges: List<ObjectReferenceEdgeEntity>) {
         _rows.value = edges.map { edge ->
             ObjectReferenceRow(edge, repository.resolve(edge, INFOSET_USER_ACTOR_ID))
@@ -81,9 +119,59 @@ class ObjectReferenceVM(
     }
 }
 
+private enum class ReferenceFilter { ALL, AVAILABLE, UNAVAILABLE }
+
 @Composable
-fun ObjectReferencePage(vm: ObjectReferenceVM = koinViewModel()) {
+fun ObjectReferencePage(
+    restoreOriginId: String? = null,
+    vm: ObjectReferenceVM = koinViewModel(),
+) {
     val rows by vm.rows.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
+    val toaster = LocalToaster.current
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var filter by remember(restoreOriginId) { mutableStateOf(ReferenceFilter.ALL) }
+    var restored by remember(restoreOriginId) { mutableStateOf(restoreOriginId == null) }
+    val filteredRows = remember(rows, filter) {
+        when (filter) {
+            ReferenceFilter.ALL -> rows
+            ReferenceFilter.AVAILABLE -> rows.filter { it.resolution.availability == ObjectAvailability.AVAILABLE }
+            ReferenceFilter.UNAVAILABLE -> rows.filter { it.resolution.availability != ObjectAvailability.AVAILABLE }
+        }
+    }
+    LaunchedEffect(restoreOriginId, rows.size) {
+        if (!restored && restoreOriginId != null) {
+            vm.restoreState(restoreOriginId)?.let { state ->
+                val restoredFilter = runCatching { ReferenceFilter.valueOf(state.filter.orEmpty()) }
+                    .getOrDefault(ReferenceFilter.ALL)
+                filter = restoredFilter
+                val restoredRows = when (restoredFilter) {
+                    ReferenceFilter.ALL -> rows
+                    ReferenceFilter.AVAILABLE -> rows.filter {
+                        it.resolution.availability == ObjectAvailability.AVAILABLE
+                    }
+                    ReferenceFilter.UNAVAILABLE -> rows.filter {
+                        it.resolution.availability != ObjectAvailability.AVAILABLE
+                    }
+                }
+                val anchorIndex = state.anchor?.let { anchor ->
+                    restoredRows.indexOfFirst { it.edge.id == anchor }
+                        .takeIf { it >= 0 }
+                        ?.plus(2)
+                }
+                val maxIndex = (restoredRows.size + 1).coerceAtLeast(0)
+                val targetIndex = anchorIndex ?: state.scrollIndex.coerceAtMost(maxIndex)
+                listState.scrollToItem(targetIndex, state.scrollOffset)
+            }
+            restored = true
+        }
+    }
+    LaunchedEffect(vm) {
+        vm.openRequests.collect { navController.navigateCrossApp(it) }
+    }
+    LaunchedEffect(vm, toaster) {
+        vm.messages.collect { toaster.show(it, type = ToastType.Error) }
+    }
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -100,6 +188,7 @@ fun ObjectReferencePage(vm: ObjectReferenceVM = koinViewModel()) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -111,13 +200,48 @@ fun ObjectReferencePage(vm: ObjectReferenceVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (rows.isEmpty()) {
+            item("filters") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReferenceFilter.entries.forEach { item ->
+                        FilterChip(
+                            selected = filter == item,
+                            onClick = { filter = item },
+                            label = {
+                                Text(
+                                    when (item) {
+                                        ReferenceFilter.ALL -> "全部"
+                                        ReferenceFilter.AVAILABLE -> "可打开"
+                                        ReferenceFilter.UNAVAILABLE -> "暂不可用"
+                                    }
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            if (filteredRows.isEmpty()) {
                 item("empty") {
                     Text(stringResource(R.string.object_reference_empty))
                 }
             } else {
-                items(rows, key = { it.edge.id }) { row ->
-                    ObjectReferenceCard(row = row, onUnlink = { vm.unlink(row.edge.id) })
+                items(filteredRows, key = { it.edge.id }) { row ->
+                    ObjectReferenceCard(
+                        row = row,
+                        onOpen = {
+                            vm.open(
+                                row,
+                                NavigationSourceState(
+                                    selectedTab = "references",
+                                    filter = filter.name,
+                                    scrollIndex = listState.firstVisibleItemIndex,
+                                    scrollOffset = listState.firstVisibleItemScrollOffset,
+                                    anchor = row.edge.id,
+                                ),
+                                navController.backStackSnapshot(),
+                            )
+                        },
+                        onUnlink = { vm.unlink(row.edge.id) },
+                    )
                 }
             }
         }
@@ -125,7 +249,11 @@ fun ObjectReferencePage(vm: ObjectReferenceVM = koinViewModel()) {
 }
 
 @Composable
-private fun ObjectReferenceCard(row: ObjectReferenceRow, onUnlink: () -> Unit) {
+private fun ObjectReferenceCard(
+    row: ObjectReferenceRow,
+    onOpen: () -> Unit,
+    onUnlink: () -> Unit,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -152,7 +280,8 @@ private fun ObjectReferenceCard(row: ObjectReferenceRow, onUnlink: () -> Unit) {
                 }
             }
             AssistChip(
-                onClick = {},
+                onClick = onOpen,
+                enabled = row.resolution.availability == ObjectAvailability.AVAILABLE,
                 label = { Text(stringResource(row.resolution.availability.labelRes())) },
             )
             Text(
