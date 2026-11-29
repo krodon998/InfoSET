@@ -140,7 +140,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
     if (isPrivateVaultTool(tool.toolName)) {
-        ChainOfThoughtStep(icon = { Icon(HugeIcons.Tools, null) }, label = { Text("受保护的私密操作") })
+        ChainOfThoughtStep(icon = { Icon(HugeIcons.Tools, null) }, label = { Text(me.rerere.rikkahub.data.vault.safeVaultStatus(tool)) })
         return
     }
     // ask_user 是交互式问答流程, 不走注册式渲染框架

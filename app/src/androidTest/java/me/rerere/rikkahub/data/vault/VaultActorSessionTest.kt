@@ -35,7 +35,7 @@ class VaultActorSessionTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         home = DaddyHomeRepository(db.daddyHomeDao())
     }
-    @After fun close() { VaultActorSession.writing.value = null; db.close() }
+    @After fun close() { VaultActorSession.writing.value = null; VaultActorSession.reading.value = null; db.close() }
 
     private fun brain(id: VaultBrainBinding = binding, respond: suspend () -> String = { draft }) = object : VaultBrain {
         override val binding = id
@@ -70,6 +70,33 @@ class VaultActorSessionTest {
         assertEquals(0, writes)
         VaultActorSession.writing.value = null
         assertTrue(vaultActorTools(home, brain(), { "" }, {}).isEmpty())
+    }
+    @Test fun privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord() = runBlocking {
+        var stored: String? = null
+        grant { stored = it }
+        val privateInput = "synthetic protected source"
+        val grant = object : VaultReadingGrant {
+            override val ref = this@VaultActorSessionTest.ref
+            override val expiresAt = Long.MAX_VALUE
+            override suspend fun read(ref: PrivateVaultRef) = PrivateVaultEntry(ref, "v1", privateInput)
+        }
+        val privateBrain = object : VaultBrain {
+            override val binding = this@VaultActorSessionTest.binding
+            override suspend fun run(instruction: String, input: String): String {
+                check(privateInput in input)
+                return draft
+            }
+        }
+        val options = buildJsonObject { put("kind", "intent"); put("use_authorized_record", true) }
+        val write = vaultActorTools(home, privateBrain, { "fixture" }, {}).single()
+        assertEquals("私密操作暂不可用", (write.execute(options).single() as UIMessagePart.Text).text)
+        home.grant(DaddyCapability.PRIVATE_VAULT_READ)
+        VaultActorSession.reading.value = VaultActorLease(binding, Long.MAX_VALUE, DaddyCapability.PRIVATE_VAULT_READ,
+            checkNotNull(activeVaultGrants(home, DaddyCapability.PRIVATE_VAULT_READ)), read = grant, readIsCurrent = { true })
+        val read = vaultActorTools(home, privateBrain, { "fixture" }, {}).first { it.name.endsWith("_read") }
+        assertEquals("已阅读", (read.execute(JsonObject(emptyMap())).single() as UIMessagePart.Text).text)
+        assertEquals("已写入", (write.execute(options).single() as UIMessagePart.Text).text)
+        assertEquals(draft, stored)
     }
     @Test fun androidEnvelopeDecryptsWithOaepSha256AndBoundAad() {
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
