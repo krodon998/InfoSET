@@ -21,6 +21,17 @@ interface ObjectReferenceDAO {
     fun observeActorEdges(ownerActorId: String): Flow<List<ObjectReferenceEdgeEntity>>
 
     @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_app_id = :ownerAppId " +
+            "AND owner_object_type = :ownerObjectType AND owner_object_id = :ownerObjectId " +
+            "ORDER BY created_at DESC, id"
+    )
+    fun observeOwnerEdges(
+        ownerAppId: String,
+        ownerObjectType: String,
+        ownerObjectId: String,
+    ): Flow<List<ObjectReferenceEdgeEntity>>
+
+    @Query(
         "SELECT * FROM object_reference_edge WHERE owner_actor_id = :ownerActorId " +
             "ORDER BY created_at DESC, id"
     )

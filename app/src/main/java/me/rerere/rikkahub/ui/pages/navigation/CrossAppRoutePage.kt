@@ -7,28 +7,36 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.NavigationOriginRecord
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
+import me.rerere.rikkahub.data.repository.NavigationTarget
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectRef
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
+import me.rerere.rikkahub.data.repository.sourceRef
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.NavigationRoutes
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -72,7 +80,9 @@ fun CrossAppRoutePage(
             val id = current.destination.objectId
             if (type == null || id == null) CrossAppUnavailablePage("目标缺少稳定对象引用")
             else CrossAppObjectDetailPage(
+                originId = originId,
                 ref = ObjectRef(current.destination.appId, type, id),
+                currentTarget = current.destination,
                 restoredNavigationState = restoredSourceState,
             )
         }
@@ -82,13 +92,21 @@ fun CrossAppRoutePage(
 
 @Composable
 private fun CrossAppObjectDetailPage(
+    originId: String,
     ref: ObjectRef,
+    currentTarget: NavigationTarget,
     restoredNavigationState: NavigationSourceState?,
     repository: ObjectReferenceRepository = koinInject(),
+    navigationOriginRepository: NavigationOriginRepository = koinInject(),
 ) {
     var title by remember(ref) { mutableStateOf("正在读取…") }
     var summary by remember(ref) { mutableStateOf<String?>(null) }
     var availability by remember(ref) { mutableStateOf<ObjectAvailability?>(null) }
+    var childResolutions by remember(ref) { mutableStateOf<List<Pair<ObjectRef, String>>>(emptyList()) }
+    var childError by remember(ref) { mutableStateOf<String?>(null) }
+    val childEdges by repository.observeOwnerEdges(ref, INFOSET_USER_ACTOR_ID).collectAsState(initial = emptyList())
+    val navController = LocalNavController.current
+    val scope = rememberCoroutineScope()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(
         initialFirstVisibleItemIndex = restoredNavigationState?.scrollIndex ?: 0,
         initialFirstVisibleItemScrollOffset = restoredNavigationState?.scrollOffset ?: 0,
@@ -104,6 +122,14 @@ private fun CrossAppObjectDetailPage(
                 title = "对象暂不可用"
                 summary = it.message
             }
+    }
+    LaunchedEffect(childEdges) {
+        childResolutions = childEdges.mapNotNull { edge ->
+            val child = edge.sourceRef()
+            runCatching { repository.resolve(child, INFOSET_USER_ACTOR_ID) }.getOrNull()
+                ?.takeIf { it.availability == ObjectAvailability.AVAILABLE }
+                ?.let { child to it.title }
+        }
     }
     Scaffold(
         topBar = {
@@ -126,7 +152,34 @@ private fun CrossAppObjectDetailPage(
                     Text(ref.stableKey, style = MaterialTheme.typography.labelMedium)
                     Text(availability?.name?.lowercase() ?: "loading")
                     summary?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                    childError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
+            }
+            items(childResolutions.size) { index ->
+                val (child, childTitle) = childResolutions[index]
+                AssistChip(
+                    onClick = {
+                        scope.launch {
+                            runCatching {
+                                navigationOriginRepository.create(
+                                    actorId = INFOSET_USER_ACTOR_ID,
+                                    source = currentTarget,
+                                    sourceState = NavigationSourceState(
+                                        selectedTab = "attachments",
+                                        scrollIndex = listState.firstVisibleItemIndex,
+                                        scrollOffset = listState.firstVisibleItemScrollOffset,
+                                        anchor = child.stableKey,
+                                    ),
+                                    destination = NavigationRoutes.destination(child),
+                                    parentOriginId = originId,
+                                    requestingActorId = INFOSET_USER_ACTOR_ID,
+                                )
+                            }.onSuccess { navController.navigateCrossApp(it.entity.id) }
+                                .onFailure { childError = it.message ?: "附件无法打开" }
+                        }
+                    },
+                    label = { Text(childTitle) },
+                )
             }
         }
     }
