@@ -272,7 +272,7 @@ private fun ChatPageContent(
                 TopBar(
                     settings = setting,
                     assistant = assistant,
-                    vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(setting, currentChatModel, assistant.id, id),
+                    vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(setting, currentChatModel, assistant.id, conversation.id),
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
                     loading = loadingJob != null,
