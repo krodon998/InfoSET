@@ -217,6 +217,7 @@ class AppDrawerNavigationSearchProvider(
     private val entries = listOf(
         DrawerEntry("chat", R.string.infoset_desktop_chat, setOf("聊天", "chat")),
         DrawerEntry("memory", R.string.infoset_desktop_memory, setOf("记忆", "memory")),
+        DrawerEntry("habitat", R.string.infoset_desktop_habitat, setOf("栖所", "habitat")),
         DrawerEntry("mailbox", R.string.infoset_desktop_mailbox, setOf("信箱", "mailbox")),
         DrawerEntry("settings", R.string.infoset_desktop_settings, setOf("设置", "settings")),
     )

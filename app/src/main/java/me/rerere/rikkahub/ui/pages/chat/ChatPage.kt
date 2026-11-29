@@ -50,6 +50,9 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
+import me.rerere.rikkahub.ui.pages.home.ProtectedVaultReader
+import me.rerere.rikkahub.data.vault.VaultEntrance
+import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.Screen
@@ -574,6 +577,8 @@ private fun TopBar(
     processingStatus: String?,
     onOpenSettings: () -> Unit,
 ) {
+    var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
+    if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, onClose = { vaultOpen = false })
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
@@ -603,6 +608,7 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
+                IconButton(onClick = { vaultOpen = true }) { Icon(HugeIcons.Key01, "受保护阅读") }
                 IconButton(
                     onClick = onOpenSettings,
                 ) {

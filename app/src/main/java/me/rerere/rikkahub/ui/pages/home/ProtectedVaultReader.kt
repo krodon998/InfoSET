@@ -1,0 +1,109 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package me.rerere.rikkahub.ui.pages.home
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.vault.*
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import org.koin.compose.koinInject
+
+@Composable
+fun HabitatPage() {
+    var open by remember { mutableStateOf(false) }
+    Scaffold(topBar = { TopAppBar(title = { Text("栖所") }, navigationIcon = { BackButton() }) }) { padding ->
+        Column(Modifier.padding(padding).padding(20.dp)) {
+            OutlinedButton(onClick = { open = true }) { Text("保险箱 · Aire 的私密记录") }
+        }
+    }
+    if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
+}
+
+@Composable
+internal fun ProtectedVaultReader(entrance: VaultEntrance, onClose: () -> Unit) {
+    val home = koinInject<DaddyHomeRepository>()
+    val scopes = remember(home) { home.observeGrants() }.collectAsState(initial = emptyList())
+    val grant by AireVaultGateway.grants.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var reading by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (event == Lifecycle.Event.ON_PAUSE) reading = false
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val now = System.currentTimeMillis()
+    val required = setOf(DaddyCapability.PRIVATE_VAULT_READ.name, DaddyCapability.ACTIVITY_JOURNAL_WRITE.name)
+    val active = scopes.value.filter { it.scopeType == "GLOBAL" && it.scopeValue == "*" && it.revokedAt == null && it.capability in required }
+    val deadline = (active.mapNotNull { it.expiresAt } + listOfNotNull(grant?.expiresAt)).filter { it > now }.minOrNull()
+    var tick by remember { mutableLongStateOf(now) }
+    LaunchedEffect(deadline) {
+        if (deadline != null) { delay((deadline - System.currentTimeMillis()).coerceAtLeast(0)); tick = System.currentTimeMillis() }
+    }
+    val time = maxOf(tick, now)
+    val permitted = active.filter { (it.expiresAt ?: Long.MAX_VALUE) > time }.map { it.capability }.containsAll(required)
+    val validGrant = grant?.takeIf { it.expiresAt > time }
+    LaunchedEffect(permitted, validGrant) { reading = false }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+        Surface(shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 550.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Aire 的私密记录", style = MaterialTheme.typography.titleLarge)
+                when {
+                    !permitted -> Text("暂不可访问。阅读需要 Daddy Home 的私密阅读与活动账本授权。")
+                    !foreground -> Text("受保护")
+                    reading && validGrant != null -> {
+                        var entry by remember(validGrant) { mutableStateOf<PrivateVaultEntry?>(null) }
+                        LaunchedEffect(validGrant, entrance) {
+                            try {
+                                entry = PrivateVaultReader(home, validGrant::read).open(validGrant.ref, entrance)
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { failed = true; reading = false }
+                        }
+                        Text(entry?.plaintext ?: "正在读取…")
+                    }
+                    validGrant != null -> Button(onClick = { failed = false; reading = true }) { Text("阅读获准的记录") }
+                    else -> Button(enabled = !busy, onClick = {
+                        busy = true
+                        failed = false
+                        scope.launch {
+                            try {
+                                check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
+                                AireVaultGateway.authorize(context)
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { failed = true }
+                            finally { busy = false }
+                        }
+                    }) { Text(if (busy) "等待授权…" else "申请阅读一条记录") }
+                }
+                if (failed) Text("记录暂不可访问，请重新授权或稍后重试。")
+                if (validGrant != null) TextButton(onClick = { reading = false; AireVaultGateway.forget() }) { Text("结束阅读授权") }
+                TextButton(onClick = onClose) { Text("关闭") }
+            }
+        }
+    }
+}

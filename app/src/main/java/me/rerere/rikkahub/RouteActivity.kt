@@ -463,6 +463,7 @@ class RouteActivity : ComponentActivity() {
                                             backStack.add(Screen.AssistantMemory(settings.assistantId.toString()))
                                         }
                                     },
+                                    onOpenHabitat = { if (backStack.lastOrNull() == Screen.Desktop) backStack.add(Screen.Habitat) },
                                     onOpenMailbox = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(Screen.Mailbox)
@@ -475,6 +476,8 @@ class RouteActivity : ComponentActivity() {
                                     },
                                 )
                             }
+
+                            entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
 
                             entry<Screen.Mailbox> {
                                 MailboxPage(
@@ -844,6 +847,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Desktop : Screen
+
+    @Serializable
+    data object Habitat : Screen
 
     @Serializable
     data object Mailbox : Screen

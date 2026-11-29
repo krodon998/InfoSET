@@ -2163,4 +2163,5 @@
     <string name="chat_page_reply_whole">Reply to message</string>
     <string name="chat_page_reply_part">Reply to bubble %1$d</string>
     <string name="chat_page_reply_to">Replying to %1$s</string>
+    <string name="infoset_desktop_habitat">栖所</string>
 </resources>
