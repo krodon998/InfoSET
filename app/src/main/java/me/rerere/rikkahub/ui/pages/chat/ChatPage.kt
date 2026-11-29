@@ -272,6 +272,7 @@ private fun ChatPageContent(
                 TopBar(
                     settings = setting,
                     assistant = assistant,
+                    vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(setting, currentChatModel, assistant.id, id),
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
                     loading = loadingJob != null,
@@ -569,6 +570,7 @@ private fun ChatFilesPickerSheet(
 
 @Composable
 private fun TopBar(
+    vaultBrain: me.rerere.rikkahub.data.vault.VaultBrain?,
     settings: Settings,
     assistant: Assistant,
     hazeState: HazeState,
@@ -578,7 +580,9 @@ private fun TopBar(
     onOpenSettings: () -> Unit,
 ) {
     var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
-    if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, onClose = { vaultOpen = false })
+    if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, actorControls = { home, grant ->
+        me.rerere.rikkahub.ui.pages.home.VaultActorControls(vaultBrain, home, grant)
+    }, onClose = { vaultOpen = false })
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {

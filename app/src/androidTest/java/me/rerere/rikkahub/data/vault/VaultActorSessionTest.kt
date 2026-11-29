@@ -1,0 +1,94 @@
+package me.rerere.rikkahub.data.vault
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.vaultActorTools
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.repository.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import java.math.BigInteger
+import java.security.KeyPairGenerator
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.MGF1ParameterSpec
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.*
+import kotlin.uuid.Uuid
+
+@RunWith(AndroidJUnit4::class)
+class VaultActorSessionTest {
+    private lateinit var db: AppDatabase
+    private lateinit var home: DaddyHomeRepository
+    private val binding = VaultBrainBinding(Uuid.random(), Uuid.random(), "fixture", "https://fixture.invalid/model")
+    private val draft = "Synthetic private journal"
+    private val ref = PrivateVaultRef(java.util.UUID.randomUUID())
+    private val append = DaddyCapability.PRIVATE_VAULT_APPEND
+    private val args = buildJsonObject { put("kind", "journal") }
+
+    @Before fun prepare() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
+        home = DaddyHomeRepository(db.daddyHomeDao())
+    }
+    @After fun close() { VaultActorSession.writing.value = null; db.close() }
+
+    private fun brain(id: VaultBrainBinding = binding, respond: suspend () -> String = { draft }) = object : VaultBrain {
+        override val binding = id
+        override suspend fun run(instruction: String, input: String) = respond()
+    }
+    private suspend fun grant(store: suspend (String) -> Unit) {
+        home.grant(append)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        VaultActorSession.writing.value = VaultActorLease(binding, Long.MAX_VALUE, append,
+            checkNotNull(activeVaultGrants(home, append)), append = { _, text, allowed ->
+                check(allowed()); store(text); ref
+            })
+    }
+    @Test fun toolWritesOnlyInPrivateSessionAndReturnsSafeStatus() = runBlocking {
+        var stored: String? = null
+        var linked: PrivateVaultRef? = null
+        grant { stored = it }
+        val tool = vaultActorTools(home, brain(), { "synthetic context" }, { linked = it }).single()
+        val result = tool.execute(args).single() as UIMessagePart.Text
+        assertEquals("已写入", result.text)
+        assertEquals(draft, stored)
+        assertEquals(ref, linked)
+        assertTrue(vaultActorTools(home, brain(binding.copy(actor = Uuid.random())), { "" }, {}).isEmpty())
+        assertTrue(vaultActorTools(home, brain(binding.copy(chat = Uuid.random())), { "" }, {}).isEmpty())
+        assertTrue(vaultActorTools(home, brain(binding.copy(endpoint = "https://other.invalid")), { "" }, {}).isEmpty())
+    }
+    @Test fun revocationDuringGenerationAndRegrantCannotWrite() = runBlocking {
+        var writes = 0
+        grant { writes++ }
+        val tool = vaultActorTools(home, brain { home.revoke(append); home.grant(append); draft }, { "fixture" }, {}).single()
+        assertEquals("私密操作暂不可用", (tool.execute(args).single() as UIMessagePart.Text).text)
+        assertEquals(0, writes)
+        VaultActorSession.writing.value = null
+        assertTrue(vaultActorTools(home, brain(), { "" }, {}).isEmpty())
+    }
+    @Test fun androidEnvelopeDecryptsWithOaepSha256AndBoundAad() {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val rsa = pair.public as RSAPublicKey
+        val b64 = Base64.getUrlEncoder().withoutPadding()
+        fun unsigned(n: BigInteger) = b64.encodeToString(n.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
+        val key = buildJsonObject { put("key_version", 1); put("public_jwk", buildJsonObject {
+            put("kty", "RSA"); put("n", unsigned(rsa.modulus)); put("e", unsigned(rsa.publicExponent))
+        }) }
+        val env = sealVaultText("fixture", draft, key)
+        fun bytes(name: String) = Base64.getUrlDecoder().decode(env.getValue(name).jsonPrimitive.content)
+        val unwrap = Cipher.getInstance("RSA/ECB/OAEPPadding").apply {
+            init(Cipher.DECRYPT_MODE, pair.private, OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT))
+        }
+        val aes = SecretKeySpec(unwrap.doFinal(bytes("encrypted_key")), "AES")
+        val gcm = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, aes, GCMParameterSpec(128, bytes("iv"))); updateAAD("fixture".toByteArray())
+        }
+        assertEquals(draft, gcm.doFinal(bytes("ciphertext")).decodeToString())
+        assertFalse(env.toString().contains(draft))
+    }
+}

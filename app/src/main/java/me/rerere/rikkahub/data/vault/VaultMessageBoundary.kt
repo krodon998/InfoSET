@@ -4,6 +4,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
 private val privateVaultTools = setOf(
+    "infoset_vault_read", "infoset_vault_append",
     "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
     "list_vault_categories", "revise_entry_metadata",
 )

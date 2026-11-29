@@ -47,6 +47,7 @@ class InvalidMcpServerNamesException(val names: List<String>) :
 /** Creates the complete tool set for one generation run, including approval resumption. */
 class ChatToolFactory(
     private val context: Context,
+    private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val sharedStateRepository: SharedStateRepository,
@@ -100,6 +101,16 @@ class ChatToolFactory(
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
             addAll(buildRecoverySchedulerTools(assistant = assistant, repository = recoverySchedulerRepository))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
+            val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, model, assistant.id, conversationId)
+            addAll(vaultActorTools(daddyHome, vaultBrain, context = {
+                val conversation = checkNotNull(conversationRepository.getConversationById(conversationId))
+                check(conversation.assistantId == assistant.id)
+                conversation.currentMessages.takeLast(6).flatMap { message ->
+                    message.parts.filterIsInstance<UIMessagePart.Text>().map { part ->
+                        message.role.name + ": " + part.text.take(1500)
+                    }
+                }.joinToString("\n").takeLast(6000).also { check(it.isNotBlank()) }
+            }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) }))
             addAll(buildBackupScopeTools(assistant))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
