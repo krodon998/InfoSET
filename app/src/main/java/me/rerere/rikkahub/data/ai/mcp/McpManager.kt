@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.rikkahub.data.vault.isPrivateVaultTool
 import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.client.HttpClient
@@ -131,12 +132,13 @@ class McpManager(
             .filter { it.commonOptions.enable && it.id in assistant.mcpServers }
             .flatMap { server ->
                 server.commonOptions.tools
-                    .filter { tool -> tool.enable }
+                    .filter { tool -> tool.enable && !isPrivateVaultTool(tool.name) }
                     .map { tool -> Triple(server.id, server.commonOptions.name, tool) }
             }
     }
 
     suspend fun callTool(serverId: Uuid, toolName: String, args: JsonObject): List<UIMessagePart> {
+        if (isPrivateVaultTool(toolName)) return listOf(UIMessagePart.Text("请使用受保护阅读入口"))
         val config = settingsStore.settingsFlow.value.mcpServers.find { it.id == serverId }
         val authorizedCall = if (config?.isOfficialGitHubMcp() == true) {
             githubCallGuard.authorize(toolName, args)

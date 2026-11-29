@@ -75,6 +75,7 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.setting.SettingCatalogTest \
             --tests me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsTest \
             --tests me.rerere.rikkahub.ui.pages.desktop.InfoOsDesktopLayoutTest \
+            --tests me.rerere.rikkahub.data.vault.VaultMessageBoundaryTest \
             --tests me.rerere.rikkahub.data.ai.ContextComposerTest \
             --tests me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngineTest \
             --tests me.rerere.rikkahub.data.ai.MemoryConsolidatorTest \
@@ -235,7 +236,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 55, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 58, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

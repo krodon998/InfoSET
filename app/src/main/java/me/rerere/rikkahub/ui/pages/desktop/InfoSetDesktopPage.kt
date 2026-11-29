@@ -82,6 +82,7 @@ private enum class InfoSetSurface(val id: String, @StringRes val labelRes: Int) 
     Chat("chat", R.string.infoset_desktop_chat),
     Memory("memory", R.string.infoset_desktop_memory),
     Mailbox("mailbox", R.string.infoset_desktop_mailbox),
+    Habitat("habitat", R.string.infoset_desktop_habitat),
     Settings("settings", R.string.infoset_desktop_settings),
 }
 
@@ -97,6 +98,7 @@ fun InfoSetDesktopPage(
     onUpdateInfoOsSettings: ((InfoOsSettings) -> InfoOsSettings) -> Unit,
     onOpenChat: () -> Unit,
     onOpenMemory: () -> Unit,
+    onOpenHabitat: () -> Unit,
     onOpenMailbox: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -123,6 +125,7 @@ fun InfoSetDesktopPage(
         }
     }
     fun actionFor(surface: InfoSetSurface): () -> Unit = when (surface) {
+        InfoSetSurface.Habitat -> onOpenHabitat
         InfoSetSurface.Chat -> onOpenChat
         InfoSetSurface.Memory -> onOpenMemory
         InfoSetSurface.Mailbox -> onOpenMailbox
@@ -518,6 +521,7 @@ private fun AppDrawer(
         InfoSetSurface.Chat to stringResource(InfoSetSurface.Chat.labelRes),
         InfoSetSurface.Memory to stringResource(InfoSetSurface.Memory.labelRes),
         InfoSetSurface.Mailbox to stringResource(InfoSetSurface.Mailbox.labelRes),
+        InfoSetSurface.Habitat to stringResource(InfoSetSurface.Habitat.labelRes),
         InfoSetSurface.Settings to stringResource(InfoSetSurface.Settings.labelRes),
     )
     val filtered = InfoSetSurface.entries.filter { surface ->
@@ -780,6 +784,7 @@ private fun DesktopFolderIcon(
                     when (it) {
                         "chat" -> "●"
                         "memory" -> "◉"
+                        "habitat" -> "⌂"
                         "mailbox" -> "✉"
                         else -> "⚙"
                     }
@@ -828,6 +833,7 @@ private fun AppGlyph(surface: InfoSetSurface, modifier: Modifier = Modifier) {
             null,
             modifier,
         )
+        InfoSetSurface.Habitat -> Text("⌂", modifier = modifier, color = DesktopInk, fontSize = 22.sp)
         InfoSetSurface.Memory -> Icon(HugeIcons.Brain02, null, modifier, tint = DesktopInk)
         InfoSetSurface.Mailbox -> MailboxGlyph(modifier, DesktopInk)
         InfoSetSurface.Settings -> Icon(HugeIcons.Settings03, null, modifier, tint = DesktopInk)

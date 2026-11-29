@@ -17,6 +17,7 @@ const val DADDY_ACTOR_ID = "daddy"
 const val HOME_GRANTOR_ID = "user:hidden"
 
 enum class DaddyCapability(val label: String, val description: String) {
+    PRIVATE_VAULT_READ("阅读私密记录", "允许在受保护阅读页使用独立 Vault 授权"),
     ARCHIVE_READ("读取聊天原文", "读取获准范围内的 Conversation Archive"),
     ARCHIVE_APPEND("追加聊天记录", "新增导入记录与工具事件"),
     ARCHIVE_EDIT_VERSIONED("版本化编辑原文", "创建可回溯的新 revision"),

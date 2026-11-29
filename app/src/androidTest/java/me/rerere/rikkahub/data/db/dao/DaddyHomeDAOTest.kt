@@ -9,6 +9,10 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
+import me.rerere.rikkahub.data.vault.*
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -87,5 +91,48 @@ class DaddyHomeDAOTest {
             dao.findRepositoryBinding("daddy", 998, "KRODON998", "infoset")?.id,
         )
         assertNull(dao.findRepositoryBinding("daddy", 999, "krodon998", "InfoSET"))
+    }
+
+    @Test
+    fun protectedEntrancesResolveSingleReferenceAndAuditOnlyActions() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        home.grant(DaddyCapability.PRIVATE_VAULT_READ)
+        val ref = PrivateVaultRef(UUID.randomUUID())
+        var revision = 1
+        val reader = PrivateVaultReader(home) { PrivateVaultEntry(it, revision.toString(), "fixture-private-text") }
+        assertEquals("1", reader.open(ref, VaultEntrance.CHAT).version)
+        revision++
+        val updated = reader.open(ref, VaultEntrance.HABITAT)
+        assertEquals(ref, updated.ref)
+        assertEquals("2", updated.version)
+        assertEquals("2", reader.open(ref, VaultEntrance.CHAT).version)
+        val audits = home.observeRecentAudit().first().filter { it.action == "PRIVATE_VAULT_READ" }
+        assertEquals(3, audits.size)
+        assertEquals(setOf("VAULT_CHAT", "VAULT_HABITAT"), audits.map { it.executionSource }.toSet())
+        audits.forEach { assertNull(it.detail); assertNull(it.targetRef) }
+        val journal = dao.observeActivities("daddy", 0, Long.MAX_VALUE).first()
+        assertEquals(3, journal.size)
+        journal.forEach { assertEquals("阅读私密记录", it.title); assertNull(it.summary); assertNull(it.outputRefsJson) }
+    }
+
+    @Test
+    fun revokedAndMidReadRevokedGrantsNeverReleaseBody() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        val ref = PrivateVaultRef(UUID.randomUUID())
+        var requests = 0
+        val reader = PrivateVaultReader(home) {
+            requests++
+            home.revoke(DaddyCapability.PRIVATE_VAULT_READ)
+            PrivateVaultEntry(it, "1", "fixture-private-text")
+        }
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        check(runCatching { reader.open(ref, VaultEntrance.CHAT) }.isFailure)
+        assertEquals(0, requests)
+        home.grant(DaddyCapability.PRIVATE_VAULT_READ)
+        check(runCatching { reader.open(ref, VaultEntrance.HABITAT) }.isFailure)
+        assertEquals(1, requests)
+        assertEquals(listOf("FAILED", "FAILED"),
+            home.observeRecentAudit().first().filter { it.action == "PRIVATE_VAULT_READ" }.map { it.result })
     }
 }

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -191,7 +192,7 @@ fun ChatExportSheet(
     fun export(action: ChatExportAction) {
         if (exporting != null) return
         // 面板关掉后多选会被清空，这里先把要导出的内容取出来
-        val messages = selectedMessages
+        val messages = selectedMessages.map { it.sealPrivateVaultParts() }
         val options = exportOptions
         val exportFormat = format
         exporting = action

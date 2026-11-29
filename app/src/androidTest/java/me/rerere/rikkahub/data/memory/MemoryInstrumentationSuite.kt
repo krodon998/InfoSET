@@ -32,6 +32,7 @@ import org.junit.runners.Suite
     NavigationOriginDAOTest::class,
     RecoveryScheduleDAOTest::class,
     DaddyHomeDAOTest::class,
+    me.rerere.rikkahub.data.vault.ProtectedReaderSurfaceTest::class,
     Migration_34_37_Test::class,
     Migration_38_39_Test::class,
     Migration_39_40_Test::class,

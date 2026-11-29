@@ -733,6 +733,7 @@ private val REPOSITORY_CAPABILITIES = listOf(
 )
 
 internal fun auditActionLabel(action: String): String = when (action) {
+    "PRIVATE_VAULT_READ" -> "阅读私密记录"
     "GRANT" -> "授予权限"
     "REVOKE" -> "撤回权限"
     "BIND_REPOSITORY" -> "加入受控仓库"

@@ -1,0 +1,94 @@
+package me.rerere.rikkahub.data.vault
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
+import me.rerere.oauth.OAuthHttpClient
+import me.rerere.oauth.OAuthLoopbackCallbackServer
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.minutes
+
+// The browser handles owner consent. The app receives a short-lived single-entry grant.
+internal object AireVaultGateway {
+    private const val BASE = "https://dqlwhpuiyuabghyzkvoz.supabase.co/functions/v1/aire-private-vault/native"
+    private const val CONSENT = "https://aire-private-vault-personal-20261028.icika.chatgpt.site/oauth/authorize"
+    private const val READ = "$BASE/read"
+    private const val CALLBACK = "http://127.0.0.1:52135/infoset/vault"
+    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .callTimeout(25, TimeUnit.SECONDS).build()
+    private val oauth = OAuthHttpClient(http)
+    private val callback = OAuthLoopbackCallbackServer(port = 52135, callbackPath = "/infoset/vault", redirectHost = "127.0.0.1")
+
+    // No credential or decrypted record is restored by backups or persisted to disk.
+    private class Grant(override val ref: PrivateVaultRef, override val expiresAt: Long, private val bearer: String) : VaultReadingGrant {
+        override suspend fun read(ref: PrivateVaultRef): PrivateVaultEntry {
+            check(ref == this.ref && System.currentTimeMillis() < expiresAt)
+            val body = buildJsonObject { put("id", ref.id.toString()) }
+            val request = Request.Builder().url(READ).header("Authorization", "Bearer $bearer")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val result = requestJson(request)
+            check(System.currentTimeMillis() < expiresAt && result.string("id") == ref.id.toString())
+            return PrivateVaultEntry(ref, result.string("version"), result.string("plaintext"))
+        }
+    }
+
+    private val current = kotlinx.coroutines.flow.MutableStateFlow<VaultReadingGrant?>(null)
+    val grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> get() = current
+
+    fun forget() { current.value = null }
+
+    suspend fun authorize(context: Context): VaultReadingGrant {
+        val client = oauth.registerClient("$BASE/register", OAuthHttpClient.ClientRegistrationRequest(
+            clientName = "InfoSET Private Reader", redirectUris = listOf(CALLBACK),
+            grantTypes = listOf("authorization_code"), scope = "read",
+        ))
+        val state = oauth.generateState()
+        val pkce = oauth.generatePkce()
+        val session = callback.openSession(context, state)
+        try {
+            check(session.redirectUri == CALLBACK)
+            val url = oauth.buildAuthorizationUrl(OAuthHttpClient.AuthorizationRequest(
+                authorizationEndpoint = CONSENT, clientId = client.clientId, redirectUri = CALLBACK,
+                pkce = pkce, state = state, scope = "read", resources = listOf(READ),
+            ))
+            withContext(Dispatchers.Main) { CustomTabsOAuthAuthorizationLauncher.launch(context, url) }
+            val response = checkNotNull(session.awaitCallback(5.minutes))
+            check(response.state == state && response.error == null)
+            val form = FormBody.Builder().add("grant_type", "authorization_code")
+                .add("code", checkNotNull(response.code)).add("code_verifier", pkce.verifier)
+                .add("redirect_uri", CALLBACK).add("client_id", client.clientId).add("resource", READ).build()
+            val token = requestJson(Request.Builder().url("$BASE/token").post(form).build())
+            check(token.string("scope") == "read" && token.string("token_type").equals("bearer", true))
+            val seconds = token.getValue("expires_in").jsonPrimitive.long
+            check(seconds in 1L..3600L)
+            return Grant(PrivateVaultRef(UUID.fromString(token.string("entry_id"))),
+                System.currentTimeMillis() + seconds * 1000L, token.string("access_token")).also { current.value = it }
+        } finally {
+            withContext(NonCancellable) { session.close() }
+        }
+    }
+
+    private suspend fun requestJson(request: Request): JsonObject = withContext(Dispatchers.IO) {
+        http.newCall(request).execute().use {
+            check(it.isSuccessful)
+            Json.parseToJsonElement(it.body.string()).jsonObject
+        }
+    }
+
+    private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.also { check(it.isString) }.content
+}
