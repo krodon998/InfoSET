@@ -6,7 +6,10 @@ import androidx.activity.compose.setContent
 import android.os.Bundle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -123,7 +126,17 @@ private fun DesktopDock(
                                 }
                             }
                         } else {
-                            Text(entry.glyph, color = Color(0xff203431))
+                            // The parent button owns the accessible name and action.
+                            // Draw its decorative glyph without a second text semantics node.
+                            val measurer = rememberTextMeasurer()
+                            val style = LocalTextStyle.current.copy(color = Color(0xff203431))
+                            val glyph = measurer.measure(entry.glyph, style)
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawText(glyph, topLeft = Offset(
+                                    (size.width - glyph.size.width) / 2f,
+                                    (size.height - glyph.size.height) / 2f,
+                                ))
+                            }
                         }
                     }
                 }

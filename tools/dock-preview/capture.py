@@ -58,9 +58,15 @@ def check_slots(nodes, bounds, expected, density):
         if abs((x1 + x2) / 2 - (left + target * (right - left))) > max(2, density):
             raise ValueError(f"Wrong center for {expected[i]}: {box_of(button)}")
         if (button.get("clickable") != "true" or button.get("enabled") != "true"
-                or min(x2-x1, y2-y1) < 48*density - 1
+                or min(x2-x1, y2-y1) < 48*density
                 or not (previous_right <= x1 < x2 <= right and top <= y1 < y2 <= bottom)):
-            raise ValueError(f"Invalid touch target for {expected[i]}: {box_of(button)}")
+            raise ValueError(
+                f"Invalid touch target for {expected[i]}: {box_of(button)}, "
+                f"class={button.get('class')}, clickable={button.get('clickable')}, "
+                f"enabled={button.get('enabled')}, measured_px={x2-x1}x{y2-y1}, "
+                f"required_px={48*density}, density={density}, dock={bounds}, "
+                f"previous_right={previous_right}, count={len(buttons)}"
+            )
         previous_right = x2
 
 
@@ -164,6 +170,7 @@ def capture():
     if not densities:
         raise RuntimeError("Cannot read display density")
     density = int(densities[-1]) / 160
+    print(f"Effective wm density: {densities[-1]} dpi ({density} px/dp)", flush=True)
     crops = []
     for count in range(1, 6):
         launch(count)
