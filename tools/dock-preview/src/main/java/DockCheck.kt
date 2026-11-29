@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.material3.material3
 import dev.chrisbanes.haze.hazeSource
@@ -61,11 +62,18 @@ private fun DesktopDock(
 ) {
     val dockShape = RoundedCornerShape(28.dp)
     val material = if (wallpaper != null) {
-        val base = GlassStyle.clear.material3(containerColor = Color.Transparent, tint = Color.White.copy(alpha = 0.035f))
+        val base = GlassStyle.clear.material3(containerColor = Color.Transparent, tint = Color.White.copy(alpha = 0.012f))
         val style = remember(base, dockShape) {
             base.then {
-                optics { copy(refractionStrength = 0.85f, refractionDisplacement = 18.dp) }
-                specularIntensity(0.65f)
+                optics {
+                    copy(
+                        blurRadius = OpticalSizeValue.Fixed(0.75.dp),
+                        refractionStrength = 0.85f,
+                        refractionDisplacement = 18.dp,
+                    )
+                }
+                specularIntensity(0.36f)
+                ambientResponse(0.07f)
                 chromaticAberrationStrength(0f)
                 shape(dockShape)
             }
@@ -95,7 +103,7 @@ private fun DesktopDock(
                     AppGlyph(
                         surface,
                         Modifier.size((52 * settings.dockScale).dp).clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = if (wallpaper != null) 0.08f else 0.58f)).clickable { onOpenSurface(surface) }
+                            .background(Color.White.copy(alpha = if (wallpaper != null) 0.035f else 0.58f)).clickable { onOpenSurface(surface) }
                             .padding(8.dp),
                     )
                 }
