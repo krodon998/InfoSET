@@ -53,7 +53,11 @@ enum class InfoSetBackupApp(
         "工作区",
         listOf("workspaces", "github_repository_binding"),
     ),
-    ACTIVITY("infoset.activity", "活动日志", listOf("activity_journal"));
+    ACTIVITY(
+        "infoset.activity",
+        "活动日志",
+        listOf("activity_journal", "reminder_schedule", "reminder_delivery_event"),
+    );
 
     companion object {
         val allIds: List<String> = entries.map(InfoSetBackupApp::appId)

@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.dao.NavigationOriginDAO
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
+import me.rerere.rikkahub.data.db.dao.RecoveryScheduleDAO
 import me.rerere.rikkahub.data.db.dao.SharedStateDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.dao.TranslationHistoryDAO
@@ -56,6 +57,9 @@ import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.NavigationOriginEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
+import me.rerere.rikkahub.data.db.entity.ReminderDeliveryEventEntity
+import me.rerere.rikkahub.data.db.entity.ReminderScheduleEntity
+import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
@@ -102,8 +106,11 @@ import me.rerere.rikkahub.utils.JsonInstant
         CrossAppOperationResultEntity::class,
         HomeMaintenanceIncidentEntity::class,
         NavigationOriginEntity::class,
+        ReminderScheduleEntity::class,
+        SchedulerCheckpointEntity::class,
+        ReminderDeliveryEventEntity::class,
     ],
-    version = 44,
+    version = 45,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -136,6 +143,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 41, to = 42),
         AutoMigration(from = 42, to = 43),
         AutoMigration(from = 43, to = 44),
+        AutoMigration(from = 44, to = 45),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -179,6 +187,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun crossAppOperationDao(): CrossAppOperationDAO
 
     abstract fun navigationOriginDao(): NavigationOriginDAO
+
+    abstract fun recoveryScheduleDao(): RecoveryScheduleDAO
 }
 
 object TokenUsageConverter {

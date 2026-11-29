@@ -24,6 +24,12 @@ interface DynamicPostDAO {
     suspend fun getPost(id: String): DynamicPostEntity?
 
     @Query(
+        "SELECT * FROM dynamic_post WHERE status = 'SCHEDULED' AND scheduled_at IS NOT NULL " +
+            "AND deleted_at IS NULL ORDER BY scheduled_at, id"
+    )
+    suspend fun getAllScheduled(): List<DynamicPostEntity>
+
+    @Query(
         "SELECT * FROM dynamic_post WHERE status = 'PUBLISHED' AND deleted_at IS NULL " +
             "ORDER BY published_at DESC, created_at DESC LIMIT :limit"
     )

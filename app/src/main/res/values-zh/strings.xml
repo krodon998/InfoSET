@@ -20,6 +20,14 @@
   <string name="object_reference_restricted">暂不可访问</string>
   <string name="object_reference_unsupported">暂不支持的对象</string>
   <string name="cross_app_operation_page_title">跨 App 操作</string>
+  <string name="recovery_scheduler_page_title">恢复排程</string>
+  <string name="recovery_scheduler_setting_description">查看恢复后重建的提醒与定时发布</string>
+  <string name="recovery_scheduler_page_description">InfoSET 会在恢复后从各 App 正本重建待执行事项。过去的单次提醒只标记错过，重复提醒只续排未来一次，逾期定时动态只补发一次。</string>
+  <string name="recovery_scheduler_reconcile_now">立即对账</string>
+  <string name="recovery_scheduler_checkpoints">排程检查点</string>
+  <string name="recovery_scheduler_reminders">提醒正本</string>
+  <string name="recovery_scheduler_empty">暂无待执行排程</string>
+  <string name="recovery_scheduler_event_count">送达事实：%1$d</string>
   <string name="cross_app_operation_setting_description">查看原子操作、重试与维修事件</string>
   <string name="cross_app_operation_page_description">一次业务意图在多个 App 之间共用同一个 operationId。数据库改动原子提交；安全失败只重试一次，最终失败进入 Aire 维修队列。</string>
   <string name="cross_app_operation_empty">目前没有跨 App 操作。</string>

@@ -19,6 +19,7 @@ internal object SelectiveDatabaseRestore {
         "home_maintenance_incident",
         "cross_app_operation",
         "navigation_origin",
+        "scheduler_checkpoint",
         "message_fts_rowid",
         "message_fts",
     )

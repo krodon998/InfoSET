@@ -4,6 +4,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest
 import me.rerere.rikkahub.data.db.dao.CrossAppOperationDAOTest
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest
 import me.rerere.rikkahub.data.db.dao.NavigationOriginDAOTest
+import me.rerere.rikkahub.data.db.dao.RecoveryScheduleDAOTest
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest
 import me.rerere.rikkahub.data.db.dao.SharedStateDAOTest
 import me.rerere.rikkahub.data.db.dao.DaddyHomeDAOTest
@@ -14,6 +15,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_40_41_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_41_42_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_42_43_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_43_44_Test
+import me.rerere.rikkahub.data.db.migrations.Migration_44_45_Test
 import me.rerere.rikkahub.data.sync.BackupManagerTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
@@ -26,6 +28,7 @@ import org.junit.runners.Suite
     ObjectReferenceDAOTest::class,
     CrossAppOperationDAOTest::class,
     NavigationOriginDAOTest::class,
+    RecoveryScheduleDAOTest::class,
     DaddyHomeDAOTest::class,
     Migration_34_37_Test::class,
     Migration_38_39_Test::class,
@@ -34,6 +37,7 @@ import org.junit.runners.Suite
     Migration_41_42_Test::class,
     Migration_42_43_Test::class,
     Migration_43_44_Test::class,
+    Migration_44_45_Test::class,
     BackupManagerTest::class,
 )
 class MemoryInstrumentationSuite

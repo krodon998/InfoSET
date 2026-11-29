@@ -20,6 +20,14 @@
   <string name="object_reference_restricted">Temporarily inaccessible</string>
   <string name="object_reference_unsupported">Unsupported object</string>
   <string name="cross_app_operation_page_title">Cross-app Operations</string>
+  <string name="recovery_scheduler_page_title">Recovery Scheduler</string>
+  <string name="recovery_scheduler_setting_description">Inspect reconstructed reminders and scheduled publications</string>
+  <string name="recovery_scheduler_page_description">InfoSET rebuilds pending work from canonical app data after restore. Missed one-shot reminders stay silent, recurring reminders resume at the next future occurrence, and overdue scheduled posts publish once.</string>
+  <string name="recovery_scheduler_reconcile_now">Reconcile now</string>
+  <string name="recovery_scheduler_checkpoints">Scheduler checkpoints</string>
+  <string name="recovery_scheduler_reminders">Reminder sources</string>
+  <string name="recovery_scheduler_empty">No reconstructed work</string>
+  <string name="recovery_scheduler_event_count">Delivery facts: %1$d</string>
   <string name="cross_app_operation_setting_description">Inspect atomic operations, retries, and repair incidents</string>
   <string name="cross_app_operation_page_description">One business intent keeps one operation ID across apps. Database changes commit atomically; safe failures retry once and final failures enter Aire\'s repair queue.</string>
   <string name="cross_app_operation_empty">No cross-app operations yet.</string>

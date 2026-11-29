@@ -67,6 +67,17 @@ internal class PendingRestore(
                     if (entry.install) move(source, target)
                 }
             }
+            val fullOriginalDatabase = File(
+                pending,
+                "originals/database/${databaseFile.name}",
+            )
+            if (fullOriginalDatabase.isFile && databaseFile.isFile && context != null) {
+                RecoveryScheduleRestoreLedger.mergeFinalOutcomes(
+                    context = context,
+                    restoredDatabase = databaseFile,
+                    previousDatabase = fullOriginalDatabase,
+                )
+            }
             val selectiveSelection = File(pending, BackupManager.SELECTIVE_SELECTION_FILE)
             if (selectiveSelection.isFile) {
                 val selectedApps = Json.decodeFromString<List<String>>(selectiveSelection.readText())
