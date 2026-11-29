@@ -31,6 +31,7 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -120,6 +121,7 @@ class RikkaHubApp : Application() {
         resumeMediaCreations()
         resumeMemoryConsolidation()
         resumeRecoveryScheduler(restored)
+        resumeCrossAppIncidentRecovery(restored)
 
         // Increment launch count
         incrementLaunchCount()
@@ -178,6 +180,17 @@ class RikkaHubApp : Application() {
                 )
             }.onFailure {
                 Log.e(TAG, "resumeRecoveryScheduler failed", it)
+            }
+        }
+    }
+
+    private fun resumeCrossAppIncidentRecovery(restored: Boolean) {
+        if (!restored) return
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                get<CrossAppOperationRepository>().reconcileRestoredIncidents()
+            }.onFailure {
+                Log.e(TAG, "resumeCrossAppIncidentRecovery failed", it)
             }
         }
     }

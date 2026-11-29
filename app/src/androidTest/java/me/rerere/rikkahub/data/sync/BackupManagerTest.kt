@@ -554,6 +554,81 @@ class BackupManagerTest {
         assertEquals("incident-across-restore", restoredDao.getIncident(operation.id)!!.id)
     }
 
+    @Test(timeout = 120_000)
+    fun activityOnlyBackupRestoresIncidentAttemptRollbackAndDiagnosticEvidence() = runBlocking {
+        val dao = liveDatabase.crossAppOperationDao()
+        val operation = CrossAppOperationEntity(
+            id = "operation-activity-backup",
+            actorId = "assistant:aire",
+            originAppId = "infoset.calendar",
+            actionKey = "repair_calendar",
+            payloadJson = "{}",
+            title = "修复日历",
+            status = "FAILED",
+            riskLevel = "REVERSIBLE_LOW",
+            maxAttempts = 2,
+            attemptCount = 2,
+            failureReason = "calendar unavailable",
+            createdAt = 1_000,
+            updatedAt = 2_000,
+            completedAt = 2_000,
+        )
+        dao.createOperation(operation, emptyList())
+        dao.upsertAttempt(
+            CrossAppOperationAttemptEntity(
+                operationId = operation.id,
+                attemptNumber = 2,
+                status = "FAILED",
+                trigger = "INITIAL",
+                failureReason = operation.failureReason,
+                rollbackStatus = "ROLLED_BACK",
+                rollbackDetail = "transaction rollback",
+                startedAt = 1_900,
+                finishedAt = 2_000,
+            )
+        )
+        dao.insertIncident(
+            HomeMaintenanceIncidentEntity(
+                id = "incident-activity-backup",
+                operationId = operation.id,
+                actorId = operation.actorId,
+                originAppId = operation.originAppId,
+                reasonCode = "calendar unavailable",
+                status = "OPEN",
+                diagnosticStatus = "STILL_PRESENT",
+                diagnosticReason = "confirmed after restore",
+                diagnosedAt = 2_100,
+                recoveryAttemptCount = 1,
+                recoveryAttemptedAt = 2_200,
+                createdAt = 2_000,
+                updatedAt = 2_200,
+            )
+        )
+        val selection = BackupSelection(
+            categories = listOf(BackupCategory.APP_DATA),
+            appIds = listOf(InfoSetBackupApp.ACTIVITY.appId),
+        )
+        val archive = manager.createBackup(selection)
+        val sql = liveDatabase.openHelper.writableDatabase
+        sql.execSQL("DELETE FROM home_maintenance_incident")
+        sql.execSQL("DELETE FROM cross_app_operation_attempt")
+        sql.execSQL("DELETE FROM cross_app_operation")
+
+        manager.stageRestore(archive, selection)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        val restoredDao = liveDatabase.crossAppOperationDao()
+        val attempt = restoredDao.getAttempts(operation.id).single()
+        val incident = requireNotNull(restoredDao.getIncident(operation.id))
+        assertEquals("ROLLED_BACK", attempt.rollbackStatus)
+        assertEquals("transaction rollback", attempt.rollbackDetail)
+        assertEquals("STILL_PRESENT", incident.diagnosticStatus)
+        assertEquals("confirmed after restore", incident.diagnosticReason)
+        assertEquals(1, incident.recoveryAttemptCount)
+    }
+
     @Test fun sharedStateHistoryAndVisibilitySurviveWholeHouseRestore() = runBlocking {
         val mood = SharedStateEventEntity(
             id = "mood-across-restore",

@@ -57,6 +57,13 @@ interface CrossAppOperationDAO {
     ): Int
 
     @Query(
+        "UPDATE cross_app_operation SET status = 'PENDING', max_attempts = max_attempts + 1, " +
+            "failure_reason = NULL, updated_at = :updatedAt, completed_at = NULL " +
+            "WHERE id = :operationId AND status = 'FAILED' AND attempt_count = max_attempts"
+    )
+    suspend fun prepareRecoveryRetry(operationId: String, updatedAt: Long): Int
+
+    @Query(
         "UPDATE cross_app_operation SET status = 'RUNNING', updated_at = :updatedAt " +
             "WHERE id = :operationId AND status = 'PENDING' AND attempt_count = :expectedAttemptCount"
     )
@@ -130,6 +137,43 @@ interface CrossAppOperationDAO {
     )
     suspend fun getActorIncidents(actorId: String): List<HomeMaintenanceIncidentEntity>
 
+    @Query(
+        "SELECT * FROM home_maintenance_incident WHERE status = 'OPEN' " +
+            "ORDER BY created_at, id"
+    )
+    suspend fun getOpenIncidents(): List<HomeMaintenanceIncidentEntity>
+
     @Query("SELECT * FROM home_maintenance_incident WHERE operation_id = :operationId LIMIT 1")
     suspend fun getIncident(operationId: String): HomeMaintenanceIncidentEntity?
+
+    @Query(
+        "UPDATE home_maintenance_incident SET diagnostic_status = :diagnosticStatus, " +
+            "diagnostic_reason = :diagnosticReason, diagnosed_at = :diagnosedAt, updated_at = :diagnosedAt " +
+            "WHERE id = :incidentId AND status = 'OPEN'"
+    )
+    suspend fun recordIncidentDiagnostic(
+        incidentId: String,
+        diagnosticStatus: String,
+        diagnosticReason: String,
+        diagnosedAt: Long,
+    ): Int
+
+    @Query(
+        "UPDATE home_maintenance_incident SET recovery_attempt_count = 1, " +
+            "recovery_attempted_at = :attemptedAt, updated_at = :attemptedAt " +
+            "WHERE id = :incidentId AND status = 'OPEN' AND diagnostic_status = 'STILL_PRESENT' " +
+            "AND recovery_attempt_count = 0"
+    )
+    suspend fun claimIncidentRecovery(incidentId: String, attemptedAt: Long): Int
+
+    @Query(
+        "UPDATE home_maintenance_incident SET status = :status, updated_at = :updatedAt, " +
+            "resolved_at = :resolvedAt WHERE id = :incidentId AND status = 'OPEN'"
+    )
+    suspend fun finishIncident(
+        incidentId: String,
+        status: String,
+        updatedAt: Long,
+        resolvedAt: Long?,
+    ): Int
 }

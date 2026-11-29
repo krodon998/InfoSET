@@ -9,6 +9,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.repository.CrossAppConfirmationStatuses
+import me.rerere.rikkahub.data.repository.CrossAppAttemptTriggers
+import me.rerere.rikkahub.data.repository.CrossAppIncidentDiagnosis
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandler
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
 import me.rerere.rikkahub.data.repository.CrossAppOperationPlan
@@ -18,6 +20,8 @@ import me.rerere.rikkahub.data.repository.CrossAppOperationStatuses
 import me.rerere.rikkahub.data.repository.CrossAppOperationStep
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
+import me.rerere.rikkahub.data.repository.MaintenanceDiagnosticStatuses
+import me.rerere.rikkahub.data.repository.MaintenanceIncidentStatuses
 import me.rerere.rikkahub.data.repository.ObjectRef
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
@@ -199,6 +203,132 @@ class CrossAppOperationDAOTest {
     }
 
     @Test
+    fun restoredSafeIncidentIsDiagnosedAndRetriedExactlyOnce() = runBlocking {
+        var recoverable = false
+        val repository = operationRepository(
+            handler(
+                actionKey = "restore_safe",
+                diagnosis = {
+                    CrossAppIncidentDiagnosis(
+                        MaintenanceDiagnosticStatuses.STILL_PRESENT,
+                        "target still needs repair",
+                    )
+                },
+            ) {
+                listOf(
+                    CrossAppOperationStep(
+                        key = "repair",
+                        targetAppId = "infoset.calendar",
+                        riskLevel = OperationRiskLevel.REVERSIBLE_LOW,
+                        execute = { check(recoverable) { "environment unavailable" } },
+                    )
+                )
+            }
+        )
+        val failed = repository.submit(request("restore_safe"), ACTOR)
+        assertEquals(CrossAppOperationStatuses.FAILED, failed.operation.status)
+
+        recoverable = true
+        val first = repository.reconcileRestoredIncidents(now = 3_000)
+        val second = repository.reconcileRestoredIncidents(now = 4_000)
+
+        assertEquals(1, first.diagnosed)
+        assertEquals(1, first.retried)
+        assertEquals(1, first.repaired)
+        assertEquals(0, second.diagnosed)
+        val incident = requireNotNull(database.crossAppOperationDao().getIncident(failed.operation.id))
+        assertEquals(MaintenanceIncidentStatuses.RESOLVED_REPAIRED, incident.status)
+        assertEquals(MaintenanceDiagnosticStatuses.STILL_PRESENT, incident.diagnosticStatus)
+        assertEquals(1, incident.recoveryAttemptCount)
+        val attempts = database.crossAppOperationDao().getAttempts(failed.operation.id)
+        assertEquals(3, attempts.size)
+        assertEquals(CrossAppAttemptTriggers.RESTORE_RECOVERY, attempts.last().trigger)
+    }
+
+    @Test
+    fun restoredIncidentThatNoLongerReproducesClosesWithoutExecution() = runBlocking {
+        var executions = 0
+        val repository = operationRepository(
+            handler(
+                actionKey = "gone_after_restore",
+                diagnosis = {
+                    CrossAppIncidentDiagnosis(
+                        MaintenanceDiagnosticStatuses.NOT_REPRODUCED,
+                        "new environment is healthy",
+                    )
+                },
+            ) {
+                listOf(
+                    CrossAppOperationStep(
+                        key = "fail",
+                        targetAppId = "infoset.now",
+                        riskLevel = OperationRiskLevel.REVERSIBLE_LOW,
+                        execute = {
+                            executions++
+                            error("old environment failure")
+                        },
+                    )
+                )
+            }
+        )
+        val failed = repository.submit(request("gone_after_restore"), ACTOR)
+        assertEquals(2, executions)
+
+        val result = repository.reconcileRestoredIncidents(now = 3_000)
+
+        assertEquals(1, result.notReproduced)
+        assertEquals(0, result.retried)
+        assertEquals(2, executions)
+        val incident = requireNotNull(database.crossAppOperationDao().getIncident(failed.operation.id))
+        assertEquals(MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED, incident.status)
+        assertEquals(0, incident.recoveryAttemptCount)
+    }
+
+    @Test
+    fun restoredHighRiskIncidentRemainsManualAndIsNeverRetried() = runBlocking {
+        var executions = 0
+        val repository = operationRepository(
+            handler(
+                actionKey = "unsafe_restore",
+                diagnosis = {
+                    CrossAppIncidentDiagnosis(
+                        MaintenanceDiagnosticStatuses.STILL_PRESENT,
+                        "unsafe fault remains",
+                    )
+                },
+            ) {
+                listOf(
+                    CrossAppOperationStep(
+                        key = "irreversible",
+                        targetAppId = "infoset.wallet",
+                        riskLevel = OperationRiskLevel.IRREVERSIBLE,
+                        execute = {
+                            executions++
+                            error("unsafe failure")
+                        },
+                    )
+                )
+            }
+        )
+        val waiting = repository.submit(request("unsafe_restore"), ACTOR)
+        val failed = repository.decideConfirmation(
+            waiting.operation.id,
+            "irreversible",
+            true,
+            INFOSET_USER_ACTOR_ID,
+        )
+
+        val result = repository.reconcileRestoredIncidents(now = 3_000)
+
+        assertEquals(1, executions)
+        assertEquals(0, result.retried)
+        assertEquals(1, result.needsManual)
+        val incident = requireNotNull(database.crossAppOperationDao().getIncident(failed.operation.id))
+        assertEquals(MaintenanceIncidentStatuses.NEEDS_MANUAL, incident.status)
+        assertEquals(0, incident.recoveryAttemptCount)
+    }
+
+    @Test
     fun referenceMoveHandlerMovesOnlyTheEdgeAndResultBelongsToOrigin() = runBlocking {
         val source = ObjectRef("infoset.now", "post", "post-1")
         val old = references.link(
@@ -245,6 +375,12 @@ class CrossAppOperationDAOTest {
 
     private fun handler(
         actionKey: String,
+        diagnosis: suspend () -> CrossAppIncidentDiagnosis = {
+            CrossAppIncidentDiagnosis(
+                MaintenanceDiagnosticStatuses.BLOCKED,
+                "diagnostic unavailable",
+            )
+        },
         steps: suspend () -> List<CrossAppOperationStep>,
     ) = object : CrossAppOperationHandler {
         override val actionKey = actionKey
@@ -254,6 +390,8 @@ class CrossAppOperationDAOTest {
             successMessage = "done",
             steps = steps(),
         )
+
+        override suspend fun diagnose(request: CrossAppOperationRequest) = diagnosis()
     }
 
     private fun linkStep(ownerAppId: String) = CrossAppOperationStep(
