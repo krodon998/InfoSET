@@ -166,6 +166,6 @@ internal object SelectiveDatabaseRestore {
 
     private fun quoted(identifier: String): String {
         require(identifier.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "Invalid SQL identifier" }
-        return "\`$identifier\`"
+        return "`$identifier`"
     }
 }
