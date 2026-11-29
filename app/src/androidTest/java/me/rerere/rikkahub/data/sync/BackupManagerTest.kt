@@ -124,7 +124,7 @@ class BackupManagerTest {
         assertEquals("live", probe(liveDatabase))
     }
 
-    @Test fun singleAppExportContainsOnlyCanonicalAppRows() = runBlocking {
+    @Test(timeout = 120_000) fun singleAppExportContainsOnlyCanonicalAppRows() = runBlocking {
         liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-export", "mailbox-secret"))
         liveDatabase.dynamicPostDao().insertPost(
             DynamicPostEntity(
@@ -210,7 +210,7 @@ class BackupManagerTest {
         }
     }
 
-    @Test fun selectiveRestoreChangesOnlyChosenApps() = runBlocking {
+    @Test(timeout = 120_000) fun selectiveRestoreChangesOnlyChosenApps() = runBlocking {
         liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-selected", "from-backup"))
         liveDatabase.dynamicPostDao().insertPost(
             DynamicPostEntity(
