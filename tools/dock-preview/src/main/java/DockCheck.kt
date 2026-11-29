@@ -61,10 +61,10 @@ private fun DesktopDock(
 ) {
     val dockShape = RoundedCornerShape(28.dp)
     val material = if (wallpaper != null) {
-        val base = GlassStyle.material3(containerColor = Color.White, tint = Color.White.copy(alpha = 0.32f))
+        val base = GlassStyle.clear.material3(containerColor = Color.Transparent, tint = Color.White.copy(alpha = 0.035f))
         val style = remember(base, dockShape) {
             base.then {
-                optics { copy(refractionStrength = 0.65f, refractionDisplacement = 7.dp) }
+                optics { copy(refractionStrength = 0.85f, refractionDisplacement = 18.dp) }
                 specularIntensity(0.65f)
                 chromaticAberrationStrength(0f)
                 shape(dockShape)
@@ -95,7 +95,7 @@ private fun DesktopDock(
                     AppGlyph(
                         surface,
                         Modifier.size((52 * settings.dockScale).dp).clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.58f)).clickable { onOpenSurface(surface) }
+                            .background(Color.White.copy(alpha = if (wallpaper != null) 0.08f else 0.58f)).clickable { onOpenSurface(surface) }
                             .padding(8.dp),
                     )
                 }
