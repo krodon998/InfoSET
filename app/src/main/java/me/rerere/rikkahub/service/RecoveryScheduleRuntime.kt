@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.service
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -17,6 +18,8 @@ import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
+import me.rerere.rikkahub.data.repository.RuntimePermissionGate
+import me.rerere.rikkahub.utils.NotificationUtil
 import me.rerere.rikkahub.utils.sendNotification
 import org.koin.core.context.GlobalContext
 
@@ -68,6 +71,17 @@ class AndroidReminderNotifier(
             useDefaults = true
         }
     }
+}
+
+class AndroidRuntimePermissionGate(
+    private val context: Context,
+) : RuntimePermissionGate {
+    override fun missingPermission(reminder: ReminderScheduleEntity): String? =
+        if (NotificationUtil.hasNotificationPermission(context)) {
+            null
+        } else {
+            Manifest.permission.POST_NOTIFICATIONS
+        }
 }
 
 class RecoveryScheduleReceiver : BroadcastReceiver() {

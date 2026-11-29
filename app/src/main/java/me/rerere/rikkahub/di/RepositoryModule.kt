@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
+import me.rerere.rikkahub.data.repository.RuntimePermissionGate
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
@@ -35,6 +36,7 @@ import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.ssh.SshConnectionPool
 import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
 import me.rerere.rikkahub.service.AndroidReminderNotifier
+import me.rerere.rikkahub.service.AndroidRuntimePermissionGate
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import java.io.File
@@ -64,6 +66,8 @@ val repositoryModule = module {
 
     single<ReminderNotifier> { AndroidReminderNotifier(get()) }
 
+    single<RuntimePermissionGate> { AndroidRuntimePermissionGate(get()) }
+
     single {
         RecoverySchedulerRepository(
             database = get(),
@@ -71,6 +75,7 @@ val repositoryModule = module {
             dynamicPostDao = get(),
             alarmScheduler = get(),
             notifier = get(),
+            permissionGate = get(),
         )
     }
 

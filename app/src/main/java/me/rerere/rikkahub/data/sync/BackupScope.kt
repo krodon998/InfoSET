@@ -56,7 +56,12 @@ enum class InfoSetBackupApp(
     ACTIVITY(
         "infoset.activity",
         "活动日志",
-        listOf("activity_journal", "reminder_schedule", "reminder_delivery_event"),
+        listOf(
+            "activity_journal",
+            "reminder_schedule",
+            "reminder_delivery_event",
+            "scheduler_dependency",
+        ),
     );
 
     companion object {

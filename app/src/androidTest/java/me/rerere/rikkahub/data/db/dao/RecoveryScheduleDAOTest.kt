@@ -18,12 +18,15 @@ import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
+import me.rerere.rikkahub.data.repository.RuntimePermissionGate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 @RunWith(AndroidJUnit4::class)
 class RecoveryScheduleDAOTest {
@@ -151,6 +154,94 @@ class RecoveryScheduleDAOTest {
         val post = requireNotNull(database.dynamicPostDao().getPost("restored-post"))
         assertEquals(DynamicPostStatuses.PUBLISHED, post.status)
         assertEquals(600L, post.publishedAt)
+    }
+
+    @Test
+    fun permissionGrantExecutesWaitingOccurrenceExactlyOnceAcrossAppStarts() = runBlocking {
+        var permissionGranted = false
+        repository = RecoverySchedulerRepository(
+            database = database,
+            dao = dao,
+            dynamicPostDao = database.dynamicPostDao(),
+            alarmScheduler = RecoveryAlarmScheduler { alarmAt = it },
+            notifier = ReminderNotifier { reminder, at ->
+                notified += reminder.id to at
+                true
+            },
+            permissionGate = RuntimePermissionGate {
+                if (permissionGranted) null else "android.permission.POST_NOTIFICATIONS"
+            },
+        )
+        dao.insertReminder(reminder(id = "permission", dueAt = 100))
+
+        val waiting = repository.reconcile(RecoveryReconcileReason.APP_START, now = 200)
+        assertEquals(1, waiting.waitingPermission)
+        assertTrue(notified.isEmpty())
+        val waitingCheckpoint = dao.getCheckpoint(SchedulerSourceKinds.REMINDER, "permission", "100")
+        assertEquals(SchedulerCheckpointStatuses.WAITING_PERMISSION, waitingCheckpoint?.status)
+        assertEquals("android.permission.POST_NOTIFICATIONS", waitingCheckpoint?.requiredPermission)
+
+        permissionGranted = true
+        val granted = repository.reconcile(RecoveryReconcileReason.APP_START, now = 300)
+        val repeated = repository.reconcile(RecoveryReconcileReason.APP_START, now = 400)
+
+        assertEquals(1, granted.delivered)
+        assertEquals(0, repeated.delivered)
+        assertEquals(listOf("permission" to 100L), notified)
+        assertEquals(ReminderScheduleStatuses.COMPLETED, dao.getReminder("permission")?.status)
+        assertEquals(1, dao.observeAllDeliveryEvents().first().size)
+    }
+
+    @Test
+    fun dependencyOrderAndOriginalTimeZoneSurviveReconcileAndEdit() = runBlocking {
+        repository.createReminder(
+            actorId = "user:self",
+            title = "dependent",
+            dueAt = 100,
+            originalTimeZoneId = "Asia/Shanghai",
+            now = 0,
+            id = "dependent",
+        )
+        repository.createReminder(
+            actorId = "user:self",
+            title = "prerequisite",
+            dueAt = 200,
+            originalTimeZoneId = "America/New_York",
+            now = 0,
+            id = "prerequisite",
+        )
+        repository.addDependency(
+            actorId = "user:self",
+            dependentKind = SchedulerSourceKinds.REMINDER,
+            dependentId = "dependent",
+            prerequisiteKind = SchedulerSourceKinds.REMINDER,
+            prerequisiteId = "prerequisite",
+            now = 1,
+        )
+
+        val first = repository.reconcile(RecoveryReconcileReason.TIMER, now = 250)
+        val second = repository.reconcile(RecoveryReconcileReason.TIMER, now = 251)
+
+        assertEquals(1, first.waitingDependency)
+        assertEquals(1, first.delivered)
+        assertEquals(1, second.delivered)
+        assertEquals(listOf("prerequisite", "dependent"), notified.map { it.first })
+
+        dao.insertReminder(reminder(id = "timezone", dueAt = 1_000_000).copy(
+            originalTimeZoneId = "America/New_York",
+        ))
+        val edited = repository.updateReminderInOriginalTimeZone(
+            reminderId = "timezone",
+            actorId = "user:self",
+            localDateTime = LocalDateTime.parse("2030-01-15T09:30:00"),
+            now = 500,
+        )
+        val expected = LocalDateTime.parse("2030-01-15T09:30:00")
+            .atZone(ZoneId.of("America/New_York"))
+            .toInstant()
+            .toEpochMilli()
+        assertEquals(expected, edited.dueAt)
+        assertEquals("America/New_York", edited.originalTimeZoneId)
     }
 
     private fun reminder(id: String, dueAt: Long, interval: Long? = null) = ReminderScheduleEntity(

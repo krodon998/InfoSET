@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_41_42_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_42_43_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_43_44_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_44_45_Test
+import me.rerere.rikkahub.data.db.migrations.Migration_45_46_Test
 import me.rerere.rikkahub.data.sync.BackupManagerTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
@@ -38,6 +39,7 @@ import org.junit.runners.Suite
     Migration_42_43_Test::class,
     Migration_43_44_Test::class,
     Migration_44_45_Test::class,
+    Migration_45_46_Test::class,
     BackupManagerTest::class,
 )
 class MemoryInstrumentationSuite

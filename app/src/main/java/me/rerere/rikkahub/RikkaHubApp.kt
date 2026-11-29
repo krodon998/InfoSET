@@ -154,6 +154,19 @@ class RikkaHubApp : Application() {
     }
 
     private fun resumeRecoveryScheduler(restored: Boolean) {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    get<AppScope>().launch(Dispatchers.IO) {
+                        runCatching {
+                            get<RecoverySchedulerRepository>().reconcile(RecoveryReconcileReason.APP_START)
+                        }.onFailure {
+                            Log.e(TAG, "reconcileRecoverySchedulerOnForeground failed", it)
+                        }
+                    }
+                }
+            }
+        )
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 get<RecoverySchedulerRepository>().reconcile(

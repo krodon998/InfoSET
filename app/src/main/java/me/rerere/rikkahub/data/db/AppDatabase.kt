@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
 import me.rerere.rikkahub.data.db.entity.ReminderDeliveryEventEntity
 import me.rerere.rikkahub.data.db.entity.ReminderScheduleEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
+import me.rerere.rikkahub.data.db.entity.SchedulerDependencyEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
@@ -108,9 +109,10 @@ import me.rerere.rikkahub.utils.JsonInstant
         NavigationOriginEntity::class,
         ReminderScheduleEntity::class,
         SchedulerCheckpointEntity::class,
+        SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
     ],
-    version = 45,
+    version = 46,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -144,6 +146,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 42, to = 43),
         AutoMigration(from = 43, to = 44),
         AutoMigration(from = 44, to = 45),
+        AutoMigration(from = 45, to = 46),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
