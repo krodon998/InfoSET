@@ -49,4 +49,22 @@ class NavigatorTest {
         assertEquals(listOf("child", "root"), popped)
         assertEquals(listOf(Screen.Desktop, Screen.ObjectReferences()), stack)
     }
+
+    @Test
+    fun stackReplacementCompletesEveryRemovedCrossAppOrigin() {
+        val stack = mutableListOf<NavKey>(
+            Screen.LockScreen,
+            Screen.Desktop,
+            Screen.ObjectReferences(),
+            Screen.CrossAppRoute("root"),
+            Screen.CrossAppRoute("child"),
+        )
+        val popped = mutableListOf<String>()
+        val navigator = Navigator(stack, popped::add)
+
+        navigator.replaceAppSurface(Screen.Setting)
+
+        assertEquals(listOf("child", "root"), popped)
+        assertEquals(listOf(Screen.LockScreen, Screen.Desktop, Screen.Setting), stack)
+    }
 }

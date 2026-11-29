@@ -12,10 +12,10 @@ import me.rerere.rikkahub.data.repository.NavigationTarget
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.test.assertFailsWith
 
 @RunWith(AndroidJUnit4::class)
 class NavigationOriginDAOTest {
@@ -74,12 +74,14 @@ class NavigationOriginDAOTest {
             requestingActorId = "assistant:aire",
         )
 
-        assertFailsWith<IllegalStateException> {
-            repository.get(origin.entity.id, "assistant:other")
-        }
-        assertFailsWith<IllegalStateException> {
-            repository.complete(origin.entity.id, "assistant:other")
-        }
+        assertTrue(
+            runCatching { repository.get(origin.entity.id, "assistant:other") }
+                .exceptionOrNull() is IllegalStateException
+        )
+        assertTrue(
+            runCatching { repository.complete(origin.entity.id, "assistant:other") }
+                .exceptionOrNull() is IllegalStateException
+        )
     }
 
     @Test

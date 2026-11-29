@@ -16,7 +16,7 @@ class Navigator(
             if (targetIndex != -1) {
                 val removeFromIndex = if (options.popUpToInclusive) targetIndex else targetIndex + 1
                 repeat(backStack.size - removeFromIndex) {
-                    backStack.removeLastOrNull()
+                    removeLastAndCompleteOrigin()
                 }
             }
         }
@@ -29,7 +29,7 @@ class Navigator(
     }
 
     fun clearAndNavigate(screen: Screen) {
-        backStack.clear()
+        while (backStack.isNotEmpty()) removeLastAndCompleteOrigin()
         backStack.add(screen)
     }
 
@@ -46,15 +46,14 @@ class Navigator(
             return
         }
         repeat(backStack.size - desktopIndex - 1) {
-            backStack.removeLastOrNull()
+            removeLastAndCompleteOrigin()
         }
         backStack.add(screen)
     }
 
     fun popBackStack() {
         if (backStack.size > 1) {
-            val removed = backStack.removeLastOrNull()
-            if (removed is Screen.CrossAppRoute) onOriginPopped(removed.originId)
+            removeLastAndCompleteOrigin()
         }
     }
 
@@ -63,6 +62,10 @@ class Navigator(
     }
 
     fun backStackSnapshot(): List<NavKey> = backStack.toList()
+
+    private fun removeLastAndCompleteOrigin(): NavKey? = backStack.removeLastOrNull().also { removed ->
+        if (removed is Screen.CrossAppRoute) onOriginPopped(removed.originId)
+    }
 }
 
 class NavigateOptionsBuilder {
