@@ -1,0 +1,62 @@
+name: Dock preview screenshots
+on:
+  push:
+    branches: [test/dock-glass-preview]
+    paths:
+      - '.github/workflows/dock-preview.yml'
+      - 'tools/dock-preview/**'
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build standalone debug fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dock-results
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' </dev/null > dock-results/sdk.log 2>&1 || { tail -40 dock-results/sdk.log; exit 1; }
+          ./gradlew -p tools/dock-preview assembleDebug --console=plain 2>&1 | tee dock-results/build.log
+      - name: Prepare screenshot runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -c 'from PIL import Image' || { sudo apt-get update -qq && sudo apt-get install -y python3-pil; }
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: /usr/bin/python3 tools/dock-preview/capture.py
+      - name: Save verified screenshots
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dock-api35-screenshots
+          path: |
+            dock-results/A.png
+            dock-results/B.png
+          if-no-files-found: error
+          retention-days: 3
+      - name: Save diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dock-api35-failure
+          path: dock-results/*.log
+          if-no-files-found: warn
+          retention-days: 3
