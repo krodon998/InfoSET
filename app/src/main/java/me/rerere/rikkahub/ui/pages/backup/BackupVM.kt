@@ -19,6 +19,9 @@ import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sync.S3BackupItem
 import me.rerere.rikkahub.data.sync.S3Sync
+import me.rerere.rikkahub.data.sync.BackupCategory
+import me.rerere.rikkahub.data.sync.BackupSelection
+import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
@@ -46,7 +49,8 @@ class BackupVM(
 
     val webDavBackupItems = MutableStateFlow<UiState<List<WebDavBackupItem>>>(UiState.Idle)
     val s3BackupItems = MutableStateFlow<UiState<List<S3BackupItem>>>(UiState.Idle)
-    val localBackupItems = MutableStateFlow(WebDavConfig.BackupItem.entries.toList())
+    val localBackupCategories = MutableStateFlow(BackupCategory.entries.toList())
+    val localBackupApps = MutableStateFlow(InfoSetBackupApp.entries.toList())
 
     init {
         loadBackupFileItems()
@@ -59,8 +63,12 @@ class BackupVM(
         }
     }
 
-    fun updateLocalBackupItems(items: List<WebDavConfig.BackupItem>) {
-        localBackupItems.value = items
+    fun updateLocalBackupCategories(items: List<BackupCategory>) {
+        localBackupCategories.value = items
+    }
+
+    fun updateLocalBackupApps(items: List<InfoSetBackupApp>) {
+        localBackupApps.value = items
     }
 
     fun loadBackupFileItems() {
@@ -99,7 +107,10 @@ class BackupVM(
 
     suspend fun exportToFile(): File {
         val file = webDavSync.prepareBackupFile(
-            settings.value.webDavConfig.copy(items = localBackupItems.value)
+            BackupSelection(
+                categories = localBackupCategories.value,
+                appIds = localBackupApps.value.map(InfoSetBackupApp::appId),
+            )
         )
         recordBackupTime()
         return file
@@ -108,7 +119,10 @@ class BackupVM(
     suspend fun restoreFromLocalFile(file: File) {
         webDavSync.restoreFromLocalFile(
             file,
-            settings.value.webDavConfig.copy(items = localBackupItems.value),
+            BackupSelection(
+                categories = localBackupCategories.value,
+                appIds = localBackupApps.value.map(InfoSetBackupApp::appId),
+            ),
         )
     }
 

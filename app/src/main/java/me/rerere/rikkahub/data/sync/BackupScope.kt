@@ -1,0 +1,123 @@
+package me.rerere.rikkahub.data.sync
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class BackupCategory {
+    SETTINGS,
+    APP_DATA,
+    FILES,
+}
+
+@Serializable
+enum class InfoSetBackupApp(
+    val appId: String,
+    val displayName: String,
+    internal val tables: List<String>,
+) {
+    CHAT(
+        "infoset.chat",
+        "聊天",
+        listOf("conversation_folder", "ConversationEntity", "message_node", "usage_record"),
+    ),
+    MAILBOX("infoset.mailbox", "信箱", listOf("mailbox_letters")),
+    NOW(
+        "infoset.now",
+        "此刻",
+        listOf("shared_state_event", "dynamic_post", "dynamic_post_object", "dynamic_post_interaction"),
+    ),
+    MEMORY(
+        "infoset.memory",
+        "记忆",
+        listOf(
+            "memory_file",
+            "memory_consolidation",
+            "memory_atom",
+            "memory_recall_trace",
+            "memory_recall_candidate",
+        ),
+    ),
+    MEDIA(
+        "infoset.media",
+        "媒体创作",
+        listOf(
+            "GenMediaEntity",
+            "media_creation_session",
+            "media_creation_node",
+            "media_creation_record",
+            "translation_history",
+        ),
+    ),
+    WORKSPACE(
+        "infoset.workspace",
+        "工作区",
+        listOf("workspaces", "github_repository_binding"),
+    ),
+    ACTIVITY("infoset.activity", "活动日志", listOf("activity_journal"));
+
+    companion object {
+        val allIds: List<String> = entries.map(InfoSetBackupApp::appId)
+
+        fun requireKnown(ids: Collection<String>): List<InfoSetBackupApp> {
+            val unique = ids.map(String::trim).filter(String::isNotEmpty).distinct()
+            return unique.map { id ->
+                entries.firstOrNull { it.appId == id }
+                    ?: throw IllegalArgumentException("Unknown backup app: $id")
+            }
+        }
+    }
+}
+
+@Serializable
+data class BackupSelection(
+    val categories: List<BackupCategory> = BackupCategory.entries,
+    val appIds: List<String> = InfoSetBackupApp.allIds,
+) {
+    fun validated(): BackupSelection {
+        val cleanCategories = categories.distinct()
+        require(cleanCategories.isNotEmpty()) { "Select at least one backup category" }
+        val cleanApps = InfoSetBackupApp.requireKnown(appIds).map(InfoSetBackupApp::appId)
+        if (BackupCategory.APP_DATA in cleanCategories) {
+            require(cleanApps.isNotEmpty()) { "Select at least one app" }
+        }
+        return copy(categories = cleanCategories, appIds = cleanApps)
+    }
+
+    val isAllApps: Boolean
+        get() = appIds.toSet() == InfoSetBackupApp.allIds.toSet()
+
+    val isSingleAppExport: Boolean
+        get() = categories == listOf(BackupCategory.APP_DATA) && appIds.size == 1
+
+    companion object {
+        fun all() = BackupSelection()
+
+        fun legacy(includeDatabase: Boolean, includeFiles: Boolean) = BackupSelection(
+            categories = buildList {
+                add(BackupCategory.SETTINGS)
+                if (includeDatabase) add(BackupCategory.APP_DATA)
+                if (includeFiles) add(BackupCategory.FILES)
+            },
+        )
+    }
+}
+
+@Serializable
+data class InfoSetBackupManifest(
+    val format: String = FORMAT,
+    val version: Int = VERSION,
+    val createdAt: Long,
+    val databaseSchemaVersion: Int?,
+    val selection: BackupSelection,
+) {
+    init {
+        require(format == FORMAT) { "Unsupported backup format" }
+        require(version == VERSION) { "Unsupported backup manifest version: $version" }
+    }
+
+    companion object {
+        const val FORMAT = "infoset-backup"
+        const val VERSION = 2
+        const val ARCHIVE_PATH = "infoset-backup-manifest.json"
+    }
+}
