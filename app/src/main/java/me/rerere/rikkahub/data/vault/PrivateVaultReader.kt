@@ -13,6 +13,12 @@ internal enum class VaultEntrance { HABITAT, CHAT }
 internal data class PrivateVaultRef(val id: UUID)
 internal class PrivateVaultEntry(val ref: PrivateVaultRef, val version: String, val plaintext: String)
 
+internal interface VaultReadingGrant {
+    val ref: PrivateVaultRef
+    val expiresAt: Long
+    suspend fun read(ref: PrivateVaultRef): PrivateVaultEntry
+}
+
 internal class PrivateVaultReader(
     private val home: DaddyHomeRepository,
     private val fetch: suspend (PrivateVaultRef) -> PrivateVaultEntry,

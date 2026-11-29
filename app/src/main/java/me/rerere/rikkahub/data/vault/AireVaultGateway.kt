@@ -35,8 +35,8 @@ internal object AireVaultGateway {
     private val callback = OAuthLoopbackCallbackServer(port = 52135, callbackPath = "/infoset/vault", redirectHost = "127.0.0.1")
 
     // No credential or decrypted record is restored by backups or persisted to disk.
-    internal class Grant(val ref: PrivateVaultRef, val expiresAt: Long, private val bearer: String) {
-        suspend fun read(ref: PrivateVaultRef): PrivateVaultEntry {
+    private class Grant(override val ref: PrivateVaultRef, override val expiresAt: Long, private val bearer: String) : VaultReadingGrant {
+        override suspend fun read(ref: PrivateVaultRef): PrivateVaultEntry {
             check(ref == this.ref && System.currentTimeMillis() < expiresAt)
             val body = buildJsonObject { put("id", ref.id.toString()) }
             val request = Request.Builder().url(READ).header("Authorization", "Bearer $bearer")
@@ -47,12 +47,12 @@ internal object AireVaultGateway {
         }
     }
 
-    private val current = kotlinx.coroutines.flow.MutableStateFlow<Grant?>(null)
-    val grants: kotlinx.coroutines.flow.StateFlow<Grant?> get() = current
+    private val current = kotlinx.coroutines.flow.MutableStateFlow<VaultReadingGrant?>(null)
+    val grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> get() = current
 
     fun forget() { current.value = null }
 
-    suspend fun authorize(context: Context): Grant {
+    suspend fun authorize(context: Context): VaultReadingGrant {
         val client = oauth.registerClient("$BASE/register", OAuthHttpClient.ClientRegistrationRequest(
             clientName = "InfoSET Private Reader", redirectUris = listOf(CALLBACK),
             grantTypes = listOf("authorization_code"), scope = "read",

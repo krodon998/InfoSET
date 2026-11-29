@@ -37,10 +37,14 @@ fun HabitatPage() {
 }
 
 @Composable
-internal fun ProtectedVaultReader(entrance: VaultEntrance, onClose: () -> Unit) {
-    val home = koinInject<DaddyHomeRepository>()
+internal fun ProtectedVaultReader(
+    entrance: VaultEntrance,
+    home: DaddyHomeRepository = koinInject(),
+    grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> = AireVaultGateway.grants,
+    onClose: () -> Unit,
+) {
     val scopes = remember(home) { home.observeGrants() }.collectAsState(initial = emptyList())
-    val grant by AireVaultGateway.grants.collectAsState()
+    val grant by grants.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var reading by remember { mutableStateOf(false) }
