@@ -118,6 +118,7 @@ val appModule = module {
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
             recoverySchedulerRepository = get(),
+            appLocalSearchRuntime = get(),
             conversationRepository = get(),
             localTools = get(),
             mcpManager = get(),

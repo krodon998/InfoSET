@@ -27,6 +27,12 @@ import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.search.AppDrawerNavigationSearchProvider
+import me.rerere.rikkahub.data.search.AppLocalSearchRuntime
+import me.rerere.rikkahub.data.search.AppLocalSearchStateStore
+import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
+import me.rerere.rikkahub.data.search.SettingsAppLocalSearchStateStore
+import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.workspace.ProotShellRunner
@@ -44,6 +50,19 @@ import java.io.File
 val repositoryModule = module {
     single {
         ConversationRepository(get(), get(), get(), get(), get(), get())
+    }
+
+    single<AppLocalSearchStateStore> { SettingsAppLocalSearchStateStore(get()) }
+
+    single {
+        AppLocalSearchRuntime(
+            providers = listOf(
+                ChatAppLocalSearchProvider(get()),
+                SettingsNavigationSearchProvider(get()),
+                AppDrawerNavigationSearchProvider(get()),
+            ),
+            stateStore = get(),
+        )
     }
 
     single {
