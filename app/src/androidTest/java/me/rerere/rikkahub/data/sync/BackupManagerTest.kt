@@ -28,6 +28,9 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.repository.NavigationOriginRepository
+import me.rerere.rikkahub.data.repository.NavigationSourceState
+import me.rerere.rikkahub.data.repository.NavigationTarget
 import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
@@ -486,6 +489,43 @@ class BackupManagerTest {
         assertEquals("media:stable", restoredObject.ref)
         assertEquals(comment.id, restoredComment.id)
         assertEquals("等你发出来。", restoredComment.value)
+    }
+
+    @Test fun navigationPathStateSurvivesWholeHouseRestore() = runBlocking {
+        val repository = NavigationOriginRepository(liveDatabase.navigationOriginDao(), JsonInstant)
+        val origin = repository.create(
+            actorId = "user:self",
+            source = NavigationTarget("infoset.settings", "object_references"),
+            sourceState = NavigationSourceState(
+                selectedTab = "references",
+                filter = "AVAILABLE",
+                scrollIndex = 12,
+                scrollOffset = 27,
+                anchor = "edge-backup",
+            ),
+            destination = NavigationTarget(
+                "infoset.mailbox",
+                "mailbox_letter",
+                "letter",
+                "letter-backup",
+            ),
+            requestingActorId = "user:self",
+            now = 8_000,
+        )
+
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        val restored = NavigationOriginRepository(liveDatabase.navigationOriginDao(), JsonInstant)
+            .get(origin.entity.id, "user:self")!!
+        assertEquals("AVAILABLE", restored.sourceState.filter)
+        assertEquals(12, restored.sourceState.scrollIndex)
+        assertEquals(27, restored.sourceState.scrollOffset)
+        assertEquals("edge-backup", restored.sourceState.anchor)
+        assertEquals("letter-backup", restored.destination.objectId)
     }
 
     @Test fun githubCredentialNoBackupBlobNeverEntersWholeHouseArchive() = runBlocking {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -61,6 +62,7 @@ import me.rerere.rikkahub.data.db.dao.ReadyLetterProjection
 import me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
+import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
 import java.time.Instant
@@ -404,10 +406,15 @@ private fun EnvelopeLines(modifier: Modifier = Modifier) {
 @Composable
 fun MailboxLetterPage(
     id: String,
+    restoredNavigationState: NavigationSourceState? = null,
     dao: MailboxLetterDAO = koinInject(),
 ) {
     var letter by remember(id) { mutableStateOf<MailboxLetterEntity?>(null) }
     var loaded by remember(id) { mutableStateOf(false) }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = restoredNavigationState?.scrollIndex ?: 0,
+        initialFirstVisibleItemScrollOffset = restoredNavigationState?.scrollOffset ?: 0,
+    )
     LaunchedEffect(id) {
         letter = dao.open(id, System.currentTimeMillis())
         loaded = true
@@ -444,6 +451,7 @@ fun MailboxLetterPage(
             }
 
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

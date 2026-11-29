@@ -67,6 +67,8 @@ import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
@@ -77,6 +79,7 @@ import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.ui.context.rebuiltCrossAppStack
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.hooks.rememberCustomAsrState
@@ -118,6 +121,7 @@ import me.rerere.rikkahub.ui.pages.imggen.ImageGenPage
 import me.rerere.rikkahub.ui.pages.log.LogPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxPage
+import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
@@ -318,6 +322,7 @@ class RouteActivity : ComponentActivity() {
         val tts = rememberCustomTtsState()
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
+        val navigationOriginRepository = koinInject<NavigationOriginRepository>()
         LaunchedEffect(tts) {
             eventBus.events.collect { event ->
                 when (event) {
@@ -339,6 +344,18 @@ class RouteActivity : ComponentActivity() {
         }
 
         val backStack = rememberNavBackStack(Screen.LockScreen)
+        LaunchedEffect(backStack.lastOrNull()) {
+            val route = backStack.lastOrNull() as? Screen.CrossAppRoute ?: return@LaunchedEffect
+            runCatching {
+                navigationOriginRepository.pathTo(route.originId, INFOSET_USER_ACTOR_ID)
+            }.onSuccess { path ->
+                val rebuilt = rebuiltCrossAppStack(backStack, path)
+                if (rebuilt != backStack.toList()) {
+                    backStack.clear()
+                    backStack.addAll(rebuilt)
+                }
+            }
+        }
         SideEffect {
             navStack = backStack
             if (shellUnlocked) drainPendingIntents()
@@ -346,7 +363,11 @@ class RouteActivity : ComponentActivity() {
 
         SharedTransitionLayout {
             CompositionLocalProvider(
-                LocalNavController provides Navigator(backStack),
+                LocalNavController provides Navigator(backStack) { originId ->
+                    lifecycleScope.launch {
+                        navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
+                    }
+                },
                 LocalSharedTransitionScope provides this,
                 LocalSettings provides settings,
                 LocalToaster provides toastState,
@@ -373,7 +394,15 @@ class RouteActivity : ComponentActivity() {
                                 if (backStack.lastOrNull() == Screen.Desktop) {
                                     shellUnlocked = false
                                 }
-                                backStack.removeLastOrNull()
+                                val removed = backStack.removeLastOrNull()
+                                if (removed is Screen.CrossAppRoute) {
+                                    lifecycleScope.launch {
+                                        navigationOriginRepository.complete(
+                                            removed.originId,
+                                            INFOSET_USER_ACTOR_ID,
+                                        )
+                                    }
+                                }
                             }
                         },
                         transitionSpec = {
@@ -557,8 +586,15 @@ class RouteActivity : ComponentActivity() {
                                 InfoOsSettingsPage(key.section, key.detail)
                             }
 
-                            entry<Screen.ObjectReferences> {
-                                ObjectReferencePage()
+                            entry<Screen.ObjectReferences> { key ->
+                                ObjectReferencePage(restoreOriginId = key.restoreOriginId)
+                            }
+
+                            entry<Screen.CrossAppRoute> { key ->
+                                CrossAppRoutePage(
+                                    originId = key.originId,
+                                    restoreFromChildOriginId = key.restoreFromChildOriginId,
+                                )
                             }
 
                             entry<Screen.CrossAppOperations> {
@@ -885,7 +921,13 @@ sealed interface Screen : NavKey {
     data class InfoOsSetting(val section: String, val detail: String = "") : Screen
 
     @Serializable
-    data object ObjectReferences : Screen
+    data class ObjectReferences(val restoreOriginId: String? = null) : Screen
+
+    @Serializable
+    data class CrossAppRoute(
+        val originId: String,
+        val restoreFromChildOriginId: String? = null,
+    ) : Screen
 
     @Serializable
     data object CrossAppOperations : Screen

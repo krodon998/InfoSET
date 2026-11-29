@@ -4,7 +4,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.Screen
 
-class Navigator(private val backStack: MutableList<NavKey>) {
+class Navigator(
+    private val backStack: MutableList<NavKey>,
+    private val onOriginPopped: (String) -> Unit = {},
+) {
     fun navigate(screen: Screen, builder: NavigateOptionsBuilder.() -> Unit = {}) {
         val options = NavigateOptionsBuilder().apply(builder)
 
@@ -13,7 +16,7 @@ class Navigator(private val backStack: MutableList<NavKey>) {
             if (targetIndex != -1) {
                 val removeFromIndex = if (options.popUpToInclusive) targetIndex else targetIndex + 1
                 repeat(backStack.size - removeFromIndex) {
-                    backStack.removeLastOrNull()
+                    removeLastAndCompleteOrigin()
                 }
             }
         }
@@ -26,7 +29,7 @@ class Navigator(private val backStack: MutableList<NavKey>) {
     }
 
     fun clearAndNavigate(screen: Screen) {
-        backStack.clear()
+        while (backStack.isNotEmpty()) removeLastAndCompleteOrigin()
         backStack.add(screen)
     }
 
@@ -43,13 +46,25 @@ class Navigator(private val backStack: MutableList<NavKey>) {
             return
         }
         repeat(backStack.size - desktopIndex - 1) {
-            backStack.removeLastOrNull()
+            removeLastAndCompleteOrigin()
         }
         backStack.add(screen)
     }
 
     fun popBackStack() {
-        if (backStack.size > 1) backStack.removeLastOrNull()
+        if (backStack.size > 1) {
+            removeLastAndCompleteOrigin()
+        }
+    }
+
+    fun navigateCrossApp(originId: String) {
+        navigate(Screen.CrossAppRoute(originId = originId))
+    }
+
+    fun backStackSnapshot(): List<NavKey> = backStack.toList()
+
+    private fun removeLastAndCompleteOrigin(): NavKey? = backStack.removeLastOrNull().also { removed ->
+        if (removed is Screen.CrossAppRoute) onOriginPopped(removed.originId)
     }
 }
 

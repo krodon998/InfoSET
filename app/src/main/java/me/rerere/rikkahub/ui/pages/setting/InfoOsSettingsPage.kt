@@ -417,7 +417,7 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.ObjectReferences) },
+                            onClick = { navController.navigate(Screen.ObjectReferences()) },
                             headlineContent = { Text(stringResource(R.string.object_reference_page_title)) },
                             supportingContent = { Text(stringResource(R.string.object_reference_setting_description)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },

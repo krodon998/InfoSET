@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
@@ -73,6 +74,17 @@ class ObjectReferenceRepository(
 
     fun observeActorEdges(actorId: String): Flow<List<ObjectReferenceEdgeEntity>> =
         if (actorId == INFOSET_USER_ACTOR_ID) dao.observeAllEdges() else dao.observeActorEdges(actorId)
+
+    fun observeOwnerEdges(
+        owner: ObjectRef,
+        requestingActorId: String,
+    ): Flow<List<ObjectReferenceEdgeEntity>> = dao.observeOwnerEdges(
+        ownerAppId = owner.sourceAppId,
+        ownerObjectType = owner.objectType,
+        ownerObjectId = owner.objectId,
+    ).map { edges ->
+        edges.onEach { requireOwnerAccess(it.ownerActorId, requestingActorId) }
+    }
 
     suspend fun listActorEdges(actorId: String): List<ObjectReferenceEdgeEntity> =
         if (actorId == INFOSET_USER_ACTOR_ID) {

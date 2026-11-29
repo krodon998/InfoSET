@@ -67,6 +67,7 @@ jobs:
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
             --tests me.rerere.rikkahub.ui.context.NavigatorTest \
+            --tests me.rerere.rikkahub.ui.context.CrossAppNavigationTest \
             --tests me.rerere.rikkahub.data.ai.tools.local.MailboxToolTest \
             --tests me.rerere.rikkahub.data.gifts.DelayedBoxImporterTest \
             --tests me.rerere.rikkahub.data.gifts.MonthlyLifeLettersImporterTest \
@@ -117,14 +118,14 @@ jobs:
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
         with:
-          name: room-schema-v43
-          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/43.json
+          name: room-schema-v44
+          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/44.json
           if-no-files-found: error
           retention-days: 3
 
       - name: Verify Room schema
         run: |
-          schema=app/schemas/me.rerere.rikkahub.data.db.AppDatabase/43.json
+          schema=app/schemas/me.rerere.rikkahub.data.db.AppDatabase/44.json
           test -f "$schema"
           test -z "$(git status --porcelain -- "$schema")"
 
@@ -233,7 +234,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 35, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 40, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

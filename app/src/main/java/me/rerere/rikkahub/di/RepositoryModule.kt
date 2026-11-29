@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
+import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -79,6 +80,10 @@ val repositoryModule = module {
 
     single {
         CrossAppOperationRepository(database = get(), dao = get(), handlers = get())
+    }
+
+    single {
+        NavigationOriginRepository(dao = get(), json = get())
     }
 
     single {
