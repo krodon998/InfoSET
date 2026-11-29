@@ -46,21 +46,37 @@ def capture():
         return command("adb", "-s", serials[0], *args)
     def shell(*args):
         return adb("shell", *args).decode().strip()
-    def node(label):
-        until = time.monotonic() + 35
+    def node(label, seconds=55):
+        until = time.monotonic() + seconds
+        remote = "/data/local/tmp/dock-fixture.xml"
+        details = "No hierarchy returned"
         while time.monotonic() < until:
-            shell("uiautomator", "dump", "/data/local/tmp/dock-fixture.xml")
-            root = ET.fromstring(shell("cat", "/data/local/tmp/dock-fixture.xml"))
-            for item in root.iter("node"):
-                if item.get("package") == PACKAGE and label in (item.get("text"), item.get("content-desc")):
-                    return tuple(map(int, re.findall(r"\d+", item.attrib["bounds"])))
-            time.sleep(0.4)
-        raise RuntimeError("Missing UI node: " + label)
+            try:
+                shell("rm", "-f", remote)
+                dump = shell("uiautomator", "dump", remote)
+                if "dumped to" not in dump:
+                    details = dump
+                    time.sleep(0.6)
+                    continue
+                root = ET.fromstring(shell("cat", remote))
+                nodes = list(root.iter("node"))
+                for item in nodes:
+                    if item.get("package") == PACKAGE and label in (item.get("text"), item.get("content-desc")):
+                        bounds = tuple(map(int, re.findall(r"\d+", item.attrib["bounds"])))
+                        if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                            return bounds
+                packages = sorted({item.get("package", "") for item in nodes})
+                labels = sorted({item.get("text") or item.get("content-desc") or "" for item in nodes if item.get("package") == PACKAGE})
+                details = f"Visible packages: {packages}; fixture labels: {labels}"
+            except (subprocess.SubprocessError, ET.ParseError) as exc:
+                details = str(exc)
+            time.sleep(0.6)
+        raise RuntimeError(f"Missing UI node: {label}; {details}")
     def tap(label):
         l, t, r, b = node(label)
         shell("input", "tap", str((l+r)//2), str((t+b)//2))
-    def frame(label):
-        bounds = node(label)
+    def frame(label, seconds=55):
+        bounds = node(label, seconds)
         time.sleep(1)
         return Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB"), bounds
     if shell("getprop", "sys.boot_completed") != "1" or shell("getprop", "ro.build.version.sdk") != "35":
@@ -74,9 +90,29 @@ def capture():
     apks = list(Path("tools/dock-preview/build/outputs/apk/debug").glob("*.apk"))
     if len(apks) != 1:
         raise RuntimeError("Expected one debug APK")
-    adb("install", "-r", str(apks[0]))
-    shell("am", "start", "-W", "-n", PACKAGE + "/" + ACTIVITY)
-    a, bounds = frame("Dock solid")
+    install = adb("install", "-r", str(apks[0])).decode().strip()
+    if "Success" not in install:
+        raise RuntimeError("Fixture install did not succeed: " + install)
+    def launch():
+        shell("input", "keyevent", "KEYCODE_WAKEUP")
+        shell("wm", "dismiss-keyguard")
+        shell("cmd", "statusbar", "collapse")
+        result = shell("am", "start", "-W", "-S", "-n", PACKAGE + "/" + ACTIVITY)
+        print(result, flush=True)
+        if "Status: ok" not in result:
+            raise RuntimeError("Fixture launch failed: " + result)
+    launch()
+    try:
+        a, bounds = frame("Dock solid", seconds=30)
+    except RuntimeError as exc:
+        print(f"Retrying initial launch once: {exc}", flush=True)
+        launch()
+        try:
+            a, bounds = frame("Dock solid", seconds=55)
+        except RuntimeError:
+            crash = shell("logcat", "-b", "crash", "-d", "-t", "120")
+            (OUT / "emulator-crash.log").write_text(crash, encoding="utf-8")
+            raise
     tap("B 折射")
     b, other = frame("Dock Haze")
     tap("A 实色")
