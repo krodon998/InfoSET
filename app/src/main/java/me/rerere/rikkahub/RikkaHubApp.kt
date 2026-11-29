@@ -31,6 +31,8 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
@@ -58,13 +60,15 @@ const val CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID = "chat_live_update"
 const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
 const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
+const val REMINDER_NOTIFICATION_CHANNEL_ID = "infoset_reminders"
 
 class RikkaHubApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Restore files and settings before eager Koin singletons or workers can access them.
+        var restored = false
         try {
-            val restored = runBlocking(Dispatchers.IO) {
+            restored = runBlocking(Dispatchers.IO) {
                 BackupManager.applyPendingRestore(this@RikkaHubApp, JsonInstant)
             }
             if (restored) {
@@ -115,6 +119,7 @@ class RikkaHubApp : Application() {
         // Resume media generations interrupted by the last process death
         resumeMediaCreations()
         resumeMemoryConsolidation()
+        resumeRecoveryScheduler(restored)
 
         // Increment launch count
         incrementLaunchCount()
@@ -144,6 +149,22 @@ class RikkaHubApp : Application() {
                 get<MemoryConsolidationScheduler>().resumePending()
             }.onFailure {
                 Log.e(TAG, "resumeMemoryConsolidation failed", it)
+            }
+        }
+    }
+
+    private fun resumeRecoveryScheduler(restored: Boolean) {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                get<RecoverySchedulerRepository>().reconcile(
+                    reason = if (restored) {
+                        RecoveryReconcileReason.RESTORE
+                    } else {
+                        RecoveryReconcileReason.APP_START
+                    },
+                )
+            }.onFailure {
+                Log.e(TAG, "resumeRecoveryScheduler failed", it)
             }
         }
     }
@@ -302,6 +323,13 @@ class RikkaHubApp : Application() {
             .setShowBadge(false)
             .build()
         notificationManager.createNotificationChannel(memoryDreamChannel)
+
+        val reminderChannel = NotificationChannelCompat
+            .Builder(REMINDER_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName("InfoSET 提醒")
+            .setVibrationEnabled(true)
+            .build()
+        notificationManager.createNotificationChannel(reminderChannel)
     }
 
     override fun onTerminate() {

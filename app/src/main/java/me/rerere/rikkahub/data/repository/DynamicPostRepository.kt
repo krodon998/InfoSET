@@ -23,6 +23,7 @@ data class DynamicPostObjectDraft(
 
 class DynamicPostRepository(
     private val dao: DynamicPostDAO,
+    private val recoveryScheduler: RecoverySchedulerRepository? = null,
 ) {
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeTimeline(limit)
@@ -79,7 +80,7 @@ class DynamicPostRepository(
     ): DynamicPostEntity {
         require(originalTimeZoneId.isNotBlank()) { "originalTimeZoneId must not be blank" }
         require(scheduledAt > now) { "scheduledAt must be in the future" }
-        return createPost(
+        val post = createPost(
             id = id,
             authorId = authorId,
             authorLabel = authorLabel,
@@ -92,6 +93,8 @@ class DynamicPostRepository(
             sourceRef = sourceRef,
             now = now,
         )
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
+        return post
     }
 
     suspend fun publishNow(
@@ -163,6 +166,7 @@ class DynamicPostRepository(
                 objects = objects?.toRows(postId, now),
             ) == 1
         ) { "pending post could not be updated" }
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
         return requireNotNull(dao.getPost(postId))
     }
 
@@ -174,6 +178,7 @@ class DynamicPostRepository(
         check(dao.publish(postId, actorId, now, now) == 1) {
             "Only your draft or scheduled post can be published"
         }
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
         return requireNotNull(dao.getPost(postId))
     }
 
@@ -233,6 +238,7 @@ class DynamicPostRepository(
         check(dao.deletePostContent(postId, actorId, now)) {
             "Only your existing post can be deleted"
         }
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
         return requireNotNull(dao.getPost(postId))
     }
 

@@ -32,6 +32,8 @@ import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
+import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
@@ -250,6 +252,58 @@ class BackupManagerTest {
             "after-backup",
             liveDatabase.dynamicPostDao().getPost("now-kept")!!.body,
         )
+    }
+
+    @Test(timeout = 120_000) fun repeatedWholeRestoreKeepsPublishedOccurrenceLedger() = runBlocking {
+        liveDatabase.dynamicPostDao().insertPost(
+            DynamicPostEntity(
+                id = "repeat-restore-post",
+                authorId = "assistant:aire",
+                authorLabel = "Aire",
+                body = "只补发一次",
+                status = DynamicPostStatuses.SCHEDULED,
+                scheduledAt = 200,
+                originalTimeZoneId = "Asia/Shanghai",
+                sourceKind = "TEST",
+                createdAt = 100,
+                updatedAt = 100,
+            )
+        )
+        val selection = BackupSelection(
+            categories = listOf(BackupCategory.APP_DATA),
+            appIds = InfoSetBackupApp.allIds,
+        )
+        val archive = manager.createBackup(selection)
+
+        manager.stageRestore(archive, selection)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+        RecoverySchedulerRepository(
+            database = liveDatabase,
+            dao = liveDatabase.recoveryScheduleDao(),
+            dynamicPostDao = liveDatabase.dynamicPostDao(),
+        ).reconcile(RecoveryReconcileReason.RESTORE, now = 600)
+        assertEquals(600L, liveDatabase.dynamicPostDao().getPost("repeat-restore-post")?.publishedAt)
+
+        manager = BackupManager(
+            context,
+            liveDatabase,
+            GlobalContext.get().get<SettingsStore>(),
+            JsonInstant,
+        )
+        manager.stageRestore(archive, selection)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+        val second = RecoverySchedulerRepository(
+            database = liveDatabase,
+            dao = liveDatabase.recoveryScheduleDao(),
+            dynamicPostDao = liveDatabase.dynamicPostDao(),
+        ).reconcile(RecoveryReconcileReason.RESTORE, now = 900)
+
+        assertEquals(0, second.published)
+        assertEquals(600L, liveDatabase.dynamicPostDao().getPost("repeat-restore-post")?.publishedAt)
     }
 
     @Test fun launchCountStaysInSettingsJsonThroughBackupAndStaging() = runBlocking {

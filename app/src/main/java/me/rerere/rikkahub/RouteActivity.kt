@@ -129,6 +129,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferencePage
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
+import me.rerere.rikkahub.ui.pages.setting.RecoverySchedulerPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
@@ -601,6 +602,10 @@ class RouteActivity : ComponentActivity() {
                                 CrossAppOperationPage()
                             }
 
+                            entry<Screen.RecoveryScheduler> {
+                                RecoverySchedulerPage()
+                            }
+
                             entry<Screen.Backup> {
                                 BackupPage()
                             }
@@ -931,6 +936,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object CrossAppOperations : Screen
+
+    @Serializable
+    data object RecoveryScheduler : Screen
 
     @Serializable
     data object Backup : Screen

@@ -431,6 +431,14 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
+                            onClick = { navController.navigate(Screen.RecoveryScheduler) },
+                            headlineContent = { Text(stringResource(R.string.recovery_scheduler_page_title)) },
+                            supportingContent = {
+                                Text(stringResource(R.string.recovery_scheduler_setting_description))
+                            },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.SettingFiles) },
                             headlineContent = { Text(stringResource(R.string.setting_page_chat_storage)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },

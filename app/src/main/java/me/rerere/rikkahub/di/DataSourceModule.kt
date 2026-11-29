@@ -167,6 +167,10 @@ val dataSourceModule = module {
         get<AppDatabase>().navigationOriginDao()
     }
 
+    single {
+        get<AppDatabase>().recoveryScheduleDao()
+    }
+
     single { DaddyHomeRepository(dao = get()) }
 
     single {

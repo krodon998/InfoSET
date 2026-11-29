@@ -19,6 +19,9 @@ import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
+import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.repository.ReminderNotifier
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
@@ -30,6 +33,8 @@ import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.ssh.SshConnectionPool
+import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
+import me.rerere.rikkahub.service.AndroidReminderNotifier
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import java.io.File
@@ -55,8 +60,22 @@ val repositoryModule = module {
         SharedStateRepository(get())
     }
 
+    single<RecoveryAlarmScheduler> { AndroidRecoveryAlarmScheduler(get()) }
+
+    single<ReminderNotifier> { AndroidReminderNotifier(get()) }
+
     single {
-        DynamicPostRepository(get())
+        RecoverySchedulerRepository(
+            database = get(),
+            dao = get(),
+            dynamicPostDao = get(),
+            alarmScheduler = get(),
+            notifier = get(),
+        )
+    }
+
+    single {
+        DynamicPostRepository(get(), get())
     }
 
     single {
