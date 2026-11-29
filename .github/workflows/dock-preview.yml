@@ -61,6 +61,7 @@ jobs:
           path: |
             dock-results/A.png
             dock-results/B.png
+            dock-results/Counts.png
           if-no-files-found: error
           retention-days: 3
       - name: Save diagnostic logs
