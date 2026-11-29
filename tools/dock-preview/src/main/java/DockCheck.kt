@@ -120,8 +120,20 @@ private fun DockMaterialSample(requestGlass: Boolean) {
         // Only this synthetic wallpaper owns a source. Controls are later siblings.
         Canvas(Modifier.fillMaxSize().then(if (wallpaper != null) Modifier.hazeSource(wallpaper) else Modifier)) {
             drawRect(Color(0xFFE2EFE9))
-            drawCircle(Color(0xFF719F9A), size.width * 0.55f, Offset(size.width * 0.27f, size.height))
-            drawCircle(Color(0xFFB2CAD4), size.width * 0.45f, Offset(size.width, size.height * 0.85f))
+            // Synthetic calibration bands cross both Dock edges, unlike a flat backdrop.
+            // Compare where each band meets the rim in A and B; this is not a product wallpaper.
+            drawLine(
+                color = Color(0xFF719F9A),
+                start = Offset(size.width * 0.11f, size.height * 0.29f),
+                end = Offset(size.width * 0.45f, size.height * 0.71f),
+                strokeWidth = size.width * 0.16f,
+            )
+            drawLine(
+                color = Color(0xFF819CBD),
+                start = Offset(size.width * 0.53f, size.height * 0.25f),
+                end = Offset(size.width * 0.93f, size.height * 0.75f),
+                strokeWidth = size.width * 0.13f,
+            )
         }
         DesktopDock(
             settings = remember { InfoOsSettings() },
