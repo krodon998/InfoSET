@@ -11,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,6 +111,8 @@ import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
 import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
+import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
@@ -528,31 +533,57 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.SoftwareHome>(
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                             ) {
-                                SoftwareHomePage(
-                                    authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
-                                    onOpenHabitat = {
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
-                                    },
-                                    onOpenMailbox = {
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
-                                    },
-                                    onOpenMoment = { id ->
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
-                                    },
-                                    onOpenChat = {
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                            backStack.add(initialChatScreen)
-                                        }
-                                    },
-                                )
+                                NavObjectContinuity {
+                                    SoftwareHomePage(
+                                        authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                        onOpenHabitat = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
+                                        },
+                                        onOpenMailbox = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
+                                        },
+                                        onOpenMoment = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
+                                        },
+                                        onOpenMomentFrom = { id, source ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id, source))
+                                        },
+                                        onOpenChat = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                backStack.add(initialChatScreen)
+                                            }
+                                        },
+                                        onOpenMemory = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                backStack.add(Screen.AssistantMemory(settings.assistantId.toString()))
+                                            }
+                                        },
+                                        onOpenDaddyHome = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.DaddyHome)
+                                        },
+                                    )
+                                }
                             }
 
-                            entry<Screen.SoftwareMoment> { key ->
-                                MomentDetailPage(
-                                    postId = key.postId,
-                                    authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
-                                    onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
-                                )
+                            // 此刻 detail: the source page stays under while the panel and photo fly
+                            // (shared objects); back / predictive back reverses the same transition.
+                            entry<Screen.SoftwareMoment>(
+                                metadata = NavDisplay.transitionSpec {
+                                    fadeIn(tween(if (systemReducedMotion()) 0 else 200)) togetherWith ExitTransition.KeepUntilTransitionsFinished
+                                } + NavDisplay.popTransitionSpec {
+                                    EnterTransition.None togetherWith fadeOut(tween(if (systemReducedMotion()) 0 else 280))
+                                } + NavDisplay.predictivePopTransitionSpec {
+                                    EnterTransition.None togetherWith fadeOut(tween(if (systemReducedMotion()) 0 else 280))
+                                }
+                            ) { key ->
+                                NavObjectContinuity {
+                                    MomentDetailPage(
+                                        postId = key.postId,
+                                        authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                        onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                        source = key.source,
+                                    )
+                                }
                             }
 
                             entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
@@ -931,7 +962,7 @@ sealed interface Screen : NavKey {
     data object SoftwareHome : Screen
 
     @Serializable
-    data class SoftwareMoment(val postId: String) : Screen
+    data class SoftwareMoment(val postId: String, val source: String = "timeline") : Screen
 
     @Serializable
     data object Habitat : Screen

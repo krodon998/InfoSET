@@ -1,72 +1,62 @@
 package me.rerere.rikkahub.ui.pages.software
 
-import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.platform.LocalDensity
-import kotlin.math.sqrt
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.text.DateFormat
-import java.util.Date
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
+import me.rerere.rikkahub.data.repository.ActivityRange
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
+import me.rerere.rikkahub.ui.pages.software.visual.DemoVisualSource
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.HomeComposerState
+import me.rerere.rikkahub.ui.pages.software.visual.HomeNode
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetHomeScreen
+import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
+import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
+import me.rerere.rikkahub.ui.pages.software.visual.homeItemKeys
+import me.rerere.rikkahub.ui.pages.software.visual.timeLabel
 import org.koin.androidx.compose.koinViewModel
+import org.koin.core.context.GlobalContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/*
+ * 此间 · Infoset software home. Real data: the 此刻 timeline (DynamicPostRepository), the
+ * publish composer, mailbox counts and today's activity count. The 视觉样片 block below the
+ * timeline is the isolated demo visual source (see visual/DemoVisualSource.kt) and only appears
+ * while no real moment carries a photo.
+ */
+
+fun PublishedMomentRow.toUi() = MomentUi(
+    id = post.id,
+    author = post.authorLabel,
+    aire = post.authorId != INFOSET_USER_ACTOR_ID,
+    publishedAt = post.publishedAt,
+    body = post.body,
+    comments = commentCount,
+)
 
 @Composable
 fun SoftwareHomePage(
@@ -76,162 +66,139 @@ fun SoftwareHomePage(
     onOpenHabitat: () -> Unit,
     onOpenMailbox: () -> Unit,
     vm: SoftwareHomeVM = koinViewModel(),
+    onOpenMemory: () -> Unit = onOpenChat,
+    onOpenDaddyHome: () -> Unit = onOpenHabitat,
+    onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
 ) {
     val posts by vm.timeline.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     var rowsShown by rememberSaveable { mutableStateOf(false) }
-    val reveal = remember { Animatable(if (rowsShown || !ValueAnimator.areAnimatorsEnabled()) 1f else 0f) }
+    val reveal = remember { Animatable(if (rowsShown || systemReducedMotion()) 1f else 0f) }
     LaunchedEffect(posts != null) {
         if (posts == null || rowsShown) return@LaunchedEffect
-        if (ValueAnimator.areAnimatorsEnabled()) reveal.animateTo(1f, tween(460)) else reveal.snapTo(1f)
+        if (!systemReducedMotion()) reveal.animateTo(1f, tween(460, delayMillis = 120)) else reveal.snapTo(1f)
         rowsShown = true
     }
+    val moments = posts?.map { it.toUi() }
+    // Demo specimens only while no real moment has a photo (media attachments are not yet in the timeline query).
+    val demo = if (moments != null && moments.none { it.photos.isNotEmpty() }) DemoVisualSource.moments else emptyList()
     var anchor by rememberSaveable { mutableStateOf<String?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(posts != null) {
+    LaunchedEffect(moments != null) {
         val key = anchor ?: return@LaunchedEffect
-        val rows = posts ?: return@LaunchedEffect
-        val index = when (key) {
-            "home" -> 0
-            "composer" -> 1
-            else -> rows.indexOfFirst { "post:" + it.post.id == key }.takeIf { it >= 0 }?.plus(2)
-        }
-        if (index != null) list.scrollToItem(index, offset)
+        if (moments == null) return@LaunchedEffect
+        val index = homeItemKeys(moments, demo).indexOf(key)
+        if (index >= 0) list.scrollToItem(index, offset)
         anchor = null
     }
     val draft by vm.draft.collectAsStateWithLifecycle()
-    val scheme = MaterialTheme.colorScheme
-    val dark = scheme.surface.luminance() < .4f
-    val accent = if (dark) Color(0xFFADBDFF) else Color(0xFF344EC6)
-    val paper = if (dark) Color(0xFF151929) else Color(0xFFF1F3FA)
-    val card = if (dark) Color(0xFF20273A) else Color(0xFFFAFBFF)
     var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty()) }
-    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    val showHorizon = WindowInsets.ime.getBottom(LocalDensity.current) == 0
-    Box(Modifier.fillMaxSize().background(paper), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.testTag("software.timeline").widthIn(max = 680.dp).fillMaxWidth()
-                .statusBarsPadding().navigationBarsPadding().imePadding(),
-            state = list,
-            contentPadding = PaddingValues(start = 22.dp, top = 20.dp, end = 22.dp, bottom = if (showHorizon) 126.dp else 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(key = "home") {
-                HomeOrbit(onOpenChat, onOpenHabitat, onOpenMailbox)
-            }
-            item(key = "composer") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider(color = accent.copy(alpha = .18f))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("此刻", Modifier.weight(1f).semantics { heading() }, color = scheme.onSurface,
-                            style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
-                        TextButton(onClick = { composing = !composing }) {
-                            Text(if (composing) "收起" else if (draft.isEmpty()) "写一条" else "继续写", color = accent)
-                        }
-                    }
-                    if (composing) {
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = vm::edit,
-                            label = { Text("写一条动态") },
-                            modifier = Modifier.fillMaxWidth(),
-                            readOnly = vm.publishing,
-                            maxLines = 6,
-                            isError = vm.publishFailed,
-                        )
-                        if (vm.publishFailed) Text("发布失败，内容已保留，可以再试一次。", color = MaterialTheme.colorScheme.error)
-                        Button(
-                            onClick = { vm.publish(authorLabel) },
-                            enabled = draft.isNotBlank() && !vm.publishing,
-                        ) { Text(if (vm.publishing) "发布中…" else "发布") }
-                    }
-                }
-            }
-            val timeline = posts
-            if (timeline == null || timeline.isEmpty()) {
-                item {
-                    Text(if (timeline == null) "正在读取动态…" else "还没有已发布的动态。",
-                        color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                }
-            } else {
-                itemsIndexed(timeline, key = { _, row -> "post:" + row.post.id }) { index, row ->
-                    val post = row.post
-                    val shape = RoundedCornerShape(18.dp)
-                    Column(
-                        modifier = Modifier.fillMaxWidth().graphicsLayer {
-                            val delay = minOf(index, 3) * .09f
-                            val progress = ((reveal.value - delay) / (1f - delay)).coerceIn(0f, 1f)
-                            alpha = progress
-                            translationY = (1f - progress) * 13.dp.toPx()
-                        }.testTag("moment:" + post.id).clip(shape)
-                            .background(card).border(1.dp, accent.copy(alpha = .14f), shape)
-                            .clickable(role = Role.Button, onClickLabel = "查看动态") {
-                            anchor = list.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String
-                            offset = list.firstVisibleItemScrollOffset
-                            onOpenMoment(post.id)
-                        }.padding(horizontal = 17.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(post.authorLabel, style = MaterialTheme.typography.labelLarge, color = accent)
-                        post.publishedAt?.let { Text(dateFormat.format(Date(it)), style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant) }
-                        Text(post.body?.takeIf { it.isNotBlank() } ?: "附件动态",
-                            style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif, color = scheme.onSurface,
-                            maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text("${row.commentCount} 条评论", style = MaterialTheme.typography.labelMedium, color = accent)
-                    }
-                }
-            }
-        }
-        if (showHorizon) {
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(104.dp),
-                contentAlignment = Alignment.BottomCenter) {
-                ChatHorizon(Modifier.fillMaxSize(), paper, accent)
-                Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                    .heightIn(min = 50.dp).clip(RoundedCornerShape(30.dp))
-                    .background(card).border(1.dp, accent.copy(alpha = .3f), RoundedCornerShape(30.dp))
-                    .clickable(role = Role.Button, onClick = onOpenChat).padding(horizontal = 17.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Canvas(Modifier.size(8.dp)) { drawCircle(accent) }
-                    Text("对 Aire 说…", Modifier.weight(1f), color = scheme.onSurface, fontFamily = FontFamily.Serif,
-                        style = MaterialTheme.typography.bodyLarge)
-                    Text("↗", color = accent, fontSize = 18.sp)
-                }
-            }
-        }
+    val density = LocalDensity.current
+    val showHorizon = WindowInsets.ime.getBottom(density) == 0
+    val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val signals = rememberHomeSignals()
+    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenChat, onOpenMemory, onOpenDaddyHome) {
+        homeNodes(onOpenMailbox, onOpenHabitat, { composing = true }, onOpenChat, onOpenMemory, onOpenDaddyHome)
+    }
+    val today = moments.orEmpty().filter { isToday(it.publishedAt) }
+    val annotations = listOf(
+        Triple(nodes[0], when {
+            signals.ready > 0 -> "${signals.ready} 封信可以拆了"
+            signals.next != null -> "下一封未来信"
+            else -> "收信与寄信"
+        }, signals.next?.let { "开启 · " + dayFmt.format(Date(it)) }),
+        Triple(nodes[1], "Aire 的生活痕迹", if (signals.activities > 0) "今天 ${signals.activities} 项活动" else "陈列 · 工作台 · 门"),
+        Triple(nodes[2], if (today.isEmpty()) "今天还没有动态" else "今天 ${today.size} 条", moments?.firstOrNull()?.let { "最近 · ${it.author} · ${timeLabel(it.publishedAt)}" }),
+        Triple(nodes[3], "主线时间河", "继续与 Aire 的对话"),
+        Triple(nodes[4], "星系与原子记忆", "进入观察面"),
+        Triple(nodes[5], "身份 · 能力 · 执行", "授权与运行记录"),
+    )
+    fun openFrom(id: String) {
+        anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String
+        offset = list.firstVisibleItemScrollOffset
+        onOpenMomentFrom?.invoke(id, ObjectSource.TIMELINE) ?: onOpenMoment(id)
+    }
+    SoftwareVisualHost {
+        InfosetHomeScreen(
+            list = list,
+            dateLabel = shortDate(),
+            statusInset = statusInset,
+            bottomInset = navInset,
+            nodes = nodes,
+            annotations = annotations,
+            caption = "AIRE · 此间 · " + (signals.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
+            moments = moments,
+            demo = demo,
+            composer = HomeComposerState(
+                composing = composing,
+                onToggle = { composing = !composing },
+                draft = draft,
+                onDraft = vm::edit,
+                publishing = vm.publishing,
+                failed = vm.publishFailed,
+                onPublish = { vm.publish(authorLabel) },
+            ),
+            onOpenMoment = { m, _ -> openFrom(m.id) },
+            onOpenChat = onOpenChat,
+            showHorizon = showHorizon,
+            reveal = reveal.value,
+        )
     }
 }
 
-/** The same radius and apex as the final frame of the converter's edge transition. */
+/** Same order, rings and angles as opening.js HOME_NODES; the converter draws these discs. */
+internal fun homeNodes(
+    mailbox: () -> Unit,
+    habitat: () -> Unit,
+    moment: () -> Unit,
+    chat: () -> Unit,
+    memory: () -> Unit,
+    daddy: () -> Unit,
+) = listOf(
+    HomeNode("01", "信箱", 4, -140f, Glyph.Envelope, onClick = mailbox),
+    HomeNode("02", "栖所", 4, -40f, Glyph.Door, onClick = habitat),
+    HomeNode("03", "此刻", 4, 150f, Glyph.Moment, onClick = moment),
+    HomeNode("04", "叙说", 4, 30f, Glyph.River, onClick = chat),
+    HomeNode("05", "记忆之宇", 5, 128f, Glyph.Spiral, chip = ChipSide.Below, onClick = memory),
+    HomeNode("06", "Daddy Home", 5, 52f, Glyph.Core, gold = true, chip = ChipSide.Below, onClick = daddy),
+)
+
+private val dayFmt = SimpleDateFormat("MM.dd", Locale.getDefault())
+
+private fun shortDate(): String = SimpleDateFormat("EEE d MMM", Locale.ENGLISH).format(Date()).uppercase()
+
+private fun isToday(at: Long?): Boolean {
+    if (at == null) return false
+    val a = Calendar.getInstance().apply { timeInMillis = at }
+    val b = Calendar.getInstance()
+    return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+}
+
+private data class Signals(val ready: Int = 0, val next: Long? = null, val activities: Int = 0, val lastActivityAt: Long? = null)
+
+/**
+ * Read-only counts for the home annotations. Only counts and times are shown: activity titles are
+ * not, because the journal may describe protected work. Missing Koin (isolated UI tests) or a
+ * failing source simply shows the neutral caption.
+ */
 @Composable
-private fun ChatHorizon(modifier: Modifier, base: Color, ink: Color) {
-    Canvas(modifier) {
-        val x0 = size.width * .5f
-        val r = size.width * 1.15f
-        val curve = Path().apply {
-            for (i in 0..80) {
-                val x = size.width * i / 80
-                val y = r - sqrt(r * r - (x - x0) * (x - x0))
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-        }
-        val surface = Path().apply { addPath(curve); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
-        clipPath(surface) {
-            drawRect(base)
-            drawRect(Brush.verticalGradient(listOf(ink.copy(alpha = .16f), Color.Transparent)))
-            for (i in -12..12) drawLine(ink.copy(alpha = .19f), Offset(x0, 0f),
-                Offset(x0 + i * size.width * .16f, size.height * 1.6f), .65.dp.toPx())
-            var spacing = 4.dp.toPx()
-            repeat(6) {
-                drawContext.transform.translate(0f, spacing)
-                drawPath(curve, ink.copy(alpha = .22f), style = Stroke(.65.dp.toPx()))
-                drawContext.transform.translate(0f, -spacing)
-                spacing *= 1.62f
-            }
-        }
-        drawPath(curve, ink.copy(alpha = .70f), style = Stroke(1.dp.toPx()))
-        drawCircle(Brush.radialGradient(listOf(Color.White, ink.copy(alpha = .18f), Color.Transparent),
-            center = Offset(x0, 0f), radius = 24.dp.toPx()), 24.dp.toPx(), Offset(x0, 0f))
+private fun rememberHomeSignals(): Signals {
+    val koin = remember { GlobalContext.getOrNull() }
+    val now = remember { System.currentTimeMillis() }
+    val mailbox = remember { koin?.getOrNull<MailboxLetterDAO>() }
+    val daddy = remember { koin?.getOrNull<DaddyHomeRepository>() }
+    val start = remember {
+        Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     }
+    val ready by remember { mailbox?.observeReady(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
+    val upcoming by remember { mailbox?.observeUpcoming(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
+    val activities by remember {
+        (daddy?.observeActivities(ActivityRange(start, start + 86_400_000L)) ?: flowOf(emptyList())).safe()
+    }.collectAsState(emptyList())
+    return Signals(ready.size, upcoming.firstOrNull()?.unlockAt, activities.size, activities.maxOfOrNull { it.startedAt })
+}
+
+private fun <T> Flow<List<T>>.safe(): Flow<List<T>> = kotlinx.coroutines.flow.flow {
+    try { collect { emit(it) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emit(emptyList()) }
 }

@@ -65,6 +65,18 @@ import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.platform.LocalDensity
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeUi
+import me.rerere.rikkahub.ui.pages.software.visual.LetterScreen
+import me.rerere.rikkahub.ui.pages.software.visual.LetterUi
+import me.rerere.rikkahub.ui.pages.software.visual.MailboxScreen
+import me.rerere.rikkahub.ui.pages.software.visual.MailboxStrings
+import me.rerere.rikkahub.ui.pages.software.visual.MailboxTab
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -136,91 +148,59 @@ fun MailboxPage(
         }
     }
 
-    Scaffold(
-        containerColor = Paper,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        stringResource(R.string.mailbox_title),
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.SemiBold,
+    val nav = LocalNavController.current
+    val density = LocalDensity.current
+    val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val strings = MailboxStrings(
+        title = stringResource(R.string.mailbox_title),
+        subtitle = stringResource(R.string.mailbox_subtitle),
+        tabReady = stringResource(R.string.mailbox_tab_ready, ready.size),
+        tabUpcoming = stringResource(R.string.mailbox_tab_upcoming),
+        tabArchive = stringResource(R.string.mailbox_tab_archive),
+        emptyReady = stringResource(R.string.mailbox_empty_ready),
+        emptyUpcoming = stringResource(R.string.mailbox_empty_upcoming),
+        emptyArchive = stringResource(R.string.mailbox_empty_archive),
+        readyToOpen = stringResource(R.string.mailbox_ready_to_open),
+        locked = stringResource(R.string.mailbox_locked_letter),
+        daysUntil = { days -> context.getString(R.string.mailbox_days_until, days.toInt()) },
+        import = stringResource(R.string.mailbox_import_delayed_box),
+    )
+    SoftwareVisualHost {
+        MailboxScreen(
+            tab = when (section) {
+                MailboxSection.Ready -> MailboxTab.Ready
+                MailboxSection.Upcoming -> MailboxTab.Upcoming
+                MailboxSection.Archive -> MailboxTab.Archive
+            },
+            onTab = { tab ->
+                section = when (tab) {
+                    MailboxTab.Ready -> MailboxSection.Ready
+                    MailboxTab.Upcoming -> MailboxSection.Upcoming
+                    MailboxTab.Archive -> MailboxSection.Archive
+                }
+            },
+            // Sealed letters expose only their arrival time to the UI.
+            ready = ready.map { EnvelopeUi(it.id, it.title, it.summary, it.unlockAt) },
+            upcoming = upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) },
+            archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt) },
+            now = now,
+            strings = strings,
+            onOpen = onOpenLetter,
+            onBack = { nav.popBackStack() },
+            onImport = {
+                importLauncher.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/octet-stream",
                     )
-                },
-                navigationIcon = { BackButton() },
-                actions = {
-                    TextButton(
-                        enabled = !isImporting,
-                        onClick = {
-                            importLauncher.launch(
-                                arrayOf(
-                                    "application/zip",
-                                    "application/x-zip-compressed",
-                                    "application/octet-stream",
-                                )
-                            )
-                        },
-                    ) {
-                        if (isImporting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = PaperAccent,
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text(stringResource(R.string.mailbox_import_delayed_box), color = PaperInk)
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Paper),
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            Text(
-                text = stringResource(R.string.mailbox_subtitle),
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                color = PaperInk.copy(alpha = 0.68f),
-                fontSize = 13.sp,
-            )
-
-            MailboxTabs(
-                section = section,
-                onSectionChange = { section = it },
-                readyCount = ready.size,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
-
-            when (section) {
-                MailboxSection.Ready -> LetterList(
-                    entries = ready,
-                    emptyText = stringResource(R.string.mailbox_empty_ready),
-                    key = { it.id },
-                ) { letter ->
-                    ReadyLetterCard(letter = letter, onClick = { onOpenLetter(letter.id) })
-                }
-
-                MailboxSection.Upcoming -> LetterList(
-                    entries = upcoming,
-                    emptyText = stringResource(R.string.mailbox_empty_upcoming),
-                    key = { it.id },
-                ) { letter ->
-                    UpcomingLetterCard(letter = letter, now = now)
-                }
-
-                MailboxSection.Archive -> LetterList(
-                    entries = archive,
-                    emptyText = stringResource(R.string.mailbox_empty_archive),
-                    key = { it.id },
-                ) { letter ->
-                    ArchivedLetterCard(letter = letter, onClick = { onOpenLetter(letter.id) })
-                }
-            }
-        }
+                )
+            },
+            importing = isImporting,
+            statusInset = statusInset,
+            bottomInset = navInset,
+        )
     }
 
     if (importDialogMessage != null) {
@@ -245,164 +225,10 @@ fun MailboxPage(
     }
 }
 
-@Composable
-private fun MailboxTabs(
-    section: MailboxSection,
-    onSectionChange: (MailboxSection) -> Unit,
-    readyCount: Int,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = Color.White.copy(alpha = 0.62f),
-        shape = RoundedCornerShape(22.dp),
-    ) {
-        Row(modifier = Modifier.padding(4.dp)) {
-            MailboxSection.entries.forEach { item ->
-                val title = when (item) {
-                    MailboxSection.Ready -> stringResource(R.string.mailbox_tab_ready, readyCount)
-                    MailboxSection.Upcoming -> stringResource(R.string.mailbox_tab_upcoming)
-                    MailboxSection.Archive -> stringResource(R.string.mailbox_tab_archive)
-                }
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSectionChange(item) },
-                    color = if (section == item) Color(0xFFF1E5D8) else Color.Transparent,
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Text(
-                        text = title,
-                        modifier = Modifier.padding(vertical = 9.dp),
-                        color = PaperInk,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> LetterList(
-    entries: List<T>,
-    emptyText: String,
-    key: (T) -> Any,
-    content: @Composable (T) -> Unit,
-) {
-    if (entries.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = emptyText,
-                modifier = Modifier.padding(40.dp),
-                color = PaperInk.copy(alpha = 0.52f),
-                fontFamily = FontFamily.Serif,
-                textAlign = TextAlign.Center,
-            )
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(entries, key = key) { content(it) }
-        }
-    }
-}
-
-@Composable
-private fun ReadyLetterCard(letter: ReadyLetterProjection, onClick: () -> Unit) {
-    LetterCard(onClick = onClick) {
-        Text(letter.title, color = PaperInk, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-        letter.summary?.takeIf { it.isNotBlank() }?.let {
-            Text(it, modifier = Modifier.padding(top = 5.dp), color = PaperInk.copy(alpha = 0.64f), fontSize = 13.sp)
-        }
-        Text(
-            stringResource(R.string.mailbox_ready_to_open),
-            modifier = Modifier
-                .align(Alignment.End)
-                .padding(top = 12.dp),
-            color = PaperAccent,
-            fontSize = 12.sp,
-        )
-    }
-}
-
-@Composable
-private fun UpcomingLetterCard(letter: UpcomingLetterProjection, now: Long) {
-    val today = Instant.ofEpochMilli(now).atZone(ShanghaiZone).toLocalDate()
-    val unlockDate = Instant.ofEpochMilli(letter.unlockAt).atZone(ShanghaiZone).toLocalDate()
-    val days = ChronoUnit.DAYS.between(today, unlockDate).coerceAtLeast(1)
-    LetterCard(onClick = null) {
-        Text(
-            text = stringResource(R.string.mailbox_locked_letter),
-            color = PaperInk.copy(alpha = 0.36f),
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Bold,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = stringResource(R.string.mailbox_days_until, days),
-            modifier = Modifier.align(Alignment.End),
-            color = PaperInk.copy(alpha = 0.56f),
-            fontSize = 12.sp,
-        )
-    }
-}
-
-@Composable
-private fun ArchivedLetterCard(letter: ArchivedLetterProjection, onClick: () -> Unit) {
-    LetterCard(onClick = onClick) {
-        Text(letter.title, color = PaperInk, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-        letter.summary?.takeIf { it.isNotBlank() }?.let {
-            Text(it, modifier = Modifier.padding(top = 5.dp), color = PaperInk.copy(alpha = 0.64f), fontSize = 13.sp)
-        }
-        Text(
-            formatDate(letter.openedAt),
-            modifier = Modifier
-                .align(Alignment.End)
-                .padding(top = 10.dp),
-            color = PaperInk.copy(alpha = 0.45f),
-            fontSize = 11.sp,
-        )
-    }
-}
-
-@Composable
-private fun LetterCard(onClick: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = PaperCard),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Box {
-            EnvelopeLines(
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(6.dp)
-            )
-            Column(modifier = Modifier.padding(18.dp), content = content)
-        }
-    }
-}
-
-@Composable
-private fun EnvelopeLines(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val path = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(size.width / 2f, size.height * 0.62f)
-            lineTo(size.width, 0f)
-        }
-        drawPath(path, color = PaperAccent.copy(alpha = 0.1f), style = Stroke(1.dp.toPx()))
-    }
-}
-
+/**
+ * The letter page reads without marking it opened. The user unseals by hand (long-press the wax
+ * seal or the 拆封 action); only then `MailboxLetterDAO.open` records openedAt (P139/P145).
+ */
 @Composable
 fun MailboxLetterPage(
     id: String,
@@ -411,98 +237,47 @@ fun MailboxLetterPage(
 ) {
     var letter by remember(id) { mutableStateOf<MailboxLetterEntity?>(null) }
     var loaded by remember(id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val nav = LocalNavController.current
+    val density = LocalDensity.current
+    val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = restoredNavigationState?.scrollIndex ?: 0,
         initialFirstVisibleItemScrollOffset = restoredNavigationState?.scrollOffset ?: 0,
     )
     LaunchedEffect(id) {
-        letter = dao.open(id, System.currentTimeMillis())
+        letter = dao.getUnlocked(id, System.currentTimeMillis())
         loaded = true
     }
-
-    Scaffold(
-        containerColor = Paper,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.mailbox_letter_title), fontFamily = FontFamily.Serif) },
-                navigationIcon = { BackButton() },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Paper),
-            )
-        },
-    ) { padding ->
-        when {
-            !loaded -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator(color = PaperAccent) }
-
-            letter == null -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    stringResource(R.string.mailbox_letter_unavailable),
-                    color = PaperInk.copy(alpha = 0.58f),
-                )
-            }
-
-            else -> LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
-            ) {
-                item {
-                    val item = requireNotNull(letter)
-                    Text(
-                        text = item.title,
-                        color = PaperInk,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 26.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    item.salutation?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, modifier = Modifier.padding(top = 30.dp), color = PaperInk.copy(alpha = 0.72f))
-                    }
-                    Text(
-                        text = item.body,
-                        modifier = Modifier.padding(top = 18.dp),
-                        color = PaperInk,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 17.sp,
-                        lineHeight = 29.sp,
-                    )
-                    item.signature?.takeIf { it.isNotBlank() }?.let {
-                        Text(
-                            it,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 30.dp),
-                            color = PaperInk.copy(alpha = 0.72f),
-                            textAlign = TextAlign.End,
-                        )
-                    }
-                    Text(
-                        text = formatDate(item.writtenAt),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        color = PaperInk.copy(alpha = 0.42f),
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.End,
-                    )
+    SoftwareVisualHost {
+        LetterScreen(
+            letter = letter?.let {
+                LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, it.openedAt)
+            },
+            loaded = loaded,
+            unavailable = stringResource(R.string.mailbox_letter_unavailable),
+            onUnseal = {
+                scope.launch {
+                    val opened = dao.open(id, System.currentTimeMillis())
+                    if (opened != null) letter = opened
                 }
-            }
-        }
+            },
+            onBack = { nav.popBackStack() },
+            list = listState,
+            statusInset = statusInset,
+            bottomInset = navInset,
+        )
     }
 }
 
+private fun daysUntil(now: Long, unlockAt: Long): Long {
+    val today = Instant.ofEpochMilli(now).atZone(ShanghaiZone).toLocalDate()
+    val unlockDate = Instant.ofEpochMilli(unlockAt).atZone(ShanghaiZone).toLocalDate()
+    return ChronoUnit.DAYS.between(today, unlockDate).coerceAtLeast(1)
+}
+
+@Suppress("unused")
 private fun formatDate(timestamp: Long): String {
     val formatter = DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.getDefault())
     return Instant.ofEpochMilli(timestamp).atZone(ShanghaiZone).format(formatter)

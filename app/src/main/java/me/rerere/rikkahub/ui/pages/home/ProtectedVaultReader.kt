@@ -25,13 +25,42 @@ import me.rerere.rikkahub.data.vault.*
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
 
+/**
+ * 栖所 · drawn as the atelier cutaway (软件/.../visual/Habitat.kt). The desk shows today's real
+ * Activity Journal entries; the vault door opens the same protected reader as before.
+ */
 @Composable
-fun HabitatPage() {
+fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
     var open by remember { mutableStateOf(false) }
-    Scaffold(topBar = { TopAppBar(title = { Text("栖所") }, navigationIcon = { BackButton() }) }) { padding ->
-        Column(Modifier.padding(padding).padding(20.dp)) {
-            OutlinedButton(onClick = { open = true }) { Text("保险箱 · Aire 的私密记录") }
-        }
+    val nav = me.rerere.rikkahub.ui.context.LocalNavController.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val now = remember { System.currentTimeMillis() }
+    val activities by remember(home) {
+        home.observeActivities(me.rerere.rikkahub.data.repository.ActivityRange(now - 86_400_000L * 2, now + 86_400_000L))
+    }.collectAsState(initial = emptyList())
+    val traces = activities.sortedByDescending { it.startedAt }.take(8).map { a ->
+        me.rerere.rikkahub.ui.pages.software.visual.TraceUi(
+            id = a.id,
+            title = a.title,
+            category = runCatching { me.rerere.rikkahub.data.repository.ActivityCategory.valueOf(a.category).label }.getOrDefault(a.category),
+            at = a.startedAt,
+            running = a.result == "RUNNING",
+        )
+    }
+    me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
+        me.rerere.rikkahub.ui.pages.software.visual.HabitatScreen(
+            traces = traces,
+            onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
+            onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
+            onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
+            onOpenVault = { open = true },
+            vaultLabel = "保险箱 · Aire 的私密记录",
+            onBack = { nav.popBackStack() },
+            statusInset = statusInset,
+            bottomInset = navInset,
+        )
     }
     if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
 }

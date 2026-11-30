@@ -1,6 +1,7 @@
 "use strict";
-const fx = document.querySelector("#opening"),
-  pen = fx.getContext("2d", { alpha: false });
+const fx = document.querySelector("#opening");
+// `pen` is swapped to an offscreen layer while the front of the ribbon is drawn (for its shadow).
+let pen = fx.getContext("2d", { alpha: false });
 const announce = document.querySelector("#status");
 const params = new URLSearchParams(location.search);
 const reduce =
@@ -8,9 +9,43 @@ const reduce =
   matchMedia("(prefers-reduced-motion:reduce)").matches;
 const nativeHost = params.get("native") === "1";
 const darkHome = params.get("palette") === "night";
+// Mirrors 软件/.../visual/Tokens.kt (DayPalette / NightPalette). The final landing frame must be
+// pixel-compatible with the native 此间 hero so the WebView can be removed without a jump.
 const homeColors = darkHome
-  ? { base: "#151929", ink: "#e4e6f0", accent: "#adbdff", card: "#20273a" }
-  : { base: "#f1f3fa", ink: "#22263b", accent: "#344ec6", card: "#fafbff" };
+  ? {
+      base: "#04060c",
+      paper: "#070b16",
+      ink: "#e4e9f6",
+      ink2: "rgba(228,233,246,.66)",
+      accent: "#6f93ff",
+      card: "#0a0f1e",
+      line: "rgba(111,147,255,.24)",
+      line2: "rgba(143,170,255,.60)",
+      faint: "rgba(111,147,255,.09)",
+      abyss: "#0a1a44",
+      gold: "#c9ab6c",
+      glow: "rgba(111,147,255,",
+      ground: "rgba(111,147,255,.30)",
+    }
+  : {
+      base: "#f3f6fb",
+      paper: "#f8fafd",
+      ink: "#0c1430",
+      ink2: "rgba(12,20,48,.64)",
+      accent: "#2442d6",
+      card: "#fbfcfe",
+      line: "rgba(36,66,214,.26)",
+      line2: "rgba(36,66,214,.55)",
+      faint: "rgba(36,66,214,.10)",
+      abyss: "#0a1a44",
+      gold: "#b8995a",
+      glow: "rgba(198,214,255,",
+      ground: "rgba(36,66,214,.17)",
+    };
+const shortDate = new Date()
+  .toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
+  .replace(/,/g, "")
+  .toUpperCase();
 const dateLabel = new Date().toLocaleDateString(undefined, {
   dateStyle: "full",
 });
@@ -425,38 +460,68 @@ function star(x, y, r, a) {
   pen.fill();
   pen.restore();
 }
-function celestialPaper(t, tip) {
+// The 3D set is frozen (its clock stopped when the edge was chosen). The ribbon unrolls paper
+// over it: everything the strip has swept turns into the instrument's ground, so the paper is
+// visibly the ribbon's wake rather than a flash that replaces the world.
+const wakeCanvas = document.createElement("canvas"),
+  wk = wakeCanvas.getContext("2d");
+function paperWake(t, curve, travel) {
+  const cover = smooth((t - 0.05) / 0.275);
+  if (cover <= 0) return;
+  if (wakeCanvas.width !== fx.width || wakeCanvas.height !== fx.height) {
+    wakeCanvas.width = fx.width;
+    wakeCanvas.height = fx.height;
+  }
+  wk.setTransform(D, 0, 0, D, 0, 0);
+  wk.globalCompositeOperation = "source-over";
+  wk.filter = "none";
+  wk.clearRect(0, 0, W, H);
+  const ground = wk.createLinearGradient(0, 0, W, H);
+  ground.addColorStop(0, "#ecedf5");
+  ground.addColorStop(0.48, "#f4f4f8");
+  ground.addColorStop(1, "#dce3f5");
+  wk.fillStyle = ground;
+  wk.fillRect(0, 0, W, H);
+  wk.globalCompositeOperation = "destination-in";
+  wk.filter = "blur(" + Math.round(3 + 22 * cover * cover) + "px)";
+  wk.lineCap = wk.lineJoin = "round";
+  wk.strokeStyle = "#fff";
+  wk.lineWidth = mix(8, Math.hypot(W, H) * 2.4, cover ** 2.8);
+  wk.beginPath();
+  const { path, lengths } = curve;
+  wk.moveTo(...path[0]);
+  for (let j = 1; j < path.length && lengths[j - 1] < travel.head; j++)
+    wk.lineTo(...pathPoint(curve, Math.min(lengths[j], travel.head)));
+  wk.stroke();
+  wk.filter = "none";
+  pen.drawImage(wakeCanvas, 0, 0, W, H);
+}
+// Cold, desaturated grade over the paused set: the time-stop is felt before the paper arrives.
+function freezeGrade(t) {
+  const g = smooth((t - 0.015) / 0.19) * (1 - smooth((t - 0.31) / 0.03));
+  if (g <= 0) return;
+  pen.save();
+  pen.globalCompositeOperation = "saturation";
+  pen.globalAlpha = 0.78 * g;
+  pen.fillStyle = "#808080";
+  pen.fillRect(0, 0, W, H);
+  pen.globalCompositeOperation = "multiply";
+  pen.globalAlpha = 0.42 * g;
+  pen.fillStyle = "#a9badf";
+  pen.fillRect(0, 0, W, H);
+  pen.globalCompositeOperation = "screen";
+  pen.globalAlpha = 0.1 * g;
+  pen.fillStyle = "#1a2a66";
+  pen.fillRect(0, 0, W, H);
+  pen.restore();
+}
+function celestialPaper(t, tip, curve, travel) {
   const { R, cx, cy } = atlas(),
     a = smooth((t - 0.06) / 0.26);
   pen.save();
-  pen.globalAlpha = a;
-  if (t < 0.32) {
-    const far = Math.max(
-        ...[
-          [0, 0],
-          [W, 0],
-          [0, H],
-          [W, H],
-        ].map((p) => dist(tip, p)),
-      ),
-      release = smooth((t - 0.055) / 0.245);
-    const radius = Math.max(1, far * (0.032 + 1.65 * release));
-    const bloom = pen.createRadialGradient(
-      tip[0],
-      tip[1],
-      0,
-      tip[0],
-      tip[1],
-      radius,
-    );
-    bloom.addColorStop(0, "#f2f2f9");
-    bloom.addColorStop(0.34, "#dee6f6f2");
-    bloom.addColorStop(0.65, "#c2d2e5ab");
-    bloom.addColorStop(1, "#b4c7df00");
-    pen.fillStyle = bloom;
-    pen.fillRect(0, 0, W, H);
-    pen.globalAlpha = a * smooth((t - 0.16) / 0.16);
-  }
+  const paperA = t < 0.33 ? smooth((t - 0.2) / 0.13) : 1;
+  if (t < 0.33) paperWake(t, curve, travel);
+  pen.globalAlpha = paperA;
   const ground = pen.createLinearGradient(0, 0, W, H);
   ground.addColorStop(0, "#ecedf5");
   ground.addColorStop(0.48, "#f4f4f8");
@@ -469,26 +534,31 @@ function celestialPaper(t, tip) {
   pen.fillStyle = homeColors.base;
   pen.fillRect(0, 0, W, H);
   pen.restore();
-  const home = homeFrame(),
-    stripeTop = home.top * sheet,
-    stripeWidth = mix(R * 0.8, home.core * 2.95, sheet),
-    stripeEnd = mix(cy + R * 1.16, home.top + home.height, sheet);
-  const stripe = pen.createLinearGradient(0, stripeTop, 0, stripeEnd);
+  const home = homeFrame();
+  // transit stripe (instrument sketch) fades as the native abyss column takes its place
+  pen.save();
+  pen.globalAlpha *= 1 - sheet;
+  const stripeWidth = R * 0.8,
+    stripeEnd = cy + R * 1.16;
+  const stripe = pen.createLinearGradient(0, 0, 0, stripeEnd);
   stripe.addColorStop(0, "#1f3052");
   stripe.addColorStop(0.48, "#526998df");
   stripe.addColorStop(1, "#aebbd400");
   pen.fillStyle = stripe;
-  pen.fillRect(
-    cx - stripeWidth / 2,
-    stripeTop,
-    stripeWidth,
-    stripeEnd - stripeTop,
-  );
+  pen.fillRect(cx - stripeWidth / 2, 0, stripeWidth, stripeEnd);
   for (const [u, v, k] of seeds) {
     const x = cx + (u - 0.5) * stripeWidth,
-      y = stripeTop + v * (stripeEnd - stripeTop) * 0.8;
+      y = v * stripeEnd * 0.8;
     pen.fillStyle = "rgba(246,249,255," + (0.35 + k * 0.6) + ")";
     pen.fillRect(x, y, k > 0.93 ? 1.45 : 0.78, k > 0.93 ? 1.45 : 0.78);
+  }
+  pen.restore();
+  if (sheet > 0) {
+    pen.save();
+    pen.globalAlpha *= sheet;
+    abyssColumn(home, mix(cy, home.cy, sheet));
+    homeMarks(home, sheet);
+    pen.restore();
   }
   const grid = smooth((t - 0.3) / 0.32);
   pen.globalAlpha = a * grid * (1 - sheet);
@@ -808,186 +878,447 @@ function focusPass(source, clock, transfer) {
   pen.drawImage(defocus, 0, 0, W, H);
   pen.restore();
 }
+// ---------------------------------------------------------------------------------------------
+// Native 此间 hero, mirrored from 软件/.../visual/HomeHero.kt (HomeHeroSpec) and Instruments.kt.
+// Units are CSS px == dp. Keep both sides in sync: the last frame here is the first frame there.
+const ORBIT_FRACTIONS = [-1, 0, 1, 2, 3, 4].map((n) => (0.4 + 0.3 * 2 ** n) / 5.2);
+const HOME_NODES = [
+  // ring, angle (deg), gold — same order and values as SoftwareHomePage.kt homeNodes()
+  [4, -140, false],
+  [4, -40, false],
+  [4, 150, false],
+  [4, 30, false],
+  [5, 128, false],
+  [5, 52, true],
+];
+const REST_SPIN = 0.44,
+  REST_BINARY = 0.62;
 function homeFrame() {
-  const width = Math.min(W, 680) - 44,
-    height = clamp(width * 0.83, 204, 326);
   const inset = params.has("statusInset")
     ? clamp(Number(params.get("statusInset")) || 0, 0, 96)
     : clamp(H * 0.036, 20, 32);
-  const top = inset + 20 + 42;
-  const outer = Math.min(width * 0.43, height * 0.455);
+  const top = inset + 64,
+    heroH = clamp(W, 300, 430),
+    farR = Math.min(W * 0.41, heroH * 0.45),
+    core = farR * 0.118;
   return {
-    height,
+    inset,
     top,
-    cy: top + height / 2,
-    outer,
-    core: outer * (0.055 / 0.28),
-    left: (W - width) / 2,
+    heroH,
+    height: heroH,
+    cy: top + heroH * 0.5,
+    farR,
+    outer: farR,
+    core,
+    colW: core * 2.7,
+    left: 22,
   };
+}
+const nativeGlints = Array.from({ length: 34 }, (_, i) => [
+  ((i * 47 + 7) % 101) / 101,
+  ((i * 73 + 9) % 97) / 97,
+]);
+function abyssColumn(home, bottom) {
+  const cx = W / 2,
+    w = home.colW;
+  const g = pen.createLinearGradient(0, 0, 0, bottom);
+  g.addColorStop(0, "rgba(10,26,68,.96)");
+  g.addColorStop(0.45, "rgba(44,63,134,.72)");
+  g.addColorStop(0.78, darkHome ? "rgba(111,147,255,.20)" : "rgba(36,66,214,.20)");
+  g.addColorStop(1, "rgba(36,66,214,0)");
+  pen.fillStyle = g;
+  pen.fillRect(cx - w / 2, 0, w, bottom);
+  nativeGlints.forEach(([u, v], i) => {
+    const tw = 0.7 + 0.3 * Math.sin(i * 2.3);
+    pen.beginPath();
+    pen.arc(cx + (u - 0.5) * w * 0.92, v * bottom, i % 7 ? 0.55 : 0.9, 0, TAU);
+    pen.fillStyle = "rgba(255,255,255," + 0.75 * (1 - v) * tw + ")";
+    pen.fill();
+  });
+  line(
+    [
+      [cx, 0],
+      [cx, bottom],
+    ],
+    darkHome ? "rgba(143,170,255,.30)" : "rgba(36,66,214,.275)",
+    0.7,
+  );
+}
+// Faint structure lines, the halftone moon fragment and the margin chart fan.
+function homeMarks(home, a) {
+  const cy = home.cy;
+  pen.save();
+  pen.globalAlpha *= a;
+  line(
+    [
+      [0, cy],
+      [W, cy],
+    ],
+    homeColors.faint,
+    0.7,
+  );
+  for (const x of [22, W - 22])
+    line(
+      [
+        [x, home.top],
+        [x, home.top + home.heroH],
+      ],
+      homeColors.faint,
+      0.7,
+    );
+  // halftone moon (Instruments.kt halftoneMoon)
+  const mx = W - 44,
+    my = home.top + 18,
+    mr = 34,
+    step = 4.6;
+  pen.fillStyle = darkHome ? "rgba(111,147,255,.38)" : "rgba(36,66,214,.38)";
+  for (let row = 0, y = my - mr + step / 2; y < my + mr; y += step, row++)
+    for (let x = mx - mr + step / 2 + (row % 2 ? step / 2 : 0); x < mx + mr; x += step) {
+      const dx = (x - mx) / mr,
+        dy = (y - my) / mr,
+        d = Math.hypot(dx, dy);
+      if (d > 1) continue;
+      const lit = clamp(0.62 - (dx * 0.55 + dy * 0.35));
+      const k = (0.25 + 0.75 * lit) * (1 - smooth((d - 0.82) / 0.18));
+      if (k <= 0.04) continue;
+      pen.beginPath();
+      pen.arc(x, y, 0.95 * k, 0, TAU);
+      pen.fill();
+    }
+  pen.setLineDash([1, 3]);
+  pen.beginPath();
+  pen.arc(mx, my, mr, 0, TAU);
+  pen.strokeStyle = homeColors.line;
+  pen.lineWidth = 0.7;
+  pen.stroke();
+  pen.setLineDash([]);
+  // chart fan at the lower-left margin
+  pen.save();
+  pen.translate(18, home.top + home.heroH - 8);
+  pen.rotate(-0.3);
+  const fr = home.farR * 0.55;
+  for (let j = 0; j < 18; j++) {
+    const th = (j / 17) * pi * 0.5,
+      amp = Math.sin(th),
+      x = fr * Math.cos(th),
+      y = fr * amp;
+    pen.beginPath();
+    pen.moveTo(x * 0.12, y * 0.12);
+    pen.quadraticCurveTo(x * 0.92, -y * 0.44, x, y);
+    pen.strokeStyle = darkHome
+      ? "rgba(111,147,255," + (0.06 + amp * 0.14) * 0.8 + ")"
+      : "rgba(36,66,214," + (0.06 + amp * 0.14) * 0.8 + ")";
+    pen.lineWidth = 0.7;
+    pen.stroke();
+  }
+  pen.restore();
+  pen.restore();
+}
+function fourStar(x, y, r, a, glow = true) {
+  if (a <= 0 || r <= 0) return;
+  pen.save();
+  pen.globalAlpha *= a;
+  if (glow) halo(x, y, r * 1.15, "rgba(255,255,255,.9)");
+  const p = [];
+  for (let j = 0; j < 8; j++) {
+    const th = (j * pi) / 4 - pi / 2,
+      k = j % 2 ? r * 0.075 : j % 4 ? r * 0.78 : r * 1.22;
+    p.push([x + Math.cos(th) * k, y + Math.sin(th) * k]);
+  }
+  polygon(p);
+  pen.fillStyle = "#fff";
+  pen.fill();
+  pen.restore();
+}
+function precession(x, y, r, front, a) {
+  pen.save();
+  pen.translate(x, y);
+  pen.rotate(-0.32);
+  pen.beginPath();
+  pen.ellipse(0, 0, r * 1.62, r * 0.42, 0, front ? 0 : pi, front ? pi : TAU);
+  pen.globalAlpha *= front ? 0.85 * a : 0.35 * a;
+  pen.strokeStyle = homeColors.line2;
+  pen.lineWidth = front ? 1.1 : 0.75;
+  pen.stroke();
+  pen.restore();
+}
+// Aire's core, a port of Instruments.kt aireCore() at its rest phase.
+function homeCore(x, y, r, a, spin = REST_SPIN) {
+  if (a <= 0 || r < 0.5) return;
+  pen.save();
+  pen.globalAlpha *= a;
+  halo(x, y, r * 3.1, homeColors.glow + (darkHome ? ".30)" : ".42)"));
+  precession(x, y, r, false, 1);
+  const body = pen.createRadialGradient(x - r * 0.34, y - r * 0.4, 0, x - r * 0.34, y - r * 0.4, r * 1.55);
+  body.addColorStop(0, "#f7faff");
+  body.addColorStop(0.3, "#c2d1fa");
+  body.addColorStop(0.62, "#6e89da");
+  body.addColorStop(0.86, "#2e3f86");
+  body.addColorStop(1, "#1e2b63");
+  pen.save();
+  pen.beginPath();
+  pen.arc(x, y, r, 0, TAU);
+  pen.fillStyle = body;
+  pen.fill();
+  pen.clip();
+  pen.lineWidth = 0.7;
+  for (let j = 0; j < 6; j++) {
+    const ph = spin + (j * pi) / 6,
+      rx = Math.max(0.01, r * Math.abs(Math.cos(ph)));
+    pen.beginPath();
+    pen.ellipse(x, y, rx, r, 0, 0, TAU);
+    pen.strokeStyle = "rgba(255,255,255," + (Math.sin(ph) > 0 ? 0.52 : 0.2) + ")";
+    pen.stroke();
+  }
+  for (let j = -3; j <= 3; j++) {
+    const dy = j * r * 0.27,
+      rx = Math.sqrt(Math.max(0, r * r - dy * dy));
+    pen.beginPath();
+    pen.ellipse(x, y + dy, rx, rx * 0.14, 0, 0, TAU);
+    pen.strokeStyle = "rgba(255,255,255,.34)";
+    pen.stroke();
+  }
+  const term = pen.createRadialGradient(x - r * 0.55, y - r * 0.62, 0, x - r * 0.55, y - r * 0.62, r * 2.05);
+  term.addColorStop(0, "rgba(10,20,64,0)");
+  term.addColorStop(0.55, "rgba(10,20,64,0)");
+  term.addColorStop(1, darkHome ? "rgba(10,20,64,.62)" : "rgba(10,20,64,.45)");
+  pen.fillStyle = term;
+  pen.fillRect(x - r, y - r, r * 2, r * 2);
+  const spec = pen.createRadialGradient(x - r * 0.38, y - r * 0.46, 0, x - r * 0.38, y - r * 0.46, r * 0.42);
+  spec.addColorStop(0, "rgba(255,255,255,.85)");
+  spec.addColorStop(1, "rgba(255,255,255,0)");
+  pen.fillStyle = spec;
+  pen.beginPath();
+  pen.ellipse(x - r * 0.38, y - r * 0.49, r * 0.4, r * 0.31, 0, 0, TAU);
+  pen.fill();
+  pen.restore();
+  const rim = pen.createRadialGradient(x, y, 0, x, y, r * 1.03);
+  rim.addColorStop(0.8, "rgba(255,255,255,0)");
+  rim.addColorStop(0.94, "rgba(255,255,255,.55)");
+  rim.addColorStop(1, "rgba(255,255,255,0)");
+  pen.fillStyle = rim;
+  pen.beginPath();
+  pen.arc(x, y, r * 1.03, 0, TAU);
+  pen.fill();
+  pen.lineWidth = 0.8;
+  pen.beginPath();
+  pen.arc(x, y, r * 1.04, (200 * pi) / 180, (280 * pi) / 180);
+  pen.strokeStyle = "rgba(255,159,134,.35)";
+  pen.stroke();
+  pen.beginPath();
+  pen.arc(x, y, r * 1.04, (20 * pi) / 180, (100 * pi) / 180);
+  pen.strokeStyle = "rgba(127,160,255,.55)";
+  pen.stroke();
+  precession(x, y, r, true, 1);
+  fourStar(x, y, r * 0.74, 1);
+  pen.restore();
+}
+function binaryStar(x, y, core, front, a) {
+  const ax = core * 1.84,
+    by = core * 0.71;
+  for (const s of [1, -1]) {
+    const px = x + Math.cos(REST_BINARY) * ax * s,
+      py = y + Math.sin(REST_BINARY) * by * s;
+    if (py - y >= 0 !== front) continue;
+    const mine = s > 0,
+      c = mine ? homeColors.accent : homeColors.gold;
+    pen.save();
+    pen.globalAlpha *= a;
+    halo(px, py, mine ? 9 : 7, mine ? "rgba(36,66,214,.35)" : "rgba(184,153,90,.35)");
+    pen.beginPath();
+    pen.arc(px, py, mine ? 3.6 : 2.6, 0, TAU);
+    pen.fillStyle = c;
+    pen.fill();
+    pen.beginPath();
+    pen.arc(px - 0.8, py - 0.8, 0.9, 0, TAU);
+    pen.fillStyle = "rgba(255,255,255,.8)";
+    pen.fill();
+    pen.restore();
+  }
 }
 function orbitAssembly(t, home, settle, cy) {
   const { cx, R } = atlas(),
     growth = smooth((t - 0.6) / 0.24);
   if (!growth) return;
   pen.save();
-  for (const [i, f] of [1, 0.5714, 0.3571, 0.25].entries()) {
-    const u = smooth((growth - i * 0.08) / (1 - i * 0.08)),
-      r = mix(R * 1.08, home.outer, settle) * f;
+  const far = mix(R * 1.08, home.farR, settle);
+  ORBIT_FRACTIONS.forEach((f, i) => {
+    if (!i) return;
+    const u = smooth((growth - (5 - i) * 0.07) / (1 - (5 - i) * 0.07)),
+      r = far * f,
+      outer = i === 5;
+    if (u <= 0) return;
     pen.beginPath();
     pen.arc(cx, cy, r, -pi * 0.5, -pi * 0.5 + TAU * u);
-    pen.strokeStyle = i ? "#5973bf42" : "#506bc879";
-    pen.lineWidth = 0.8;
+    pen.setLineDash(i === 2 && settle > 0.5 ? [2, 5] : []);
+    pen.strokeStyle = outer ? homeColors.line2 : homeColors.line;
+    pen.globalAlpha = outer ? 0.62 : i === 2 ? 0.9 : 0.66;
+    pen.lineWidth = outer ? 1.15 : 0.75;
+    pen.lineCap = "round";
     pen.stroke();
-  }
+  });
+  pen.setLineDash([]);
   if (settle) {
     pen.globalAlpha = settle;
-    line(
-      [
-        [home.left, cy],
-        [W - home.left, cy],
-      ],
-      "#677acf40",
-      0.7,
-    );
-    line(
-      [
-        [cx, home.top],
-        [cx, home.top + home.height],
-      ],
-      "#677acf4f",
-      0.7,
-    );
     for (let i = 0; i < 60; i++) {
       const a = (TAU * i) / 60,
         x = Math.cos(a),
         y = Math.sin(a),
-        r = home.outer,
-        l = i % 5 ? 1.6 : 3.8;
+        r = far + 2,
+        l = i % 5 ? 1.8 : 5;
+      pen.globalAlpha = settle * (i % 5 ? 0.55 : 0.9);
       line(
         [
           [cx + x * r, cy + y * r],
           [cx + x * (r + l), cy + y * (r + l)],
         ],
-        "#6275b770",
-        0.6,
+        homeColors.line2,
+        0.7,
       );
     }
-    pen.beginPath();
-    pen.ellipse(cx, cy, home.core * 1.84, home.core * 0.71, 0, 0, TAU);
-    pen.strokeStyle = "#7084bf8a";
-    pen.stroke();
-    for (const side of [-1, 1]) {
-      const x = cx + side * home.core * 1.84;
+    pen.globalAlpha = settle;
+    for (const [ring, deg, gold] of HOME_NODES) {
+      const a = (deg * pi) / 180,
+        r = far * ORBIT_FRACTIONS[ring],
+        x = cx + Math.cos(a) * r,
+        y = cy + Math.sin(a) * r;
       pen.beginPath();
-      pen.arc(x, cy, side > 0 ? 3.8 : 2.4, 0, TAU);
-      pen.fillStyle = side > 0 ? "#344fd1" : "#c19f60";
+      pen.arc(x, y, 4.6, 0, TAU);
+      pen.fillStyle = homeColors.paper;
+      pen.fill();
+      pen.strokeStyle = gold ? homeColors.gold : homeColors.accent;
+      pen.globalAlpha = settle * 0.75;
+      pen.lineWidth = 0.8;
+      pen.stroke();
+      pen.globalAlpha = settle;
+      pen.beginPath();
+      pen.arc(x, y, 4.6 * 0.42, 0, TAU);
+      pen.fillStyle = gold ? homeColors.gold : homeColors.accent;
       pen.fill();
     }
+    binaryStar(cx, cy, home.core, false, settle);
+    pen.globalAlpha = settle * 0.5;
+    pen.beginPath();
+    pen.ellipse(cx, cy, home.core * 1.84, home.core * 0.71, 0, 0, TAU);
+    pen.strokeStyle = homeColors.line2;
+    pen.lineWidth = 0.75;
+    pen.stroke();
   }
   pen.restore();
 }
 function homeFurniture(a, home) {
-  const x = W / 2,
-    baseline = H - 37,
-    accent = homeColors.accent;
   pen.save();
   pen.globalAlpha = a;
-  pen.translate(0, (1 - a) * 13);
+  pen.translate(0, (1 - a) * 6);
   pen.fillStyle = homeColors.ink;
-  pen.font = '34px "Noto Serif CJK SC",serif';
-  pen.fillText("此间", home.left, home.top - 9);
-  pen.font = "12px system-ui,sans-serif";
+  pen.textBaseline = "alphabetic";
+  pen.font = '500 34px "Noto Serif CJK SC","Noto Serif SC",serif';
+  pen.textAlign = "left";
+  pen.fillText("此间", 22, home.inset + 44);
   pen.textAlign = "right";
-  pen.fillText(dateLabel, W - home.left, home.top - 14);
-  pen.font = '14px "Noto Serif CJK SC",serif';
-  pen.textAlign = "center";
-  for (const sign of [-1, 1]) {
-    const nx = x + sign * home.outer * 0.78,
-      ny = home.cy - home.outer * 0.625;
-    pen.beginPath();
-    pen.arc(nx, ny, 4.5, 0, TAU);
-    pen.strokeStyle = accent;
-    pen.stroke();
-    pen.fillStyle = homeColors.card;
-    const px = sign < 0 ? home.left + 25 : W - home.left - 25;
-    pen.beginPath();
-    pen.roundRect(px - 24, ny + 3, 48, 24, 11);
-    pen.fill();
-    pen.fillStyle = accent;
-    pen.fillText(sign < 0 ? "信箱" : "栖所", px, ny + 20);
-  }
-  const row = home.top + home.height + 28;
+  pen.fillStyle = homeColors.accent;
+  pen.font = '21.8px "Dancing Script",cursive';
+  pen.fillText("Here & Now", W - 22, home.inset + 32);
+  pen.fillStyle = darkHome ? "rgba(228,233,246,.42)" : "rgba(12,20,48,.40)";
+  pen.font = '9px "JetBrains Mono",monospace';
+  if ("letterSpacing" in pen) pen.letterSpacing = "0.9px";
+  pen.fillText(shortDate, W - 22, home.inset + 48);
+  if ("letterSpacing" in pen) pen.letterSpacing = "0px";
+  // chat capsule standing on the horizon (Timeline.kt HorizonDock)
+  const top = H - 12 - 52,
+    left = 16,
+    right = W - 16,
+    mid = top + 26;
+  pen.save();
+  pen.shadowColor = "rgba(18,34,90,.28)";
+  pen.shadowBlur = 18;
+  pen.shadowOffsetY = 6;
+  pen.beginPath();
+  pen.roundRect(left, top, right - left, 52, 26);
+  pen.fillStyle = darkHome ? "rgba(22,32,58,.63)" : "rgba(255,255,255,.94)";
+  pen.fill();
+  pen.restore();
+  pen.strokeStyle = homeColors.line;
+  pen.lineWidth = 0.75;
+  pen.stroke();
+  homeCore(left + 16 + 9, mid, 18 * 0.36, 0.9);
+  pen.fillStyle = homeColors.ink2;
+  pen.font = '15px "Noto Serif CJK SC","Noto Serif SC",serif';
+  pen.textAlign = "left";
+  pen.fillText("对 Aire 说…", left + 16 + 18 + 11, mid + 5);
+  pen.strokeStyle = homeColors.accent;
+  pen.lineWidth = 1.25;
+  pen.lineCap = "round";
+  const ax = right - 16 - 16;
   line(
     [
-      [home.left, row],
-      [W - home.left, row],
+      [ax + 3.8, mid + 4.2],
+      [ax + 12.2, mid - 4.2],
     ],
-    "#9facd459",
-    0.8,
+    homeColors.accent,
+    1.25,
   );
-  pen.fillStyle = homeColors.ink;
-  pen.textAlign = "left";
-  pen.font = '22px "Noto Serif CJK SC",serif';
-  pen.fillText("此刻", home.left, row + 35);
-  pen.fillStyle = accent;
-  pen.textAlign = "right";
-  pen.font = "14px system-ui,sans-serif";
-  pen.fillText("写一条", W - home.left, row + 32);
-  pen.beginPath();
-  pen.roundRect(16, baseline - 25, W - 32, 50, 25);
-  pen.fillStyle = homeColors.card;
-  pen.fill();
-  pen.strokeStyle = "#8494d581";
-  pen.stroke();
-  pen.beginPath();
-  pen.arc(36, baseline, 4, 0, TAU);
-  pen.fillStyle = accent;
-  pen.fill();
-  pen.fillStyle = homeColors.ink;
-  pen.font = '16px "Noto Serif CJK SC",serif';
-  pen.textAlign = "left";
-  pen.fillText("对 Aire 说…", 52, baseline + 5);
+  line(
+    [
+      [ax + 6.1, mid - 4.2],
+      [ax + 12.2, mid - 4.2],
+      [ax + 12.2, mid + 1.9],
+    ],
+    homeColors.accent,
+    1.25,
+  );
   pen.restore();
 }
 
+// The ground of 此间 (Instruments.kt horizon()). The ribbon's head becomes its apex star.
 function horizon(t) {
   const a = smooth((t - 0.824) / 0.146);
   if (a <= 0) return;
   const cx = W / 2,
+    apex = H - 104,
     cy = horizonY(cx),
     w = (W * 0.5 + 1) * a;
   const pts = Array.from({ length: 81 }, (_, i) => {
-    const x = cx + w * (i / 40 - 1);
+    const x = cx - w + (2 * w * i) / 80;
     return [x, horizonY(x)];
   });
   pen.save();
-  pen.globalAlpha = a;
   polygon([...pts, [cx + w, H], [cx - w, H]]);
   pen.clip();
-  const g = pen.createLinearGradient(0, cy, 0, H);
-  g.addColorStop(0, darkHome ? "#323c60" : "#d0ddf7");
-  g.addColorStop(1, homeColors.base);
+  pen.fillStyle = homeColors.base;
+  pen.fillRect(0, apex, W, H - apex);
+  const g = pen.createLinearGradient(0, apex, 0, apex + 144);
+  g.addColorStop(0, homeColors.ground);
+  g.addColorStop(1, "rgba(0,0,0,0)");
   pen.fillStyle = g;
-  pen.fillRect(0, cy, W, H - cy);
-  for (let j = -12; j <= 12; j++)
+  pen.fillRect(0, apex, W, H - apex);
+  pen.globalAlpha = 0.55;
+  for (let j = -14; j <= 14; j++)
     line(
       [
         [cx, cy],
-        [cx + j * W * 0.16, cy + 166],
+        [cx + j * W * 0.15, apex + 144 * 1.9],
       ],
-      "#6988bd59",
-      0.7,
+      homeColors.line,
+      0.65,
     );
-  for (let j = 1; j < 7; j++)
+  let spacing = 4;
+  for (let k = 0; k < 7; k++) {
+    pen.globalAlpha = 0.62 - k * 0.06;
     line(
-      pts.map(([x, y]) => [x, y + 4 * 1.62 ** j]),
-      "#748ab64b",
-      0.72,
+      pts.map(([x, y]) => [x, y + spacing]),
+      homeColors.line,
+      0.65,
     );
+    spacing *= 1.62;
+  }
   pen.restore();
-  line(pts, "#788ec4", 1.34);
-  halo(cx, cy, 26, "#c6d6ff");
-  star(cx, cy, 9, 1);
+  pen.save();
+  pen.globalAlpha = 0.95 * a + (1 - a) * 0.6;
+  line(pts, homeColors.line2, 1.1);
+  pen.restore();
+  halo(cx, cy, 30, homeColors.glow + "1)");
+  fourStar(cx, cy, 7, 1);
 }
 
 function chartMarks(t) {
@@ -1041,6 +1372,8 @@ function chartMarks(t) {
   pen.restore();
 }
 
+const ribbonLayer = document.createElement("canvas"),
+  ribbonPen = ribbonLayer.getContext("2d");
 function software(t) {
   const { cx, cy, R } = atlas(),
     curve = pathCache || (pathCache = flightPath()),
@@ -1050,7 +1383,8 @@ function software(t) {
     home = homeFrame();
   const coreY = mix(cy, home.cy, settle),
     radius = mix(R * 0.39, home.core, settle) * smooth((t - 0.24) / 0.18);
-  celestialPaper(t, tip);
+  freezeGrade(t);
+  celestialPaper(t, tip, curve, travel);
   gatherToFabric(t, curve, travel);
   pen.save();
   pen.globalAlpha = 1 - settle;
@@ -1058,14 +1392,33 @@ function software(t) {
   pen.restore();
   orbitAssembly(t, home, settle, coreY);
   paintFabric(t, false, curve, travel);
+  pen.save();
+  pen.globalAlpha = 1 - settle;
   globe(t, cx, coreY, radius);
-  star(
-    cx,
-    coreY,
-    mix(R * 0.43, home.core * 0.63, settle),
-    smooth((t - 0.43) / 0.17),
-  );
+  star(cx, coreY, R * 0.43, smooth((t - 0.43) / 0.17));
+  pen.restore();
+  homeCore(cx, coreY, radius, settle);
+  // Front of the strip: drawn to a layer so it can cast a soft shadow on the paper below.
+  if (ribbonLayer.width !== fx.width || ribbonLayer.height !== fx.height) {
+    ribbonLayer.width = fx.width;
+    ribbonLayer.height = fx.height;
+  }
+  const main = pen;
+  ribbonPen.setTransform(D, 0, 0, D, 0, 0);
+  ribbonPen.clearRect(0, 0, W, H);
+  pen = ribbonPen;
   paintFabric(t, true, curve, travel);
+  pen = main;
+  const lift = smooth((t - 0.12) / 0.2) * (1 - smooth((t - 0.86) / 0.08));
+  if (lift > 0 && !reduce) {
+    pen.save();
+    pen.filter = "blur(7px) brightness(0)";
+    pen.globalAlpha = 0.17 * lift;
+    pen.drawImage(ribbonLayer, 5, 10, W, H);
+    pen.restore();
+  }
+  pen.drawImage(ribbonLayer, 0, 0, W, H);
+  binaryStar(cx, coreY, home.core, true, settle);
   const { path, lengths } = curve,
     head = travel.head;
   const finalStart = path.length - 28;
@@ -1079,8 +1432,7 @@ function software(t) {
             path[i],
             clamp((head - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1)),
           );
-
-    star(at[0], at[1], 6, 1);
+    fourStar(at[0], at[1], 7, 1);
   }
   horizon(t);
   const landing = smooth((t - 0.886) / 0.114);
