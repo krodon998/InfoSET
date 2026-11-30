@@ -94,6 +94,14 @@ class ConverterJourneyTest {
             script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))")
             awaitNode(hasTestTag("software.timeline"))
             awaitNode(hasText("对 Aire 说…"))
+            compose.onNode(hasText("栖所")).performClick()
+            awaitNode(hasText("保险箱 · Aire 的私密记录"))
+            back()
+            awaitNode(hasTestTag("software.timeline"))
+            compose.onNode(hasText("信箱")).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("software.timeline")).fetchSemanticsNodes().isEmpty() }
+            back()
+            awaitNode(hasTestTag("software.timeline"))
             back()
             awaitNode(unlock)
 

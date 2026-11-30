@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.software
 
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.provider.MediaStore
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,7 +49,14 @@ class SoftwareMomentJourneyTest {
         val detail = MomentDetailVM("p5", posts, SavedStateHandle())
         try {
             runBlocking {
-                repeat(18) { i -> posts.publishNow("user:self", "隐", "动态 " + i, id = "p" + i, now = i.toLong()) }
+                repeat(18) { i ->
+                    val body = when (i) {
+                        17 -> "雨停了。刚才那点晨光还留在桌上的玻璃杯里。"
+                        16 -> "今天想把画了一半的那页补完。"
+                        else -> "动态 " + i
+                    }
+                    posts.publishNow("user:self", "隐", body, id = "p" + i, now = 1_796_014_800_000L + i * 60_000L)
+                }
                 posts.addComment("p5", "assistant:aire", "Aire", "第一条", id = "c5")
             }
             compose.setContent {
@@ -51,13 +64,28 @@ class SoftwareMomentJourneyTest {
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
                 if (selected == null) {
                     holder.SaveableStateProvider("home") {
-                        SoftwareHomePage("隐", onOpenChat = {}, onOpenMoment = { selected = it }, vm = home)
+                        SoftwareHomePage("隐", onOpenChat = {}, onOpenMoment = { selected = it },
+                            onOpenHabitat = {}, onOpenMailbox = {}, vm = home)
                     }
                 } else {
                     MomentDetailPage("p5", "隐", onBack = { selected = null }, vm = detail)
                 }
             }
             compose.waitUntil(10_000) { home.timeline.value?.size == 18 }
+            if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true") {
+                compose.onNodeWithText("对 Aire 说…").assertExists()
+                val image = compose.onRoot().captureToImage().asAndroidBitmap()
+                val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, "InfoSET-Home.png")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
+                }
+                val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+                requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                }
+            }
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
             val source = compose.onNodeWithTag("moment:p5")
             val top = source.fetchSemanticsNode().boundsInRoot.top

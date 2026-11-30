@@ -1,13 +1,23 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -20,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +69,8 @@ fun SoftwareHomePage(
     authorLabel: String,
     onOpenChat: () -> Unit,
     onOpenMoment: (String) -> Unit,
+    onOpenHabitat: () -> Unit,
+    onOpenMailbox: () -> Unit,
     vm: SoftwareHomeVM = koinViewModel(),
 ) {
     val posts by vm.timeline.collectAsStateWithLifecycle()
@@ -78,10 +89,15 @@ fun SoftwareHomePage(
         anchor = null
     }
     val draft by vm.draft.collectAsStateWithLifecycle()
-    val accent = MaterialTheme.colorScheme.primary
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.surface.luminance() < .4f
+    val accent = if (dark) Color(0xFFADBDFF) else Color(0xFF344EC6)
+    val paper = if (dark) Color(0xFF151929) else Color(0xFFF1F3FA)
+    val card = if (dark) Color(0xFF20273A) else Color(0xFFFAFBFF)
+    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty()) }
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val showHorizon = WindowInsets.ime.getBottom(LocalDensity.current) == 0
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(paper), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.testTag("software.timeline").widthIn(max = 680.dp).fillMaxWidth()
                 .statusBarsPadding().navigationBarsPadding().imePadding(),
@@ -90,66 +106,63 @@ fun SoftwareHomePage(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "home") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Infoset", color = accent, style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("此间", modifier = Modifier.weight(1f).semantics { heading() },
-                            style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Serif)
-                        Canvas(Modifier.size(52.dp)) {
-                            val r = size.minDimension * .42f
-                            drawCircle(accent.copy(alpha = .42f), r, style = Stroke(1.dp.toPx()))
-                            drawCircle(accent.copy(alpha = .25f), r * .59f, style = Stroke(1.dp.toPx()))
-                            drawCircle(accent, 3.dp.toPx())
-                            drawCircle(accent, 2.dp.toPx(), center + Offset(r * .8f, -r * .6f))
-                        }
-                    }
-                }
+                HomeOrbit(onOpenChat, onOpenHabitat, onOpenMailbox)
             }
             item(key = "composer") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider()
-                    Text("此刻", modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = vm::edit,
-                        label = { Text("写一条动态") },
-                        modifier = Modifier.fillMaxWidth(),
-                        readOnly = vm.publishing,
-                        maxLines = 6,
-                        isError = vm.publishFailed,
-                    )
-                    if (vm.publishFailed) Text("发布失败，内容已保留，可以再试一次。", color = MaterialTheme.colorScheme.error)
-                    Button(
-                        onClick = { vm.publish(authorLabel) },
-                        enabled = draft.isNotBlank() && !vm.publishing,
-                    ) { Text(if (vm.publishing) "发布中…" else "发布") }
+                    HorizontalDivider(color = accent.copy(alpha = .18f))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("此刻", Modifier.weight(1f).semantics { heading() }, color = scheme.onSurface,
+                            style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
+                        TextButton(onClick = { composing = !composing }) {
+                            Text(if (composing) "收起" else if (draft.isEmpty()) "写一条" else "继续写", color = accent)
+                        }
+                    }
+                    if (composing) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = vm::edit,
+                            label = { Text("写一条动态") },
+                            modifier = Modifier.fillMaxWidth(),
+                            readOnly = vm.publishing,
+                            maxLines = 6,
+                            isError = vm.publishFailed,
+                        )
+                        if (vm.publishFailed) Text("发布失败，内容已保留，可以再试一次。", color = MaterialTheme.colorScheme.error)
+                        Button(
+                            onClick = { vm.publish(authorLabel) },
+                            enabled = draft.isNotBlank() && !vm.publishing,
+                        ) { Text(if (vm.publishing) "发布中…" else "发布") }
+                    }
                 }
             }
             val timeline = posts
             if (timeline == null || timeline.isEmpty()) {
-                item { Text(if (timeline == null) "正在读取动态…" else "还没有已发布的动态。") }
+                item {
+                    Text(if (timeline == null) "正在读取动态…" else "还没有已发布的动态。",
+                        color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
             } else {
                 items(timeline, key = { "post:" + it.post.id }) { row ->
                     val post = row.post
+                    val shape = RoundedCornerShape(18.dp)
                     Column(
-                        modifier = Modifier.fillMaxWidth().testTag("moment:" + post.id).clickable(onClickLabel = "查看动态") {
+                        modifier = Modifier.fillMaxWidth().testTag("moment:" + post.id).clip(shape)
+                            .background(card).border(1.dp, accent.copy(alpha = .14f), shape)
+                            .clickable(role = Role.Button, onClickLabel = "查看动态") {
                             anchor = list.layoutInfo.visibleItemsInfo
                                 .firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String
                             offset = list.firstVisibleItemScrollOffset
                             onOpenMoment(post.id)
-                        }.padding(vertical = 6.dp),
+                        }.padding(horizontal = 17.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        HorizontalDivider()
-                        Text(post.authorLabel, style = MaterialTheme.typography.titleSmall)
-                        post.publishedAt?.let { Text(dateFormat.format(Date(it)), style = MaterialTheme.typography.labelMedium) }
+                        Text(post.authorLabel, style = MaterialTheme.typography.labelLarge, color = accent)
+                        post.publishedAt?.let { Text(dateFormat.format(Date(it)), style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant) }
                         Text(post.body?.takeIf { it.isNotBlank() } ?: "附件动态",
-                            style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif)
+                            style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif, color = scheme.onSurface,
+                            maxLines = 4, overflow = TextOverflow.Ellipsis)
                         Text("${row.commentCount} 条评论", style = MaterialTheme.typography.labelMedium, color = accent)
                     }
                 }
@@ -158,9 +171,16 @@ fun SoftwareHomePage(
         if (showHorizon) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(104.dp),
                 contentAlignment = Alignment.BottomCenter) {
-                ChatHorizon(Modifier.fillMaxSize())
-                FilledTonalButton(onClick = onOpenChat, modifier = Modifier.padding(bottom = 13.dp)) {
-                    Text("对 Aire 说…")
+                ChatHorizon(Modifier.fillMaxSize(), paper, accent)
+                Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    .heightIn(min = 50.dp).clip(RoundedCornerShape(30.dp))
+                    .background(card).border(1.dp, accent.copy(alpha = .3f), RoundedCornerShape(30.dp))
+                    .clickable(role = Role.Button, onClick = onOpenChat).padding(horizontal = 17.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Canvas(Modifier.size(8.dp)) { drawCircle(accent) }
+                    Text("对 Aire 说…", Modifier.weight(1f), color = scheme.onSurface, fontFamily = FontFamily.Serif,
+                        style = MaterialTheme.typography.bodyLarge)
+                    Text("↗", color = accent, fontSize = 18.sp)
                 }
             }
         }
@@ -169,9 +189,7 @@ fun SoftwareHomePage(
 
 /** The same radius and apex as the final frame of the converter's edge transition. */
 @Composable
-private fun ChatHorizon(modifier: Modifier) {
-    val base = MaterialTheme.colorScheme.surface
-    val ink = MaterialTheme.colorScheme.primary
+private fun ChatHorizon(modifier: Modifier, base: Color, ink: Color) {
     Canvas(modifier) {
         val x0 = size.width * .5f
         val r = size.width * 1.15f
