@@ -26,7 +26,6 @@ import me.rerere.rikkahub.data.repository.ActivityRange
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
-import me.rerere.rikkahub.ui.pages.software.visual.DemoVisualSource
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.HomeComposerState
 import me.rerere.rikkahub.ui.pages.software.visual.HomeNode
@@ -44,9 +43,7 @@ import java.util.Locale
 
 /*
  * 此间 · Infoset software home. Real data: the 此刻 timeline (DynamicPostRepository), the
- * publish composer, mailbox counts and today's activity count. The 视觉样片 block below the
- * timeline is the isolated demo visual source (see visual/DemoVisualSource.kt) and only appears
- * while no real moment carries a photo.
+ * publish composer, mailbox counts and today's activity count.
  */
 
 fun PublishedMomentRow.toUi() = MomentUi(
@@ -80,14 +77,12 @@ fun SoftwareHomePage(
         rowsShown = true
     }
     val moments = posts?.map { it.toUi() }
-    // Demo specimens only while no real moment has a photo (media attachments are not yet in the timeline query).
-    val demo = if (moments != null && moments.none { it.photos.isNotEmpty() }) DemoVisualSource.moments else emptyList()
     var anchor by rememberSaveable { mutableStateOf<String?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(moments != null) {
         val key = anchor ?: return@LaunchedEffect
         if (moments == null) return@LaunchedEffect
-        val index = homeItemKeys(moments, demo).indexOf(key)
+        val index = homeItemKeys(moments, emptyList()).indexOf(key)
         if (index >= 0) list.scrollToItem(index, offset)
         anchor = null
     }
@@ -129,7 +124,7 @@ fun SoftwareHomePage(
             annotations = annotations,
             caption = "AIRE · 此间 · " + (signals.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
             moments = moments,
-            demo = demo,
+            demo = emptyList(),
             composer = HomeComposerState(
                 composing = composing,
                 onToggle = { composing = !composing },

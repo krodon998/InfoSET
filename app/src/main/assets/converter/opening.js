@@ -1489,8 +1489,13 @@ function returnToObject() {
   pointers.clear();
   edgeScrub = 0;
   announce.textContent = "转换器";
-  if (world) notifyHost("back");
-  wake();
+  if (world) {
+    // The host can deliver the next gesture immediately. Restore the camera and
+    // projected hit geometry together before exposing the returned object.
+    cancelAnimationFrame(raf);
+    frame(performance.now());
+    notifyHost("back");
+  } else wake();
 }
 function activateFace() {
   begin("face", drawn[0]?.i ?? 0);

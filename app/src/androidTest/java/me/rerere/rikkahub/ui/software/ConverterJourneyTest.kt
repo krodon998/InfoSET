@@ -150,6 +150,12 @@ class ConverterJourneyTest {
             compose.waitUntil(10_000) { script(activity, "phase === 'landing' && route === 'face'") == "true" }
             back()
             ready()
+            swipeVisibleEdge(activity)
+            awaitNode(hasTestTag("software.timeline"))
+            back()
+            awaitNode(unlock)
+            back()
+            ready()
             script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
             awaitNode(unlock)
             mark("desktop")

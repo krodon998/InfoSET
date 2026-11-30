@@ -21,18 +21,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.pages.software.visual.CommentUi
-import me.rerere.rikkahub.ui.pages.software.visual.DemoVisualSource
 import me.rerere.rikkahub.ui.pages.software.visual.DetailComposerState
 import me.rerere.rikkahub.ui.pages.software.visual.MomentDetailScreen
 import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
 import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
-import me.rerere.rikkahub.ui.pages.software.visual.isDemoMoment
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 /*
  * 此刻 detail over the real DynamicPostRepository (comments, replies, counts) — the VM is
- * unchanged. A `demo:` id renders the isolated 视觉样片 read-only, replies disabled.
+ * shared with other entry points.
  */
 
 @Composable
@@ -49,25 +47,6 @@ fun MomentDetailPage(
     val keyboard = WindowInsets.ime.getBottom(density)
     val navInset = with(density) { (maxOf(WindowInsets.navigationBars.getBottom(this), keyboard)).toDp() }
     val list = rememberLazyListState()
-    if (isDemoMoment(postId)) {
-        SoftwareVisualHost {
-            MomentDetailScreen(
-                moment = DemoVisualSource.moment(postId),
-                loading = false,
-                source = source,
-                backLabel = backLabel,
-                onBack = onBack,
-                comments = DemoVisualSource.comments[postId].orEmpty(),
-                onReply = {},
-                list = list,
-                composer = DetailComposerState("", {}, null, true, {}, false, false, {}, enabled = false, disabledNote = "视觉样片不保存回复"),
-                arrivedId = null,
-                statusInset = statusInset,
-                bottomInset = navInset,
-            )
-        }
-        return
-    }
     val state by vm.detail.collectAsStateWithLifecycle()
     val text by vm.text.collectAsStateWithLifecycle()
     val target by vm.target.collectAsStateWithLifecycle()
