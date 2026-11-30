@@ -1057,7 +1057,7 @@ fx.onpointerup = (e) => {
   pointers.delete(e.pointerId);
   if (phase === "inspect" && drag && !drag.type && !drag.pinch && !drag.world) {
     const { vertex, face } = drag.geo,
-      ms = performance.now(),
+      ms = e.timeStamp,
       p = [e.clientX, e.clientY];
     if (vertex !== null) begin("point", vertex);
     else if (face !== undefined) {
@@ -1073,8 +1073,10 @@ fx.onpointerup = (e) => {
     }
   }
   drag = null;
-  edgeScrub = 0;
-  wake();
+  if (edgeScrub) {
+    edgeScrub = 0;
+    wake();
+  }
 };
 fx.onpointercancel = () => {
   clearTimeout(hold);

@@ -508,9 +508,12 @@ function projectionMaterials(stage) {
       const grain = wood
         ? "gl_FragColor.rgb*=.91+.12*sin(setPos.x*52.+setPos.z*220.+sin(setPos.y*11.+setPos.x*3.)*3.);"
         : rock
-          ? "gl_FragColor.rgb*=(.85+.12*sin(setPos.x*14.+setPos.z*11.+sin(setPos.y*41.))+.055*sin(setPos.x*83.+setPos.y*96.));"
+          ? "vec2 mineral=setPos.xz+setPos.y*vec2(.53,.87);gl_FragColor.rgb*=.84+.18*setNoise(mineral*2.6)+.09*setNoise(mineral*17.);"
           : "";
       shader.fragmentShader =
+        `float setHash(vec2 p){vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+        float setNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(setHash(i),setHash(i+vec2(1.,0.)),f.x),mix(setHash(i+vec2(0.,1.)),setHash(i+1.),f.x),f.y);}
+        ` +
         "uniform sampler2D bakeDepth,bakeLight;uniform float bakeWeight;uniform vec2 bakeTexel;varying vec4 bakeCoord;varying vec3 setPos;\n" +
         shader.fragmentShader.replace(
           "#include <colorspace_fragment>",
