@@ -13,8 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,7 +20,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Calendar03
@@ -40,7 +37,7 @@ private val MAILBOX_TOOL_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPa
 
 /**
  * Future mailbox letters contain their private body in the tool arguments. This renderer is the
- * privacy boundary for chat history: before delivery it never mounts the generic JSON preview,
+ * privacy boundary for chat history: it never mounts the generic JSON preview,
  * so code-block copy/download actions cannot expose the sealed payload either.
  */
 object MailboxWriteToolUI : ToolUIRenderer {

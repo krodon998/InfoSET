@@ -111,7 +111,7 @@ fun MailboxPage(
     var importDialogMessage by remember { mutableStateOf<String?>(null) }
     val readyFlow = remember(now) { dao.observeReady(now) }
     val upcomingFlow = remember(now) { dao.observeUpcoming(now) }
-    val archiveFlow = remember(dao) { dao.observeArchived() }
+    val archiveFlow = remember(dao, now) { dao.observeArchived(now) }
     val ready by readyFlow.collectAsStateWithLifecycle(emptyList())
     val upcoming by upcomingFlow.collectAsStateWithLifecycle(emptyList())
     val archive by archiveFlow.collectAsStateWithLifecycle(emptyList())
@@ -146,11 +146,11 @@ fun MailboxPage(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000)
-            now = System.currentTimeMillis()
-        }
+    val nextArrival = upcoming.firstOrNull()?.unlockAt
+    LaunchedEffect(nextArrival, now) {
+        val remaining = nextArrival?.let { (it - System.currentTimeMillis()).coerceAtLeast(1L) }
+        delay(minOf(remaining ?: 60_000L, 60_000L))
+        now = System.currentTimeMillis()
     }
 
     val nav = LocalNavController.current

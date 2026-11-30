@@ -250,6 +250,9 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithText("返回此间").performClick()
             compose.waitUntil(10_000) { home.timeline.value?.firstOrNull { it.post.id == "p5" }?.commentCount == 2 }
             compose.onNodeWithText("2 条评论").assertExists()
+            compose.waitUntil(10_000) {
+                kotlin.math.abs(top - source.fetchSemanticsNode().boundsInRoot.top) <= 1f
+            }
             assertEquals(top, source.fetchSemanticsNode().boundsInRoot.top, 1f)
         } finally {
             home.viewModelScope.cancel()

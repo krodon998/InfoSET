@@ -12,6 +12,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -248,16 +250,42 @@ class ConverterJourneyTest {
             back()
             awaitNode(hasTestTag("software.timeline"))
             mark("mailbox from home")
+            val mailbox = GlobalContext.get().get<me.rerere.rikkahub.data.db.dao.MailboxLetterDAO>()
+            val arrival = System.currentTimeMillis() - 1000
+            val fixture = me.rerere.rikkahub.data.db.entity.MailboxLetterEntity(
+                id = java.util.UUID.randomUUID().toString(), title = "合成收件标题", summary = "合成的封存摘要",
+                salutation = null, body = "只有亲手拆封才能读到的合成正文", signature = null,
+                unlockAt = arrival, writtenAt = arrival - 1000, openedAt = null, source = "ai", sourceRef = null,
+            )
+            runBlocking { mailbox.insert(fixture) }
             compose.onNode(hasText("信箱")).performClick()
             awaitNode(hasText("收信"))
             compose.onNode(hasText("寄信")).performClick()
             awaitNode(hasText("写未来信"))
+            compose.onNode(hasText("写未来信")).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
+            compose.onNode(hasText("正式寄出")).performClick()
+            val sentCard = hasText("已寄 ·", substring = true)
+            awaitNode(sentCard)
+            compose.onNode(sentCard).performClick()
+            awaitNode(hasText("合成的已寄原文"))
+            compose.onNode(hasText("关闭")).performClick()
             if (capture) {
                 shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
                 shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png")
             }
             compose.onNode(hasText("收信")).performClick()
             if (capture) shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png")
+            awaitNode(hasText("待拆的信"))
+            compose.onNode(hasText("待拆的信")).performClick()
+            awaitNode(hasText("拆封"))
+            check(compose.onAllNodes(hasText(fixture.body)).fetchSemanticsNodes().isEmpty())
+            check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) } == null)
+            compose.onNode(hasText("拆封")).performClick()
+            awaitNode(hasText(fixture.body))
+            check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) }?.openedAt != null)
+            back()
+            awaitNode(hasText("收信"))
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("software.timeline")).fetchSemanticsNodes().isEmpty() }
             back()
             awaitNode(hasTestTag("software.timeline"))

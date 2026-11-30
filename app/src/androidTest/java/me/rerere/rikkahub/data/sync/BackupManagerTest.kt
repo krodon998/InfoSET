@@ -368,7 +368,7 @@ class BackupManagerTest {
         assertEquals("from-backup", liveDatabase.mailboxLetterDao()
             .open("mailbox-selected", Long.MAX_VALUE)!!.body)
         assertEquals(null, liveDatabase.mailboxLetterDao()
-            .getOpened("mailbox-local", Long.MAX_VALUE))
+            .getReferenceAvailability("mailbox-local"))
         assertEquals(
             "after-backup",
             liveDatabase.dynamicPostDao().getPost("now-kept")!!.body,

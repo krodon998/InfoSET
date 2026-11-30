@@ -61,13 +61,13 @@ interface MailboxLetterDAO {
 
     @Query(
         "SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters " +
-            "WHERE source != 'user_sent' AND opened_at IS NOT NULL ORDER BY opened_at DESC"
+            "WHERE source != 'user_sent' AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"
     )
-    fun observeArchived(): Flow<List<ArchivedLetterProjection>>
+    fun observeArchived(now: Long = System.currentTimeMillis()): Flow<List<ArchivedLetterProjection>>
 
     @Query(
         "SELECT * FROM mailbox_letters " +
-            "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at IS NOT NULL AND unlock_at <= :now LIMIT 1"
+            "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at >= unlock_at AND opened_at <= :now LIMIT 1"
     )
     suspend fun getOpened(id: String, now: Long, recipientId: String = "user:self"): MailboxLetterEntity?
 
