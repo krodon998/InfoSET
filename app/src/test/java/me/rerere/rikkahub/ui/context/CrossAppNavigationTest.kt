@@ -35,6 +35,22 @@ class CrossAppNavigationTest {
         )
     }
 
+    @Test
+    fun restoresObjectRouteInsideSoftwareMode() {
+        val target = NavigationTarget("infoset.photos", NavigationRoutes.OBJECT_DETAIL, "photo", "p1")
+        val source = NavigationRoutes.objectReferences(listOf(Screen.LockScreen, Screen.SoftwareHome, Screen.Setting))
+        val root = record("root", null, source, target)
+        val shell = listOf<NavKey>(Screen.LockScreen, Screen.SoftwareHome)
+
+        assertEquals(
+            shell + listOf(Screen.Setting, Screen.CrossAppRoute("root")),
+            rebuiltCrossAppStack(shell, listOf(root)),
+        )
+        val stack = (shell + Screen.Chat("old")).toMutableList()
+        Navigator(stack).replaceAppSurface(Screen.Chat("new"))
+        assertEquals(shell + Screen.Chat("new"), stack)
+    }
+
     private fun record(
         id: String,
         parentId: String?,

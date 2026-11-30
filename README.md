@@ -4,6 +4,10 @@ InfoSET is an independently maintained Android AI client built from the mature R
 It keeps RikkaHub's provider/chat/tool foundation while adding InfoSET-owned continuity, memory,
 InfoOS shell, shared-life state, capability control, and durable backup/runtime features.
 
+## Product modes
+
+[OS · InfoOS](OS/README.md) houses the desktop and lock screen. [软件 · Infoset](软件/README.md) houses the native software experience. [游戏 · Infoset设定](游戏/README.md) reserves the game track. Android navigation, shared data and capabilities live in the existing app and Gradle modules. Both active presentations build into the same Android application.
+
 ## Current baseline
 
 - Upstream source: [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub)

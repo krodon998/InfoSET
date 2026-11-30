@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -86,7 +87,7 @@ private val LockInk = Color(0xFF327F9E)
 @Composable
 fun InfoSetLockScreenPage(
     infoOsSettings: InfoOsSettings,
-    onUnlock: () -> Unit,
+    onUnlock: (software: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeWallpaper = infoOsSettings.wallpapers.find { it.id == infoOsSettings.activeWallpaperId }
@@ -99,16 +100,20 @@ fun InfoSetLockScreenPage(
     var passcode by remember { mutableStateOf("") }
     var passcodeError by remember { mutableStateOf(false) }
 
-    fun requestUnlock() {
+    var softwareRequested by remember { mutableStateOf(false) }
+
+    fun requestUnlock(software: Boolean = false) {
+        if (showAuthentication) return
+        softwareRequested = software
         if (infoOsSettings.passcodeHash.isBlank()) {
-            onUnlock()
+            onUnlock(softwareRequested)
             return
         }
         val canSkip = infoOsSettings.requirePasscode == RequirePasscode.AFTER_MINUTES &&
             infoOsSettings.lastLeftAtEpochMillis > 0L &&
             System.currentTimeMillis() - infoOsSettings.lastLeftAtEpochMillis <
             infoOsSettings.requirePasscodeAfterMinutes * 60_000L
-        if (canSkip) onUnlock() else showAuthentication = true
+        if (canSkip) onUnlock(softwareRequested) else showAuthentication = true
     }
 
     val dragState = rememberDraggableState { delta ->
@@ -196,7 +201,7 @@ fun InfoSetLockScreenPage(
                         object : BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
                                 showAuthentication = false
-                                onUnlock()
+                                onUnlock(softwareRequested)
                             }
                         },
                     )
@@ -361,6 +366,14 @@ fun InfoSetLockScreenPage(
                     )
                 }
 
+                TextButton(
+                    onClick = { requestUnlock(software = true) },
+                    enabled = !showAuthentication,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("打开 Infoset 软件", color = LockInk)
+                }
+
                 LockShortcutButton(
                     label = cameraLabel,
                     onClick = {
@@ -387,7 +400,7 @@ fun InfoSetLockScreenPage(
                     .semantics(mergeDescendants = true) {
                         contentDescription = unlockLabel
                     }
-                    .clickable(role = Role.Button, onClick = ::requestUnlock)
+                    .clickable(role = Role.Button, onClick = { requestUnlock() })
                     .padding(horizontal = 18.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -447,7 +460,7 @@ fun InfoSetLockScreenPage(
                             ) {
                                 showAuthentication = false
                                 passcode = ""
-                                onUnlock()
+                                onUnlock(softwareRequested)
                             } else {
                                 passcodeError = true
                             }

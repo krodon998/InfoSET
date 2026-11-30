@@ -135,6 +135,8 @@ android {
         buildConfig = true
     }
     sourceSets {
+        getByName("main").kotlin.srcDirs(rootProject.file("OS/src/main/kotlin"), rootProject.file("软件/src/main/kotlin"))
+        getByName("test").kotlin.srcDir(rootProject.file("OS/src/test/kotlin"))
         getByName("androidTest").assets.srcDirs("$projectDir/schemas")
     }
     androidResources {
