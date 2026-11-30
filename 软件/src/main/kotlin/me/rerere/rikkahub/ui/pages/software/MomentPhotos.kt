@@ -89,6 +89,33 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
     }
     val rows by remember(files) { files.observe(FileFolders.MOMENT_IMAGES) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val images = rows.filter { it.isMomentPhoto() }
+    var deleting by remember { mutableStateOf<ManagedFileEntity?>(null) }
+    var deleteFailed by remember { mutableStateOf(false) }
+    val pending = deleting
+    if (pending != null) {
+        AlertDialog(
+            containerColor = Infoset.palette.paper,
+            onDismissRequest = { deleting = null },
+            title = { IText("从此刻图库删除原图？", Infoset.type.title) },
+            text = { IText("引用这张图的动态会保留图片占位。设备相册中的文件不受影响。", Infoset.type.body) },
+            confirmButton = { QuietAction("删除图库原图", {
+                deleting = null
+                scope.launch {
+                    deleteFailed = false
+                    try {
+                        check(files.removeMomentImage(pending))
+                        if (path == pending.relativePath) select(null)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        deleteFailed = true
+                    }
+                }
+            }) },
+            dismissButton = { QuietAction("取消", { deleting = null }) },
+        )
+        return
+    }
     val painter = LocalPhotoPainter.current
     AlertDialog(
         containerColor = Infoset.palette.paper,
@@ -100,12 +127,14 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }, enabled = !importing)
                 if (importFailed) IText("图片未导入。请选择可读取的 PNG、JPEG、WebP 或 GIF。", Infoset.type.bodySmall)
+                if (deleteFailed) IText("原图未能删除，请重试。", Infoset.type.bodySmall)
                 if (images.isEmpty()) IText("此刻图库还没有图片。", Infoset.type.bodySmall)
                 else LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(images, key = { it.relativePath }) { image ->
                         QuietAction(image.displayName, { select(image.relativePath); open = false }, enabled = !importing) {
                             painter.Paint(PhotoUi(image.relativePath, uri = image.relativePath), Modifier.size(44.dp))
                         }
+                        QuietAction("删除这张图库原图…", { deleting = image }, enabled = !importing)
                     }
                 }
             }

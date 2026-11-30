@@ -101,7 +101,7 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("moment:" + row.post.id).performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
             capturePreview("InfoSET-Moment-photo.png")
-            runBlocking { files.delete(image.id) }
+            check(runBlocking { files.removeMomentImage(image) })
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
             capturePreview("InfoSET-Moment-missing.png")
             assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })

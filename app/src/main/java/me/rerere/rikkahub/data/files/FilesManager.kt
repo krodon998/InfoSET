@@ -435,6 +435,22 @@ class FilesManager(
         SyncResult(inserted = inserted, removed = removed)
     }
 
+    /** A SET gallery removal unlinks the source and leaves existing post memberships intact. */
+    suspend fun removeMomentImage(image: ManagedFileEntity): Boolean = withContext(Dispatchers.IO) {
+        val current = repository.getById(image.id) ?: return@withContext true
+        if (current.folder != FileFolders.MOMENT_IMAGES || current.relativePath != image.relativePath) {
+            return@withContext false
+        }
+        val directory = File(context.filesDir.canonicalFile, FileFolders.MOMENT_IMAGES)
+        val file = getFile(current).canonicalFile
+        if (file.parentFile != directory || current.relativePath != "${FileFolders.MOMENT_IMAGES}/${file.name}") {
+            return@withContext false
+        }
+        if (file.exists() && (!file.isFile || !file.delete())) return@withContext false
+        repository.deleteById(current.id)
+        true
+    }
+
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val entity = repository.getById(id) ?: return@withContext false
         if (deleteFromDisk) {
