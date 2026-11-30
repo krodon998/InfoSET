@@ -54,7 +54,7 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(androidx.compose.ui.test.hasText(label)).fetchSemanticsNodes().isNotEmpty()
             }
-        } catch (failure: AssertionError) {
+        } catch (failure: Throwable) {
             val roots = compose.onAllNodes(isRoot())
             for (i in roots.fetchSemanticsNodes().indices) android.util.Log.i("MomentJourney", roots[i].printToString(6))
             throw failure

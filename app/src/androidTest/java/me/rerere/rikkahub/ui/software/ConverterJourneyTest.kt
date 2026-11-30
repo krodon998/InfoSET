@@ -69,7 +69,7 @@ class ConverterJourneyTest {
                 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend"]) {
                     document.addEventListener(type, e => {
                         const pt = e.changedTouches?.[0] ?? e
-                        const sample = [type, e.target?.id, pt.clientX, pt.clientY, phase, route, drag?.type, drag?.geo?.edge?.i]
+                        const sample = [type, e.target?.tagName, e.target?.id, pt.clientX, pt.clientY, phase, route, drag?.type, drag?.geo?.edge?.i]
                         if (type.endsWith("move") && window.edgeTrace.at(-1)?.[0] === type) window.edgeTrace.pop()
                         window.edgeTrace.push(sample)
                     })
@@ -119,7 +119,7 @@ class ConverterJourneyTest {
             }
             if (step < 12) android.os.SystemClock.sleep(24)
         }
-        val trace = script(activity, "JSON.stringify([phase,route,W,H,document.hidden,window.edgeTrace])")
+        val trace = script(activity, "JSON.stringify([phase,route,W,H,document.hidden,fx.getBoundingClientRect(),window.edgeTrace])")
         android.util.Log.i("ConverterJourney", "edge pixels=${pixels.toList()} state=$trace")
     }
 
