@@ -25,6 +25,10 @@ class DynamicPostRepository(
     private val dao: DynamicPostDAO,
     private val recoveryScheduler: RecoverySchedulerRepository? = null,
 ) {
+    fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit)
+
+    fun observePublishedDiscussion(postId: String) = dao.observePublishedDiscussion(postId)
+
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeTimeline(limit)
 
@@ -322,7 +326,6 @@ class DynamicPostRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
         id: String = Uuid.random().toString(),
     ): DynamicPostInteractionEntity {
-        requireInteractivePost(postId)
         return createCommentLike(
             id = id,
             postId = postId,
@@ -348,16 +351,6 @@ class DynamicPostRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
         id: String = Uuid.random().toString(),
     ): DynamicPostInteractionEntity {
-        requireInteractivePost(postId)
-        val parent = requireNotNull(dao.getInteraction(parentInteractionId)) {
-            "parent interaction not found"
-        }
-        require(parent.postId == postId) { "reply parent belongs to a different post" }
-        require(
-            parent.type == DynamicPostInteractionTypes.COMMENT ||
-                parent.type == DynamicPostInteractionTypes.REPLY
-        ) { "reply parent must be a comment or reply" }
-        require(parent.deletedAt == null) { "cannot reply to a deleted comment" }
         return createCommentLike(
             id = id,
             postId = postId,
@@ -457,7 +450,7 @@ class DynamicPostRepository(
             createdAt = now,
             updatedAt = now,
         )
-        dao.insertInteraction(row)
+        dao.insertPublishedComment(row)
         return row
     }
 

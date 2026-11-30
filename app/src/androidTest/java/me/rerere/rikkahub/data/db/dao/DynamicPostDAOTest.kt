@@ -78,6 +78,8 @@ class DynamicPostDAOTest {
         assertEquals(600L, published.publishedAt)
         assertEquals(draft.id, repository.observeTimeline().first().single().id)
 
+        assertEquals(draft.id, repository.observePublishedDiscussion(draft.id).first()?.post?.id)
+
         val cancelDraft = repository.createDraft(
             id = "cancel-schedule",
             authorId = "assistant:aire",
@@ -93,6 +95,7 @@ class DynamicPostDAOTest {
             timeZoneId = "Asia/Shanghai",
             now = 750,
         )
+        assertNull(repository.observePublishedDiscussion(cancelDraft.id).first())
         val cancelled = repository.updatePending(
             postId = cancelDraft.id,
             actorId = "assistant:aire",
@@ -125,6 +128,8 @@ class DynamicPostDAOTest {
         repository.addComment(post.id, "assistant:aire", "Aire", "评论", now = 120)
         repository.archive(post.id, "user:self", now = 130)
         assertTrue(repository.observeTimeline().first().isEmpty())
+        assertNull(repository.observePublishedDiscussion(post.id).first())
+        assertTrue(repository.observePublishedRows().first().isEmpty())
         assertEquals(1, repository.observeInteractions(post.id).first().size)
         repository.restoreArchive(post.id, "user:self", now = 140)
         assertEquals(post.id, repository.observeTimeline().first().single().id)
@@ -169,9 +174,11 @@ class DynamicPostDAOTest {
         val reply = repository.reply(
             post.id, comment.id, "assistant:aire", "Aire", "第二层", now = 121, id = "reply"
         )
+        assertEquals(2, repository.observePublishedRows().first().single().commentCount)
         repository.deleteComment(comment.id, "user:self", now = 130)
 
-        val rows = repository.observeInteractions(post.id).first()
+        assertEquals(1, repository.observePublishedRows().first().single().commentCount)
+        val rows = repository.observePublishedDiscussion(post.id).first()!!.interactions
         val deletedComment = rows.single { it.id == comment.id }
         val keptReply = rows.single { it.id == reply.id }
         assertNull(deletedComment.value)

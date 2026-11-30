@@ -216,7 +216,7 @@ jobs:
             -camera-back none -camera-front none
           script: >-
             ./gradlew connectedGithubDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite
+            -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite,me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest
 
       - name: Verify memory instrumentation result
         if: always()
@@ -236,7 +236,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 64, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 65, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
