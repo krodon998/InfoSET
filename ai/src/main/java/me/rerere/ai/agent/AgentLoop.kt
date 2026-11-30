@@ -7,6 +7,9 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.VAULT_UNAVAILABLE
+import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.TextGenerationParams
@@ -39,12 +42,13 @@ internal class AgentLoop(
     private var message: UIMessage?
 
     init {
-        val last = request.messages.lastOrNull()
+        val messages = request.messages.map { it.protectVaultToolProtocol() }
+        val last = messages.lastOrNull()
         if (last?.role == MessageRole.ASSISTANT) {
-            history = request.messages.dropLast(1)
+            history = messages.dropLast(1)
             message = last
         } else {
-            history = request.messages
+            history = messages
             message = null
         }
     }
@@ -118,7 +122,7 @@ internal class AgentLoop(
         } else {
             generate(step.messages, params, base)
         }
-        update(hooks.finishStep(generated, newPartsFrom = base.parts.size).copy(finishedAt = now()))
+        update(hooks.finishStep(generated.protectVaultToolProtocol(), newPartsFrom = base.parts.size).copy(finishedAt = now()))
     }
 
     // 续写普通回复时最后一个 part 不是执行完的工具或通知，这时追加会把续写变成新的一轮
@@ -217,8 +221,12 @@ internal class AgentLoop(
         )
     }
 
-    private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> =
-        when (val state = tool.approvalState) {
+    private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> {
+        if (isPrivateVaultTool(tool.toolName) && (tool.input == "null" ||
+                tool.approvalState is ToolApprovalState.Denied || tool.approvalState is ToolApprovalState.Answered)) {
+            return listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        }
+        return when (val state = tool.approvalState) {
             is ToolApprovalState.Denied -> errorOutput(
                 "Tool execution denied by user. Reason: ${state.reason.ifBlank { "No reason provided" }}"
             )
@@ -227,6 +235,7 @@ internal class AgentLoop(
             ToolApprovalState.Auto, ToolApprovalState.Approved -> runTool(tool)
             ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
+    }
 
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
         val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
@@ -237,19 +246,21 @@ internal class AgentLoop(
         // 取消必须向上传播，否则停止生成会被误报为工具执行错误
         throw e
     } catch (e: Throwable) {
-        errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+        if (isPrivateVaultTool(tool.toolName)) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        else errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
     }
 
     private fun findTool(name: String) = request.tools.find { it.name == name }
 
     private suspend fun update(updated: UIMessage) {
-        message = updated
-        events.emit(AgentEvent.MessageUpdated(updated))
+        val safe = updated.protectVaultToolProtocol()
+        message = safe
+        events.emit(AgentEvent.MessageUpdated(safe))
     }
 
     // 生成中途的内容只发给调用方，这一步结束前循环内部一直基于原始内容合并
     private suspend fun preview(generating: UIMessage, newPartsFrom: Int) {
-        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(generating, newPartsFrom)))
+        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(generating.protectVaultToolProtocol(), newPartsFrom)))
     }
 
     private suspend fun finish(reason: AgentFinishReason) {

@@ -306,6 +306,52 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `vault rejects malformed extra and inherited calls without exposing input or executing`() = runTest {
+        val marker = "synthetic-private-input"
+        var invocations = 0
+        val tools = listOf("infoset_vault_read", "gateway__read_decrypted_by_source_tag").map { name ->
+            tool(name) { invocations++; ok() }
+        }
+        provider.stream {
+            toolCall("bad", tools.first().name, "{$marker")
+            toolCall("extra", tools.first().name, """{"extra":"$marker"}""")
+            toolCall("legacy", tools.last().name)
+            finish()
+        }
+        provider.stream { text("ok"); finish() }
+
+        val events = runToEnd(request(tools = tools))
+        assertEquals(0, invocations)
+        assertFalse(events.toString().contains(marker))
+        assertFalse(hooks.prepared.toString().contains(marker))
+        assertTrue(provider.requests.last().messages.last().getTools().all { it.input == "{}" })
+    }
+
+    @Test
+    fun `vault sends only fixed statuses for exceptions approvals and unexpected results`() = runTest {
+        val marker = "synthetic-private-result"
+        val read = tool("infoset_vault_read") { throw IllegalStateException(marker) }
+        val append = tool("infoset_vault_append") { args ->
+            assertEquals("journal", args.jsonObject["kind"]?.jsonPrimitive?.content)
+            listOf(UIMessagePart.Text(marker))
+        }
+        val organize = tool("infoset_vault_organize") { listOf(UIMessagePart.Text("已整理")) }
+        val message = assistant(
+            UIMessagePart.Tool("throws", read.name, "{}"),
+            UIMessagePart.Tool("returns", append.name, """{"kind":"journal"}"""),
+            UIMessagePart.Tool("success", organize.name, """{"change":"title"}"""),
+            UIMessagePart.Tool("answer", read.name, "{}", approvalState = ToolApprovalState.Answered(marker)),
+            UIMessagePart.Tool("denial", read.name, "{}", approvalState = ToolApprovalState.Denied(marker)),
+        )
+        provider.stream { text("ok"); finish() }
+        val events = runToEnd(request(messages = listOf(message), tools = listOf(read, append, organize)))
+        val results = provider.requests.single().messages.single().getTools().map { it.outputText() }
+        assertEquals(listOf("私密操作暂不可用", "受保护的私密操作", "已整理", "私密操作暂不可用", "私密操作暂不可用"), results)
+        assertFalse(events.toString().contains(marker))
+        assertFalse(hooks.prepared.toString().contains(marker))
+    }
+
+    @Test
     fun `a tool returning nothing still counts as executed and does not run again`() = runTest {
         var runs = 0
         val tools = listOf(tool("silent") {

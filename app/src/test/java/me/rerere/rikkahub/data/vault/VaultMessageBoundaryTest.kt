@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.ai.core.safeVaultStatus
 import kotlinx.serialization.json.*
 import me.rerere.ai.ui.ServerToolStatus
 import me.rerere.ai.ui.ToolApprovalState

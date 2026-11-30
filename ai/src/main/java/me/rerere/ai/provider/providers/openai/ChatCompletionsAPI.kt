@@ -1,6 +1,11 @@
 package me.rerere.ai.provider.providers.openai
 
 import android.util.Log
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import me.rerere.ai.core.VaultToolRequest
+import me.rerere.ai.core.VAULT_UNAVAILABLE
+import me.rerere.ai.core.isPrivateVaultTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -75,6 +80,12 @@ import kotlin.time.Clock
 
 private const val TAG = "ChatCompletionsAPI"
 
+private fun protocolError(privateTurn: Boolean, error: Throwable): Throwable = when {
+    !privateTurn || error is CancellationException -> error
+    error is IOException -> IOException(VAULT_UNAVAILABLE)
+    else -> IllegalStateException(VAULT_UNAVAILABLE)
+}
+
 class ChatCompletionsAPI(
     private val client: OkHttpClient,
     private val keyRoulette: KeyRoulette
@@ -91,7 +102,10 @@ class ChatCompletionsAPI(
                 providerSetting = providerSetting
             )
 
+        val privateTurn = params.tools.any { isPrivateVaultTool(it.name) } ||
+            messages.any { message -> message.getTools().any { isPrivateVaultTool(it.toolName) } }
         val request = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (privateTurn) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -103,35 +117,42 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        if (!privateTurn) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
-        val response = client.newCall(request).await()
-        if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+        try {
+            val response = client.newCall(request).await()
+            if (!response.isSuccessful) {
+                response.use {
+                    if (privateTurn) throw IllegalStateException(VAULT_UNAVAILABLE)
+                    throw Exception("Failed to get response: ${it.code} ${it.body?.string()}")
+                }
+            }
+
+            val bodyStr = response.body?.string() ?: ""
+            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+
+            // 从 JsonObject 中提取必要的信息
+            val id = bodyJson["id"]?.jsonPrimitive?.contentOrNull ?: ""
+            val model = bodyJson["model"]?.jsonPrimitive?.contentOrNull ?: ""
+            val choice = bodyJson["choices"]?.jsonArray?.get(0)?.jsonObject ?: error("choices is null")
+
+            val message = choice["message"]?.jsonObject ?: throw Exception("message is null")
+            val finishReason = choice["finish_reason"]
+                ?.jsonPrimitive
+                ?.content
+                ?: "unknown"
+            val usage = parseTokenUsage(bodyJson["usage"] as? JsonObject)
+
+            TextGenerationResult(
+                id = id,
+                model = model,
+                message = parseMessage(message),
+                finishReason = finishReason,
+                usage = usage
+            )
+        } catch (e: Exception) {
+            throw protocolError(privateTurn, e)
         }
-
-        val bodyStr = response.body?.string() ?: ""
-        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-
-        // 从 JsonObject 中提取必要的信息
-        val id = bodyJson["id"]?.jsonPrimitive?.contentOrNull ?: ""
-        val model = bodyJson["model"]?.jsonPrimitive?.contentOrNull ?: ""
-        val choice = bodyJson["choices"]?.jsonArray?.get(0)?.jsonObject ?: error("choices is null")
-
-        val message = choice["message"]?.jsonObject ?: throw Exception("message is null")
-        val finishReason = choice["finish_reason"]
-            ?.jsonPrimitive
-            ?.content
-            ?: "unknown"
-        val usage = parseTokenUsage(bodyJson["usage"] as? JsonObject)
-
-        TextGenerationResult(
-            id = id,
-            model = model,
-            message = parseMessage(message),
-            finishReason = finishReason,
-            usage = usage
-        )
     }
 
     override suspend fun streamText(
@@ -146,7 +167,10 @@ class ChatCompletionsAPI(
             stream = true,
         )
 
+        val privateTurn = params.tools.any { isPrivateVaultTool(it.name) } ||
+            messages.any { message -> message.getTools().any { isPrivateVaultTool(it.toolName) } }
         val request = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (privateTurn) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -159,7 +183,7 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        if (!privateTurn) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         // just for debugging response body
         // println(client.newCall(request).await().body?.string())
@@ -169,7 +193,7 @@ class ChatCompletionsAPI(
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
+                    if (!privateTurn) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
@@ -181,17 +205,21 @@ class ChatCompletionsAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $data")
+                if (!privateTurn) Log.d(TAG, "onEvent: $data")
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
                     if (result.completed) close()
                 } catch (e: Throwable) {
-                    close(e)
+                    close(protocolError(privateTurn, e))
                 }
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (privateTurn) {
+                    close(protocolError(true, t ?: IllegalStateException(VAULT_UNAVAILABLE)))
+                    return
+                }
                 var exception = t
 
                 t?.printStackTrace()

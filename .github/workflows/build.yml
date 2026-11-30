@@ -106,10 +106,12 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigureConvertToTest \
             --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest
           ./gradlew :ai:testDebugUnitTest \
+            --tests me.rerere.ai.agent.AgentLoopTest \
             --tests me.rerere.ai.core.UsageCostTest \
             --tests me.rerere.ai.ui.UIMessageSerializationTest \
             --tests me.rerere.ai.ui.InfoSetLifeEventTest \
             --tests me.rerere.ai.ui.InfoSetQuestionnaireTest \
+            --tests me.rerere.ai.provider.providers.openai.VaultRequestDiagnosticTest \
             --tests me.rerere.ai.provider.providers.openai.ChatCompletionsUsageParsingTest \
             --tests me.rerere.ai.provider.providers.chatgpt.ChatGPTProviderTest \
             --tests me.rerere.ai.provider.QuotaQueryRunnerTest

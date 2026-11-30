@@ -1,14 +1,17 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.VaultToolRequest
 import me.rerere.common.android.LogEntry
 import me.rerere.common.android.Logging
 import okhttp3.Interceptor
 import okhttp3.Response
 import okio.Buffer
 
+internal val credentialHeaders = setOf("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-API-Key", "X-Goog-Api-Key")
+
 class RequestLoggingInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (!Logging.isRequestLoggingEnabled()) {
+        if (chain.request().tag(VaultToolRequest::class.java) != null || !Logging.isRequestLoggingEnabled()) {
             return chain.proceed(chain.request())
         }
 
@@ -64,7 +67,7 @@ class RequestLoggingInterceptor : Interceptor {
 
     private fun okhttp3.Headers.toMap(): Map<String, String> {
         return names().associateWith { name ->
-            if (name.equals("Proxy-Authorization", ignoreCase = true)) {
+            if (credentialHeaders.any { it.equals(name, ignoreCase = true) }) {
                 "██"
             } else {
                 get(name) ?: ""

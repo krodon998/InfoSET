@@ -19,6 +19,8 @@ import me.rerere.rikkahub.data.ai.AIRequestInterceptor
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.MemoryConsolidator
+import me.rerere.ai.core.VaultToolRequest
+import me.rerere.rikkahub.data.ai.credentialHeaders
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
@@ -232,6 +234,10 @@ val dataSourceModule = module {
                 initialNetworkSetting.proxyPassword,
             )
         )
+        val httpLogger = HttpLoggingInterceptor().apply {
+            credentialHeaders.forEach(::redactHeader)
+            level = HttpLoggingInterceptor.Level.HEADERS
+        }
         lateinit var client: OkHttpClient
         client = OkHttpClient.Builder()
             .proxySelector(SettingsProxySelector(settingsStore))
@@ -285,10 +291,10 @@ val dataSourceModule = module {
             }
             .addNetworkInterceptor(RequestLoggingInterceptor())
             .addInterceptor(AIRequestInterceptor())
-            .addInterceptor(HttpLoggingInterceptor().apply {
-                redactHeader("Proxy-Authorization")
-                level = HttpLoggingInterceptor.Level.HEADERS
-            })
+            .addInterceptor { chain ->
+                if (chain.request().tag(VaultToolRequest::class.java) != null) chain.proceed(chain.request())
+                else httpLogger.intercept(chain)
+            }
             .build()
         client.also { SearchService.init(it, get()) }
     }
