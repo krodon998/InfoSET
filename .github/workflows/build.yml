@@ -216,7 +216,7 @@ jobs:
             -camera-back none -camera-front none
           script: >-
             ./gradlew connectedGithubDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite,me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest
+            -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite
 
       - name: Verify memory instrumentation result
         if: always()
@@ -228,6 +228,11 @@ jobs:
           reports = list(Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"))
           if not reports:
               raise SystemExit("memory instrumentation produced no XML report")
+
+          cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
+          if not any(case.get("classname", "").endswith(".SoftwareMomentJourneyTest")
+                     and case.get("name", "").startswith("replyReturnsToSameTimelineItemWithUpdatedCount") for case in cases):
+              raise SystemExit("software Moment return journey was not executed")
 
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:

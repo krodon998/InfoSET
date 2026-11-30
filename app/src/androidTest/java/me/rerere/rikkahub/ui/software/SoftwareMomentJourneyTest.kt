@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
+@org.junit.runner.RunWith(AndroidJUnit4::class)
 class SoftwareMomentJourneyTest {
     @get:Rule val compose = createComposeRule()
 
