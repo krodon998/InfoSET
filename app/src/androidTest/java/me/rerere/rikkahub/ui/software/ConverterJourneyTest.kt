@@ -74,6 +74,14 @@ class ConverterJourneyTest {
             }
             fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             ready()
+            org.junit.Assert.assertEquals("The converter top is level in scene coordinates", "true", script(activity, """
+                (() => {
+                    const top = stage.prism.children[4], vertices = top.geometry.attributes.position
+                    const heights = Array.from({length:vertices.count}, (_, i) =>
+                        top.localToWorld(stage.target.clone().fromBufferAttribute(vertices, i)).y)
+                    return Math.max(...heights) - Math.min(...heights) < 0.00001
+                })()
+            """.trimIndent()))
             script(activity, "window.initialView = stage.camera.position.clone()")
             script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))")
             compose.waitUntil(10_000) {

@@ -871,7 +871,7 @@ function frame(ms) {
   raf = 0;
   if (phase === "loading") return;
   age = Math.max(0, (ms - start) / 1000);
-  if (phase === "birth" && (reduce || age >= 4.1)) {
+  if (phase === "birth" && (reduce || age >= 5.15)) {
     phase = "inspect";
     announce.textContent = "转换器已凝实";
   }
@@ -890,9 +890,8 @@ function frame(ms) {
       : phase === "landing"
         ? 1
         : 0;
-  const a = phase === "birth" ? age : 5;
-  const clock =
-    a < 1.15 ? a : 1.15 + 0.39 * (1 - (1 - clamp((a - 1.15) / 1.17)) ** 3);
+  const a = phase === "birth" ? age : 5.15;
+  const clock = a;
   const world = route === "face" ? smooth(t) : 0;
   if (!(route === "line" && t >= 0.33)) {
     const solid =

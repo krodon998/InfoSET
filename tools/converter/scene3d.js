@@ -2,6 +2,14 @@
 // The original camera's lighting plate is depth-projected onto visible surfaces.
 // All other views use the same meshes, their reverse faces, materials and lights.
 import * as T from "three";
+import { cameraObstacles, orbitPosition } from "./orbit-camera.js";
+import { creekDetails } from "./creek-detail.js";
+import {
+  makeAtmosphere,
+  animateAir,
+  waveGLSL,
+  localClock,
+} from "./atmosphere.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { gunzipSync } from "three/examples/jsm/libs/fflate.module.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -388,6 +396,7 @@ function surroundings(scene, place) {
     mesh.receiveShadow = true;
     scene.add(mesh);
     geos.forEach((g) => g.dispose());
+    return mesh;
   }
 }
 function paperMesh(anchor, trace) {
@@ -453,19 +462,19 @@ function prismMesh() {
     const g = new T.BufferGeometry(),
       a = [];
     for (let k = 1; k < f.length - 1; k++)
-      a.push(...vertices[f[0]], ...vertices[f[k]], ...vertices[f[k + 1]]);
+      a.push(...vertices[f[0]], ...vertices[f[k + 1]], ...vertices[f[k]]);
     g.setAttribute("position", new T.Float32BufferAttribute(a, 3));
     g.computeVertexNormals();
     const m = new T.MeshBasicMaterial({
       color: colors[i],
-      side: T.DoubleSide,
+      side: T.FrontSide,
       transparent: true,
       toneMapped: false,
     });
     group.add(new T.Mesh(g, m));
   });
   group.rotation.order = "YXZ";
-  group.rotation.set(0.21, 0.53, 0, "YXZ");
+  group.rotation.y = 0.53;
   return group;
 }
 const globes = new T.Vector3();
@@ -492,6 +501,7 @@ function projectionMaterials(stage) {
   );
   const mins = new T.Vector2(1 / depth.width, 1 / depth.height);
   stage.bakeWeight = { value: 1 };
+  stage.waveTime = { value: 5.3 };
   stage.model.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = !obj.material.transparent;
@@ -505,6 +515,8 @@ function projectionMaterials(stage) {
         bakeLight: { value: photo },
         bakeTexel: { value: mins },
         bakeWeight: stage.bakeWeight,
+        waveTime: stage.waveTime,
+        waveSource: { value: stage.target },
       });
       shader.vertexShader =
         "uniform mat4 bakeP; varying vec4 bakeCoord;varying vec3 setPos;\n" +
@@ -520,7 +532,9 @@ function projectionMaterials(stage) {
           ? "vec2 mineral=setPos.xz+setPos.y*vec2(.53,.87);gl_FragColor.rgb*=.84+.18*setNoise(mineral*2.6)+.09*setNoise(mineral*17.);"
           : "";
       shader.fragmentShader =
-        `float setHash(vec2 p){vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+        `uniform float waveTime;uniform vec3 waveSource;
+        ${waveGLSL}
+        float setHash(vec2 p){vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
         float setNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(setHash(i),setHash(i+vec2(1.,0.)),f.x),mix(setHash(i+vec2(0.,1.)),setHash(i+1.),f.x),f.y);}
         ` +
         "uniform sampler2D bakeDepth,bakeLight;uniform float bakeWeight;uniform vec2 bakeTexel;varying vec4 bakeCoord;varying vec3 setPos;\n" +
@@ -534,7 +548,9 @@ function projectionMaterials(stage) {
       float visible=1.-smoothstep(.00015,.00065,abs(uvz.z-z));
       float edge=smoothstep(0.,.022,min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y)));
       gl_FragColor.rgb=mix(gl_FragColor.rgb,texture2D(bakeLight,uv).rgb,.90*visible*edge*bakeWeight);
-    }`,
+    }
+    float wave=waveEdge(waveTime,distance(setPos,waveSource));
+    gl_FragColor.rgb+=wave*vec3(.13,.16,.17);`,
         );
     };
     m.customProgramCacheKey = () => m.name;
@@ -557,6 +573,8 @@ function waterMesh(stage, wide) {
     depthTex: { value: depth.texture },
     mirrorBox: { value: new T.Vector4() },
     ghost: { value: 0 },
+    waveSource: { value: stage.target },
+    rainWet: { value: 0 },
     time: { value: 0 },
     tint: { value: new T.Color("#365b58") },
     sun: { value: V3(-0.19, 0.26, -1).normalize() },
@@ -568,9 +586,14 @@ function waterMesh(stage, wide) {
  void main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;mv=mirrorP*w;buv=bakeP*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
     fragmentShader: `
 #include <packing>
-varying vec3 wp;varying vec4 mv,buv;uniform sampler2D mirror,photo,depthTex;uniform vec4 mirrorBox;uniform float ghost;uniform float time;uniform vec3 tint,sun;
- void main(){vec2 p=wp.xz;float a=sin(p.x*6.3+p.y*9.1+time*2.6+sin(p.x*3.1-p.y*1.1));
- float b=sin(p.y*17.+p.x*3.7-time*2.+1.4*sin(p.y*3.+p.x));vec2 offset=vec2(a*.004+b*.0015,b*.0019);
+varying vec3 wp;varying vec4 mv,buv;uniform sampler2D mirror,photo,depthTex;uniform vec4 mirrorBox;uniform float ghost;uniform float time,rainWet;uniform vec3 tint,sun,waveSource;
+${waveGLSL}
+ void main(){float d=distance(wp,waveSource),local=stopClock(time,d),front=waveEdge(time,d);vec2 p=wp.xz;float a=sin(p.x*6.3+p.y*9.1+local*2.6+sin(p.x*3.1-p.y*1.1));
+ float b=sin(p.y*17.+p.x*3.7-local*2.+1.4*sin(p.y*3.+p.x));vec2 offset=vec2(a*.004+b*.0015,b*.0019);
+ vec2 cell=floor(p*1.85),uvCell=fract(p*1.85)-.5;
+ float seed=fract(sin(dot(cell,vec2(17.7,84.3)))*1357.),rad=fract(local*(.7+seed*.9)+seed);
+ float rings=(1.-smoothstep(.018,.063,abs(length(uvCell)-rad*.65)))*(1.-rad)*rainWet;
+ offset+=normalize(uvCell+.0001)*rings*.005+normalize(p-waveSource.xz+.0001)*front*.012;
  vec2 uv=mv.xy/mv.w*.5+.5;vec3 refl=texture2D(mirror,clamp(uv+offset,.002,.998)).rgb;
  vec3 eye=normalize(cameraPosition-wp);float far=clamp((length(cameraPosition-wp)-12.)/61.,0.,1.);
  float fres=.30+.58*pow(1.-abs(eye.y),1.8);
@@ -584,35 +607,13 @@ varying vec3 wp;varying vec4 mv,buv;uniform sampler2D mirror,photo,depthTex;unif
   float ghostRegion=(1.-smoothstep(.85,1.22,outside))*ghost;
   c=mix(c,baked,.81*visible*(1.-ghostRegion));c=mix(c,refl,.78*ghostRegion);
  }
- gl_FragColor=vec4(mix(c,vec3(.59,.64,.63),far*.59),1.);
+ gl_FragColor=vec4(mix(c,vec3(.59,.64,.63),far*.59)+vec3(.48,.65,.7)*front*.48+vec3(.13)*rings,1.);
  #include <colorspace_fragment>
  }`,
   });
   const mesh = new T.Mesh(g, m);
   mesh.position.set(0, 0.012, wide ? -30 : -11);
   return mesh;
-}
-function precipitation(stage) {
-  const count = 160,
-    pos = new Float32Array(count * 6),
-    meta = [];
-  for (let i = 0; i < count; i++) {
-    const rnd = (j) =>
-      (((Math.sin(i * 61.2 + j * 11.3 + 1) * 43758.55) % 1) + 1) % 1;
-    meta.push([rnd(1) * 10 - 5, rnd(2) * 5, rnd(3) * 11 - 3, rnd(4)]);
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.BufferAttribute(pos, 3));
-  const m = new T.LineBasicMaterial({
-    color: 0xc9e2f5,
-    transparent: true,
-    opacity: 0.57,
-    depthWrite: false,
-  });
-  const lines = new T.LineSegments(g, m);
-  lines.frustumCulled = false;
-  stage.scene.add(lines);
-  return { lines, meta, pos };
 }
 function wetPaneDrops(stage) {
   if (!["lodge", "glass", "train"].includes(stage.place)) return;
@@ -636,6 +637,7 @@ function wetPaneDrops(stage) {
   };
   const a = projectAt(0.13, 0.87, 1.42),
     b = projectAt(0.22, 0.77, 1.42);
+  const beads = [];
   for (let i = 0; i < 115; i++) {
     const u = (i * 0.6180339) % 1,
       v = (i * 0.7548776) % 1,
@@ -646,8 +648,16 @@ function wetPaneDrops(stage) {
     tmp.scale.set(r, r * (1.4 + u), r);
     tmp.updateMatrix();
     drops.setMatrixAt(i, tmp.matrix);
+    if (i % 6 === 0)
+      beads.push({
+        i,
+        rest: tmp.position.clone(),
+        scale: tmp.scale.clone(),
+        distance: tmp.position.distanceTo(stage.target),
+      });
   }
   stage.scene.add(drops);
+  stage.windowBeads = { beads, drops, tmp };
 }
 function updateTheme(st, weather) {
   const night = weather === "snownight" || weather === "thunder",
@@ -668,6 +678,26 @@ function updateTheme(st, weather) {
   );
   st.scene.fog.density = night ? 0.031 : rain ? 0.039 : 0.017;
   st.bakeWeight.value = night ? 0.25 : rain ? 0.51 : dusk ? 0.58 : 0.98;
+  if (st.water) {
+    st.water.material.uniforms.rainWet.value =
+      weather === "downpour" || weather === "thunder"
+        ? 1
+        : weather === "sunshower"
+          ? 0.64
+          : weather === "sunbreak"
+            ? 0.14
+            : 0;
+  }
+  st.sun.position.set(
+    dusk ? 8 : -8,
+    night ? 12 : rain ? 10 : weather === "sunbreak" ? 5.8 : 7.5,
+    -10,
+  );
+  if (weather === "snowdawn") {
+    st.hemi.color.set("#c3d9f3");
+    st.scene.fog.color.set("#c9d5dc");
+    st.bakeWeight.value = 0.62;
+  }
   st.weather = weather;
 }
 async function load(place, weather, trace, image) {
@@ -688,7 +718,8 @@ async function load(place, weather, trace, image) {
     return active;
   }
   const res = await fetch("models/" + place + ".bin");
-  if (!res.ok) throw Error("场景模型载入失败 " + place + " (" + res.status + ")");
+  if (!res.ok)
+    throw Error("场景模型载入失败 " + place + " (" + res.status + ")");
   const compressed = new Uint8Array(await res.arrayBuffer());
   const binary =
     compressed[0] === 31 && compressed[1] === 139
@@ -758,10 +789,12 @@ async function load(place, weather, trace, image) {
     }
   }
   // Position the object upstream so its mirror image clears the near table from the first camera.
-  const target = baseCamera.clone().addScaledVector(forward, place === "lodge" ? 10.7 : 5.2);
+  const target = baseCamera
+    .clone()
+    .addScaledVector(forward, place === "lodge" ? 9.4 : 5.2);
   target.y -= 0.067;
   trees(scene, instances, target);
-  surroundings(scene, place);
+  const shelter = surroundings(scene, place);
   if (place === "lodge") alder(scene);
   const porcelain = prismMesh(),
     anchor = extras.paper || [0, 1.44, 6.0],
@@ -788,8 +821,9 @@ async function load(place, weather, trace, image) {
     scale: 1,
     screenW: 0,
     screenH: 0,
-    lastShadow: false,
+    collision: cameraObstacles(model, shelter, target),
   };
+  if (place === "lodge") creekDetails(st);
   projectionMaterials(st);
   const hidden = [];
   scene.traverse((o) => {
@@ -813,7 +847,7 @@ async function load(place, weather, trace, image) {
   hidden.forEach((o) => (o.visible = true));
   scene.add(paper, porcelain);
   porcelain.position.copy(target);
-  st.weatherFx = precipitation(st);
+  st.weatherFx = makeAtmosphere(st);
   wetPaneDrops(st);
   st.wet = ["lodge", "coast", "tide", "villa", "garden", "glass"].includes(
     place,
@@ -911,15 +945,23 @@ function draw(
     e0 = Math.asin(base.y / base.length());
   const bend = Math.abs(Math.sin(azimuth * 0.5)),
     theta = a0 - azimuth;
-  const pitch = Math.max(0.028, Math.min(1.4, e0 + elevation + bend * 0.44));
+  const crane =
+    st.place === "lodge"
+      ? bend * 0.43 +
+        0.73 * smooth((bend - 0.56) / 0.41) +
+        0.18 * Math.max(0, -Math.sin(azimuth)) * bend
+      : bend * 0.44;
+  const pitch = Math.max(0.028, Math.min(1.4, e0 + elevation + crane));
   const radius = st.place === "lodge" ? 1 - 0.23 * bend : 1 + 0.78 * bend;
   const distance = base.length() * radius * (1 - world * 0.33);
   if (st.scene.userData.treeCut)
     st.scene.userData.treeCut.value = smooth(bend * 3.4);
-  camera.position.set(
-    target.x + Math.sin(theta) * Math.cos(pitch) * distance,
-    target.y + Math.sin(pitch) * distance,
-    target.z + Math.cos(theta) * Math.cos(pitch) * distance,
+  orbitPosition(
+    st,
+    theta,
+    pitch,
+    distance,
+    Math.abs(azimuth) < 1e-5 && Math.abs(elevation) < 1e-5 && world === 0,
   );
   camera.lookAt(
     target.x,
@@ -936,29 +978,23 @@ function draw(
   }
   pos.needsUpdate = true;
   st.paper.geometry.computeVertexNormals();
-  const fx = st.weatherFx,
-    night = st.weather === "snownight",
-    rain = ["thunder", "sunshower", "downpour"].includes(st.weather),
-    snow = night || st.weather === "snowdawn";
-  fx.lines.visible = rain || snow || st.weather === "gale";
-  if (fx.lines.visible) {
-    const stride = rain ? 0.12 : snow ? 0.012 : 0.065;
-    for (let i = 0; i < fx.meta.length; i++) {
-      const [x, y, z, k] = fx.meta[i],
-        v = (((y - clock * (rain ? 3.2 : 0.55)) % 5) + 5) % 5;
-      fx.pos.set(
-        [
-          x + 0.13 * Math.sin(clock + k),
-          v,
-          z,
-          x + 0.13 * Math.sin(clock + k) - stride * 0.28,
-          v - stride * (0.5 + k),
-          z,
-        ],
-        i * 6,
+  st.waveTime.value = clock;
+  animateAir(st, clock);
+  if (st.windowBeads) {
+    const { beads, drops, tmp } = st.windowBeads;
+    for (const b of beads) {
+      const t = localClock(clock, b.distance);
+      tmp.position.copy(b.rest);
+      tmp.position.y -= Math.min(
+        0.115,
+        t * t * 0.006 * (0.7 + (b.i % 7) * 0.16),
       );
+      tmp.scale.copy(b.scale);
+      tmp.scale.y *= 1 + 0.18 * Math.sin(t + b.i);
+      tmp.updateMatrix();
+      drops.setMatrixAt(b.i, tmp.matrix);
     }
-    fx.lines.geometry.attributes.position.needsUpdate = true;
+    drops.instanceMatrix.needsUpdate = true;
   }
   const opacity = (a) => {
     st.prism.visible = a > 0.001;
