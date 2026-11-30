@@ -66,6 +66,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.files.MomentVideoStorageTest \
             --tests me.rerere.rikkahub.data.sync.BackupScopeTest \
             --tests me.rerere.rikkahub.ui.context.NavigatorTest \
             --tests me.rerere.rikkahub.ui.context.CrossAppNavigationTest \

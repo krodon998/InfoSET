@@ -78,3 +78,9 @@ XAPP-002/003/004/005/007：恢复的信箱跨页路由原来直接装载可拆�
 | 本轮之外 | InfoOS 桌面、游戏、栖所电梯视觉概念、合并及发布。 |
 
 依据：[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md)、[功能总表 NOW-012、NOW-027、XAPP-007](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)。
+
+## NOW-012 视频 · 受管导入准备
+
+FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、提供方 MIME 为 video/mp4、文件带 ftyp 容器头且 Android MediaExtractor 能找到视频轨。单文件上限暂取 64 MiB，按实际读入字节执行。应用分配 UUID，不采用来源文件名。失败清除缓存，登记失败沿用共享文件回滚；FILE 备份目录名单已补。JVM 合成回归入口 MomentVideoStorageTest 检查上限、截断、伪类型、中断、路径归属及符号链接。
+
+此批仅文件层准备。动态成员归属和可见性、原件删除后占位、播放器交接及整屋重开仍需设备实证，发布器继续只提供已接通的图片。设备无 /dev/kvm 或 adb，真机未验。既有信箱、图片和开屏独立判据沿用上表。
