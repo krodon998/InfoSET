@@ -1,0 +1,87 @@
+package me.rerere.rikkahub.ui.software
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
+import androidx.lifecycle.SavedStateHandle
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
+import me.rerere.rikkahub.ui.pages.software.MomentDetailVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
+import me.rerere.rikkahub.ui.pages.software.SoftwareHomeVM
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+@org.junit.runner.RunWith(AndroidJUnit4::class)
+class SoftwareMomentJourneyTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun replyReturnsToSameTimelineItemWithUpdatedCount() {
+        val db = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext, AppDatabase::class.java
+        ).allowMainThreadQueries().build()
+        val posts = DynamicPostRepository(db.dynamicPostDao())
+        val home = SoftwareHomeVM(posts, SavedStateHandle())
+        val detail = MomentDetailVM("p5", posts, SavedStateHandle())
+        try {
+            runBlocking {
+                repeat(18) { i -> posts.publishNow("user:self", "隐", "动态 " + i, id = "p" + i, now = i.toLong()) }
+                posts.addComment("p5", "assistant:aire", "Aire", "第一条", id = "c5")
+            }
+            compose.setContent {
+                val holder = rememberSaveableStateHolder()
+                var selected by rememberSaveable { mutableStateOf<String?>(null) }
+                if (selected == null) {
+                    holder.SaveableStateProvider("home") {
+                        SoftwareHomePage("隐", onOpenChat = {}, onOpenMoment = { selected = it }, vm = home)
+                    }
+                } else {
+                    MomentDetailPage("p5", "隐", onBack = { selected = null }, vm = detail)
+                }
+            }
+            compose.waitUntil(10_000) { home.timeline.value?.size == 18 }
+            compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
+            val source = compose.onNodeWithTag("moment:p5")
+            val top = source.fetchSemanticsNode().boundsInRoot.top
+            source.performClick()
+            compose.waitUntil(10_000) {
+                detail.detail.value is me.rerere.rikkahub.ui.pages.software.MomentState.Open
+            }
+            compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
+            compose.onNodeWithText("回复").performClick()
+            compose.onNodeWithTag("software.comment.editor").performTextInput("在同一条下面")
+            compose.onNodeWithText("发送").performClick()
+            compose.waitUntil(10_000) {
+                runBlocking { posts.observePublishedRows().first().single { it.post.id == "p5" }.commentCount == 2 }
+            }
+            val reply = runBlocking { posts.observeInteractions("p5").first().single { it.parentInteractionId == "c5" } }
+            assertEquals("在同一条下面", reply.value)
+            compose.onNodeWithText("返回此间").performClick()
+            compose.waitUntil(10_000) { home.timeline.value?.firstOrNull { it.post.id == "p5" }?.commentCount == 2 }
+            compose.onNodeWithText("2 条评论").assertExists()
+            assertEquals(top, source.fetchSemanticsNode().boundsInRoot.top, 1f)
+        } finally {
+            home.viewModelScope.cancel()
+            detail.viewModelScope.cancel()
+            db.close()
+        }
+    }
+}

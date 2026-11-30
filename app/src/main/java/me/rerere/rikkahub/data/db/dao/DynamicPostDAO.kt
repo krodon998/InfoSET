@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.db.dao
 
+import androidx.room.Embedded
+import androidx.room.Relation
+import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
+import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
@@ -9,8 +13,33 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 
+data class PublishedMomentRow(
+    @Embedded val post: DynamicPostEntity,
+    val commentCount: Int,
+)
+
+data class PublishedDiscussion(
+    @Embedded val post: DynamicPostEntity,
+    @Relation(parentColumn = "id", entityColumn = "post_id")
+    val interactions: List<DynamicPostInteractionEntity>,
+)
+
 @Dao
 interface DynamicPostDAO {
+    @Query("""
+        SELECT p.*, (
+            SELECT COUNT(*) FROM dynamic_post_interaction i
+            WHERE i.post_id = p.id AND i.type IN ('COMMENT', 'REPLY') AND i.deleted_at IS NULL
+        ) AS commentCount
+        FROM dynamic_post p WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+        ORDER BY p.published_at DESC, p.created_at DESC, p.id DESC LIMIT :limit
+    """)
+    fun observePublishedRows(limit: Int): Flow<List<PublishedMomentRow>>
+
+    @Transaction
+    @Query("SELECT * FROM dynamic_post WHERE id = :postId AND status = 'PUBLISHED' AND deleted_at IS NULL")
+    fun observePublishedDiscussion(postId: String): Flow<PublishedDiscussion?>
+
     @Insert
     suspend fun insertPost(post: DynamicPostEntity)
 
@@ -159,6 +188,22 @@ interface DynamicPostDAO {
             "WHERE id = :id AND actor_id = :actorId AND type IN ('COMMENT','REPLY') AND deleted_at IS NULL"
     )
     suspend fun tombstoneComment(id: String, actorId: String, deletedAt: Long, updatedAt: Long): Int
+
+    @Transaction
+    suspend fun insertPublishedComment(row: DynamicPostInteractionEntity) {
+        val post = requireNotNull(getPost(row.postId)) { "post not found" }
+        require(post.status == DynamicPostStatuses.PUBLISHED && post.deletedAt == null) {
+            "interactions require a published post"
+        }
+        row.parentInteractionId?.let { id ->
+            val parent = requireNotNull(getInteraction(id)) { "reply parent not found" }
+            require(parent.postId == row.postId && parent.deletedAt == null) { "reply parent unavailable" }
+            require(parent.type == DynamicPostInteractionTypes.COMMENT || parent.type == DynamicPostInteractionTypes.REPLY) {
+                "reply parent must be a comment or reply"
+            }
+        }
+        insertInteraction(row)
+    }
 
     @Transaction
     suspend fun insertPostWithObjects(

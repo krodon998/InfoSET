@@ -17,6 +17,7 @@ import me.rerere.rikkahub.ui.pages.favorite.FavoriteVM
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.pages.home.ActivityDetailVM
 import me.rerere.rikkahub.ui.pages.home.ActivityJournalVM
+import me.rerere.rikkahub.ui.pages.software.MomentDetailVM
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomeVM
 import me.rerere.rikkahub.ui.pages.home.DaddyHomeVM
 import me.rerere.rikkahub.ui.pages.imggen.ImgGenVM
@@ -57,6 +58,7 @@ val viewModelModule = module {
     viewModelOf(::DebugVM)
     viewModelOf(::HistoryVM)
     viewModelOf(::SoftwareHomeVM)
+    viewModel<MomentDetailVM> { params -> MomentDetailVM(params.get(), get(), get()) }
     viewModelOf(::DaddyHomeVM)
     viewModelOf(::ActivityJournalVM)
     viewModel<ActivityDetailVM> {

@@ -231,6 +231,11 @@ jobs:
           if not reports:
               raise SystemExit("memory instrumentation produced no XML report")
 
+          cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
+          if not any(case.get("classname", "").endswith(".SoftwareMomentJourneyTest")
+                     and case.get("name", "").startswith("replyReturnsToSameTimelineItemWithUpdatedCount") for case in cases):
+              raise SystemExit("software Moment return journey was not executed")
+
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
               root = ElementTree.parse(report).getroot()
@@ -238,7 +243,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 64, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 65, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

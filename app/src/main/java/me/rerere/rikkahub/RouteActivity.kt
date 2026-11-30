@@ -100,6 +100,7 @@ import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
+import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
@@ -482,11 +483,22 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.SoftwareHome> {
                                 SoftwareHomePage(
                                     authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                    onOpenMoment = { id ->
+                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
+                                    },
                                     onOpenChat = {
                                         if (backStack.lastOrNull() == Screen.SoftwareHome) {
                                             backStack.add(initialChatScreen)
                                         }
                                     },
+                                )
+                            }
+
+                            entry<Screen.SoftwareMoment> { key ->
+                                MomentDetailPage(
+                                    postId = key.postId,
+                                    authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                    onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
                                 )
                             }
 
@@ -864,6 +876,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SoftwareHome : Screen
+
+    @Serializable
+    data class SoftwareMoment(val postId: String) : Screen
 
     @Serializable
     data object Habitat : Screen

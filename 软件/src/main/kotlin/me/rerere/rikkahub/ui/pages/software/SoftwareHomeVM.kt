@@ -7,6 +7,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
@@ -15,7 +17,8 @@ class SoftwareHomeVM(
     private val posts: DynamicPostRepository,
     private val state: SavedStateHandle,
 ) : ViewModel() {
-    val timeline = posts.observeTimeline()
+    val timeline = posts.observePublishedRows()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val draft = state.getStateFlow("draft", "")
     var publishing by mutableStateOf(false)
         private set
