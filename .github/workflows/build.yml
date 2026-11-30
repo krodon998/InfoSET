@@ -212,7 +212,7 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: default
           arch: x86_64
           profile: pixel_6
           cores: 2
@@ -220,9 +220,12 @@ jobs:
           disable-animations: true
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-            -camera-back none -camera-front none
+            -camera-back none -camera-front none -feature -Vulkan
           script: |
             mkdir -p app/build/outputs/software-preview
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            adb shell settings put system screen_off_timeout 1800000
             adb shell wm size 720x1560
             adb shell wm density 280
             timeout --kill-after=30s 9m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest -Pandroid.testInstrumentationRunnerArguments.recordConverter=false || touch "$RUNNER_TEMP/converter-journey-failed"
@@ -238,7 +241,7 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: default
           arch: x86_64
           profile: pixel_6
           cores: 2
@@ -246,9 +249,12 @@ jobs:
           disable-animations: true
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-            -camera-back none -camera-front none
+            -camera-back none -camera-front none -feature -Vulkan
           script: |
             mkdir -p app/build/outputs/software-preview
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            adb shell settings put system screen_off_timeout 1800000
             timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
             timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png

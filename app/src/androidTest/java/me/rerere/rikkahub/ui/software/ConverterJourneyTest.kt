@@ -204,6 +204,13 @@ class ConverterJourneyTest {
             compose.waitUntil(10_000) {
                 script(activity, "stage.camera.position.distanceTo(window.initialView) > 0.25") == "true"
             }
+            // Window focus is a prerequisite for physical input. Establish it before
+            // entering the world, keeping the return-to-edge gesture immediate.
+            compose.waitUntil(30_000) {
+                var focused = false
+                activity.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
             mark("world")
             script(activity, "activateFace()")
             compose.waitUntil(10_000) { script(activity, "phase === 'landing' && route === 'face'") == "true" }
