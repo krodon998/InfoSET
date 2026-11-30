@@ -67,10 +67,12 @@ class BackupManager(
                         check(cursor.moveToFirst()) { "Unable to read database schema version" }
                         cursor.getInt(0)
                     }
-                    if (!safeSelection.isAllApps) {
-                        SelectiveDatabaseRestore.pruneForExport(context, snapshot, safeSelection.appIds)
+                    val export = if (safeSelection.isAllApps) snapshot else {
+                        File(staging, "selected-export.db").also {
+                            SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, it, safeSelection.appIds)
+                        }
                     }
-                    addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
+                    addFile(zip, export, DatabaseBackup.ARCHIVE_DATABASE)
                 }
                 if (BackupCategory.FILES in safeSelection.categories) {
                     for (folder in ATTACHMENT_FOLDERS) {
@@ -109,6 +111,10 @@ class BackupManager(
             archive
         } catch (e: Throwable) {
             archive.delete()
+            // A decoder or SQLite exception can quote the failing row.
+            if (!safeSelection.isAllApps && e is Exception && e !is kotlinx.coroutines.CancellationException) {
+                throw IllegalStateException("Could not export selected app data")
+            }
             throw e
         } finally {
             staging.deleteRecursively()
@@ -251,7 +257,7 @@ class BackupManager(
         } catch (e: Exception) {
             // 迁移失败、降级安装时 Room 打不开库，应用一碰数据库就崩，只能进安全模式导出。
             // 迁移在事务里，失败会回滚，盘上还是迁移前的完整数据，直接从文件拍快照
-            Log.w(TAG, "Room snapshot failed, falling back to the database file", e)
+            Log.w(TAG, "Room snapshot failed, falling back to the database file")
             check(!destination.exists() || destination.delete()) { "Cannot remove partial snapshot" }
             try {
                 DatabaseBackup.createFileSnapshot(
