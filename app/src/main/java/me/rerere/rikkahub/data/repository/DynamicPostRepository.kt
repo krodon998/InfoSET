@@ -25,7 +25,7 @@ class DynamicPostRepository(
     private val dao: DynamicPostDAO,
     private val recoveryScheduler: RecoverySchedulerRepository? = null,
 ) {
-    fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit)
+    fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit, INFOSET_USER_ACTOR_ID)
 
     fun observePublishedDiscussion(postId: String) = dao.observePublishedDiscussion(postId)
 
@@ -254,6 +254,7 @@ class DynamicPostRepository(
         source: String = DYNAMIC_POST_SOURCE_NATIVE,
         sourceRef: String? = null,
         now: Long = Clock.System.now().toEpochMilliseconds(),
+        toggleIfCurrent: Boolean = false,
     ) {
         requireInteractivePost(postId)
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -275,6 +276,7 @@ class DynamicPostRepository(
         }
         dao.replaceActorInteraction(
             interaction = row,
+            toggleIfCurrent = toggleIfCurrent,
             postId = postId,
             actorId = actorId,
             type = DynamicPostInteractionTypes.REACTION,
@@ -289,6 +291,7 @@ class DynamicPostRepository(
         source: String = DYNAMIC_POST_SOURCE_NATIVE,
         sourceRef: String? = null,
         now: Long = Clock.System.now().toEpochMilliseconds(),
+        toggleIfCurrent: Boolean = false,
     ) {
         requireInteractivePost(postId)
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -310,6 +313,7 @@ class DynamicPostRepository(
         }
         dao.replaceActorInteraction(
             interaction = row,
+            toggleIfCurrent = toggleIfCurrent,
             postId = postId,
             actorId = actorId,
             type = DynamicPostInteractionTypes.FAVORITE,

@@ -86,22 +86,21 @@ class MomentDetailVM(
     var interactionFailed by mutableStateOf(false)
         private set
 
-    fun react(label: String, value: String) = changeInteraction { current ->
-        posts.setReaction(postId, INFOSET_USER_ACTOR_ID, label, value.takeUnless { it == current.reaction })
+    fun react(label: String, value: String) = changeInteraction {
+        posts.setReaction(postId, INFOSET_USER_ACTOR_ID, label, value, toggleIfCurrent = true)
     }
 
-    fun favorite(label: String) = changeInteraction { current ->
-        posts.setFavorite(postId, INFOSET_USER_ACTOR_ID, label, !current.favorite)
+    fun favorite(label: String) = changeInteraction {
+        posts.setFavorite(postId, INFOSET_USER_ACTOR_ID, label, enabled = true, toggleIfCurrent = true)
     }
 
-    private fun changeInteraction(write: suspend (MomentState.Open) -> Unit) {
-        val current = detail.value as? MomentState.Open ?: return
-        if (changing) return
+    private fun changeInteraction(write: suspend () -> Unit) {
+        if (changing || detail.value !is MomentState.Open) return
         changing = true
         interactionFailed = false
         viewModelScope.launch {
             try {
-                write(current)
+                write()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

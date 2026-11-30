@@ -54,6 +54,8 @@ fun PublishedMomentRow.toUi() = MomentUi(
     body = post.body,
     comments = commentCount,
     photos = objects.momentPhotos(),
+    likes = reactionCount,
+    liked = viewerReacted,
 )
 
 @Composable

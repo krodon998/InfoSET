@@ -16,6 +16,8 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 data class PublishedMomentRow(
     @Embedded val post: DynamicPostEntity,
     val commentCount: Int,
+    val reactionCount: Int,
+    val viewerReacted: Boolean,
     @Relation(parentColumn = "id", entityColumn = "post_id")
     val objects: List<DynamicPostObjectEntity> = emptyList(),
 )
@@ -35,11 +37,15 @@ interface DynamicPostDAO {
         SELECT p.*, (
             SELECT COUNT(*) FROM dynamic_post_interaction i
             WHERE i.post_id = p.id AND i.type IN ('COMMENT', 'REPLY') AND i.deleted_at IS NULL
-        ) AS commentCount
+        ) AS commentCount,
+        (SELECT COUNT(*) FROM dynamic_post_interaction i
+         WHERE i.post_id = p.id AND i.type = 'REACTION') AS reactionCount,
+        EXISTS(SELECT 1 FROM dynamic_post_interaction i
+               WHERE i.post_id = p.id AND i.type = 'REACTION' AND i.actor_id = :viewerId) AS viewerReacted
         FROM dynamic_post p WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
         ORDER BY p.published_at DESC, p.created_at DESC, p.id DESC LIMIT :limit
     """)
-    fun observePublishedRows(limit: Int): Flow<List<PublishedMomentRow>>
+    fun observePublishedRows(limit: Int, viewerId: String): Flow<List<PublishedMomentRow>>
 
     @Transaction
     @Query("SELECT * FROM dynamic_post WHERE id = :postId AND status = 'PUBLISHED' AND deleted_at IS NULL")
@@ -261,11 +267,17 @@ interface DynamicPostDAO {
         postId: String,
         actorId: String,
         type: String,
+        toggleIfCurrent: Boolean,
     ) {
         val post = getPost(postId)
         check(post?.status == DynamicPostStatuses.PUBLISHED && post.deletedAt == null)
+        val remove = toggleIfCurrent && when (type) {
+            DynamicPostInteractionTypes.REACTION -> getReaction(postId, actorId)?.value == interaction?.value
+            DynamicPostInteractionTypes.FAVORITE -> hasFavorite(postId, actorId)
+            else -> error("Unsupported toggle")
+        }
         deleteActorInteraction(postId, actorId, type)
-        interaction?.let { insertInteraction(it) }
+        if (!remove && interaction != null) insertInteraction(interaction)
     }
 
     @Transaction
