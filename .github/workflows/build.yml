@@ -117,7 +117,19 @@ jobs:
             --tests me.rerere.ai.provider.QuotaQueryRunnerTest
           ./gradlew :oauth:testDebugUnitTest \
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
-          ./gradlew assembleGithubDebugAndroidTest
+          ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+
+      - name: Stage device test APKs
+        run: |
+          mkdir -p device-apks
+          cp app/build/outputs/apk/github/debug/*x86_64*.apk device-apks/app.apk
+          cp app/build/outputs/apk/androidTest/github/debug/*.apk device-apks/tests.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debug-instrumentation-apks
+          path: device-apks
+          retention-days: 1
 
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
@@ -207,34 +219,6 @@ jobs:
         id: prepare_device_tests
         run: ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --no-daemon
 
-      - name: Run isolated converter journey
-        timeout-minutes: 14
-        uses: ReactiveCircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: default
-          arch: x86_64
-          profile: pixel_6
-          cores: 2
-          ram-size: 3072M
-          disable-animations: true
-          emulator-options: >-
-            -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-            -camera-back none -camera-front none -feature -Vulkan
-          script: |
-            mkdir -p app/build/outputs/software-preview
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
-            adb shell settings put system screen_off_timeout 1800000
-            adb shell wm size 720x1560
-            adb shell wm density 280
-            timeout --kill-after=30s 9m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest -Pandroid.testInstrumentationRunnerArguments.recordConverter=false || touch "$RUNNER_TEMP/converter-journey-failed"
-            timeout 15s adb logcat -d -s ConverterJourney:I TestRunner:I > app/build/outputs/software-preview/converter-steps.txt
-            if test -d app/build/outputs/androidTest-results/connected; then cp -r app/build/outputs/androidTest-results/connected app/build/outputs/software-preview/converter; fi
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Entry.mp4 app/build/outputs/software-preview/InfoSET-Entry.mp4 || true
-            timeout 15s adb logcat -b crash -d > app/build/outputs/software-preview/emulator-crashes.txt
-            test ! -e "$RUNNER_TEMP/converter-journey-failed"
-
       - name: Run memory migration and restore tests
         if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
         timeout-minutes: 15
@@ -315,3 +299,41 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+
+  set-journey:
+    name: SET API 35 / ${{ matrix.journey }}
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        journey: [converter, mailbox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-instrumentation-apks
+          path: device-apks
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: set-journey-${{ matrix.journey }}
+          path: journey-results
+          if-no-files-found: warn

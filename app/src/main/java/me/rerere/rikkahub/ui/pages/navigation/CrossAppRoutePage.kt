@@ -33,6 +33,7 @@ import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectRef
+import me.rerere.rikkahub.data.repository.InfoSetObjectTypes
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.sourceRef
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -72,8 +73,10 @@ fun CrossAppRoutePage(
         }
         current.destination.route == NavigationRoutes.MAILBOX_LETTER -> {
             val id = current.destination.objectId
-            if (id == null) CrossAppUnavailablePage("目标缺少稳定对象 ID")
-            else MailboxLetterPage(id = id, restoredNavigationState = restoredSourceState)
+            if (id.isNullOrBlank() || current.destination.appId != InfoSetObjectTypes.MAILBOX_APP ||
+                current.destination.objectType != InfoSetObjectTypes.MAILBOX_LETTER) {
+                CrossAppUnavailablePage("目标缺少有效信件引用")
+            } else MailboxLetterPage(id = id, restoredNavigationState = restoredSourceState, referenceOnly = true)
         }
         current.destination.route == NavigationRoutes.OBJECT_DETAIL -> {
             val type = current.destination.objectType

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
+  mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
+  *) exit 2 ;;
+esac
+mkdir -p journey-results
+df -h . > journey-results/disk.txt
+free -m > journey-results/memory.txt
+adb logcat -v threadtime -s ConverterJourney:I MailJourney:I TestRunner:I AndroidRuntime:E WindowManager:W > journey-results/device.log &
+log_pid=$!
+trap 'kill "$log_pid" 2>/dev/null || true' EXIT
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell wm size 720x1560
+adb shell wm density 280
+adb shell settings put system screen_off_timeout 1800000
+adb install -t -r device-apks/app.apk
+adb install -t -r device-apks/tests.apk
+fqcn="me.rerere.rikkahub.ui.software.$class"
+status=0
+timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" -e captureSoftwareHome true com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
+timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/. journey-results/ || true
+timeout 5s adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' > journey-results/focus.txt || true
+python3 - "$fqcn" "$method" "$status" <<'CHECK'
+import sys
+from pathlib import Path
+from xml.etree import ElementTree as ET
+classname, method, status = sys.argv[1:]
+result = Path("journey-results/instrumentation.txt").read_text(errors="replace")
+fields = {}
+events = []
+for line in result.splitlines():
+    if line.startswith("INSTRUMENTATION_STATUS: "):
+        key, _, value = line[len("INSTRUMENTATION_STATUS: "):].partition("=")
+        fields[key] = value
+    elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+        if fields.get("class") == classname and fields.get("test") == method:
+            events.append(int(line.split(":")[-1]))
+        fields = {}
+passed = status == "0" and events == [1, 0] and "INSTRUMENTATION_CODE: -1" in result
+suite = ET.Element("testsuite", name=classname, tests="1", failures=str(int(not passed)))
+case = ET.SubElement(suite, "testcase", classname=classname, name=method)
+if not passed:
+    ET.SubElement(case, "failure").text = result[-10000:]
+ET.ElementTree(suite).write("journey-results/test.xml", encoding="utf-8", xml_declaration=True)
+if not passed:
+    sys.exit(f"Android runner status {status}, case events {events}; see instrumentation.txt")
+CHECK

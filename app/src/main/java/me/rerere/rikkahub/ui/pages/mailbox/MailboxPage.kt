@@ -52,6 +52,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.map
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.repository.InfoSetObjectTypes
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.ObjectRef
+import me.rerere.rikkahub.data.repository.ObjectAvailability
+import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -296,6 +304,17 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
     )
 }
 
+/** Resolve the original letter and the reference lifecycle in one database snapshot. */
+internal fun openedMailboxReference(db: AppDatabase, refs: ObjectReferenceRepository, id: String) =
+    db.invalidationTracker.createFlow("mailbox_letters", "object_source_state").map {
+        db.withTransaction {
+            val ref = ObjectRef(InfoSetObjectTypes.MAILBOX_APP, InfoSetObjectTypes.MAILBOX_LETTER, id)
+            if (refs.resolve(ref, INFOSET_USER_ACTOR_ID).availability == ObjectAvailability.AVAILABLE)
+                db.mailboxLetterDao().getOpened(id, System.currentTimeMillis())
+            else null
+        }
+    }
+
 /**
  * The letter page reads without marking it opened. The user unseals by hand (long-press the wax
  * seal or the 拆封 action); only then `MailboxLetterDAO.open` records openedAt (P139/P145).
@@ -305,10 +324,11 @@ fun MailboxLetterPage(
     id: String,
     restoredNavigationState: NavigationSourceState? = null,
     dao: MailboxLetterDAO = koinInject(),
+    referenceOnly: Boolean = false,
 ) {
-    var letter by remember(id) { mutableStateOf<MailboxLetterEntity?>(null) }
-    var sealed by remember(id) { mutableStateOf(false) }
-    var loaded by remember(id) { mutableStateOf(false) }
+    var letter by remember(id, referenceOnly) { mutableStateOf<MailboxLetterEntity?>(null) }
+    var sealed by remember(id, referenceOnly) { mutableStateOf(false) }
+    var loaded by remember(id, referenceOnly) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val nav = LocalNavController.current
     val density = LocalDensity.current
@@ -318,7 +338,16 @@ fun MailboxLetterPage(
         initialFirstVisibleItemIndex = restoredNavigationState?.scrollIndex ?: 0,
         initialFirstVisibleItemScrollOffset = restoredNavigationState?.scrollOffset ?: 0,
     )
-    LaunchedEffect(id) {
+    val db = if (referenceOnly) koinInject<AppDatabase>() else null
+    val refs = if (referenceOnly) koinInject<ObjectReferenceRepository>() else null
+    LaunchedEffect(id, referenceOnly) {
+        if (db != null && refs != null) {
+            openedMailboxReference(db, refs, id).collect { opened ->
+                letter = opened
+                loaded = true
+            }
+            return@LaunchedEffect
+        }
         val due = dao.getReferenceAvailability(id)?.unlockAt
         loaded = true
         if (due != null) {
@@ -336,7 +365,7 @@ fun MailboxLetterPage(
             loaded = loaded,
             unavailable = stringResource(R.string.mailbox_letter_unavailable),
             onUnseal = {
-                scope.launch {
+                if (!referenceOnly) scope.launch {
                     val opened = dao.open(id, System.currentTimeMillis())
                     if (opened != null) letter = opened
                 }

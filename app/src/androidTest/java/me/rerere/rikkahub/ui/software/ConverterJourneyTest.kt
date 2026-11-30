@@ -218,6 +218,8 @@ class ConverterJourneyTest {
             ready()
             swipeVisibleEdge(activity)
             awaitNode(hasTestTag("software.timeline"))
+            shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+            shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Edge-timeline.png")
             back()
             awaitNode(unlock)
             back()
