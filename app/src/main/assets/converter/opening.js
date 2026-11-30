@@ -1807,30 +1807,34 @@ function cancelContacts() {
   edgeScrub = 0;
   wake();
 }
-// Android WebView supplies TouchEvents for real touchscreen contacts. Feed them to
-// exactly the same geometry and gesture state machine used by pointer input.
-if (nativeHost) {
+// Listen to a single event family. Android can dispatch both pointer and
+// touch events for one contact; counting both makes an edge drag a pinch.
+const sceneInput = nativeHost ? document : fx;
+const isSceneTarget = (target) =>
+  [fx, document.body, document.documentElement].includes(target) &&
+  !document.querySelector("dialog[open]");
+if (window.PointerEvent) {
+  sceneInput.addEventListener("pointerdown", (event) => {
+    if (!isSceneTarget(event.target)) return;
+    if (event.target.hasPointerCapture && !event.target.hasPointerCapture(event.pointerId))
+      event.target.setPointerCapture(event.pointerId);
+    contactDown(event);
+  });
+  sceneInput.addEventListener("pointermove", contactMove);
+  sceneInput.addEventListener("pointerup", contactUp);
+  sceneInput.addEventListener("pointercancel", cancelContacts);
+} else {
   for (const [type, handle] of [["touchstart", contactDown], ["touchmove", contactMove], ["touchend", contactUp]]) {
-    // WebView may target the viewport root even though the canvas fills it.
-    // Keep form/dialog controls native and restrict the gesture to the scene.
-    document.addEventListener(type, (event) => {
-      if (![fx, document.body, document.documentElement].includes(event.target) || document.querySelector("dialog[open]")) return;
+    sceneInput.addEventListener(type, (event) => {
+      if (!isSceneTarget(event.target)) return;
       event.preventDefault();
       for (const touch of event.changedTouches) {
         handle({ pointerId: touch.identifier, clientX: touch.clientX, clientY: touch.clientY, timeStamp: event.timeStamp });
       }
     }, { passive: false });
   }
-  document.addEventListener("touchcancel", cancelContacts);
+  sceneInput.addEventListener("touchcancel", cancelContacts);
 }
-fx.onpointerdown = (e) => {
-  if (nativeHost && e.pointerType === "touch") return;
-  fx.setPointerCapture(e.pointerId);
-  contactDown(e);
-};
-fx.onpointermove = (e) => { if (!nativeHost || e.pointerType !== "touch") contactMove(e); };
-fx.onpointerup = (e) => { if (!nativeHost || e.pointerType !== "touch") contactUp(e); };
-fx.onpointercancel = (e) => { if (!nativeHost || e.pointerType !== "touch") cancelContacts(); };
 fx.oncontextmenu = (e) => e.preventDefault();
 addEventListener("keydown", (e) => {
   touched = true;
