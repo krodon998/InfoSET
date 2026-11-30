@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,7 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +55,10 @@ internal fun HomeOrbit(
     val mist = if (dark) Color(0xFF1B2341) else Color(0xFFE9EDFC)
     val date = DateFormat.getDateInstance(DateFormat.FULL).format(Date())
     val glints = remember { List(24) { i -> Offset(((i * 47 + 7) % 101) / 101f, ((i * 73 + 9) % 97) / 97f) } }
-    val movement = rememberInfiniteTransition(label = "星核")
-    val orbit by movement.animateFloat(0f, 1f, infiniteRepeatable(tween(48000, easing = LinearEasing)), label = "双星")
+    val motion = if (ValueAnimator.areAnimatorsEnabled()) {
+        val movement = rememberInfiniteTransition(label = "星核")
+        movement.animateFloat(0f, 1f, infiniteRepeatable(tween(48000, easing = LinearEasing)), label = "双星")
+    } else null
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("此间", Modifier.weight(1f).semantics { heading() }, fontFamily = FontFamily.Serif,
@@ -86,7 +88,7 @@ internal fun HomeOrbit(
                         val len = if (i % 5 == 0) 4.dp.toPx() else 1.5.dp.toPx()
                         drawLine(blue.copy(alpha = .38f), c + v * outer, c + v * (outer + len), hair)
                     }
-                    val angle = orbit * PI * 2
+                    val angle = (motion?.value ?: 0f) * PI * 2
                     val dx = cos(angle).toFloat() * core * 1.84f
                     val dy = sin(angle).toFloat() * core * .71f
                     drawOval(blue.copy(alpha = .39f), Offset(c.x - core * 1.84f, c.y - core * .71f),

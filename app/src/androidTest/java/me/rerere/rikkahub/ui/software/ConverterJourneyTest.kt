@@ -69,6 +69,7 @@ class ConverterJourneyTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val unlock = hasContentDescription(ctx.getString(R.string.infoset_lock_swipe_up))
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            fun mark(step: String) { android.util.Log.i("ConverterJourney", step) }
             fun ready() = compose.waitUntil(60_000) {
                 script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
             }
@@ -79,12 +80,14 @@ class ConverterJourneyTest {
             compose.waitUntil(10_000) {
                 script(activity, "stage.camera.position.distanceTo(window.initialView) > 0.25") == "true"
             }
+            mark("world")
             script(activity, "activateFace()")
             compose.waitUntil(10_000) { script(activity, "phase === 'landing' && route === 'face'") == "true" }
             back()
             ready()
             script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
             awaitNode(unlock)
+            mark("desktop")
             compose.onNode(unlock).performClick()
             awaitNode(hasTestTag("infoset.desktop.root"))
             back()
@@ -94,10 +97,12 @@ class ConverterJourneyTest {
             script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))")
             awaitNode(hasTestTag("software.timeline"))
             awaitNode(hasText("对 Aire 说…"))
+            mark("habitat from home")
             compose.onNode(hasText("栖所")).performClick()
             awaitNode(hasText("保险箱 · Aire 的私密记录"))
             back()
             awaitNode(hasTestTag("software.timeline"))
+            mark("mailbox from home")
             compose.onNode(hasText("信箱")).performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("software.timeline")).fetchSemanticsNodes().isEmpty() }
             back()
@@ -105,6 +110,7 @@ class ConverterJourneyTest {
             back()
             awaitNode(unlock)
 
+            mark("password gate")
             val store = GlobalContext.get().get<SettingsStore>()
             val old = runBlocking { store.awaitLoaded().infoOsSettings }
             val salt = ByteArray(16) { it.toByte() }
