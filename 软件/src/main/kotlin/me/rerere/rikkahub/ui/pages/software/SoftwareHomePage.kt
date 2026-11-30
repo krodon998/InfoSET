@@ -1,11 +1,15 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,7 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +79,13 @@ fun SoftwareHomePage(
 ) {
     val posts by vm.timeline.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
+    var rowsShown by rememberSaveable { mutableStateOf(false) }
+    val reveal = remember { Animatable(if (rowsShown || !ValueAnimator.areAnimatorsEnabled()) 1f else 0f) }
+    LaunchedEffect(posts != null) {
+        if (posts == null || rowsShown) return@LaunchedEffect
+        if (ValueAnimator.areAnimatorsEnabled()) reveal.animateTo(1f, tween(460)) else reveal.snapTo(1f)
+        rowsShown = true
+    }
     var anchor by rememberSaveable { mutableStateOf<String?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(posts != null) {
@@ -143,11 +154,16 @@ fun SoftwareHomePage(
                         color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
-                items(timeline, key = { "post:" + it.post.id }) { row ->
+                itemsIndexed(timeline, key = { _, row -> "post:" + row.post.id }) { index, row ->
                     val post = row.post
                     val shape = RoundedCornerShape(18.dp)
                     Column(
-                        modifier = Modifier.fillMaxWidth().testTag("moment:" + post.id).clip(shape)
+                        modifier = Modifier.fillMaxWidth().graphicsLayer {
+                            val delay = minOf(index, 3) * .09f
+                            val progress = ((reveal.value - delay) / (1f - delay)).coerceIn(0f, 1f)
+                            alpha = progress
+                            translationY = (1f - progress) * 13.dp.toPx()
+                        }.testTag("moment:" + post.id).clip(shape)
                             .background(card).border(1.dp, accent.copy(alpha = .14f), shape)
                             .clickable(role = Role.Button, onClickLabel = "查看动态") {
                             anchor = list.layoutInfo.visibleItemsInfo

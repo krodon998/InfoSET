@@ -1,3 +1,4 @@
+import { makeDiorama, frameDiorama } from "./diorama.js";
 // Runtime scene: Z-up Blender meshes are exported as batched, Y-up glTF.
 // The original camera's lighting plate is depth-projected onto visible surfaces.
 // All other views use the same meshes, their reverse faces, materials and lights.
@@ -50,6 +51,7 @@ function makeRenderer() {
     alpha: false,
     powerPreference: "high-performance",
   });
+  renderer.localClippingEnabled = true;
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.02;
@@ -100,18 +102,27 @@ function makeSky(weather) {
           ),
         },
         sun: { value: V3(-0.16, 0.22, -1).normalize() },
+        caseLight: { value: 0 },
+        caseCenter: { value: V3(0, 3, 0) },
         sunColor: { value: new T.Color(night ? "#a8c6f3" : "#ffdda5") },
       },
       vertexShader:
         "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight;uniform vec3 caseCenter;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
    float clouds=noise(p)*.56+noise(p*2.2)*.25+noise(p*5.)*.12+noise(p*11.)*.07;
    vec3 c=mix(low,high,smoothstep(-.05,.76,d.y));c=mix(c,low*1.13,.38*smoothstep(.45,.75,clouds));
    float s=dot(d,sun);c+=sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
-   gl_FragColor=vec4(c,1.);
+   vec2 uv=gl_FragCoord.xy;
+   float back=exp(-3.8*abs(d.y+.12));float glow=pow(max(0.,dot(d,normalize(vec3(-.46,-.08,-1.)))),12.);
+   vec3 gallery=mix(vec3(.025,.043,.058),high*.46,back*.8)+sunColor*glow*.21;
+   vec3 ray=normalize(direction-cameraPosition),aim=normalize(caseCenter-cameraPosition);
+   float h0=exp(-16.*max(0.,1.-dot(ray,aim)));
+   gallery=mix(vec3(.010,.023,.035),gallery,.44+.34*h0)+vec3(.11,.16,.15)*h0*h0;
+   gallery+=clouds*.012+(hash(uv)-.5)*.005;
+   gl_FragColor=vec4(mix(c,gallery,caseLight),1.);
    #include <colorspace_fragment>
   }`,
     }),
@@ -645,6 +656,8 @@ ${waveGLSL}
  float fres=.30+.58*pow(1.-abs(eye.y),1.8);
  vec3 n=normalize(vec3(a*.15,1.,b*.13));float glint=pow(max(dot(reflect(-sun,n),eye),0.),65.);
  vec3 c=mix(tint*.61,refl,fres)+vec3(1.,.81,.54)*glint*.42;
+ float path=exp(-pow((wp.x+wp.z*.26+.7)*.68,2.));
+ float flicker=pow(max(0.,sin(wp.z*14.+a*2.+b*.8)),12.)*path*(.42+.58*max(0.,n.x*3.));
  vec3 ref=buv.xyz/buv.w*.5+.5;
  if(buv.w>0. && all(greaterThan(ref.xy,vec2(.001))) && all(lessThan(ref.xy,vec2(.999)))){
   float z=unpackRGBAToDepth(texture2D(depthTex,ref.xy));float visible=step(ref.z,z+.00045);
@@ -653,7 +666,7 @@ ${waveGLSL}
   float ghostRegion=(1.-smoothstep(.85,1.22,outside))*ghost;
   c=mix(c,baked,.81*visible*(1.-ghostRegion));c=mix(c,refl,.78*ghostRegion);
  }
- gl_FragColor=vec4(mix(c,vec3(.59,.64,.63),far*.59)+vec3(.48,.65,.7)*front*.48+vec3(.13)*rings,1.);
+ gl_FragColor=vec4(mix(c,vec3(.59,.64,.63),far*.59)+vec3(.48,.65,.7)*front*.48+vec3(.13)*rings+vec3(.52,.32,.13)*flicker*.36,1.);
  #include <colorspace_fragment>
  }`,
   });
@@ -712,6 +725,8 @@ function updateTheme(st, weather) {
   st.sky.material.dispose();
   const sky = makeSky(weather);
   st.sky.material = sky.material;
+  if (st.diorama)
+    st.sky.material.uniforms.caseCenter.value.copy(st.diorama.center);
   sky.geometry.dispose();
   st.sun.intensity = night ? 0.32 : rain ? 0.67 : 2.65;
   st.sun.color.set(
@@ -744,6 +759,7 @@ function updateTheme(st, weather) {
     st.scene.fog.color.set("#c9d5dc");
     st.bakeWeight.value = 0.62;
   }
+  st.airDensity = st.scene.fog.density;
   st.weather = weather;
 }
 async function load(place, weather, trace, image) {
@@ -758,6 +774,7 @@ async function load(place, weather, trace, image) {
       old.material.map.dispose();
       old.material.dispose();
       active.paper = paperMesh(active.anchor, trace);
+      active.paper.material.clippingPlanes = active.diorama.planes;
       active.scene.add(active.paper);
       active.trace = trace;
     }
@@ -788,6 +805,9 @@ async function load(place, weather, trace, image) {
   reference.updateMatrixWorld(true);
   const camera = reference.clone(),
     mirrorCamera = reference.clone();
+  camera.far = mirrorCamera.far = 380;
+  camera.updateProjectionMatrix();
+  mirrorCamera.updateProjectionMatrix();
   const depth = new T.WebGLRenderTarget(480, 800, {
     minFilter: T.NearestFilter,
     magFilter: T.NearestFilter,
@@ -934,6 +954,7 @@ async function load(place, weather, trace, image) {
     st.floorGlint.material.map = new T.CanvasTexture(cv);
     scene.add(st.floorGlint);
   }
+  st.diorama = makeDiorama(st);
   updateTheme(st, weather);
   r.shadowMap.needsUpdate = true;
   active = st;
@@ -952,6 +973,7 @@ function resize(st, w, h, d) {
   st.camera.position.copy(baseCamera);
   st.camera.lookAt(st.target);
   st.camera.updateMatrixWorld(true);
+  st.prism.position.copy(st.target);
   st.prism.scale.setScalar(1);
   st.prism.updateMatrixWorld(true);
   const xs = vertices.map(
@@ -1015,6 +1037,7 @@ function draw(
     target.z - world * 0.75 - bend * 0.5,
   );
   camera.updateMatrixWorld(true);
+  frameDiorama(st, clock, world, azimuth, elevation);
   const pos = st.paper.geometry.attributes.position;
   const lift = 0.13 * smooth((clock - 0.62) / 0.86);
   for (let i = 0; i < pos.count; i++) {
