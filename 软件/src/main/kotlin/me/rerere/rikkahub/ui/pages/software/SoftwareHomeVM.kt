@@ -72,8 +72,7 @@ class SoftwareHomeVM(
                     val source = requireNotNull(files?.getByRelativePath(it))
                     require(source.isMomentPhoto())
                     val readable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        val file = requireNotNull(files).getFile(source)
-                        file.isFile && file.canRead() && file.canonicalFile == file.absoluteFile
+                        requireNotNull(files).readableMomentImage(source) != null
                     }
                     check(readable)
                     listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("PHOTO", source.relativePath))

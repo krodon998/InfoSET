@@ -11,6 +11,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,6 +82,9 @@ class ConverterJourneyTest {
                     return { x,y,id,hit,len:dist(a,b) }
                 }).filter(e => e.hit.vertex===null && e.hit.edge?.i===e.id).sort((a,b)=>b.len-a.len)
                 const {x,y,hit}=edges[0], {ax,ay}=hit.edge
+                const bounds=fx.getBoundingClientRect()
+                if (bounds.height < H-1 || bounds.width < W-1 || document.elementFromPoint(x,y) !== fx)
+                    throw Error("Projected edge must be on visible canvas: " + JSON.stringify(bounds))
                 return [x/W,y/H,(x+ax*45)/W,(y+ay*45)/H]
             })()
         """.trimIndent()))
@@ -228,6 +233,8 @@ class ConverterJourneyTest {
             }
             mark("habitat from home")
             compose.onNode(hasText("栖所")).performClick()
+            awaitNode(hasText("Atelier"))
+            compose.onNode(hasScrollToNodeAction()).performScrollToKey("vault")
             awaitNode(hasText("保险箱 · Aire 的私密记录"))
             back()
             awaitNode(hasTestTag("software.timeline"))

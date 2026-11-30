@@ -102,12 +102,11 @@ private val AndroidPhotoPainter = PhotoPainter { photo, modifier ->
     if (photo.specimen != null) {
         SpecimenPhoto(photo.specimen, photo.seed, modifier, photo.description)
     } else {
-        val root = LocalContext.current.filesDir
         val files = LocalMomentFiles.current
         androidx.compose.runtime.key(photo.uri, photo.id) {
-            val file by produceState<java.io.File?>(null, files, root) {
+            val file by produceState<java.io.File?>(null, files) {
                 if (photo.uri != null) files?.observeByRelativePath(photo.uri)?.collectLatest { item ->
-                    value = withContext(Dispatchers.IO) { item?.let { localMomentPhoto(root, it) } }
+                    value = withContext(Dispatchers.IO) { item?.takeIf { it.isMomentPhoto() }?.let { files.readableMomentImage(it) } }
                 }
             }
             if (file == null) IText("图片不可用", Infoset.type.bodySmall, modifier)

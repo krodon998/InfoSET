@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
-import java.io.File
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
@@ -45,18 +44,6 @@ internal fun ManagedFileEntity.isMomentPhoto() =
 internal fun List<DynamicPostObjectEntity>.momentPhotos() = sortedBy { it.position }
     .filter { it.kind == "PHOTO" }
     .map { PhotoUi(id = it.id, uri = it.ref.takeIf(photoPath::matches)) }
-
-internal fun localMomentPhoto(root: File, item: ManagedFileEntity): File? {
-    if (!item.isMomentPhoto()) return null
-    val file = File(root, item.relativePath)
-    return try {
-        file.takeIf { it.canonicalFile == File(root.canonicalFile, item.relativePath) && it.isFile && it.canRead() }
-    } catch (_: java.io.IOException) {
-        null
-    } catch (_: SecurityException) {
-        null
-    }
-}
 
 @Composable
 internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Boolean, select: (String?) -> Unit) {

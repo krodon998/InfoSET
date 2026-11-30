@@ -110,8 +110,10 @@ class SoftwareMomentJourneyTest {
             awaitText("选择一张图片")
             awaitText("合成色块.png")
             compose.onNodeWithText("合成色块.png").performClick()
+            compose.waitUntil(10_000) { home.photo.value == image.relativePath }
             compose.onNodeWithText("发布").performScrollTo().performClick()
-            compose.waitUntil(10_000) { home.timeline.value?.size == 1 }
+            compose.waitUntil(10_000) { home.timeline.value?.size == 1 || home.publishFailed }
+            check(!home.publishFailed) { "Publishing the readable, selected synthetic image failed" }
             val row = home.timeline.value!!.single()
             assertEquals(image.relativePath, row.objects.single().ref)
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + row.post.id)

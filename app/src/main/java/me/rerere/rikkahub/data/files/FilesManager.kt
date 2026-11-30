@@ -435,6 +435,20 @@ class FilesManager(
         SyncResult(inserted = inserted, removed = removed)
     }
 
+    fun readableMomentImage(image: ManagedFileEntity): File? {
+        if (image.folder != FileFolders.MOMENT_IMAGES) return null
+        val file = getFile(image)
+        return try {
+            val folder = File(context.filesDir.canonicalFile, FileFolders.MOMENT_IMAGES)
+            if (image.relativePath != "${FileFolders.MOMENT_IMAGES}/${file.name}") return null
+            file.takeIf { it.canonicalFile.parentFile == folder && it.canonicalFile.name == it.name && it.isFile && it.canRead() }
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     /** A SET gallery removal unlinks the source and leaves existing post memberships intact. */
     suspend fun removeMomentImage(image: ManagedFileEntity): Boolean = withContext(Dispatchers.IO) {
         val current = repository.getById(image.id) ?: return@withContext true

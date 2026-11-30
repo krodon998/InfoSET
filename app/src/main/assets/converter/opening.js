@@ -392,6 +392,10 @@ function resize() {
   H = innerHeight;
   D = Math.min(devicePixelRatio || 1, 1.65);
   S = cm() * 0.084;
+  // Android WebView can resolve a percentage canvas height against a zero-height
+  // body. Use the same CSS viewport dimensions for painting and hit testing.
+  fx.style.width = W + "px";
+  fx.style.height = H + "px";
   fx.width = Math.round(W * D);
   fx.height = Math.round(H * D);
   pen.setTransform(D, 0, 0, D, 0, 0);
