@@ -242,6 +242,12 @@ jobs:
                   "manualRebuildUsesCanonicalPublicText"} <= vault_cases:
               raise SystemExit("vault search regression cases were not executed")
 
+          export_cases = {case.get("name", "").split("[")[0] for case in cases
+                          if case.get("classname", "").endswith(".BackupManagerTest")}
+          if not {"vaultBodyAbsentFromMarkdownWebAndUnzippedChatDatabase",
+                  "unreadableExportHasSafeErrorAndLeavesNoPartialZip"} <= export_cases:
+              raise SystemExit("vault export regression cases were not executed")
+
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
               root = ElementTree.parse(report).getroot()
@@ -249,7 +255,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 71, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 73, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

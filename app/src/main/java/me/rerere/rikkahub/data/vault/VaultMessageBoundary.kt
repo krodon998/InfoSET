@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.vault
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.core.safeVaultStatus
 import me.rerere.ai.ui.UIMessage
@@ -56,6 +57,28 @@ internal fun UIMessage.sealPrivateVaultParts(): UIMessage {
             } else part
         },
         // These whole-message derivatives may have been generated before the record was sealed.
+        translation = null,
+        annotations = emptyList(),
+    )
+}
+
+// A legacy TOOL envelope can contain bare text or attachments with no named
+// producer. Preserve its position and IDs without publishing that payload.
+@Suppress("DEPRECATION")
+internal fun UIMessage.forOrdinaryExport(): UIMessage {
+    val sealed = sealPrivateVaultParts()
+    if (role != MessageRole.TOOL) return sealed
+    return sealed.copy(
+        parts = sealed.parts.map { part ->
+            val named = when (part) {
+                is UIMessagePart.Tool -> part.toolName.isNotBlank()
+                is UIMessagePart.ToolCall -> part.toolName.isNotBlank()
+                is UIMessagePart.ToolResult -> part.toolName.isNotBlank()
+                is UIMessagePart.ServerTool -> part.toolName.isNotBlank()
+                else -> false
+            }
+            if (named) part else UIMessagePart.Text(safeVaultStatus(part), partId = part.partId)
+        },
         translation = null,
         annotations = emptyList(),
     )

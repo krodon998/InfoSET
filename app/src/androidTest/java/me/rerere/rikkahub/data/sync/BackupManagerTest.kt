@@ -4,17 +4,22 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.AppLocalSearchState
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
+import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
@@ -30,7 +35,10 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
@@ -40,7 +48,10 @@ import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.model.MemoryAccessMode
+import me.rerere.rikkahub.ui.pages.chat.ExportOptions
+import me.rerere.rikkahub.ui.pages.chat.writeMarkdownExport
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.web.dto.toDto
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -252,6 +263,69 @@ class BackupManagerTest {
                 assertEquals("photo-stable-id", sourceId)
             }
         }
+    }
+
+    @Test(timeout = 120_000) fun vaultBodyAbsentFromMarkdownWebAndUnzippedChatDatabase() = runBlocking {
+        val secret = "vaultfixtureexportquartz"
+        val publicWord = "ordinaryorchardreply"
+        val mixed = UIMessage.assistant(publicWord).copy(parts = listOf(
+            UIMessagePart.Text(publicWord),
+            UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
+        ), translation = secret)
+        val legacy = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
+        val node = MessageNode(messages = listOf(mixed, legacy), selectIndex = 1)
+        val conversation = Conversation(assistantId = Uuid.random(), title = "Fixture", messageNodes = listOf(node))
+        val markdown = writeMarkdownExport(context, conversation, node.messages, ExportOptions(includeReasoning = true))
+        assertTrue(markdown.readText().contains(publicWord))
+        assertFalse(markdown.readText().contains(secret))
+        val dto = JsonInstant.encodeToString(node.messages.map { it.toDto() })
+        assertTrue(dto.contains(publicWord))
+        assertFalse(dto.contains(secret))
+
+        val messages = JsonInstant.encodeToString(node.messages)
+        val conversationId = conversation.id.toString()
+        liveDatabase.conversationDao().insert(ConversationEntity(
+            id = conversationId, assistantId = conversation.assistantId.toString(), title = "Fixture",
+            nodes = JsonInstant.encodeToString(listOf(node)), createAt = 1, updateAt = 1,
+            chatSuggestions = "[]", isPinned = false,
+        ))
+        liveDatabase.messageNodeDao().insert(MessageNodeEntity(node.id.toString(), conversationId, 0, messages, 1))
+        val db = liveDatabase.openHelper.writableDatabase
+        db.execSQL("INSERT INTO backup_probe VALUES (?)", arrayOf(secret))
+        db.execSQL("INSERT INTO message_fts(text, node_id, message_id, conversation_id) VALUES (?, 'n', 'm', ?)",
+            arrayOf(secret, conversationId))
+        val selection = BackupSelection(listOf(BackupCategory.APP_DATA), listOf(InfoSetBackupApp.CHAT.appId))
+        val archive = manager.createBackup(selection)
+        ZipFile(archive).use { zip ->
+            val snapshot = File(directory, "chat-export.db")
+            for (entry in zip.entries().asSequence()) {
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                assertFalse(entry.name, bytes.toString(Charsets.ISO_8859_1).contains(secret))
+                if (entry.name == DatabaseBackup.ARCHIVE_DATABASE) snapshot.writeBytes(bytes)
+            }
+            withRoom(snapshot) { exported ->
+                val restored = exported.messageNodeDao().getNodesOfConversation(conversationId).single()
+                assertEquals(node.id.toString(), restored.id)
+                assertEquals(1, restored.selectIndex)
+                val exportedMessages = JsonInstant.decodeFromString<List<UIMessage>>(restored.messages)
+                assertEquals(node.messages.map { it.id }, exportedMessages.map { it.id })
+                assertTrue(restored.messages.contains(publicWord))
+                assertTrue(exported.conversationDao().getConversationById(conversationId)!!.nodes.contains(publicWord))
+            }
+        }
+        assertEquals(messages, liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).single().messages)
+    }
+
+    @Test(timeout = 120_000) fun unreadableExportHasSafeErrorAndLeavesNoPartialZip() = runBlocking {
+        val secret = "privateinvalidfixture"
+        val id = Uuid.random().toString()
+        liveDatabase.conversationDao().insert(ConversationEntity(id, Uuid.random().toString(), "title", "[]", 1, 1, "[]", false))
+        liveDatabase.messageNodeDao().insert(MessageNodeEntity(Uuid.random().toString(), id, 0, secret, 0))
+        val selection = BackupSelection(listOf(BackupCategory.APP_DATA), listOf(InfoSetBackupApp.CHAT.appId))
+        val error = runCatching { manager.createBackup(selection) }.exceptionOrNull()
+        assertEquals("Could not export selected app data", error?.message)
+        assertEquals(null, error?.cause)
+        assertFalse(context.cacheDir.listFiles().orEmpty().any { it.extension == "zip" })
     }
 
     @Test(timeout = 120_000) fun selectiveRestoreChangesOnlyChosenApps() = runBlocking {
@@ -936,7 +1010,7 @@ class BackupManagerTest {
         zip.closeEntry()
     }
 
-    private fun <T> withRoom(file: File, block: (AppDatabase) -> T): T {
+    private inline fun <T> withRoom(file: File, block: (AppDatabase) -> T): T {
         val room = AppDatabaseFactory.create(context, file.path)
         return try {
             block(room)

@@ -3,62 +3,72 @@ package me.rerere.rikkahub.data.sync
 import android.content.Context
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.db.fts.MESSAGE_FTS_PENDING_TABLE
 import java.io.File
+import me.rerere.rikkahub.data.db.migrations.migrateMessagesElement
+import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.vault.forOrdinaryExport
+import me.rerere.rikkahub.utils.JsonInstant
 
 internal object SelectiveDatabaseRestore {
-    private val appTables = InfoSetBackupApp.entries.flatMap(InfoSetBackupApp::tables).distinct()
-    private val privateRuntimeTables = listOf(
-        "managed_files",
-        "favorites",
-        "actor_capability_grant",
-        "actor_audit_event",
-        "navigation_origin",
-        "scheduler_checkpoint",
-        "message_fts_rowid",
-        "message_fts",
-    )
-
-    fun pruneForExport(
-        context: Context,
-        databaseFile: File,
-        selectedAppIds: List<String>,
-    ) {
-        val selectedApps = InfoSetBackupApp.requireKnown(selectedAppIds)
-        val selectedTables = selectedApps.flatMap(InfoSetBackupApp::tables).toSet()
-        open(context, databaseFile).use { db ->
-            db.execSQL("PRAGMA foreign_keys=OFF")
-            db.beginTransaction()
-            try {
-                (appTables - selectedTables).asReversed().forEach { table ->
-                    db.execSQL("DELETE FROM ${quoted(table)}")
+    // Copy only the selected, known tables into an empty schema. Historical FTS,
+    // diagnostic tables and free pages from the source never enter the archive.
+    fun exportSelectedApps(context: Context, source: File, destination: File, selectedAppIds: List<String>) {
+        val working = File(destination.parentFile, "selected-working.db")
+        val room = AppDatabaseFactory.create(context, working.absolutePath)
+        try {
+            room.openHelper.writableDatabase
+        } finally {
+            room.close()
+        }
+        merge(context, working, source, selectedAppIds)
+        open(context, working).use { db ->
+            if (InfoSetBackupApp.CHAT.appId in selectedAppIds) {
+                rewriteExportColumn(db, "message_node", "messages") { raw ->
+                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(raw)
+                    JsonInstant.encodeToString(messages.map { it.forOrdinaryExport() })
                 }
-                privateRuntimeTables.forEach { table ->
-                    db.execSQL("DELETE FROM ${quoted(table)}")
+                rewriteExportColumn(db, "ConversationEntity", "nodes", "nodes <> '[]'") { raw ->
+                    val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->
+                        val fields = element.jsonObject
+                        val messages = migrateMessagesElement(fields.getValue("messages"))
+                        val node = JsonInstant.decodeFromJsonElement<MessageNode>(JsonObject(fields + ("messages" to messages)))
+                        node.copy(messages = node.messages.map { it.forOrdinaryExport() })
+                    }
+                    JsonInstant.encodeToString(nodes)
                 }
-                db.execSQL("DROP TABLE IF EXISTS $MESSAGE_FTS_PENDING_TABLE")
-                val appIds = selectedApps.map(InfoSetBackupApp::appId)
-                db.execSQL(
-                    "DELETE FROM object_reference_edge WHERE owner_app_id NOT IN (${placeholders(appIds.size)})",
-                    appIds.toTypedArray(),
-                )
-                db.execSQL(
-                    """
-                    DELETE FROM object_source_state
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM object_reference_edge edge
-                        WHERE edge.source_app_id = object_source_state.source_app_id
-                          AND edge.source_object_type = object_source_state.source_object_type
-                          AND edge.source_object_id = object_source_state.source_object_id
-                    )
-                    """.trimIndent()
-                )
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
-                db.execSQL("PRAGMA foreign_keys=ON")
             }
+            // A fresh compact file also excludes bytes from rows replaced above.
+            DatabaseBackup.createSnapshot(db, destination)
+        }
+    }
+
+    private fun rewriteExportColumn(
+        db: SQLiteDatabase, table: String, column: String, predicate: String = "1",
+        project: (String) -> String,
+    ) {
+        db.beginTransaction()
+        try {
+            var lastRow = 0L
+            while (true) {
+                val row = db.query(
+                    "SELECT rowid, $column FROM $table WHERE rowid > ? AND $predicate ORDER BY rowid LIMIT 1",
+                    arrayOf(lastRow),
+                ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: break
+                lastRow = row.first
+                val safe = project(row.second)
+                if (safe != row.second) db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf<Any>(safe, lastRow))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 

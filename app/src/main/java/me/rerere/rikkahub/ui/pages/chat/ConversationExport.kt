@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.vault.forOrdinaryExport
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -175,8 +175,7 @@ fun ChatExportSheet(
                     type = ToastType.Success,
                 )
             }.onFailure {
-                it.printStackTrace()
-                toaster.show(context.getString(R.string.chat_page_export_failed, it.message.orEmpty()), type = ToastType.Error)
+                toaster.show(context.getString(R.string.chat_page_export_failed, it.javaClass.simpleName), type = ToastType.Error)
             }
         }
     }
@@ -192,7 +191,7 @@ fun ChatExportSheet(
     fun export(action: ChatExportAction) {
         if (exporting != null) return
         // 面板关掉后多选会被清空，这里先把要导出的内容取出来
-        val messages = selectedMessages.map { it.sealPrivateVaultParts() }
+        val messages = selectedMessages.toList()
         val options = exportOptions
         val exportFormat = format
         exporting = action
@@ -228,8 +227,7 @@ fun ChatExportSheet(
                 }
             }.onFailure {
                 if (it is CancellationException) throw it
-                it.printStackTrace()
-                toaster.show(context.getString(R.string.chat_page_export_failed, it.message.orEmpty()), type = ToastType.Error)
+                toaster.show(context.getString(R.string.chat_page_export_failed, it.javaClass.simpleName), type = ToastType.Error)
             }
             exporting = null
         }
@@ -379,7 +377,7 @@ private fun Uri.displayName(context: Context): String? = runCatching {
     }
 }.getOrNull()
 
-private suspend fun writeMarkdownExport(
+internal suspend fun writeMarkdownExport(
     context: Context,
     conversation: Conversation,
     messages: List<UIMessage>,
@@ -399,7 +397,7 @@ private fun buildMarkdownExport(
     append("# ${conversation.title}\n\n")
     append("*Exported on ${LocalDateTime.now().toLocalString()}*\n\n")
 
-    messages.filterNot { it.isNoticeOnly }.forEach { message ->
+    messages.map { it.forOrdinaryExport() }.filterNot { it.isNoticeOnly }.forEach { message ->
         val role = if (message.role == MessageRole.USER) "**User**" else "**Assistant**"
         append("$role · *${message.createdAt.toJavaLocalDateTime().toLocalString()}*:\n\n")
         message.parts.forEach { part ->
@@ -529,7 +527,7 @@ private suspend fun writeImageExport(
             CompositionLocalProvider(LocalSettings provides settings) {
                 ExportedChatImage(
                     conversation = conversation,
-                    messages = messages,
+                    messages = messages.map { it.forOrdinaryExport() },
                     options = options
                 )
             }
