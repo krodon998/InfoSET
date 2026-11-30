@@ -121,3 +121,28 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 [转换器 XML 与原生时间轴截图](https://github.com/krodon998/InfoSET/actions/runs/46536841411/artifacts/15435087919) 1/1；[信箱 XML 与三张截图](https://github.com/krodon998/InfoSET/actions/runs/46536841411/artifacts/15435023611) 1/1。构建及视频文件层 JVM 通过。常规 77 项所在设备出现离线，XML 登记 3 项、1 项失败；[#288 整体失败](https://github.com/krodon998/InfoSET/actions/runs/46536841411)。#287 信箱的 Room 清理异常与转换器设备中断分别记录；本次没有手动重跑设备。
 
 [原始 debug APK 压缩包](https://github.com/krodon998/InfoSET/actions/runs/46536841411/artifacts/15435023170)，GitHub 标示到期 2026-12-01 23:33 UTC。直接解包核验 app.apk，SHA-256 为 991e004e802c1105792ed1d3f8ae7d7d3fff72b9b60783362f89e485d934ed19，包名 com.infoset.app.debug，仅 x86_64，最低 API 26。内部试用仅安装 app.apk，在空白 x86_64 API 35 测试设备/独立 Android 用户中使用合成内容；tests.apk 是仪器测试包。与正式 com.infoset.app 有独立包名和私有目录；不授权日历、共享存储或真实账号，不导入正式备份。此处无 KVM、USB、adb 或另一个已授权设备服务。普通 ARM 手机需在同一代码提交运行 ./gradlew :app:assembleGithubDebug 并选 github/debug 的 arm64-v8a APK；此 artifact 未上传该变体，真机未验。
+
+## 软件范围复核 v2 · 2026-11-30 23:50 UTC
+
+保留 v1 的 01～17 和状态；按软件 README 的实际 SET 首页导航，新识别四个可独立验收的行为。软件端要验证的是下列入口与共享正本的接线；OS 桌面入口及底层模块的其他功能不重复计数。
+
+| 新编号 | 影响本轮的行为与条款 | 证据与待验 |
+| --- | --- | --- |
+| 18 | 此间→栖所→受保护阅读；HOME-002/009、VAULT-002/003/004/008，共享授权撤销后应封存 | I。RouteActivity、HabitatPage 和 ProtectedVaultReader 已接真实授权；待合成授权变化、两个入口与返回、视觉对照 |
+| 19 | 栖所真实活动列表→单条详情，Daddy 快捷入口回到同一日志；HOME-010～012、DADDY-014/016 | I。ActivityJournalPage 从共用记录按 ID 导航；待两入口交叉核对以及空记录状态 |
+| 20 | 此间→Daddy 能力图谱，读取对应角色授权，展示高影响能力边界；DADDY-001/002/007/008 | I。DaddyHomePage 已接 VM 的授权列表；待合成角色切换、撤权与显示对照 |
+| 21 | 此间→当前助手记忆之宇→召回检查/记忆文件，返回同一助手；MEM-001 软件入口、MEM-004/007 | I。RouteActivity 传 assistantId，AssistantMemoryPage 传 memoryId；待两助手合成数据隔离及实际返回 |
+
+**已映射分母由 17 增至 21**，新增项均已有实际代码、均未计验收。5 项 A、13 项 I、3 项 U。可交接验收 **5/21 = 23.8%**，实现 **18/21 = 85.7%**；同一旧分母仍为 5/17、14/17，本批旧项状态增量为零。全 SET 尚无确定总分母。
+
+| 权威条目与边界 | 本轮处置 |
+| --- | --- |
+| HOME-001、MEM-001 的桌面部分，DIARY-001、READ-001 的桌面入口 | InfoOS 施工不适用 SET；对应软件入口另列。 |
+| HOME-003～008、013～030；DADDY-003～006、009～013、015、017～033、036；MEM-002/003、005/006、008～020；其余 VAULT 条款 | 作为共享依赖或待定页面。HOME/DADDY/VAULT 的同一日志或受保护数据不另加分。星图、房间物件管理、各运行时后台能力仍需确认哪些属于本轮软件表面；不按已有壳或后端自报闭环。 |
+| DIARY-002～014；READ-002～005、007～034、037～042 | 软件 README 列名，当前首页无相应导航回调；普通日记与私库不可混用。SET 专属入口/共用入口及本轮终点待定，不推断均属下轮。 |
+| CHAT-026、NOW-012/017～027/030、MAIL-002～008、XAPP-002～007 | 已映射的具体行为沿用 01～17；其他聊天、设置与跨 App 能力按来源确认，不能把完整条目重复并入本轮。 |
+| HOME-031、READ-006/035/036、DADDY-034/035、FUT 与栖所电梯概念 | 正式表中明确未来或非当前必做的部分留待后续；游戏、Mac 后端、外部支付与本轮软件无关。现有 Claude 软件壳仍按本轮验收。 |
+
+[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md) · [权威功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)。#288 开屏与信箱各 1/1，常规未完；设备报告见上节。
+
+视频另备独立仪器用例 ManagedMomentVideoTest。已装同 SHA 的 debug 与 tests APK 后，用 adb shell am instrument -w -e class me.rerere.rikkahub.ui.software.ManagedMomentVideoTest com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner，核对合成 MP4 经 content URI 导入、读回、伪视频拒绝后无新增记录、缺件安全降级。该夹具仅在 androidTest 源集中。设备执行和播放器、备份端到端仍待验。
