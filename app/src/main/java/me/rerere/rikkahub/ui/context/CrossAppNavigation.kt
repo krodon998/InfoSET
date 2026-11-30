@@ -59,8 +59,8 @@ fun rebuiltCrossAppStack(
     val expectedIds = path.map { it.entity.id }
     val currentIds = current.filterIsInstance<Screen.CrossAppRoute>().map { it.originId }
     if (currentIds.takeLast(expectedIds.size) == expectedIds) return current
-    val desktopIndex = current.indexOfLast { it == Screen.Desktop }
-    val shell = if (desktopIndex >= 0) current.take(desktopIndex + 1) else emptyList()
+    val rootIndex = current.indexOfLast { it.isPresentationRoot() }
+    val shell = if (rootIndex >= 0) current.take(rootIndex + 1) else emptyList()
     val sourceStack = restoredSourceStack(path.first()) ?: return current
     return buildList {
         addAll(shell)
@@ -77,8 +77,8 @@ fun rebuiltCrossAppStack(
 }
 
 private fun safeSourceStack(stack: List<NavKey>): List<NavigationScreenSnapshot> {
-    val desktopIndex = stack.indexOfLast { it == Screen.Desktop }
-    return stack.drop(if (desktopIndex >= 0) desktopIndex + 1 else 0).mapNotNull { screen ->
+    val rootIndex = stack.indexOfLast { it.isPresentationRoot() }
+    return stack.drop(if (rootIndex >= 0) rootIndex + 1 else 0).mapNotNull { screen ->
         when (screen) {
             Screen.Setting -> NavigationScreenSnapshot("setting")
             is Screen.InfoOsSetting -> NavigationScreenSnapshot(

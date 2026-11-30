@@ -78,6 +78,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.context.isPresentationRoot
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.context.rebuiltCrossAppStack
 import me.rerere.rikkahub.ui.hooks.readStringPreference
@@ -99,6 +100,7 @@ import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
+import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
@@ -392,7 +394,7 @@ class RouteActivity : ComponentActivity() {
                         // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
                         onBack = {
                             if (backStack.size > 1) {
-                                if (backStack.lastOrNull() == Screen.Desktop) {
+                                if (backStack.lastOrNull().isPresentationRoot()) {
                                     shellUnlocked = false
                                 }
                                 val removed = backStack.removeLastOrNull()
@@ -428,10 +430,10 @@ class RouteActivity : ComponentActivity() {
                             ) {
                                 InfoSetLockScreenPage(
                                     infoOsSettings = settings.infoOsSettings,
-                                    onUnlock = {
+                                    onUnlock = { software ->
                                         if (backStack.lastOrNull() == Screen.LockScreen) {
                                             shellUnlocked = true
-                                            backStack.add(Screen.Desktop)
+                                            backStack.add(if (software) Screen.SoftwareHome else Screen.Desktop)
                                             drainPendingIntents()
                                         }
                                     }
@@ -472,6 +474,17 @@ class RouteActivity : ComponentActivity() {
                                     onOpenSettings = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(Screen.Setting)
+                                        }
+                                    },
+                                )
+                            }
+
+                            entry<Screen.SoftwareHome> {
+                                SoftwareHomePage(
+                                    authorLabel = settings.userNickname.ifBlank { "我" },
+                                    onOpenChat = {
+                                        if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                            backStack.add(initialChatScreen)
                                         }
                                     },
                                 )
@@ -788,6 +801,7 @@ class RouteActivity : ComponentActivity() {
                     if (BuildConfig.DEBUG && backStack.lastOrNull() !in setOf(
                             Screen.LockScreen,
                             Screen.Desktop,
+                            Screen.SoftwareHome,
                         )
                     ) {
                         Text(
@@ -847,6 +861,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Desktop : Screen
+
+    @Serializable
+    data object SoftwareHome : Screen
 
     @Serializable
     data object Habitat : Screen

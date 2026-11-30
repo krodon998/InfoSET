@@ -4,6 +4,8 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.Screen
 
+internal fun NavKey?.isPresentationRoot() = this == Screen.Desktop || this == Screen.SoftwareHome
+
 class Navigator(
     private val backStack: MutableList<NavKey>,
     private val onOriginPopped: (String) -> Unit = {},
@@ -40,12 +42,12 @@ class Navigator(
      * stack would also discard Desktop and make an opened conversation unable to return home.
      */
     fun replaceAppSurface(screen: Screen) {
-        val desktopIndex = backStack.indexOfLast { it == Screen.Desktop }
-        if (desktopIndex == -1) {
+        val rootIndex = backStack.indexOfLast { it.isPresentationRoot() }
+        if (rootIndex == -1) {
             clearAndNavigate(screen)
             return
         }
-        repeat(backStack.size - desktopIndex - 1) {
+        repeat(backStack.size - rootIndex - 1) {
             removeLastAndCompleteOrigin()
         }
         backStack.add(screen)

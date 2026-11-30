@@ -17,6 +17,7 @@ import me.rerere.rikkahub.ui.pages.favorite.FavoriteVM
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.pages.home.ActivityDetailVM
 import me.rerere.rikkahub.ui.pages.home.ActivityJournalVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareHomeVM
 import me.rerere.rikkahub.ui.pages.home.DaddyHomeVM
 import me.rerere.rikkahub.ui.pages.imggen.ImgGenVM
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsVM
@@ -55,6 +56,7 @@ val viewModelModule = module {
     viewModelOf(::CrossAppOperationVM)
     viewModelOf(::DebugVM)
     viewModelOf(::HistoryVM)
+    viewModelOf(::SoftwareHomeVM)
     viewModelOf(::DaddyHomeVM)
     viewModelOf(::ActivityJournalVM)
     viewModel<ActivityDetailVM> {
