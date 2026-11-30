@@ -2,30 +2,10 @@ package me.rerere.rikkahub.data.vault
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.safeVaultStatus
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-
-private val privateVaultTools = setOf(
-    "infoset_vault_read", "infoset_vault_append", "infoset_vault_organize",
-    "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
-    "list_vault_categories", "revise_entry_metadata",
-)
-
-internal fun isPrivateVaultTool(name: String): Boolean = name.substringAfterLast("__") in privateVaultTools
-
-
-internal fun safeVaultStatus(part: UIMessagePart): String {
-    if (part is UIMessagePart.Tool && part.toolName in setOf("infoset_vault_read", "infoset_vault_append", "infoset_vault_organize")) {
-        val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
-        when (result) {
-            "已阅读" -> if (part.toolName == "infoset_vault_read") return "已阅读"
-            "已整理" -> if (part.toolName == "infoset_vault_organize") return "已整理"
-            "已写入" -> if (part.toolName == "infoset_vault_append") return "已写入"
-            "私密操作暂不可用" -> return "私密操作暂不可用"
-        }
-    }
-    return "受保护的私密操作"
-}
 
 // Responses and imported histories can identify the actual MCP function inside the protocol
 // envelope, while the top-level name is just "mcp". Never inspect arguments or result text for names.

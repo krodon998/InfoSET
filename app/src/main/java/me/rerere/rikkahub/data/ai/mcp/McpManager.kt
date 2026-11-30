@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
-import me.rerere.rikkahub.data.vault.isPrivateVaultTool
+import me.rerere.ai.core.isPrivateVaultTool
 import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.client.HttpClient

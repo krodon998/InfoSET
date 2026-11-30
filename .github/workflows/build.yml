@@ -106,6 +106,7 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigureConvertToTest \
             --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest
           ./gradlew :ai:testDebugUnitTest \
+            --tests me.rerere.ai.agent.AgentLoopTest \
             --tests me.rerere.ai.core.UsageCostTest \
             --tests me.rerere.ai.ui.UIMessageSerializationTest \
             --tests me.rerere.ai.ui.InfoSetLifeEventTest \

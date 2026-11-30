@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
-import me.rerere.rikkahub.data.vault.isPrivateVaultTool
+import me.rerere.ai.core.isPrivateVaultTool
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -140,7 +140,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
     if (isPrivateVaultTool(tool.toolName)) {
-        ChainOfThoughtStep(icon = { Icon(HugeIcons.Tools, null) }, label = { Text(me.rerere.rikkahub.data.vault.safeVaultStatus(tool)) })
+        ChainOfThoughtStep(icon = { Icon(HugeIcons.Tools, null) }, label = { Text(me.rerere.ai.core.safeVaultStatus(tool)) })
         return
     }
     // ask_user 是交互式问答流程, 不走注册式渲染框架
