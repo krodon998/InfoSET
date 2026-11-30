@@ -1,14 +1,15 @@
 package me.rerere.rikkahub.data.db.fts
 
-import android.util.Log
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
 import java.time.Instant
 
 data class MessageSearchResult(
@@ -27,7 +28,15 @@ enum class MessageSearchSort(val orderBy: String) {
     OLDEST_FIRST("conversation.update_at ASC, message_fts.rank"),
 }
 
-private const val TAG = "MessageFtsManager"
+internal const val MESSAGE_FTS_PENDING_TABLE = "message_fts_pending_vault_v1"
+
+// A derived index can be discarded. Keep durable work items so an interrupted
+// upgrade or manual rebuild resumes from canonical message nodes on the next search.
+private fun resetMessageIndex(db: SupportSQLiteDatabase) {
+    db.execSQL("DELETE FROM message_fts")
+    db.execSQL("DELETE FROM message_fts_rowid")
+    db.execSQL("INSERT OR IGNORE INTO $MESSAGE_FTS_PENDING_TABLE SELECT id FROM conversationentity")
+}
 
 /**
  * 建立消息索引用到的表，每次打开数据库时调用。
@@ -52,15 +61,21 @@ internal fun createMessageFtsTables(db: SupportSQLiteDatabase) {
     )
     val hasRowidTable = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_fts_rowid'")
         .use { it.moveToFirst() }
-    if (hasRowidTable) return
+    val hasVaultBoundary = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(MESSAGE_FTS_PENDING_TABLE))
+        .use { it.moveToFirst() }
+    if (hasRowidTable && hasVaultBoundary) return
     db.beginTransaction()
     try {
-        db.execSQL("CREATE TABLE message_fts_rowid(fts_rowid INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL)")
-        db.execSQL("CREATE INDEX index_message_fts_rowid_conversation_id ON message_fts_rowid(conversation_id)")
-        // 旧版本建好的索引只需补上对应关系，读一遍 message_fts 的内容表，不用重新分词
-        db.execSQL(
-            "INSERT INTO message_fts_rowid(fts_rowid, conversation_id) SELECT rowid, conversation_id FROM message_fts"
-        )
+        if (!hasRowidTable) {
+            db.execSQL("CREATE TABLE message_fts_rowid(fts_rowid INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL)")
+            db.execSQL("CREATE INDEX index_message_fts_rowid_conversation_id ON message_fts_rowid(conversation_id)")
+        }
+        if (!hasVaultBoundary) {
+            db.execSQL("CREATE TABLE $MESSAGE_FTS_PENDING_TABLE(conversation_id TEXT PRIMARY KEY NOT NULL)")
+            resetMessageIndex(db)
+        } else {
+            db.execSQL("INSERT INTO message_fts_rowid SELECT rowid, conversation_id FROM message_fts")
+        }
         db.setTransactionSuccessful()
     } finally {
         db.endTransaction()
@@ -113,6 +128,7 @@ class MessageFtsManager(private val database: AppDatabase) {
                 }
             }
         }
+        db.execSQL("DELETE FROM $MESSAGE_FTS_PENDING_TABLE WHERE conversation_id = ?", arrayOf(conversationId))
         indexed.values.forEach { stale.add(it.rowid) }
         stale.forEach { rowid ->
             db.execSQL("DELETE FROM message_fts WHERE rowid = ?", arrayOf(rowid))
@@ -126,11 +142,15 @@ class MessageFtsManager(private val database: AppDatabase) {
             arrayOf(conversationId)
         )
         db.execSQL("DELETE FROM message_fts_rowid WHERE conversation_id = ?", arrayOf(conversationId))
+        db.execSQL("DELETE FROM $MESSAGE_FTS_PENDING_TABLE WHERE conversation_id = ?", arrayOf(conversationId))
     }
 
-    suspend fun deleteAll() = database.withTransaction {
-        db.execSQL("DELETE FROM message_fts")
-        db.execSQL("DELETE FROM message_fts_rowid")
+    suspend fun scheduleRebuild() = database.withTransaction { resetMessageIndex(db) }
+
+    suspend fun pendingConversations(): List<String> = withContext(Dispatchers.IO) {
+        db.query("SELECT conversation_id FROM $MESSAGE_FTS_PENDING_TABLE").use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
     }
 
     suspend fun search(
@@ -162,7 +182,6 @@ class MessageFtsManager(private val database: AppDatabase) {
             """.trimIndent(),
             arrayOf(matchQuery, *assistantIds.orEmpty().toTypedArray())
         )
-        Log.i(TAG, "search: $keyword")
         cursor.use {
             while (it.moveToNext()) {
                 results.add(
@@ -217,7 +236,10 @@ private fun nearQuery(text: String): String {
 
 private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
-private fun UIMessage.extractFtsText(): String =
-    parts.filterIsInstance<UIMessagePart.Text>()
+private fun UIMessage.extractFtsText(): String {
+    // Legacy TOOL-role text has no reliable provenance.
+    if (role == MessageRole.TOOL) return ""
+    return sealPrivateVaultParts().parts.filterIsInstance<UIMessagePart.Text>()
         .joinToString("\n") { it.text }
         .take(10_000)
+}

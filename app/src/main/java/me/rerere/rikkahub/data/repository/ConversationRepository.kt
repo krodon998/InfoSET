@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
+import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
@@ -328,8 +329,8 @@ class ConversationRepository(
                 conversationToConversationEntity(conversation)
             )
             saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
+            messageFtsManager.indexConversation(conversation)
         }
-        messageFtsManager.indexConversation(conversation)
     }
 
     suspend fun updateConversation(conversation: Conversation) {
@@ -340,8 +341,8 @@ class ConversationRepository(
             // 删除旧的节点，插入新的节点
             messageNodeDAO.deleteByConversation(conversation.id.toString())
             saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
+            messageFtsManager.indexConversation(conversation)
         }
-        messageFtsManager.indexConversation(conversation)
     }
 
     suspend fun deleteConversation(conversation: Conversation) {
@@ -352,8 +353,8 @@ class ConversationRepository(
             conversation
         }
         val conversationId = conversation.id.toString()
-        messageFtsManager.deleteConversation(conversationId)
         database.withTransaction {
+            messageFtsManager.deleteConversation(conversationId)
             // 收藏表和会话没有外键，要单独删
             favoriteDAO.deleteNodeFavoritesOfConversation(conversationId)
             // message_node 会通过 CASCADE 自动删除
@@ -376,17 +377,16 @@ class ConversationRepository(
         keyword: String,
         sort: MessageSearchSort = MessageSearchSort.RELEVANCE,
         assistantId: Uuid? = null,
-    ) = enrichSearchPartIds(
-        messageFtsManager.search(keyword, sort, assistantId?.let { listOf(it.toString()) }),
-        keyword,
-    )
+    ) = searchMessagesInScope(keyword, sort, assistantId?.let { listOf(it.toString()) })
 
     /** 只在 [assistantIds] 这些助手的对话里搜索 */
     suspend fun searchMessagesOfAssistants(keyword: String, assistantIds: Set<Uuid>) =
-        enrichSearchPartIds(
-            messageFtsManager.search(keyword, MessageSearchSort.RELEVANCE, assistantIds.map { it.toString() }),
-            keyword,
-        )
+        searchMessagesInScope(keyword, MessageSearchSort.RELEVANCE, assistantIds.map { it.toString() })
+
+    private suspend fun searchMessagesInScope(keyword: String, sort: MessageSearchSort, assistantIds: List<String>?): List<MessageSearchResult> {
+        indexPendingConversations()
+        return enrichSearchPartIds(messageFtsManager.search(keyword, sort, assistantIds), keyword)
+    }
 
     suspend fun browseArchive(
         kind: ArchiveBrowseKind,
@@ -437,14 +437,19 @@ class ConversationRepository(
     }
 
     suspend fun rebuildAllIndexes(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }) {
-        messageFtsManager.deleteAll()
-        val allIds = conversationDAO.getAllIds()
+        messageFtsManager.scheduleRebuild()
+        indexPendingConversations(onProgress)
+    }
+
+    private suspend fun indexPendingConversations(onProgress: (Int, Int) -> Unit = { _, _ -> }) {
+        val allIds = messageFtsManager.pendingConversations()
         val total = allIds.size
         allIds.forEachIndexed { index, id ->
-            val entity = conversationDAO.getConversationById(id) ?: return@forEachIndexed
-            val nodes = loadMessageNodes(entity.id)
-            val conversation = conversationEntityToConversation(entity, nodes)
-            messageFtsManager.indexConversation(conversation)
+            database.withTransaction {
+                val entity = conversationDAO.getConversationById(id)
+                if (entity == null) messageFtsManager.deleteConversation(id)
+                else messageFtsManager.indexConversation(conversationEntityToConversation(entity, loadMessageNodes(id)))
+            }
             onProgress(index + 1, total)
         }
     }

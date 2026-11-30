@@ -25,6 +25,7 @@ import org.junit.runners.Suite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest::class,
+    me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest::class,
     MemoryAtomDAOTest::class,
     SharedStateDAOTest::class,
     DynamicPostDAOTest::class,

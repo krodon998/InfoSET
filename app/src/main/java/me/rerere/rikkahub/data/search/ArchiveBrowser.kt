@@ -2,10 +2,12 @@ package me.rerere.rikkahub.data.search
 
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.partIdAt
+import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
 import me.rerere.rikkahub.data.model.Conversation
 
 enum class ArchiveBrowseKind {
@@ -34,7 +36,9 @@ fun Conversation.projectArchive(
     date: LocalDate? = null,
 ): List<ArchiveBrowseResult> = buildList {
     messageNodes.forEach { node ->
-        node.messages.forEach messageLoop@ { message ->
+        node.messages.forEach messageLoop@ { raw ->
+            if (raw.role == MessageRole.TOOL) return@messageLoop
+            val message = raw.sealPrivateVaultParts()
             if (date != null && message.createdAt.date != date) return@messageLoop
             when (kind) {
                 ArchiveBrowseKind.MESSAGE -> add(
