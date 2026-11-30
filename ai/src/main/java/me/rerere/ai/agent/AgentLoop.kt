@@ -235,7 +235,6 @@ internal class AgentLoop(
             ToolApprovalState.Auto, ToolApprovalState.Approved -> runTool(tool)
             ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
-
     }
 
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
