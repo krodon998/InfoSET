@@ -62,11 +62,16 @@ class ConverterJourneyTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val unlock = hasContentDescription(ctx.getString(R.string.infoset_lock_swipe_up))
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-            fun ready() = compose.waitUntil(30_000) {
+            fun ready() = compose.waitUntil(60_000) {
                 script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
             }
             fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             ready()
+            script(activity, "window.initialView = stage.camera.position.clone()")
+            script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))")
+            compose.waitUntil(10_000) {
+                script(activity, "stage.camera.position.distanceTo(window.initialView) > 0.25") == "true"
+            }
             script(activity, "activateFace()")
             compose.waitUntil(10_000) { script(activity, "phase === 'landing' && route === 'face'") == "true" }
             back()

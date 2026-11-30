@@ -171,6 +171,8 @@ def bank(y):
 
 def ground(x, y):
     d = abs(x - bank(y))
+    if os.getenv("MODEL_OUT"):
+        d = min(d, 7.9)
     return (
         -0.53
         + max(0, d - 1.8) * 0.52
@@ -180,7 +182,22 @@ def ground(x, y):
     )
 
 
-grid("Boulder stream bed", 116, 190, lambda u, v: (x := -12 + 24 * u, y := -12 + 55 * v, ground(x, y)), stone)
+if os.getenv("MODEL_OUT"):
+    grid(
+        "Boulder stream bed",
+        116,
+        190,
+        lambda u, v: (x := (u - 0.5) * 70, y := -47 + 103 * v, ground(x, y)),
+        stone,
+    )
+else:
+    grid(
+        "Boulder stream bed",
+        116,
+        190,
+        lambda u, v: (x := -12 + 24 * u, y := -12 + 55 * v, ground(x, y)),
+        stone,
+    )
 grid(
     "Rippling surface",
     130,
@@ -1004,4 +1021,13 @@ open("layout.json", "w").write(json.dumps(coords))
 s.render.filepath = os.path.abspath(os.getenv("OUT", "lodge-draft.jpg"))
 s.render.image_settings.file_format = "JPEG"
 s.render.image_settings.quality = 96
-bpy.ops.render.render(write_still=True)
+if os.getenv("MODEL_OUT"):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from export_model import write_model
+
+    write_model(os.environ["MODEL_OUT"], s, place, pines, anchor)
+else:
+    bpy.ops.render.render(write_still=True)

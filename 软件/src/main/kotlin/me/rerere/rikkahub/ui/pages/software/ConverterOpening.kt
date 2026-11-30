@@ -25,7 +25,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayInputStream
 
 private const val openingHost = "opening.infoset.invalid"
-private val assetPath = Regex("/(?:index\\.html|opening\\.js|scenes/(?:lodge|tide|coast|duplex|villa|garden|studio|glass|train|roof)\\.webp)")
+private const val placeName = "(?:lodge|tide|coast|duplex|villa|garden|studio|glass|train|roof)"
+private val assetPath = Regex("""/(?:index\.html|opening\.js|scene3d\.min\.js|scenes/$placeName\.webp|models/$placeName\.glb\.gz)""")
 
 /** Renders packaged artwork. Only the native lock screen can grant access to either shell. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -66,10 +67,11 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
                             val mime = when {
                                 path.endsWith(".js") -> "application/javascript"
                                 path.endsWith(".webp") -> "image/webp"
+                                path.endsWith(".gz") -> "application/octet-stream"
                                 else -> "text/html"
                             }
                             val bytes = runCatching { context.assets.open("converter" + path) }.getOrNull()
-                            if (bytes != null) return WebResourceResponse(mime, if (mime == "image/webp") null else "utf-8", bytes)
+                            if (bytes != null) return WebResourceResponse(mime, if (mime.startsWith("text/") || mime == "application/javascript") "utf-8" else null, bytes)
                         }
                         return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(byteArrayOf()))
                     }
