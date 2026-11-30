@@ -47,9 +47,14 @@ class DynamicPostDAOTest {
         try {
             val first = open()
             try {
-                DynamicPostRepository(first.dynamicPostDao()).publishNow(
+                val repo = DynamicPostRepository(first.dynamicPostDao())
+                repo.publishNow(
                     "fixture-owner", "合成作者", objects = listOf(DynamicPostObjectDraft("PHOTO", path)), id = "fixture",
                 )
+                repo.setReaction("fixture", "viewer", "合成读者", "LIKE", toggleIfCurrent = true)
+                repo.setReaction("fixture", "viewer", "合成读者", "HEART", toggleIfCurrent = true)
+                repo.setFavorite("fixture", "viewer", "合成读者", true, toggleIfCurrent = true)
+                repo.addComment("fixture", "viewer", "合成读者", "合成评论")
             } finally {
                 first.close()
             }
@@ -58,11 +63,20 @@ class DynamicPostDAOTest {
                 val repo = DynamicPostRepository(reopened.dynamicPostDao())
                 val original = repo.observePublishedRows().first().single().objects.single()
                 assertEquals(path, original.ref)
+                val discussion = requireNotNull(repo.observePublishedDiscussion("fixture").first())
+                val interactions = discussion.interactions.associateBy { it.type }
+                assertEquals(3, discussion.interactions.size)
+                assertEquals("HEART", interactions[DynamicPostInteractionTypes.REACTION]?.value)
+                assertTrue(DynamicPostInteractionTypes.FAVORITE in interactions)
+                assertEquals("合成评论", interactions[DynamicPostInteractionTypes.COMMENT]?.value)
                 assertTrue(runCatching { repo.deletePost("fixture", "other-actor") }.isFailure)
                 repo.archive("fixture", "fixture-owner")
                 assertNull(repo.observePublishedDiscussion("fixture").first())
                 repo.restoreArchive("fixture", "fixture-owner")
                 assertEquals(original, repo.observePublishedDiscussion("fixture").first()?.objects?.single())
+                repo.setReaction("fixture", "viewer", "合成读者", "HEART", toggleIfCurrent = true)
+                repo.setFavorite("fixture", "viewer", "合成读者", true, toggleIfCurrent = true)
+                assertEquals(DynamicPostInteractionTypes.COMMENT, repo.observeInteractions("fixture").first().single().type)
                 repo.deletePost("fixture", "fixture-owner")
                 assertTrue(repo.observeObjects("fixture").first().isEmpty())
                 assertNull(repo.observePublishedDiscussion("fixture").first())
