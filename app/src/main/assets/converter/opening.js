@@ -1767,6 +1767,12 @@ fx.onpointermove = (e) => {
 };
 fx.onpointerup = (e) => {
   clearTimeout(hold);
+  // Android can coalesce the last moves. The release carries the actual end
+  // position, including the final distance along the edge selected on down.
+  if (phase === "inspect" && pointers.has(e.pointerId) && drag?.geo?.edge &&
+      !drag.pinch && (!drag.type || drag.type === "edge")) {
+    fx.onpointermove(e);
+  }
   pointers.delete(e.pointerId);
   if (phase === "inspect" && drag && !drag.type && !drag.pinch && !drag.world) {
     const { vertex, face } = drag.geo,

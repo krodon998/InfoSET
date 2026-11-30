@@ -63,6 +63,14 @@ class ConverterJourneyTest {
     private fun swipeVisibleEdge(activity: ActivityScenario<RouteActivity>) {
         val coordinates = org.json.JSONArray(script(activity, """
             (() => {
+                window.edgeTrace = []
+                for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+                    fx.addEventListener(type, e => {
+                        const sample = [type, e.clientX, e.clientY, phase, route, drag?.type, drag?.geo?.edge?.i]
+                        if (type === "pointermove" && window.edgeTrace.at(-1)?.[0] === type) window.edgeTrace.pop()
+                        window.edgeTrace.push(sample)
+                    })
+                }
                 const edges = E.map(([i,j],id) => {
                     const a=project(V[i]), b=project(V[j]), x=(a[0]+b[0])/2, y=(a[1]+b[1])/2
                     const hit=nearGeometry(x,y)
@@ -82,6 +90,8 @@ class ConverterJourneyTest {
             }
         }
         shell("input swipe " + pixels.joinToString(" ") + " 290")
+        val trace = script(activity, "JSON.stringify([phase,route,window.edgeTrace])")
+        android.util.Log.i("ConverterJourney", "edge pixels=${pixels.toList()} state=$trace")
     }
 
     /** Keep a device recording only for the opt-in preview CI invocation. */
