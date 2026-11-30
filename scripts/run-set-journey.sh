@@ -18,6 +18,20 @@ adb shell wm density 280
 adb shell settings put system screen_off_timeout 1800000
 adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk
+# A boot-complete broadcast can precede a usable launcher. Probe the actual HOME
+# window before the converter starts, outside the timed return-and-swipe journey.
+if [[ "$1" == converter ]]; then
+    home=$(timeout 10s adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
+    [[ "$home" == */* ]] || exit 1
+    timeout 15s adb shell am start -W -n "$home" > journey-results/launcher-start.txt
+    ready=false
+    for _ in {1..20}; do
+        timeout 5s adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
+        if grep -Fq " ${home%%/*}/" journey-results/launcher-focus.txt; then ready=true; break; fi
+        sleep 1
+    done
+    if [[ "$ready" != true ]]; then echo "Launcher failed to acquire foreground" >&2; exit 1; fi
+fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 status=0
 timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" -e captureSoftwareHome true com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?

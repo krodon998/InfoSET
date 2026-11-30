@@ -60,3 +60,9 @@ SET 的信箱从「收信／寄信」进入；收信下沿用 Claude 的封面�
 #278 绿基线常规 76/76、转换器 1/1。#282 的转换器跑到设定返回，WebView 窗口无焦点，DOM 无触点记录，等待 timeline 超时；#283 两个模拟器执行中均断连，信箱用例无完整结论。新增两个独立 API 35 主机作业（converter、mailbox），直接安装同一对预编译 debug APK，保留原始 instrumentation 状态、JUnit XML、设备日志、画面和资源信息。可在已连接的合成测试设备上以 scripts/run-set-journey.sh converter 或 mailbox 重跑。常规套件仍独立验证。
 
 XAPP-002/003/004/005/007：恢复的信箱跨页路由原来直接装载可拆信件页面。现核对来源 App、类型和稳定 ID，引用只读；同一 Room 事务内通过既有 ObjectReferenceRepository.resolve 与收件人 getOpened 读正本。标记未恢复或删除后停止展示。亲手拆封仍只在收信入口；沿既有 NavigationOrigin 返回来源。
+
+## XAPP-007 · 已有信件与附件的来源状态恢复
+
+#284（f78f173）独立信箱 1/1，三张图和 XML 已留存；转换器启动后 Activity 无焦点，结束时 Launcher ANR。常规机离线，报告仅 3/77、1 项失败。[原始验收](https://github.com/krodon998/InfoSET/actions/runs/46526489876)。本次仅在转换器启动前检查真实 HOME 窗口可用，原手势和焦点断言保持。复跑入口为 bash scripts/run-set-journey.sh converter。
+
+按软件 README 和 XAPP-007，恢复嵌套来源时必须匹配同一角色、父路径 ID 和原目的对象。缺失来源显示既有不可用页；无效子路径不得套用另一记录的滚动位置。合成 JVM 回归在 CrossAppNavigationTest。待验：当前提交的开屏即时手势、全部返回、常规 77 项（含信件引用只读权限）、重建后实际设备上的滚动定位和真机。正常收寄的既有设备证据保留。

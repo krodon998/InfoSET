@@ -132,3 +132,8 @@ private fun restoredSourceStack(root: NavigationOriginRecord): List<Screen>? {
         }
     }.takeIf { it.isNotEmpty() }
 }
+
+internal fun NavigationOriginRecord.isSourceOf(child: NavigationOriginRecord): Boolean =
+    child.entity.parentOriginId == entity.id &&
+        child.entity.actorId == entity.actorId &&
+        child.source == destination
