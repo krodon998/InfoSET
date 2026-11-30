@@ -10,6 +10,18 @@ import org.junit.Test
 
 class MailboxToolUITest {
     @Test
+    fun pendingApprovalKeepsItsCallIdWithoutExposingTheInput() {
+        val tool = UIMessagePart.Tool("pending", "mailbox_write_letter", """{"body":"合成私信"}""",
+            approvalState = me.rerere.ai.ui.ToolApprovalState.Pending)
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        val view = message.forOrdinaryChat(keepPendingApproval = true).parts.single() as UIMessagePart.Tool
+        assertEquals("pending", view.toolCallId)
+        assertEquals(true, view.isPending)
+        assertEquals("{}", view.input)
+        assertEquals(true, message.forOrdinaryExport().parts.single() is UIMessagePart.Text)
+    }
+
+    @Test
     fun expiredAndMalformedLettersRemainReceiptsOnOrdinarySurfaces() {
         for (time in listOf("1", "invalid", "9999999999999")) {
             val tool = UIMessagePart.Tool("call", "mailbox_write_letter",

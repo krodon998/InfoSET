@@ -28,7 +28,7 @@ internal fun buildMailboxWriteTool(
     description = """
         Place a private letter in the user's InfoSET mailbox for a future date.
         Use this only when deliberately sending words that should arrive later.
-        The user can see that a letter is waiting, while its title and contents remain hidden until unlock_at.
+        The user can see that a letter is waiting, while its title and contents remain hidden until the recipient manually opens the letter after unlock_at.
         Date-only and offset-free values use Asia/Shanghai time. The result never repeats the private letter body.
         After scheduling, do not quote or summarize the title or body in chat; only say that the letter was sealed.
     """.trimIndent().replace("\n", " "),
@@ -38,12 +38,12 @@ internal fun buildMailboxWriteTool(
                 put("title", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 120)
-                    put("description", "Title revealed only after the letter arrives.")
+                    put("description", "Optional title shown only in the opened letter.")
                 })
                 put("body", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 12000)
-                    put("description", "Private letter body, hidden until the unlock time.")
+                    put("description", "Plain text body, readable only after manual opening in the mailbox.")
                 })
                 put("unlock_at", buildJsonObject {
                     put("type", "string")
@@ -56,7 +56,7 @@ internal fun buildMailboxWriteTool(
                 put("summary", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 240)
-                    put("description", "Optional short summary shown after arrival.")
+                    put("description", "Optional short summary shown after manual opening.")
                 })
                 put("salutation", buildJsonObject {
                     put("type", "string")
@@ -74,19 +74,19 @@ internal fun buildMailboxWriteTool(
                     put("description", "Optional stable source reference for later tracing.")
                 })
             },
-            required = listOf("title", "body", "unlock_at"),
+            required = listOf("body", "unlock_at"),
         )
     },
     execute = { args ->
         val params = args.jsonObject
-        val title = params.string("title")?.trim()
+        val title = params.string("title")?.trim()?.ifEmpty { null } ?: "未来信"
         val body = params.string("body")
         val unlockRaw = params.string("unlock_at")?.trim()
 
-        if (title.isNullOrEmpty() || body.isNullOrBlank() || unlockRaw.isNullOrEmpty()) {
+        if (body.isNullOrBlank() || unlockRaw.isNullOrEmpty()) {
             return@Tool mailboxToolResult(
                 error = "MISSING_REQUIRED",
-                message = "title, body, and unlock_at are required.",
+                message = "body and unlock_at are required.",
             )
         }
         if (title.length > 120 || body.length > 12000) {

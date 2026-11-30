@@ -225,7 +225,7 @@ jobs:
             mkdir -p app/build/outputs/software-preview
             adb shell wm size 720x1560
             adb shell wm density 280
-            timeout --kill-after=30s 9m ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest -Pandroid.testInstrumentationRunnerArguments.recordConverter=true || touch "$RUNNER_TEMP/converter-journey-failed"
+            timeout --kill-after=30s 9m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest -Pandroid.testInstrumentationRunnerArguments.recordConverter=true || touch "$RUNNER_TEMP/converter-journey-failed"
             timeout 15s adb logcat -d -s ConverterJourney:I TestRunner:I > app/build/outputs/software-preview/converter-steps.txt
             if test -d app/build/outputs/androidTest-results/connected; then cp -r app/build/outputs/androidTest-results/connected app/build/outputs/software-preview/converter; fi
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Entry.mp4 app/build/outputs/software-preview/InfoSET-Entry.mp4 || true
@@ -251,7 +251,7 @@ jobs:
             -camera-back none -camera-front none
           script: |
             mkdir -p app/build/outputs/software-preview
-            timeout --kill-after=30s 8m ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
             timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-photo.png app/build/outputs/software-preview/InfoSET-Moment-photo.png

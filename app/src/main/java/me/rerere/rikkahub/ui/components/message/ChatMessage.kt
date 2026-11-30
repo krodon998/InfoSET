@@ -136,7 +136,7 @@ fun ChatMessage(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
-    val message = node.currentMessage.forOrdinaryChat()
+    val message = node.currentMessage.forOrdinaryChat(keepPendingApproval = true)
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
