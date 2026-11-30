@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -44,7 +45,8 @@ internal object AireVaultGateway {
                 .post(body.toString().toRequestBody("application/json".toMediaType())).build()
             val result = requestJson(request)
             check(System.currentTimeMillis() < expiresAt && result.string("id") == ref.id.toString())
-            return PrivateVaultEntry(ref, result.string("version"), result.string("plaintext"))
+            return PrivateVaultEntry(ref, result.string("version"), result.string("plaintext"),
+                result["title"]?.jsonPrimitive?.contentOrNull, result["category"]?.jsonPrimitive?.contentOrNull)
         }
     }
 
@@ -84,6 +86,35 @@ internal object AireVaultGateway {
         return AppendGrant(expiry(token), token.string("access_token"))
     }
 
+    suspend fun authorizeMetadata(context: Context): VaultMetadataGrant {
+        val url = "$BASE/metadata"
+        val token = authorizeScope(context, "organize", url)
+        val bearer = token.string("access_token")
+        return object : VaultMetadataGrant {
+            override val ref = PrivateVaultRef(UUID.fromString(token.string("entry_id")))
+            override val expiresAt = expiry(token)
+            private suspend fun invoke(action: String, params: JsonObject): JsonObject {
+                check(System.currentTimeMillis() < expiresAt)
+                val body = buildJsonObject {
+                    put("id", ref.id.toString())
+                    put("action", action)
+                    params.forEach { (key, value) -> put(key, value) }
+                }
+                val request = Request.Builder().url(url).header("Authorization", "Bearer $bearer")
+                    .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                return requestJson(request)
+            }
+            override suspend fun inspect() = invoke("inspect", JsonObject(emptyMap()))
+            override suspend fun revise(version: String, patch: JsonObject) {
+                val params = buildJsonObject {
+                    put("version", version)
+                    patch.forEach { (key, value) -> put(key, value) }
+                }
+                check(invoke("revise", params)["ok"]?.jsonPrimitive?.content == "true")
+            }
+        }
+    }
+
     private fun expiry(token: JsonObject): Long {
         val seconds = token.getValue("expires_in").jsonPrimitive.long
         check(seconds in 1L..3600L)
@@ -103,7 +134,7 @@ internal object AireVaultGateway {
             val url = oauth.buildAuthorizationUrl(OAuthHttpClient.AuthorizationRequest(
                 authorizationEndpoint = CONSENT, clientId = client.clientId, redirectUri = CALLBACK,
                 pkce = pkce, state = state, scope = scope, resources = listOf(resource),
-                additionalParameters = if (scope == "read") VaultObjectLink(context).resolve()?.let { mapOf("entry_hint" to it.id.toString()) }.orEmpty() else emptyMap(),
+                additionalParameters = if (scope != "archive") VaultObjectLink(context).resolve()?.let { mapOf("entry_hint" to it.id.toString()) }.orEmpty() else emptyMap(),
             ))
             withContext(Dispatchers.Main) { CustomTabsOAuthAuthorizationLauncher.launch(context, url) }
             val response = checkNotNull(session.awaitCallback(5.minutes))

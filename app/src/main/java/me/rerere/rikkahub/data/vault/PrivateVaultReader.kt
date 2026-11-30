@@ -11,7 +11,8 @@ internal enum class VaultEntrance { HABITAT, CHAT }
 
 // Only this opaque object reference may cross a surface boundary.
 internal data class PrivateVaultRef(val id: UUID)
-internal class PrivateVaultEntry(val ref: PrivateVaultRef, val version: String, val plaintext: String)
+internal class PrivateVaultEntry(val ref: PrivateVaultRef, val version: String, val plaintext: String,
+    val title: String? = null, val category: String? = null)
 
 internal interface VaultReadingGrant {
     val ref: PrivateVaultRef
