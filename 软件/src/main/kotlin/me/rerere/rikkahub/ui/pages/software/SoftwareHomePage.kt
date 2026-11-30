@@ -139,6 +139,7 @@ fun SoftwareHomePage(
                 failed = vm.publishFailed,
                 onPublish = { vm.publish(authorLabel, files) },
                 hasPhoto = photo != null,
+                archive = { MomentArchive(vm) },
                 attachmentPicker = {
                     if (files != null) MomentPhotoPicker(files, photo, !vm.publishing, vm::selectPhoto)
                 },

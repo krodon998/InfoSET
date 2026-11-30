@@ -25,6 +25,29 @@ class SoftwareHomeVM(
         if (!publishing) state["photo"] = path
     }
 
+    val archived = posts.observeArchived(INFOSET_USER_ACTOR_ID)
+    var restoring by mutableStateOf(false)
+        private set
+    var restoreFailed by mutableStateOf(false)
+        private set
+
+    fun restore(id: String) {
+        if (restoring) return
+        restoring = true
+        restoreFailed = false
+        viewModelScope.launch {
+            try {
+                posts.restoreArchive(id, INFOSET_USER_ACTOR_ID)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                restoreFailed = true
+            } finally {
+                restoring = false
+            }
+        }
+    }
+
     val draft = state.getStateFlow("draft", "")
     var publishing by mutableStateOf(false)
         private set

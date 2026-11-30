@@ -89,6 +89,7 @@ fun MomentDetailScreen(
     onFavorite: (() -> Unit)? = null,
     onReaction: ((String) -> Unit)? = null,
     interactionFailed: Boolean = false,
+    ownerActions: @Composable () -> Unit = {},
     editorModifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
@@ -147,6 +148,7 @@ fun MomentDetailScreen(
                             }
                             IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.bodyDetail, Modifier.afterArrival(0))
                             Box(Modifier.afterArrival(1)) { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction) }
+                            ownerActions()
                             if (interactionFailed) IText("互动未保存，请重试。", t.bodySmall)
                             Ornament(Modifier.fillMaxWidth().height(1.dp).afterArrival(1)) {
                                 metalRule(Offset(0f, 0f), Offset(size.width, 0f), p)

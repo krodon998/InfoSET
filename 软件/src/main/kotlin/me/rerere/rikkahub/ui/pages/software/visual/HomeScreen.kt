@@ -48,6 +48,7 @@ class HomeComposerState(
     val failed: Boolean,
     val onPublish: () -> Unit,
     val hasPhoto: Boolean = false,
+    val archive: @Composable () -> Unit = {},
     val attachmentPicker: @Composable () -> Unit = {},
 )
 
@@ -99,6 +100,7 @@ fun InfosetHomeScreen(
                             onClick = composer.onToggle,
                         )
                     }
+                    composer.archive()
                     if (composer.composing) {
                         MomentComposer(composer.draft, composer.onDraft, composer.publishing, composer.failed, composer.onPublish, fieldModifier = composerField, hasPhoto = composer.hasPhoto, attachmentPicker = composer.attachmentPicker)
                     }

@@ -104,6 +104,12 @@ fun MomentDetailPage(
             comments = comments.count { !it.deleted },
         )
     }
+    LaunchedEffect(vm.leftPublished) {
+        if (vm.leftPublished) {
+            vm.handledRemoval()
+            onBack()
+        }
+    }
     SoftwareVisualHost {
         MomentDetailScreen(
             moment = moment,
@@ -133,6 +139,9 @@ fun MomentDetailPage(
             onLike = if (vm.changing) null else ({ vm.react(authorLabel, "LIKE") }),
             onReaction = if (vm.changing) null else ({ vm.react(authorLabel, it) }),
             onFavorite = if (vm.changing) null else ({ vm.favorite(authorLabel) }),
+            ownerActions = {
+                if (open?.post?.authorId == INFOSET_USER_ACTOR_ID) MomentOwnerActions(!vm.changing, vm::removePublished)
+            },
             interactionFailed = vm.interactionFailed,
             editorModifier = Modifier.focusRequester(editor),
         )

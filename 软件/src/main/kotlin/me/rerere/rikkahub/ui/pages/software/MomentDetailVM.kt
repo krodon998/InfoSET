@@ -111,6 +111,19 @@ class MomentDetailVM(
         }
     }
 
+    var leftPublished by mutableStateOf(false)
+        private set
+
+    fun removePublished(permanently: Boolean) = changeInteraction {
+        val current = detail.value as? MomentState.Open ?: return@changeInteraction
+        if (current.post.authorId != INFOSET_USER_ACTOR_ID) return@changeInteraction
+        if (permanently) posts.deletePost(postId, INFOSET_USER_ACTOR_ID)
+        else posts.archive(postId, INFOSET_USER_ACTOR_ID)
+        leftPublished = true
+    }
+
+    fun handledRemoval() { leftPublished = false }
+
     fun acknowledged() { sentId = null }
 
     fun send(label: String) {
