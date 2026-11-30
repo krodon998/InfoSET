@@ -97,6 +97,8 @@ class FilesManager(
 
     suspend fun get(id: Long): ManagedFileEntity? = repository.getById(id)
 
+    fun observeByRelativePath(relativePath: String) = repository.observeByPath(relativePath)
+
     suspend fun getByRelativePath(relativePath: String): ManagedFileEntity? = repository.getByPath(relativePath)
 
     fun getFile(entity: ManagedFileEntity): File =

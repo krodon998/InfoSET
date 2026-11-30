@@ -39,6 +39,37 @@ class DynamicPostDAOTest {
     fun tearDown() = database.close()
 
     @Test
+    fun photoReferenceSurvivesDatabaseReopenAndAuthorArchive() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "synthetic-moment-${java.util.UUID.randomUUID()}.db"
+        fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+        val path = "stickers/00000000-0000-4000-8000-000000000001.png"
+        try {
+            open().use { first ->
+                DynamicPostRepository(first.dynamicPostDao()).publishNow(
+                    "fixture-owner", "合成作者", objects = listOf(DynamicPostObjectDraft("PHOTO", path)), id = "fixture",
+                )
+            }
+            open().use { reopened ->
+                val repo = DynamicPostRepository(reopened.dynamicPostDao())
+                val original = repo.observePublishedRows().first().single().objects.single()
+                assertEquals(path, original.ref)
+                assertTrue(runCatching { repo.deletePost("fixture", "other-actor") }.isFailure)
+                repo.archive("fixture", "fixture-owner")
+                assertNull(repo.observePublishedDiscussion("fixture").first())
+                repo.restoreArchive("fixture", "fixture-owner")
+                assertEquals(original, repo.observePublishedDiscussion("fixture").first()?.objects?.single())
+                repo.deletePost("fixture", "fixture-owner")
+                assertTrue(repo.observeObjects("fixture").first().isEmpty())
+                assertNull(repo.observePublishedDiscussion("fixture").first())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
     fun scheduledPostPublishesOnceAtActualTime() = runBlocking {
         val draft = repository.createDraft(
             id = "scheduled",

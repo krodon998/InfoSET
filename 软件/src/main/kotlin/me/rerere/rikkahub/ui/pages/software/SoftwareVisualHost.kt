@@ -33,7 +33,6 @@ import coil3.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
-import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -107,8 +106,7 @@ private val AndroidPhotoPainter = PhotoPainter { photo, modifier ->
         val files = remember { GlobalContext.getOrNull()?.getOrNull<FilesManager>() }
         androidx.compose.runtime.key(photo.uri, photo.id) {
             val file by produceState<java.io.File?>(null, files, root) {
-                if (photo.uri != null) files?.observe(FileFolders.STICKERS)?.collectLatest { rows ->
-                    val item = rows.firstOrNull { it.relativePath == photo.uri }
+                if (photo.uri != null) files?.observeByRelativePath(photo.uri)?.collectLatest { item ->
                     value = withContext(Dispatchers.IO) { item?.let { localMomentPhoto(root, it) } }
                 }
             }

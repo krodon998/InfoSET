@@ -55,7 +55,10 @@ class SoftwareMomentJourneyTest {
                         16 -> "今天想把画了一半的那页补完。"
                         else -> "动态 " + i
                     }
-                    posts.publishNow("user:self", "隐", body, id = "p" + i, now = 1_796_014_800_000L + i * 60_000L)
+                    val objects = if (i == 5) listOf(
+                        me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("PHOTO", "file:///synthetic-restricted-file")
+                    ) else emptyList()
+                    posts.publishNow("user:self", "隐", body, objects = objects, id = "p" + i, now = 1_796_014_800_000L + i * 60_000L)
                 }
                 posts.addComment("p5", "assistant:aire", "Aire", "第一条", id = "c5")
             }
@@ -93,6 +96,7 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) {
                 detail.detail.value is me.rerere.rikkahub.ui.pages.software.MomentState.Open
             }
+            compose.onNodeWithText("图片不可用").assertExists()
             compose.onNodeWithText("喜欢 0").performClick()
             compose.onNodeWithText("喜欢 1").assertExists()
             compose.onNodeWithText("收藏").performClick()

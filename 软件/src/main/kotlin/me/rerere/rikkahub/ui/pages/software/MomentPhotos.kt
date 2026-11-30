@@ -35,7 +35,7 @@ internal fun List<DynamicPostObjectEntity>.momentPhotos() = sortedBy { it.positi
 internal fun localMomentPhoto(root: File, item: ManagedFileEntity): File? {
     if (!item.isMomentPhoto()) return null
     val file = File(root, item.relativePath)
-    return file.takeIf { it.canonicalFile == File(root.canonicalFile, item.relativePath) && it.isFile }
+    return file.takeIf { it.canonicalFile == File(root.canonicalFile, item.relativePath) && it.isFile && it.canRead() }
 }
 
 @Composable
