@@ -89,6 +89,8 @@ fun InfoSetLockScreenPage(
     infoOsSettings: InfoOsSettings,
     onUnlock: (software: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    openSoftwareOnEntry: Boolean = false,
+    onEntryHandled: () -> Unit = {},
 ) {
     val activeWallpaper = infoOsSettings.wallpapers.find { it.id == infoOsSettings.activeWallpaperId }
     val context = LocalContext.current
@@ -114,6 +116,13 @@ fun InfoSetLockScreenPage(
             System.currentTimeMillis() - infoOsSettings.lastLeftAtEpochMillis <
             infoOsSettings.requirePasscodeAfterMinutes * 60_000L
         if (canSkip) onUnlock(softwareRequested) else showAuthentication = true
+    }
+
+    LaunchedEffect(openSoftwareOnEntry) {
+        if (openSoftwareOnEntry) {
+            onEntryHandled()
+            requestUnlock(software = true)
+        }
     }
 
     val dragState = rememberDraggableState { delta ->

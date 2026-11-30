@@ -1,0 +1,83 @@
+package me.rerere.rikkahub.ui.software
+
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.RouteActivity
+
+@RunWith(AndroidJUnit4::class)
+class ConverterJourneyTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private fun firstWebView(view: View): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) {
+            firstWebView(view.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun script(activity: ActivityScenario<RouteActivity>, expression: String): String? {
+        val done = CountDownLatch(1)
+        var result: String? = null
+        activity.onActivity { host ->
+            val web = firstWebView(host.window.decorView)
+            if (web == null) done.countDown()
+            else web.evaluateJavascript(expression) { result = it; done.countDown() }
+        }
+        done.await(2, TimeUnit.SECONDS)
+        return result
+    }
+
+    private fun awaitNode(matcher: SemanticsMatcher) {
+        compose.waitUntil(20_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun converterHandsOffToBothShellsAndReturnsThroughTheLock() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val unlock = hasContentDescription(ctx.getString(R.string.infoset_lock_swipe_up))
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            fun ready() = compose.waitUntil(30_000) {
+                script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
+            }
+            fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            ready()
+            script(activity, "activateFace()")
+            compose.waitUntil(10_000) { script(activity, "phase === 'landing' && route === 'face'") == "true" }
+            back()
+            ready()
+            script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
+            awaitNode(unlock)
+            compose.onNode(unlock).performClick()
+            awaitNode(hasTestTag("infoset.desktop.root"))
+            back()
+            awaitNode(unlock)
+            back()
+            ready()
+            script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))")
+            awaitNode(hasTestTag("software.timeline"))
+            awaitNode(hasText("对 Aire 说…"))
+            back()
+            awaitNode(unlock)
+        }
+    }
+}

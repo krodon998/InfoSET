@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -36,7 +37,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.sqrt
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -71,12 +80,13 @@ fun SoftwareHomePage(
     val draft by vm.draft.collectAsStateWithLifecycle()
     val accent = MaterialTheme.colorScheme.primary
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    val showHorizon = WindowInsets.ime.getBottom(LocalDensity.current) == 0
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.testTag("software.timeline").widthIn(max = 680.dp).fillMaxWidth()
                 .statusBarsPadding().navigationBarsPadding().imePadding(),
             state = list,
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
+            contentPadding = PaddingValues(start = 22.dp, top = 20.dp, end = 22.dp, bottom = if (showHorizon) 126.dp else 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "home") {
@@ -97,7 +107,6 @@ fun SoftwareHomePage(
                             drawCircle(accent, 2.dp.toPx(), center + Offset(r * .8f, -r * .6f))
                         }
                     }
-                    FilledTonalButton(onClick = onOpenChat) { Text("继续聊天") }
                 }
             }
             item(key = "composer") {
@@ -146,5 +155,49 @@ fun SoftwareHomePage(
                 }
             }
         }
+        if (showHorizon) {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(104.dp),
+                contentAlignment = Alignment.BottomCenter) {
+                ChatHorizon(Modifier.fillMaxSize())
+                FilledTonalButton(onClick = onOpenChat, modifier = Modifier.padding(bottom = 13.dp)) {
+                    Text("对 Aire 说…")
+                }
+            }
+        }
+    }
+}
+
+/** The same radius and apex as the final frame of the converter's edge transition. */
+@Composable
+private fun ChatHorizon(modifier: Modifier) {
+    val base = MaterialTheme.colorScheme.surface
+    val ink = MaterialTheme.colorScheme.primary
+    Canvas(modifier) {
+        val x0 = size.width * .5f
+        val r = size.width * 1.15f
+        val curve = Path().apply {
+            for (i in 0..80) {
+                val x = size.width * i / 80
+                val y = r - sqrt(r * r - (x - x0) * (x - x0))
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+        }
+        val surface = Path().apply { addPath(curve); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+        clipPath(surface) {
+            drawRect(base)
+            drawRect(Brush.verticalGradient(listOf(ink.copy(alpha = .16f), Color.Transparent)))
+            for (i in -12..12) drawLine(ink.copy(alpha = .19f), Offset(x0, 0f),
+                Offset(x0 + i * size.width * .16f, size.height * 1.6f), .65.dp.toPx())
+            var spacing = 4.dp.toPx()
+            repeat(6) {
+                drawContext.transform.translate(0f, spacing)
+                drawPath(curve, ink.copy(alpha = .22f), style = Stroke(.65.dp.toPx()))
+                drawContext.transform.translate(0f, -spacing)
+                spacing *= 1.62f
+            }
+        }
+        drawPath(curve, ink.copy(alpha = .70f), style = Stroke(1.dp.toPx()))
+        drawCircle(Brush.radialGradient(listOf(Color.White, ink.copy(alpha = .18f), Color.Transparent),
+            center = Offset(x0, 0f), radius = 24.dp.toPx()), 24.dp.toPx(), Offset(x0, 0f))
     }
 }
