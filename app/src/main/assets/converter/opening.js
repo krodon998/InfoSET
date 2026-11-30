@@ -147,7 +147,11 @@ const dust = Array.from({ length: 245 }, (_, i) => {
     b = 1 - b;
   }
   let corners = f.length === 4 && i % 2 ? [f[0], f[2], f[3]] : f;
+  const corner = Math.floor(i / F.length) % f.length;
   return {
+    face: i % F.length,
+    edge: [f[corner], f[(corner + 1) % f.length]],
+    along: random(),
     p: add(
       V[corners[0]],
       add(
@@ -256,7 +260,13 @@ function flightPath() {
     B = (x1, y1, x2, y2, x3, y3) =>
       bezier(path, pt(x1, y1), pt(x2, y2), pt(x3, y3));
   // The hand-drawn route winds in, drops below the core, takes a wider orbit, then descends to the horizon.
-  B(0.97, -0.85, 0.69, -1.26, 0.14, -1.02);
+  const delta = sub(edge[1], edge[0]),
+    gate = pt(0.14, -1.02);
+  const handle = Math.min(R * 0.51, dist(edge[1], gate) * 0.42);
+  const outgoing = add(edge[1], mul(unit(delta), handle));
+  const incoming = sub(gate, mul(unit(sub(pt(-0.7, -0.83), gate)), R * 0.28));
+  bezier(path, outgoing, incoming, gate);
+  const join = path.length - 1;
   B(-0.7, -0.83, -0.98, 0.38, -0.3, 0.54);
   B(0.21, 0.76, 0.65, 0.3, 0.55, -0.02);
   B(0.48, -0.41, -0.2, -0.3, -0.21, 0.04);
@@ -276,7 +286,7 @@ function flightPath() {
     length += dist(path[j], path[j - 1]);
     lengths.push(length);
   }
-  return { path, lengths, length };
+  return { path, lengths, length, join };
 }
 
 let W = 1,
@@ -327,21 +337,58 @@ function resize() {
   wake();
 }
 function formation(a) {
-  const k = smooth((a - 2.5) / 1.3);
-  if (k <= 0 || k >= 1) return;
+  if (a < 1.48 || a >= ConverterWorld.lockTime + 0.15) return;
+  const vertexPull = smooth((a - 1.49) / 0.79),
+    edgeSpread = smooth((a - 2.12) / 0.88);
+  const visible = new Set(drawn.map((face) => face.i)),
+    faceFill = smooth((a - 2.98) / (ConverterWorld.lockTime - 2.98));
+  const vanish = 1 - smooth((a - 3.62) / 0.8);
   for (const d of dust) {
-    const q = smooth((k - d.k * 0.2) / 0.8),
-      p = project(
-        add(d.p, [
-          (1 - q) * Math.cos(d.ang + q * 2) * 2.3,
-          (1 - q) * (0.85 - d.seed * 1.65),
-          (1 - q) * Math.sin(d.ang) * 1.6,
-        ]),
-      );
-    pen.fillStyle =
-      "rgba(246,249,240," + Math.sin(pi * k) * (0.45 + d.k * 0.53) + ")";
-    pen.fillRect(p[0], p[1], 0.8 + d.k, 0.6 + d.seed);
+    const v = V[d.edge[0]],
+      along = lerp(v, V[d.edge[1]], d.along);
+    const pull = smooth((vertexPull - d.seed * 0.09) / 0.91),
+      spread = smooth((edgeSpread - d.seed * 0.12) / 0.88);
+    const cloud = add(v, [
+      Math.cos(d.ang) * (0.55 + d.k * 1.3),
+      (d.seed - 0.48) * 1.8,
+      Math.sin(d.ang) * 1.36,
+    ]);
+    const vertex = lerp(cloud, v, pull),
+      wire = lerp(vertex, along, spread);
+    const p = project(lerp(wire, d.p, faceFill));
+    const light =
+      smooth((a - 1.48) / 0.28) * vanish * (visible.has(d.face) ? 0.82 : 0.28);
+    pen.fillStyle = "rgba(246,249,241," + light * (0.48 + 0.49 * d.k) + ")";
+    pen.fillRect(p[0], p[1], 0.8 + d.k, 0.75 + d.seed * 0.7);
   }
+  const wireAlpha = smooth((a - 2.17) / 0.52) * (1 - 0.88 * faceFill);
+  if (wireAlpha > 0.003) {
+    for (const [i, j] of E) {
+      const front = drawn.some(
+        ({ i: k }) => F[k].includes(i) && F[k].includes(j),
+      );
+      const a0 = project(V[i]),
+        b = project(V[j]),
+        mid = lerp(a0, b, 0.5);
+      const alpha = wireAlpha * (front ? 0.82 : 0.22);
+      line(
+        [a0, lerp(a0, mid, edgeSpread)],
+        "rgba(246,252,255," + alpha + ")",
+        1.1,
+      );
+      line(
+        [b, lerp(b, mid, edgeSpread)],
+        "rgba(246,252,255," + alpha + ")",
+        1.1,
+      );
+    }
+  }
+  const knot = smooth((a - 1.7) / 0.55) * (1 - smooth((a - 2.45) / 0.58));
+  if (knot > 0.005)
+    for (const v of V) {
+      const p = project(v);
+      halo(p[0], p[1], 2.8 + knot * 2, "rgba(236,247,255," + knot * 0.67 + ")");
+    }
 }
 
 function horizonY(x) {
@@ -433,68 +480,7 @@ function celestialPaper(t) {
   );
   pen.restore();
 }
-// Each sample carries signed depth. Paint the rear strip, the opaque globe,
-// then the near strip; thickness collapses when the enamel face turns edge-on.
-function belt(front, t) {
-  const { R, cx, cy } = atlas(),
-    reveal = smooth((t - 0.27) / 0.36),
-    phaseAngle = -2.45;
-  if (!reveal) return;
-  function sample(i) {
-    const s = i / 128,
-      a = phaseAngle + s * TAU * 1.19,
-      z = Math.sin(a),
-      x = R * 1.03 * Math.cos(a),
-      y = R * 0.253 * z;
-    const twist = s * TAU * 1.52 - 0.88 + t * 0.62,
-      wide = R * (0.019 + 0.125 * Math.sin(pi * s) ** 0.78);
-    return {
-      x: cx + x * 0.936 + y * 0.351,
-      y: cy - x * 0.351 + y * 0.936,
-      z,
-      w: wide * Math.sin(twist),
-      twist,
-    };
-  }
-  const count = Math.ceil(128 * reveal);
-  for (let i = 0; i < count; i++) {
-    const A = sample(i),
-      B = sample(Math.min(i + 1, 128 * reveal));
-    if (A.z + B.z > 0 !== front) continue;
-    const silver = A.w < 0,
-      dx = B.x - A.x,
-      dy = B.y - A.y,
-      len = Math.hypot(dx, dy) || 1,
-      nx = -dy / len,
-      ny = dx / len;
-    const strips = silver
-      ? ["#8d9ec1", "#d7e1f5", "#f5f8ff", "#c6d2e9", "#a4b6d9"]
-      : ["#273e9c", "#344fb9", "#5274e6", "#7795ff", "#3e54b9"];
-    for (let j = 0; j < 5; j++) {
-      const l = -1 + (2 * j) / 5,
-        h = l + 0.41;
-      polygon([
-        [A.x + nx * A.w * l, A.y + ny * A.w * l],
-        [B.x + nx * B.w * l, B.y + ny * B.w * l],
-        [B.x + nx * B.w * h, B.y + ny * B.w * h],
-        [A.x + nx * A.w * h, A.y + ny * A.w * h],
-      ]);
-      pen.fillStyle = strips[j];
-      pen.fill();
-      pen.lineWidth = 0.39;
-      pen.strokeStyle = strips[j];
-      pen.stroke();
-    }
-    line(
-      [
-        [A.x + nx * A.w, A.y + ny * A.w],
-        [B.x + nx * B.w, B.y + ny * B.w],
-      ],
-      "#f2f7ff",
-      1.0,
-    );
-  }
-}
+
 function globe(t) {
   const { cx, cy, R } = atlas(),
     r = R * 0.39 * smooth((t - 0.21) / 0.2);
@@ -549,48 +535,156 @@ function globe(t) {
   pen.restore();
 }
 let pathCache = null;
-function mainStroke(t, front) {
-  const { cx, cy, R } = atlas(),
-    curve = pathCache || (pathCache = flightPath()),
-    { path, lengths, length } = curve;
-  const travel = clamp((t - 0.14) / 0.7),
-    head = mix(lengths[1], length, smooth(travel));
-  // Depth belongs to the recorded segment, so a rear strand stays occluded even after its tip emerges.
+// The first two path stations are the actual two projected endpoints of the selected edge.
+// The same moving piece of fabric enters the common flight path and leaves its loops around the core.
+function ribbonDistance(t, curve) {
+  const initial = curve.lengths[1],
+    join = curve.lengths[curve.join];
+  if (t <= 0.26) {
+    const head = mix(initial, join, smooth((t - 0.045) / 0.215));
+    return { head, tail: Math.max(0, head - initial) };
+  }
+  const head = mix(join, curve.length, smooth((t - 0.26) / 0.6));
+  const tail = mix(
+    Math.max(0, join - initial),
+    join,
+    smooth((t - 0.26) / 0.25),
+  );
+  return { head, tail };
+}
+function pathPoint(curve, distance) {
+  let lo = 0,
+    hi = curve.lengths.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (curve.lengths[m] < distance) lo = m;
+    else hi = m;
+  }
+  const a = curve.lengths[lo],
+    b = curve.lengths[hi];
+  return lerp(
+    curve.path[lo],
+    curve.path[hi],
+    clamp((distance - a) / (b - a || 1)),
+  );
+}
+// Each value is the depth and material roll at a knot in the recorded orbit.
+// Roll passes through zero at a fold; silver and cobalt are opposite faces of one strip.
+const fabricKnots = [
+  [-0.42, 0.4],
+  [-0.68, -0.72],
+  [0.56, 0.9],
+  [0.84, 0.92],
+  [-0.56, -0.66],
+  [-0.34, -0.79],
+  [0.64, -0.34],
+  [0.79, 0.86],
+  [0.6, 0.98],
+  [-0.74, -0.8],
+  [-0.64, -0.63],
+  [0.28, 0.49],
+  [0.66, 0.025],
+];
+function fabricPose(curve, i, t) {
+  const j = curve.join,
+    r = atlas().R;
+  let z, roll, envelope;
+  if (i <= j) {
+    const progress = clamp(
+      (curve.lengths[i] - curve.lengths[1]) /
+        (curve.lengths[j] - curve.lengths[1] || 1),
+    );
+    z = mix(0.7, fabricKnots[0][0], smooth(progress));
+    roll =
+      smooth((t - 0.018) / 0.11) *
+      mix(0.82, fabricKnots[0][1], smooth(progress));
+    envelope = 0.096;
+  } else {
+    const f = (i - j) / 27,
+      k = Math.min(fabricKnots.length - 2, Math.floor(f)),
+      u = smooth(f - k);
+    z = mix(fabricKnots[k][0], fabricKnots[k + 1][0], u);
+    roll = mix(fabricKnots[k][1], fabricKnots[k + 1][1], u);
+    // The inner circuit is broad; the descending end turns back onto its selvedge.
+    const arch = Math.sin(pi * clamp(f / 11.5));
+    const innerClearance = smooth((f - 3.7) / 1.2);
+    envelope = 0.083 + 0.11 * arch * arch * innerClearance;
+  }
+  return { z, roll, width: 0.66 + Math.abs(roll) * r * envelope };
+}
+function paintFabric(t, front, curve, travel) {
+  const { path, lengths } = curve,
+    { head, tail } = travel,
+    r = atlas().R;
+  const selvedge = t < 0.04 ? "#f8fbff" : "#e8f3ff";
+  const silver = ["#9dacca", "#becee4", "#dce8f6", "#ecf3ff", "#c3d0e9"];
+  const cobalt = ["#314b9e", "#466bc2", "#537ace", "#82a7ed", "#9eb9ed"];
+  let prev;
   for (let j = 1; j < path.length && lengths[j - 1] < head; j++) {
-    const A = path[j - 1],
-      B = lerp(
-        A,
-        path[j],
-        clamp((head - lengths[j - 1]) / (lengths[j] - lengths[j - 1] || 1)),
-      );
-    const s = lengths[j] / length,
-      z = Math.sin(s * TAU * 2.35 - 1.06);
-    if (z >= 0 !== front) continue;
-    const tip = clamp(1 - (head - lengths[j]) / (length * 0.18)),
-      w = R * 0.037 * tip * Math.sin(pi * clamp((s - 0.06) / 0.76)) ** 2;
-    const dx = B[0] - A[0],
-      dy = B[1] - A[1],
-      mag = Math.hypot(dx, dy) || 1,
-      nx = (-dy / mag) * w,
-      ny = (dx / mag) * w;
-    if (w > 0.35) {
-      polygon([
-        [A[0] - nx, A[1] - ny],
-        [B[0] - nx, B[1] - ny],
-        [B[0] + nx, B[1] + ny],
-        [A[0] + nx, A[1] + ny],
-      ]);
-      pen.fillStyle = z > 0.32 ? "#829eee" : "#c3d2ee";
-      pen.fill();
+    if (lengths[j] <= tail) continue;
+    const lo = Math.max(tail, lengths[j - 1]),
+      hi = Math.min(head, lengths[j]),
+      span = lengths[j] - lengths[j - 1];
+    if (hi <= lo || span < 0.001) continue;
+    const a = lerp(path[j - 1], path[j], (lo - lengths[j - 1]) / span),
+      b = lerp(path[j - 1], path[j], (hi - lengths[j - 1]) / span);
+    const sa = fabricPose(curve, j - 1, t),
+      sb = fabricPose(curve, j, t);
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1],
+      mag = Math.hypot(dx, dy) || 1;
+    let nx = -dy / mag,
+      ny = dx / mag;
+    const from = prev || { nx, ny };
+    const at = (p, s, normal, k) => [
+      p[0] + s.width * normal.nx * k,
+      p[1] + s.width * normal.ny * k,
+    ];
+    const next = { nx, ny };
+    if (sa.z + sb.z >= 0 === front) {
+      const strips = sa.roll + sb.roll >= 0 ? cobalt : silver;
+      if (t <= 0.019 && j <= 1) {
+        line([a, b], selvedge, 1.32);
+      } else {
+        for (let k = 0; k < 5; k++) {
+          const v = -1 + k * 0.4,
+            h = v + 0.405;
+          polygon([
+            at(a, sa, from, v),
+            at(b, sb, next, v),
+            at(b, sb, next, h),
+            at(a, sa, from, h),
+          ]);
+          pen.fillStyle = strips[k];
+          pen.fill();
+          pen.lineWidth = 0.35;
+          pen.strokeStyle = strips[k];
+          pen.stroke();
+        }
+        line([at(a, sa, from, 1), at(b, sb, next, 1)], selvedge, 0.72);
+        if (Math.abs(sb.roll) > 0.18 && j % 3 === 0) {
+          const p = at(b, sb, next, -0.58);
+          pen.fillStyle = sb.roll > 0 ? "#d0e4ffab" : "#5e78a693";
+          pen.fillRect(p[0], p[1], Math.max(0.55, r * 0.005), 0.64);
+        }
+      }
     }
-    line([A, B], tip > 0.15 ? "#708ddd" : "#7488b342", tip > 0.15 ? 1.7 : 0.75);
-    if (head <= lengths[j]) {
-      halo(B[0], B[1], 8, "#adcdff");
-      pen.fillStyle = "#fff";
-      pen.fillRect(B[0] - 1, B[1] - 1, 2, 2);
-    }
+    prev = next;
   }
 }
+function gatherToFabric(t, curve, travel) {
+  if (t > 0.18) return;
+  const gather = smooth(t / 0.16),
+    alpha = 1 - smooth((t - 0.11) / 0.07);
+  for (const d of dust) {
+    const p = project(d.p),
+      q = pathPoint(curve, mix(travel.tail, travel.head, d.k));
+    const f = smooth((gather - d.seed * 0.08) / 0.92);
+    pen.fillStyle = "rgba(246,249,252," + alpha * (0.24 + 0.6 * f) + ")";
+    pen.fillRect(mix(p[0], q[0], f), mix(p[1], q[1], f), 1.25, 1.0);
+  }
+}
+
 function horizon(t) {
   const a = smooth((t - 0.824) / 0.146);
   if (a <= 0) return;
@@ -630,80 +724,7 @@ function horizon(t) {
   halo(cx, cy, 26, "#c6d6ff");
   star(cx, cy, 9, 1);
 }
-// A single ruled surface opens from the wide return loop. Its face passes
-// through edge-on silver before the cobalt reverse catches the morning light.
-function engravedSail(t, front) {
-  const sweep = smooth((t - 0.34) / 0.34);
-  if (!sweep) return;
-  const { cx, cy, R } = atlas();
-  const knots = [
-    [-1.18, 1.4, 0.06],
-    [-0.98, 0.91, 0.31],
-    [-0.55, 0.55, 0.69],
-    [0.13, 0.23, 0.55],
-    [0.84, -0.19, 0.1],
-    [0.92, -0.59, -0.42],
-    [0.56, -0.85, -0.77],
-    [0.18, -1.2, -0.67],
-    [-0.12, -1.43, -0.41],
-  ];
-  function at(v) {
-    const f = clamp(v) * (knots.length - 1),
-      i = Math.min(knots.length - 2, Math.floor(f)),
-      u = f - i;
-    const p = knots[Math.max(0, i - 1)],
-      a = knots[i],
-      b = knots[i + 1],
-      q = knots[Math.min(knots.length - 1, i + 2)];
-    const val = (k) =>
-      0.5 *
-      (2 * a[k] +
-        (-p[k] + b[k]) * u +
-        (2 * p[k] - 5 * a[k] + 4 * b[k] - q[k]) * u * u +
-        (-p[k] + 3 * a[k] - 3 * b[k] + q[k]) * u * u * u);
-    return [cx + val(0) * R, cy + val(1) * R, val(2)];
-  }
-  const N = 110;
-  for (let i = 0; i < N * sweep; i++) {
-    const u = i / N,
-      v = Math.min((i + 1) / N, sweep),
-      a = at(u),
-      b = at(v);
-    if (a[2] > 0.43 !== front) continue;
-    const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-      nx = (a[1] - b[1]) / d,
-      ny = (b[0] - a[0]) / d;
-    const width = (f) =>
-      R *
-      (0.026 + 0.19 * Math.sin(f * pi) ** 0.7) *
-      Math.sin(f * TAU * 1.15 + 0.5);
-    const wa = width(u),
-      wb = width(v),
-      pt = (p, w, k) => [p[0] + nx * w * k, p[1] + ny * w * k];
-    const fading = 0.54 + 0.4 * Math.sin(u * pi);
-    pen.save();
-    pen.globalAlpha = fading;
-    polygon([pt(a, wa, -1), pt(b, wb, -1), pt(b, wb, 1), pt(a, wa, 1)]);
-    const g = pen.createLinearGradient(...pt(a, wa, -1), ...pt(a, wa, 1));
-    g.addColorStop(0, wa > 0 ? "#edf3ff" : "#364ba5");
-    g.addColorStop(0.48, wa > 0 ? "#a7b9e7" : "#7d96d5");
-    g.addColorStop(1, wa > 0 ? "#d1dcf7" : "#d3ddf4");
-    pen.fillStyle = g;
-    pen.fill();
-    pen.strokeStyle = wa > 0 ? "#c0cfec" : "#889fcf";
-    pen.lineWidth = 0.4;
-    pen.stroke();
-    line([pt(a, wa, 1), pt(b, wb, 1)], "#fcfcff", 0.85);
-    if (i % 2 === 0)
-      for (let k = -0.9; k < 0.96; k += 0.12) {
-        const z = pt(a, wa, k),
-          r = 0.22 + 0.5 * (0.5 + 0.5 * Math.sin(i * 0.15 + k * 3));
-        pen.fillStyle = wa > 0 ? "#38518c90" : "#e8f0ff99";
-        pen.fillRect(z[0], z[1], r * 1.42, r);
-      }
-    pen.restore();
-  }
-}
+
 function chartMarks(t) {
   const { cx, cy, R } = atlas(),
     a = smooth((t - 0.37) / 0.31);
@@ -756,31 +777,18 @@ function chartMarks(t) {
 }
 
 function software(t) {
-  const fuse = smooth(t / 0.19),
-    { cx, cy, R } = atlas();
+  const { cx, cy, R } = atlas(),
+    curve = pathCache || (pathCache = flightPath()),
+    travel = ribbonDistance(t, curve);
   celestialPaper(t);
-  if (t < 0.23) {
-    const ends = E[chosenEdge].map((i) => V[i]);
-    for (const d of dust) {
-      const p = project(
-        lerp(d.p, lerp(...ends, d.k), smooth((fuse - d.seed * 0.13) / 0.87)),
-      );
-      pen.fillStyle = "#f8f4e9c9";
-      pen.fillRect(p[0], p[1], 1.2, 1.2);
-    }
-    line(ends.map(project), "#f9fcff", 1.5);
-  }
+  gatherToFabric(t, curve, travel);
   chartMarks(t);
-  engravedSail(t, false);
-  mainStroke(t, false);
-  belt(false, t);
+  paintFabric(t, false, curve, travel);
   globe(t);
-  engravedSail(t, true);
-  belt(true, t);
-  mainStroke(t, true);
   star(cx, cy, R * 0.43, smooth((t - 0.51) / 0.16));
-  const { path, lengths, length } = pathCache;
-  const head = mix(lengths[1], length, smooth(clamp((t - 0.14) / 0.7)));
+  paintFabric(t, true, curve, travel);
+  const { path, lengths } = curve,
+    head = travel.head;
   const finalStart = path.length - 28;
   if (head >= lengths[finalStart]) {
     const i = lengths.findIndex((s, j) => j > finalStart && s >= head);
@@ -792,9 +800,7 @@ function software(t) {
             path[i],
             clamp((head - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1)),
           );
-    const spine = path.slice(finalStart, i < 0 ? path.length : i);
-    spine.push(at);
-    line(spine, "#a5b9f7", 1.8);
+
     star(at[0], at[1], 6, 1);
   }
   horizon(t);
@@ -871,7 +877,7 @@ function frame(ms) {
   raf = 0;
   if (phase === "loading") return;
   age = Math.max(0, (ms - start) / 1000);
-  if (phase === "birth" && (reduce || age >= 4.1)) {
+  if (phase === "birth" && (reduce || age >= ConverterWorld.lockTime)) {
     phase = "inspect";
     announce.textContent = "转换器已凝实";
   }
@@ -890,18 +896,22 @@ function frame(ms) {
       : phase === "landing"
         ? 1
         : 0;
-  const a = phase === "birth" ? age : 5;
-  const clock =
-    a < 1.15 ? a : 1.15 + 0.39 * (1 - (1 - clamp((a - 1.15) / 1.17)) ** 3);
+  const a = reduce
+    ? ConverterWorld.settledTime
+    : Math.min(age, ConverterWorld.settledTime);
+  const clock = a;
   const world = route === "face" ? smooth(t) : 0;
   if (!(route === "line" && t >= 0.33)) {
+    const faceFill = smooth((a - 2.98) / (ConverterWorld.lockTime - 2.98));
     const solid =
-      smooth((a - 2.55) / 1.22) *
+      ConverterWorld.opacity *
+      faceFill *
       (1 - world) *
       (route === "line" ? 1 - smooth(t / 0.175) : 1) *
       (1 - edgeScrub * 0.32);
     const ghost =
       smooth((a - 0.2) / 0.73) *
+      (1 - 0.2 * faceFill) *
       (1 - world) *
       (route === "line" ? 1 - smooth(t / 0.22) : 1);
     const frame3d = ConverterWorld.draw(stage, {
@@ -922,7 +932,7 @@ function frame(ms) {
     });
     pen.drawImage(frame3d, 0, 0, W, H);
     setVisibleFaces();
-    if (phase === "birth") formation(a);
+    if (!reduce && !route) formation(a);
   }
   if (edgeScrub)
     line(
@@ -970,6 +980,7 @@ function frame(ms) {
   }
   if (
     phase === "birth" ||
+    (phase === "inspect" && !reduce && age < ConverterWorld.settledTime) ||
     phase === "enter" ||
     (phase === "landing" && route === "face" && !reduce)
   )
@@ -1120,7 +1131,7 @@ addEventListener("visibilitychange", () => {
   } else {
     if (hiddenAt !== null) {
       const gap = performance.now() - hiddenAt;
-      if (phase === "birth") start += gap;
+      if (phase === "birth" || phase === "inspect") start += gap;
       if (phase === "enter" || phase === "landing") entry += gap;
       hiddenAt = null;
     }

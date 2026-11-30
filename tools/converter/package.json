@@ -3,6 +3,6 @@
   "scripts": {
     "build": "esbuild scene3d.js --bundle --minify --format=iife --target=es2020 --legal-comments=eof --outfile=../../app/src/main/assets/converter/scene3d.min.js"
   },
-  "dependencies": { "three": "0.160.0" },
+  "dependencies": { "three": "0.160.0", "three-mesh-bvh": "0.7.8" },
   "devDependencies": { "esbuild": "0.24.2" }
 }
