@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.ui.pages.software.LocalMomentFiles
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.viewModelScope
@@ -91,9 +92,10 @@ class SoftwareMomentJourneyTest {
             }
             compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
             compose.onNodeWithText("写一条").performClick()
-            compose.onNodeWithText("添加图片").performClick()
+            compose.onNodeWithText("添加图片").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("合成色块.png")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("合成色块.png").performClick()
-            compose.onNodeWithText("发布").performClick()
+            compose.onNodeWithText("发布").performScrollTo().performClick()
             compose.waitUntil(10_000) { home.timeline.value?.size == 1 }
             val row = home.timeline.value!!.single()
             assertEquals(image.relativePath, row.objects.single().ref)

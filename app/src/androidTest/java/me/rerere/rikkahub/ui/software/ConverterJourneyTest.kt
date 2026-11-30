@@ -66,10 +66,11 @@ class ConverterJourneyTest {
         val coordinates = org.json.JSONArray(script(activity, """
             (() => {
                 window.edgeTrace = []
-                for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
-                    fx.addEventListener(type, e => {
-                        const sample = [type, e.clientX, e.clientY, phase, route, drag?.type, drag?.geo?.edge?.i]
-                        if (type === "pointermove" && window.edgeTrace.at(-1)?.[0] === type) window.edgeTrace.pop()
+                for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend"]) {
+                    document.addEventListener(type, e => {
+                        const pt = e.changedTouches?.[0] ?? e
+                        const sample = [type, e.target?.id, pt.clientX, pt.clientY, phase, route, drag?.type, drag?.geo?.edge?.i]
+                        if (type.endsWith("move") && window.edgeTrace.at(-1)?.[0] === type) window.edgeTrace.pop()
                         window.edgeTrace.push(sample)
                     })
                 }
@@ -118,7 +119,7 @@ class ConverterJourneyTest {
             }
             if (step < 12) android.os.SystemClock.sleep(24)
         }
-        val trace = script(activity, "JSON.stringify([phase,route,window.edgeTrace])")
+        val trace = script(activity, "JSON.stringify([phase,route,W,H,document.hidden,window.edgeTrace])")
         android.util.Log.i("ConverterJourney", "edge pixels=${pixels.toList()} state=$trace")
     }
 

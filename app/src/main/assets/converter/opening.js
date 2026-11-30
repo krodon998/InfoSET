@@ -1694,9 +1694,8 @@ const pointers = new Map();
 let drag = null,
   lastTap = null,
   hold = 0;
-fx.onpointerdown = (e) => {
+function contactDown(e) {
   touched = true;
-  fx.setPointerCapture(e.pointerId);
   if (phase === "landing") {
     hold = setTimeout(returnToObject, 650);
     drag = { world: true, x: e.clientX, y: e.clientY };
@@ -1715,8 +1714,8 @@ fx.onpointerdown = (e) => {
     return;
   }
   drag = { start: p, prev: p, geo: nearGeometry(...p), type: "" };
-};
-fx.onpointermove = (e) => {
+}
+function contactMove(e) {
   if (!drag) return;
   const p = [e.clientX, e.clientY];
   if (drag.world) {
@@ -1764,14 +1763,14 @@ fx.onpointermove = (e) => {
     drag.prev = p;
   }
   wake();
-};
-fx.onpointerup = (e) => {
+}
+function contactUp(e) {
   clearTimeout(hold);
   // Android can coalesce the last moves. The release carries the actual end
   // position, including the final distance along the edge selected on down.
   if (phase === "inspect" && pointers.has(e.pointerId) && drag?.geo?.edge &&
       !drag.pinch && (!drag.type || drag.type === "edge")) {
-    fx.onpointermove(e);
+    contactMove(e);
   }
   pointers.delete(e.pointerId);
   if (phase === "inspect" && drag && !drag.type && !drag.pinch && !drag.world) {
@@ -1796,14 +1795,35 @@ fx.onpointerup = (e) => {
     edgeScrub = 0;
     wake();
   }
-};
-fx.onpointercancel = () => {
+}
+function cancelContacts() {
   clearTimeout(hold);
   drag = null;
   pointers.clear();
   edgeScrub = 0;
   wake();
+}
+// Android WebView supplies TouchEvents for real touchscreen contacts. Feed them to
+// exactly the same geometry and gesture state machine used by pointer input.
+if (nativeHost) {
+  for (const [type, handle] of [["touchstart", contactDown], ["touchmove", contactMove], ["touchend", contactUp]]) {
+    fx.addEventListener(type, (event) => {
+      event.preventDefault();
+      for (const touch of event.changedTouches) {
+        handle({ pointerId: touch.identifier, clientX: touch.clientX, clientY: touch.clientY, timeStamp: event.timeStamp });
+      }
+    }, { passive: false });
+  }
+  fx.addEventListener("touchcancel", cancelContacts);
+}
+fx.onpointerdown = (e) => {
+  if (nativeHost && e.pointerType === "touch") return;
+  fx.setPointerCapture(e.pointerId);
+  contactDown(e);
 };
+fx.onpointermove = (e) => { if (!nativeHost || e.pointerType !== "touch") contactMove(e); };
+fx.onpointerup = (e) => { if (!nativeHost || e.pointerType !== "touch") contactUp(e); };
+fx.onpointercancel = (e) => { if (!nativeHost || e.pointerType !== "touch") cancelContacts(); };
 fx.oncontextmenu = (e) => e.preventDefault();
 addEventListener("keydown", (e) => {
   touched = true;
