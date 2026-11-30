@@ -111,7 +111,29 @@ export function makeAtmosphere(stage) {
     stage.place === "coast" ||
     stage.place === "tide";
   const mist = wet ? makeMist(stage) : null;
-  return { rain, specks, meta, drops, flecks, mist, eaves };
+  const boundary = new T.Mesh(
+    new T.SphereGeometry(1, 64, 32),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.FrontSide,
+      uniforms: { intensity: { value: 0 } },
+      vertexShader: `varying vec3 n,eye;void main(){vec4 w=modelMatrix*vec4(position,1.);n=normalize(mat3(modelMatrix)*normal);eye=cameraPosition-w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+      fragmentShader: `varying vec3 n,eye;uniform float intensity;
+      void main(){float f=abs(dot(normalize(n),normalize(eye)));
+      float rim=exp(-38.*f*f),echo=exp(-1250.*(f-.24)*(f-.24));
+      float opacity=intensity*(rim*.26+echo*.07);
+      if(opacity<.005)discard;
+      gl_FragColor=vec4(mix(vec3(.50,.76,.82),vec3(.97,.97,.84),rim),opacity);
+      #include <colorspace_fragment>
+      }`,
+    }),
+  );
+  boundary.position.copy(stage.target);
+  boundary.visible = false;
+  boundary.renderOrder = 2;
+  stage.scene.add(boundary);
+  return { rain, specks, meta, drops, flecks, mist, eaves, boundary };
 }
 function makeMist(st) {
   const geometry = new T.PlaneGeometry(13, 1.35),
@@ -150,6 +172,14 @@ function makeMist(st) {
   return { uniforms, layers };
 }
 export function animateAir(st, time) {
+  const waveRadius = (time - begin) * speed,
+    boundary = st.weatherFx.boundary;
+  boundary.visible = waveRadius > 0.05 && waveRadius < 16;
+  if (boundary.visible) {
+    boundary.scale.setScalar(waveRadius);
+    boundary.material.uniforms.intensity.value =
+      clamp(waveRadius / 0.55, 0, 1) * clamp((16 - waveRadius) / 5, 0, 1);
+  }
   const { rain, specks, meta, drops, flecks, mist } = st.weatherFx,
     w = st.weather;
   const snow = w === "snowdawn" || w === "snownight",
