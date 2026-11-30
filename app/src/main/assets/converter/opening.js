@@ -1807,14 +1807,17 @@ function cancelContacts() {
 // exactly the same geometry and gesture state machine used by pointer input.
 if (nativeHost) {
   for (const [type, handle] of [["touchstart", contactDown], ["touchmove", contactMove], ["touchend", contactUp]]) {
-    fx.addEventListener(type, (event) => {
+    // WebView may target the viewport root even though the canvas fills it.
+    // Keep form/dialog controls native and restrict the gesture to the scene.
+    document.addEventListener(type, (event) => {
+      if (![fx, document.body, document.documentElement].includes(event.target) || document.querySelector("dialog[open]")) return;
       event.preventDefault();
       for (const touch of event.changedTouches) {
         handle({ pointerId: touch.identifier, clientX: touch.clientX, clientY: touch.clientY, timeStamp: event.timeStamp });
       }
     }, { passive: false });
   }
-  fx.addEventListener("touchcancel", cancelContacts);
+  document.addEventListener("touchcancel", cancelContacts);
 }
 fx.onpointerdown = (e) => {
   if (nativeHost && e.pointerType === "touch") return;

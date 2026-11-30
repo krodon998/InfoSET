@@ -92,9 +92,9 @@ fun SoftwareHomePage(
     val files = LocalMomentFiles.current
     val photo by vm.photo.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
-    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty()) }
+    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null) }
     val density = LocalDensity.current
-    val showHorizon = WindowInsets.ime.getBottom(density) == 0
+    val showHorizon = !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val signals = rememberHomeSignals()

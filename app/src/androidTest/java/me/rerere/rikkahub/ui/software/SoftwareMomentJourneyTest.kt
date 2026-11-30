@@ -6,6 +6,8 @@ import android.provider.MediaStore
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +48,18 @@ import org.junit.Test
 @org.junit.runner.RunWith(AndroidJUnit4::class)
 class SoftwareMomentJourneyTest {
     @get:Rule val compose = createComposeRule()
+
+    private fun awaitText(label: String) {
+        try {
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText(label)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (failure: AssertionError) {
+            val roots = compose.onAllNodes(isRoot())
+            for (i in roots.fetchSemanticsNodes().indices) android.util.Log.i("MomentJourney", roots[i].printToString(6))
+            throw failure
+        }
+    }
 
     private fun capturePreview(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
@@ -93,7 +107,8 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
             compose.onNodeWithText("写一条").performClick()
             compose.onNodeWithText("添加图片").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("合成色块.png")).fetchSemanticsNodes().isNotEmpty() }
+            awaitText("选择一张图片")
+            awaitText("合成色块.png")
             compose.onNodeWithText("合成色块.png").performClick()
             compose.onNodeWithText("发布").performScrollTo().performClick()
             compose.waitUntil(10_000) { home.timeline.value?.size == 1 }
@@ -166,9 +181,9 @@ class SoftwareMomentJourneyTest {
             }
             compose.onNodeWithText("图片不可用").assertExists()
             compose.onNodeWithText("喜欢 0").performClick()
-            compose.onNodeWithText("喜欢 1").assertExists()
+            awaitText("喜欢 1")
             compose.onNodeWithText("收藏").performClick()
-            compose.onNodeWithText("已收藏").assertExists()
+            awaitText("已收藏")
             compose.onNodeWithText("评论 1").assertExists()
             compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
             compose.onNodeWithText("回复").performClick()
