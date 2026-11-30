@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
+import android.view.MotionEvent
+import android.view.InputDevice
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -83,13 +85,39 @@ class ConverterJourneyTest {
         val pixels = IntArray(4)
         activity.onActivity { host ->
             val web = requireNotNull(firstWebView(host.window.decorView))
+            android.util.Log.i("ConverterJourney", "web focused=${web.hasWindowFocus()} shown=${web.isShown}")
+            web.setOnTouchListener { _, event ->
+                if (event.actionMasked in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+                    android.util.Log.i("ConverterJourney", "WebView touch=${event.actionMasked} x=${event.x} y=${event.y}")
+                }
+                false
+            }
             val offset = IntArray(2).also(web::getLocationOnScreen)
             for (i in pixels.indices) {
                 val span = if (i % 2 == 0) web.width else web.height
                 pixels[i] = offset[i % 2] + (coordinates.getDouble(i) * span).toInt()
             }
         }
-        shell("input swipe " + pixels.joinToString(" ") + " 290")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val down = android.os.SystemClock.uptimeMillis()
+        for (step in 0..12) {
+            val action = when (step) {
+                0 -> MotionEvent.ACTION_DOWN
+                12 -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val fraction = step / 12f
+            val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
+                pixels[0] + (pixels[2] - pixels[0]) * fraction,
+                pixels[1] + (pixels[3] - pixels[1]) * fraction, 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                check(automation.injectInputEvent(event, true)) { "System rejected edge touch $step" }
+            } finally {
+                event.recycle()
+            }
+            if (step < 12) android.os.SystemClock.sleep(24)
+        }
         val trace = script(activity, "JSON.stringify([phase,route,window.edgeTrace])")
         android.util.Log.i("ConverterJourney", "edge pixels=${pixels.toList()} state=$trace")
     }
@@ -132,6 +160,10 @@ class ConverterJourneyTest {
                 org.junit.Assert.assertEquals("gzip header $place", 0x8b, model.read())
             }
         }
+        // Ensure the synthetic emulator's system lock cannot consume the first swipe.
+        // The app's own lock, passcode, and all navigation remain in the journey.
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val unlock = hasContentDescription(ctx.getString(R.string.infoset_lock_swipe_up))
