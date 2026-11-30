@@ -6,6 +6,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ModelSnapshot
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationConfig
@@ -366,7 +367,9 @@ fun MessageNode.toDto() = MessageNodeDto(
     selectIndex = selectIndex
 )
 
-fun UIMessage.toDto() = MessageDto(
+fun UIMessage.toDto(): MessageDto = sealPrivateVaultParts().toWebMessage()
+
+private fun UIMessage.toWebMessage() = MessageDto(
     id = id.toString(),
     role = role.name,
     parts = parts,
