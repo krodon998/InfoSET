@@ -2,7 +2,18 @@ package me.rerere.rikkahub.data.db.fts
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.search.ArchiveBrowseKind
+import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
+import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
@@ -10,6 +21,8 @@ import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Before
@@ -25,6 +38,10 @@ class MessageFtsManagerTest {
     private lateinit var directory: File
     private lateinit var database: AppDatabase
     private lateinit var fts: MessageFtsManager
+    private lateinit var repository: ConversationRepository
+    private val scope = AppScope()
+    private val secret = "vaultcanaryquartz"
+    private val publicWord = "orchardcanary"
     private val assistantId = Uuid.random()
 
     @Before
@@ -37,14 +54,19 @@ class MessageFtsManagerTest {
     fun tearDown() {
         database.close()
         directory.deleteRecursively()
+        scope.cancel()
     }
 
     private fun open() {
         database = AppDatabaseFactory.create(context, File(directory, "db").path)
         fts = MessageFtsManager(database)
+        repository = ConversationRepository(
+            database.conversationDao(), database.messageNodeDao(), database.favoriteDao(), database,
+            FilesManager(context, FilesRepository(database.managedFileDao()), scope), fts,
+        )
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun savingOnlyRewritesChangedMessages() = runBlocking {
         val apple = UIMessage.user("apple pie")
         val banana = UIMessage.assistant("banana split")
@@ -77,7 +99,7 @@ class MessageFtsManagerTest {
         assertEquals("renamed", result.title)
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun deletingConversationKeepsOthers() = runBlocking {
         val kept = conversation("kept", UIMessage.user("shared word kept"))
         val deleted = conversation("deleted", UIMessage.user("shared word deleted"))
@@ -90,7 +112,7 @@ class MessageFtsManagerTest {
         assertRowidTableMatches()
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun existingIndexGetsRowidTableOnOpen() = runBlocking {
         val first = conversation("first", UIMessage.user("legacy apple"))
         val second = conversation("second", UIMessage.user("legacy banana"))
@@ -103,6 +125,77 @@ class MessageFtsManagerTest {
         assertRowidTableMatches()
         fts.deleteConversation(first.id.toString())
         assertEquals(listOf(second.id.toString()), fts.search("legacy").map { it.conversationId })
+    }
+
+    private fun fixture(): Conversation {
+        val mixed = UIMessage.assistant(publicWord).copy(parts = listOf(
+            UIMessagePart.Text(publicWord),
+            UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
+        ), translation = secret)
+        val untypedResult = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
+        return conversation("fixture", mixed, untypedResult)
+    }
+
+    private suspend fun assertSearchBoundary(fixture: Conversation) {
+        assertTrue(repository.searchMessages(secret).isEmpty())
+        val hit = repository.searchMessages(publicWord).single()
+        assertEquals(fixture.messageNodes.first().messages.first().id.toString(), hit.messageId)
+        assertTrue(hit.snippet.contains(publicWord, ignoreCase = true))
+        assertFalse(hit.snippet.contains(secret))
+        val local = ChatAppLocalSearchProvider(repository)
+        assertTrue(local.search(assistantId.toString(), secret, 10).isEmpty())
+        assertEquals(hit.snippet, local.search(assistantId.toString(), publicWord, 10).single().snippet)
+        assertTrue(SettingsNavigationSearchProvider(context).search("human:user", secret, 10).isEmpty())
+        val preview = repository.browseArchive(ArchiveBrowseKind.MESSAGE).single().preview
+        assertTrue(preview.contains(publicWord))
+        assertFalse(preview.contains(secret))
+        database.openHelper.readableDatabase.query("SELECT text FROM message_fts").use {
+            while (it.moveToNext()) assertFalse(it.getString(0).contains(secret))
+        }
+        assertRowidTableMatches()
+    }
+
+    @Test(timeout = 90_000)
+    fun writesKeepPublicSiblingSearchable() = runBlocking {
+        val fixture = fixture()
+        // The same ID had ordinary text before its role was corrected on update.
+        val last = fixture.messageNodes.last()
+        val before = last.copy(messages = last.messages.map { it.copy(role = MessageRole.ASSISTANT) })
+        repository.insertConversation(fixture)
+        assertSearchBoundary(fixture)
+        repository.updateConversation(fixture.copy(messageNodes = fixture.messageNodes.dropLast(1) + before))
+        assertTrue(repository.searchMessages(secret).isNotEmpty())
+        repository.updateConversation(fixture)
+        assertSearchBoundary(fixture)
+    }
+
+    @Test(timeout = 90_000)
+    fun firstSearchAfterLegacyReopenDiscardsPoisonedSnippets() = runBlocking {
+        val fixture = fixture()
+        repository.insertConversation(fixture)
+        val db = database.openHelper.writableDatabase
+        val first = fixture.messageNodes.first()
+        db.execSQL("UPDATE message_node SET messages = ? WHERE id = ?",
+            arrayOf(JsonInstant.encodeToString(first.messages), first.id.toString()))
+        db.execSQL("UPDATE message_fts SET text = ?", arrayOf("$publicWord $secret"))
+        db.execSQL("DROP TABLE message_fts_pending_vault_v1")
+        database.close()
+        open()
+        // Search for the public word first, before any explicit rebuild or save.
+        assertFalse(repository.searchMessages(publicWord).single().snippet.contains(secret))
+        assertSearchBoundary(fixture)
+    }
+
+    @Test(timeout = 90_000)
+    fun manualRebuildUsesCanonicalPublicText() = runBlocking {
+        val fixture = fixture()
+        repository.insertConversation(fixture)
+        val db = database.openHelper.writableDatabase
+        db.execSQL("UPDATE message_fts SET text = ?", arrayOf(secret))
+        val progress = mutableListOf<Pair<Int, Int>>()
+        repository.rebuildAllIndexes { current, total -> progress.add(current to total) }
+        assertEquals(listOf(1 to 1), progress)
+        assertSearchBoundary(fixture)
     }
 
     private fun conversation(title: String, vararg messages: UIMessage) = Conversation(

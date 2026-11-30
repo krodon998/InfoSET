@@ -57,5 +57,6 @@ internal fun UIMessage.sealPrivateVaultParts(): UIMessage {
         },
         // These whole-message derivatives may have been generated before the record was sealed.
         translation = null,
+        annotations = emptyList(),
     )
 }

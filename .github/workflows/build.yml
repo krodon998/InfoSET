@@ -236,6 +236,12 @@ jobs:
                      and case.get("name", "").startswith("replyReturnsToSameTimelineItemWithUpdatedCount") for case in cases):
               raise SystemExit("software Moment return journey was not executed")
 
+          vault_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".MessageFtsManagerTest")}
+          if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
+                  "manualRebuildUsesCanonicalPublicText"} <= vault_cases:
+              raise SystemExit("vault search regression cases were not executed")
+
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
               root = ElementTree.parse(report).getroot()
@@ -243,7 +249,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 65, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 71, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

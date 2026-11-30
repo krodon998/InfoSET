@@ -4,6 +4,7 @@ import android.content.Context
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
+import me.rerere.rikkahub.data.db.fts.MESSAGE_FTS_PENDING_TABLE
 import java.io.File
 
 internal object SelectiveDatabaseRestore {
@@ -36,6 +37,7 @@ internal object SelectiveDatabaseRestore {
                 privateRuntimeTables.forEach { table ->
                     db.execSQL("DELETE FROM ${quoted(table)}")
                 }
+                db.execSQL("DROP TABLE IF EXISTS $MESSAGE_FTS_PENDING_TABLE")
                 val appIds = selectedApps.map(InfoSetBackupApp::appId)
                 db.execSQL(
                     "DELETE FROM object_reference_edge WHERE owner_app_id NOT IN (${placeholders(appIds.size)})",
@@ -93,6 +95,10 @@ internal object SelectiveDatabaseRestore {
                             """.trimIndent(),
                             arrayOf(table),
                         )
+                    }
+                    if (InfoSetBackupApp.CHAT in selectedApps) {
+                        // The next open must derive the index from the restored nodes.
+                        db.execSQL("DROP TABLE IF EXISTS $MESSAGE_FTS_PENDING_TABLE")
                     }
                     val appIds = selectedApps.map(InfoSetBackupApp::appId)
                     db.execSQL(
