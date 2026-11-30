@@ -43,7 +43,7 @@ class DynamicPostDAOTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "synthetic-moment-${java.util.UUID.randomUUID()}.db"
         fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
-        val path = "stickers/00000000-0000-4000-8000-000000000001.png"
+        val path = "moment_images/00000000-0000-4000-8000-000000000001.png"
         try {
             open().use { first ->
                 DynamicPostRepository(first.dynamicPostDao()).publishNow(

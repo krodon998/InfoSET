@@ -27,12 +27,12 @@ import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.ui.pages.software.visual.PhotoUi
 
-// Only the user-curated sticker collection is selectable here. Restored rows cannot
+// Only the user-selected moment image collection is selectable here. Restored rows cannot
 // name arbitrary local files, other collections, remote URLs, or content providers.
-private val photoPath = Regex("""stickers/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\.[a-zA-Z0-9]{1,8}""")
+private val photoPath = Regex("""moment_images/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\.[a-zA-Z0-9]{1,8}""")
 
 internal fun ManagedFileEntity.isMomentPhoto() =
-    folder == FileFolders.STICKERS && mimeType.startsWith("image/") && photoPath.matches(relativePath)
+    folder == FileFolders.MOMENT_IMAGES && mimeType.startsWith("image/") && photoPath.matches(relativePath)
 
 internal fun List<DynamicPostObjectEntity>.momentPhotos() = sortedBy { it.position }
     .filter { it.kind == "PHOTO" }
@@ -47,7 +47,7 @@ internal fun localMomentPhoto(root: File, item: ManagedFileEntity): File? {
 @Composable
 internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Boolean, select: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    QuietAction(if (path == null) "从表情图库选图" else "更换图片", { open = true }, enabled = enabled)
+    QuietAction(if (path == null) "添加图片" else "更换图片", { open = true }, enabled = enabled)
     if (path != null) QuietAction("移除已选图片", { select(null) }, enabled = enabled)
     if (!open) return
     val scope = rememberCoroutineScope()
@@ -67,7 +67,7 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
                     "image/gif" -> "gif"
                     else -> error("Unsupported image")
                 }
-                val image = files.saveManagedFromUri(FileFolders.STICKERS, uri, "此刻图片.$extension", mime)
+                val image = files.saveManagedFromUri(FileFolders.MOMENT_IMAGES, uri, "此刻图片.$extension", mime)
                 select(image.relativePath)
                 open = false
             } catch (cancelled: CancellationException) {
@@ -79,18 +79,18 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
             }
         }
     }
-    val rows by remember(files) { files.observe(FileFolders.STICKERS) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val rows by remember(files) { files.observe(FileFolders.MOMENT_IMAGES) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val images = rows.filter { it.isMomentPhoto() }
     AlertDialog(
         onDismissRequest = { if (!importing) open = false },
         title = { Text("选择一张图片") },
         text = {
             androidx.compose.foundation.layout.Column {
-            QuietAction(if (importing) "导入中…" else "从设备导入到表情图库", {
+            QuietAction(if (importing) "导入中…" else "从设备导入到此刻图库", {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }, enabled = !importing)
             if (importFailed) Text("图片未导入。请选择可读取的 PNG、JPEG、WebP 或 GIF。")
-            if (images.isEmpty()) Text("表情图库还没有可用图片。")
+            if (images.isEmpty()) Text("此刻图库还没有图片。")
             else LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 items(images, key = { it.relativePath }) { image ->
                     QuietAction(image.displayName, { select(image.relativePath); open = false }, enabled = !importing)

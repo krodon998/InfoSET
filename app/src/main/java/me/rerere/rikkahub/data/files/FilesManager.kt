@@ -587,6 +587,7 @@ data class SyncResult(
 )
 
 object FileFolders {
+    const val MOMENT_IMAGES = "moment_images"
     const val UPLOAD = "upload"
     const val AVATARS = "avatars"
     const val WALLPAPERS = "wallpapers"
