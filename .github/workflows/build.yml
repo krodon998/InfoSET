@@ -224,6 +224,8 @@ jobs:
             adb logcat -b crash -d > app/build/outputs/software-preview/emulator-crashes.txt
             ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true
             adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
+            adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-photo.png app/build/outputs/software-preview/InfoSET-Moment-photo.png
+            adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-missing.png app/build/outputs/software-preview/InfoSET-Moment-missing.png
             test ! -e "$RUNNER_TEMP/converter-journey-failed"
 
       - name: Verify memory instrumentation result

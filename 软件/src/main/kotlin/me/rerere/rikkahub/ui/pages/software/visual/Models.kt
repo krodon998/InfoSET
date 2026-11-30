@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 @Immutable
 data class PhotoUi(
     val id: String,
-    /** content:// or file:// uri of a real attachment; null for a specimen. */
+    /** Validated relative reference to a managed image; null for unavailable images or preview specimens. */
     val uri: String? = null,
     val specimen: SpecimenKind? = null,
     val seed: Int = 0,

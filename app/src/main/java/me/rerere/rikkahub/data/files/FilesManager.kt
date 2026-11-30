@@ -9,6 +9,7 @@ import androidx.core.net.toUri
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -44,15 +45,24 @@ class FilesManager(
         val resolvedName = displayName ?: getFileNameFromUri(uri) ?: "file"
         val resolvedMime = mimeType ?: getFileMimeType(uri) ?: "application/octet-stream"
         val target = createTargetFile(folder, resolvedName, resolvedMime)
+        val temporary = File.createTempFile("managed-import-", ".part", context.cacheDir)
         try {
             val stream = requireNotNull(context.contentResolver.openInputStream(uri)) { "Source cannot be opened" }
-            stream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-            createManagedFileEntity(
-                folder = folder, file = target, displayName = resolvedName, mimeType = resolvedMime,
-            )
-        } catch (error: Exception) {
-            target.delete()
-            throw error
+            stream.use { input -> temporary.outputStream().use { output -> input.copyTo(output) } }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            withContext(kotlinx.coroutines.NonCancellable) {
+                check(temporary.renameTo(target)) { "Could not store managed file" }
+                try {
+                    createManagedFileEntity(
+                        folder = folder, file = target, displayName = resolvedName, mimeType = resolvedMime,
+                    )
+                } catch (error: Exception) {
+                    target.delete()
+                    throw error
+                }
+            }
+        } finally {
+            temporary.delete()
         }
     }
 

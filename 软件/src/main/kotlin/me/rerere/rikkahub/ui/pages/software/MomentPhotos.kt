@@ -6,11 +6,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.LocalPhotoPainter
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,21 +89,25 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
     }
     val rows by remember(files) { files.observe(FileFolders.MOMENT_IMAGES) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val images = rows.filter { it.isMomentPhoto() }
+    val painter = LocalPhotoPainter.current
     AlertDialog(
+        containerColor = Infoset.palette.paper,
         onDismissRequest = { if (!importing) open = false },
-        title = { Text("选择一张图片") },
+        title = { IText("选择一张图片", Infoset.type.title) },
         text = {
-            androidx.compose.foundation.layout.Column {
-            QuietAction(if (importing) "导入中…" else "从设备导入到此刻图库", {
-                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }, enabled = !importing)
-            if (importFailed) Text("图片未导入。请选择可读取的 PNG、JPEG、WebP 或 GIF。")
-            if (images.isEmpty()) Text("此刻图库还没有图片。")
-            else LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(images, key = { it.relativePath }) { image ->
-                    QuietAction(image.displayName, { select(image.relativePath); open = false }, enabled = !importing)
+            Column {
+                QuietAction(if (importing) "导入中…" else "从设备导入到此刻图库", {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }, enabled = !importing)
+                if (importFailed) IText("图片未导入。请选择可读取的 PNG、JPEG、WebP 或 GIF。", Infoset.type.bodySmall)
+                if (images.isEmpty()) IText("此刻图库还没有图片。", Infoset.type.bodySmall)
+                else LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(images, key = { it.relativePath }) { image ->
+                        QuietAction(image.displayName, { select(image.relativePath); open = false }, enabled = !importing) {
+                            painter.Paint(PhotoUi(image.relativePath, uri = image.relativePath), Modifier.size(44.dp))
+                        }
+                    }
                 }
-            }
             }
         },
         confirmButton = { QuietAction("关闭", { open = false }, enabled = !importing) },

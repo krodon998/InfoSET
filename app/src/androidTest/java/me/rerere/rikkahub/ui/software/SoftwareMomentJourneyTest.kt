@@ -46,6 +46,21 @@ import org.junit.Test
 class SoftwareMomentJourneyTest {
     @get:Rule val compose = createComposeRule()
 
+    private fun capturePreview(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
+        }
+        val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
+        }
+    }
+
     @Test
     fun choosePhotoPublishOpenAndHandleRemovedSource() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -85,8 +100,10 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + row.post.id)
             compose.onNodeWithTag("moment:" + row.post.id).performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
+            capturePreview("InfoSET-Moment-photo.png")
             runBlocking { files.delete(image.id) }
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
+            capturePreview("InfoSET-Moment-missing.png")
             assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })
             compose.onNodeWithText("返回此间").performClick()
         } finally {
@@ -136,17 +153,7 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) { home.timeline.value?.size == 18 }
             if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true") {
                 compose.onNodeWithText("对 Aire 说…").assertExists()
-                val image = compose.onRoot().captureToImage().asAndroidBitmap()
-                val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, "InfoSET-Home.png")
-                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
-                }
-                val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-                requireNotNull(resolver.openOutputStream(uri)).use { stream ->
-                    check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
-                }
+                capturePreview("InfoSET-Home.png")
             }
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
             val source = compose.onNodeWithTag("moment:p5")

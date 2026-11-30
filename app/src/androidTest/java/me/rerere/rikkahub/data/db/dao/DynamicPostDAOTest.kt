@@ -45,12 +45,16 @@ class DynamicPostDAOTest {
         fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
         val path = "moment_images/00000000-0000-4000-8000-000000000001.png"
         try {
-            open().use { first ->
+            val first = open()
+            try {
                 DynamicPostRepository(first.dynamicPostDao()).publishNow(
                     "fixture-owner", "合成作者", objects = listOf(DynamicPostObjectDraft("PHOTO", path)), id = "fixture",
                 )
+            } finally {
+                first.close()
             }
-            open().use { reopened ->
+            val reopened = open()
+            try {
                 val repo = DynamicPostRepository(reopened.dynamicPostDao())
                 val original = repo.observePublishedRows().first().single().objects.single()
                 assertEquals(path, original.ref)
@@ -62,6 +66,8 @@ class DynamicPostDAOTest {
                 repo.deletePost("fixture", "fixture-owner")
                 assertTrue(repo.observeObjects("fixture").first().isEmpty())
                 assertNull(repo.observePublishedDiscussion("fixture").first())
+            } finally {
+                reopened.close()
             }
         } finally {
             context.deleteDatabase(name)

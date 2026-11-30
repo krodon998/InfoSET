@@ -23,6 +23,7 @@ internal fun MomentOwnerActions(enabled: Boolean, remove: (Boolean) -> Unit) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     QuietAction("管理动态", { menu = true }, enabled = enabled)
     if (menu) AlertDialog(
+        containerColor = Infoset.palette.paper,
         onDismissRequest = { menu = false },
         title = { IText("管理动态", Infoset.type.title) },
         text = { Column {
@@ -32,6 +33,7 @@ internal fun MomentOwnerActions(enabled: Boolean, remove: (Boolean) -> Unit) {
         confirmButton = { QuietAction("返回", { menu = false }) },
     )
     if (confirm) AlertDialog(
+        containerColor = Infoset.palette.paper,
         onDismissRequest = { confirm = false },
         title = { IText("删除这条动态？", Infoset.type.title) },
         text = { IText("正文、评论和互动将永久删除。图库中的原图会保留。", Infoset.type.body) },
@@ -47,6 +49,7 @@ internal fun MomentArchive(vm: SoftwareHomeVM) {
     if (!open) return
     val posts by vm.archived.collectAsStateWithLifecycle(initialValue = null)
     AlertDialog(
+        containerColor = Infoset.palette.paper,
         onDismissRequest = { open = false },
         title = { IText("我的归档", Infoset.type.title) },
         text = { Column {
