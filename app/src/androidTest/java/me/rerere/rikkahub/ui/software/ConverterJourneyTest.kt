@@ -64,7 +64,7 @@ class ConverterJourneyTest {
     }
 
     private fun swipeVisibleEdge(activity: ActivityScenario<RouteActivity>) {
-        val coordinates = org.json.JSONArray(script(activity, """
+        val geometry = script(activity, """
             (() => {
                 window.edgeTrace = []
                 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend"]) {
@@ -80,13 +80,23 @@ class ConverterJourneyTest {
                     const hit=nearGeometry(x,y)
                     return { x,y,id,hit,len:dist(a,b) }
                 }).filter(e => e.hit.vertex===null && e.hit.edge?.i===e.id).sort((a,b)=>b.len-a.len)
-                const {x,y,hit}=edges[0], {ax,ay}=hit.edge
+                const best = edges[0]
                 const bounds=fx.getBoundingClientRect()
-                if (bounds.height < H-1 || bounds.width < W-1 || document.elementFromPoint(x,y) !== fx)
-                    throw Error("Projected edge must be on visible canvas: " + JSON.stringify(bounds))
-                return [x/W,y/H,(x+ax*45)/W,(y+ay*45)/H]
+                const report = { viewport:[W,H], canvas:[bounds.x,bounds.y,bounds.width,bounds.height],
+                    bodyHeight:document.body.clientHeight, candidates:edges.length, phase, route }
+                if (!best) return report
+                const {x,y,hit}=best, {ax,ay}=hit.edge
+                const target = document.elementFromPoint(x,y)
+                report.target = target?.tagName
+                report.point = [x,y]
+                if (bounds.height >= H-1 && bounds.width >= W-1 && target === fx)
+                    report.coordinates = [x/W,y/H,(x+ax*45)/W,(y+ay*45)/H]
+                return report
             })()
-        """.trimIndent()))
+        """.trimIndent())
+        val coordinates = geometry?.takeIf { it.startsWith("{") }?.let {
+            org.json.JSONObject(it).optJSONArray("coordinates")
+        } ?: throw AssertionError("Expected a visible canvas edge before swipe: $geometry")
         val pixels = IntArray(4)
         activity.onActivity { host ->
             val web = requireNotNull(firstWebView(host.window.decorView))
