@@ -28,6 +28,8 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.ui.pages.software.LocalMomentFiles
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -78,6 +80,62 @@ class SoftwareMomentJourneyTest {
         val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
         requireNotNull(resolver.openOutputStream(uri)).use { stream ->
             check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
+        }
+    }
+
+    @Test
+    fun futureMailSendReviewAndRecipientUnseal() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val mailbox = db.mailboxLetterDao()
+        try {
+            val arrival = System.currentTimeMillis() - 1000
+            val fixture = me.rerere.rikkahub.data.db.entity.MailboxLetterEntity(
+                id = java.util.UUID.randomUUID().toString(), title = "合成收件标题", summary = "合成的封存摘要",
+                salutation = null, body = "只有亲手拆封才能读到的合成正文", signature = null,
+                unlockAt = arrival, writtenAt = arrival - 1000, openedAt = null, source = "ai", sourceRef = null,
+            )
+            runBlocking { mailbox.insert(fixture) }
+            val stack = androidx.compose.runtime.mutableStateListOf<androidx.navigation3.runtime.NavKey>(
+                me.rerere.rikkahub.Screen.SoftwareHome, me.rerere.rikkahub.Screen.Mailbox)
+            val nav = me.rerere.rikkahub.ui.context.Navigator(stack)
+            compose.setContent {
+                CompositionLocalProvider(me.rerere.rikkahub.ui.context.LocalNavController provides nav) {
+                    val route = stack.last()
+                    if (route is me.rerere.rikkahub.Screen.MailboxLetter) {
+                        me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage(route.id, dao = mailbox)
+                    } else me.rerere.rikkahub.ui.pages.mailbox.MailboxPage(
+                        onOpenLetter = { nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(it)) },
+                        dao = mailbox, outgoingRecipientId = "synthetic-recipient",
+                    )
+                }
+            }
+            awaitText("收信")
+            compose.onNode(hasText("寄信")).performClick()
+            awaitText("写未来信")
+            compose.onNode(hasText("写未来信")).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
+            compose.onNode(hasText("正式寄出")).performClick()
+            val sentCard = hasText("已寄 ·", substring = true)
+            compose.waitUntil(10_000) { compose.onAllNodes(sentCard).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(sentCard).performClick()
+            awaitText("合成的已寄原文")
+            compose.onNode(hasText("关闭")).performClick()
+            capturePreview("InfoSET-Mail-sent.png")
+            compose.onNode(hasText("收信")).performClick()
+            capturePreview("InfoSET-Mail-inbox.png")
+            awaitText("待拆的信")
+            compose.onNode(hasText("待拆的信")).performClick()
+            awaitText("拆封")
+            check(compose.onAllNodes(hasText(fixture.body)).fetchSemanticsNodes().isEmpty())
+            check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) } == null)
+            compose.onNode(hasText("拆封")).performClick()
+            awaitText(fixture.body)
+            check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) }?.openedAt != null)
+            compose.onNodeWithContentDescription("返回信箱").performClick()
+            awaitText("收信")
+        } finally {
+            db.close()
         }
     }
 

@@ -225,12 +225,10 @@ jobs:
             mkdir -p app/build/outputs/software-preview
             adb shell wm size 720x1560
             adb shell wm density 280
-            timeout --kill-after=30s 9m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest -Pandroid.testInstrumentationRunnerArguments.recordConverter=true || touch "$RUNNER_TEMP/converter-journey-failed"
+            timeout --kill-after=30s 9m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest -Pandroid.testInstrumentationRunnerArguments.recordConverter=false || touch "$RUNNER_TEMP/converter-journey-failed"
             timeout 15s adb logcat -d -s ConverterJourney:I TestRunner:I > app/build/outputs/software-preview/converter-steps.txt
             if test -d app/build/outputs/androidTest-results/connected; then cp -r app/build/outputs/androidTest-results/connected app/build/outputs/software-preview/converter; fi
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Entry.mp4 app/build/outputs/software-preview/InfoSET-Entry.mp4 || true
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png app/build/outputs/software-preview/InfoSET-Mail-sent.png || true
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png app/build/outputs/software-preview/InfoSET-Mail-inbox.png || true
             timeout 15s adb logcat -b crash -d > app/build/outputs/software-preview/emulator-crashes.txt
             test ! -e "$RUNNER_TEMP/converter-journey-failed"
 
@@ -256,6 +254,8 @@ jobs:
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-photo.png app/build/outputs/software-preview/InfoSET-Moment-photo.png
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-missing.png app/build/outputs/software-preview/InfoSET-Moment-missing.png
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png app/build/outputs/software-preview/InfoSET-Mail-sent.png
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png app/build/outputs/software-preview/InfoSET-Mail-inbox.png
             test ! -e "$RUNNER_TEMP/memory-suite-failed"
 
       - name: Verify memory instrumentation result
@@ -293,7 +293,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 76, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 77, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
