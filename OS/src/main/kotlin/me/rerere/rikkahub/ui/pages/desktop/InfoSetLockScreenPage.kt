@@ -90,7 +90,7 @@ fun InfoSetLockScreenPage(
     onUnlock: (software: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     openSoftwareOnEntry: Boolean = false,
-    onEntryHandled: () -> Unit = {},
+    onEntryHandled: (needsPasscode: Boolean) -> Unit = {},
 ) {
     val activeWallpaper = infoOsSettings.wallpapers.find { it.id == infoOsSettings.activeWallpaperId }
     val context = LocalContext.current
@@ -120,8 +120,8 @@ fun InfoSetLockScreenPage(
 
     LaunchedEffect(openSoftwareOnEntry) {
         if (openSoftwareOnEntry) {
-            onEntryHandled()
             requestUnlock(software = true)
+            onEntryHandled(showAuthentication)
         }
     }
 

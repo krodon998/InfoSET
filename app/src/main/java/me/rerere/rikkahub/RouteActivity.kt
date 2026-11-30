@@ -439,30 +439,49 @@ class RouteActivity : ComponentActivity() {
                                     mutableStateOf(intent.action == Intent.ACTION_MAIN || intent.action == null)
                                 }
                                 var requestSoftware by rememberSaveable { mutableStateOf(false) }
-                                if (opening) {
-                                    ConverterOpening(onChoose = { software ->
-                                        requestSoftware = software
-                                        opening = false
-                                    })
-                                } else if (!settings.init) {
-                                    BackHandler {
-                                        requestSoftware = false
-                                        opening = true
-                                    }
-                                    InfoSetLockScreenPage(
-                                        infoOsSettings = settings.infoOsSettings,
-                                        openSoftwareOnEntry = requestSoftware,
-                                        onEntryHandled = { requestSoftware = false },
-                                        onUnlock = { software ->
-                                            if (backStack.lastOrNull() == Screen.LockScreen) {
-                                                shellUnlocked = true
-                                                backStack.add(if (software) Screen.SoftwareHome else Screen.Desktop)
-                                                drainPendingIntents()
-                                            }
+                                // Keep the last rendered horizon above the gate while the existing
+                                // lock policy runs. A required PIN takes the foreground immediately.
+                                var holdHorizon by remember { mutableStateOf(false) }
+                                var leftGate by remember { mutableStateOf(false) }
+                                val currentScreen = backStack.lastOrNull()
+                                LaunchedEffect(currentScreen) {
+                                    if (currentScreen == Screen.LockScreen && leftGate) holdHorizon = false
+                                    leftGate = currentScreen != Screen.LockScreen
+                                }
+                                Box(Modifier.fillMaxSize()) {
+                                    if (!opening && !settings.init) {
+                                        BackHandler {
+                                            requestSoftware = false
+                                            holdHorizon = false
+                                            opening = true
                                         }
-                                    )
-                                } else {
-                                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                        InfoSetLockScreenPage(
+                                            infoOsSettings = settings.infoOsSettings,
+                                            openSoftwareOnEntry = requestSoftware,
+                                            onEntryHandled = { needsPasscode ->
+                                                requestSoftware = false
+                                                if (needsPasscode) holdHorizon = false
+                                            },
+                                            onUnlock = { software ->
+                                                if (backStack.lastOrNull() == Screen.LockScreen) {
+                                                    shellUnlocked = true
+                                                    backStack.add(if (software) Screen.SoftwareHome else Screen.Desktop)
+                                                    drainPendingIntents()
+                                                }
+                                            }
+                                        )
+                                    } else if (!opening && !holdHorizon) {
+                                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                    }
+                                    if (opening || holdHorizon) {
+                                        ConverterOpening(onChoose = { software ->
+                                            if (opening) {
+                                                holdHorizon = software
+                                                requestSoftware = software
+                                                opening = false
+                                            }
+                                        })
+                                    }
                                 }
                             }
 

@@ -13,6 +13,12 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import android.util.Base64
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.RequirePasscode
+import me.rerere.rikkahub.ui.pages.setting.hashPasscode
+import org.koin.core.context.GlobalContext
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Rule
@@ -78,6 +84,33 @@ class ConverterJourneyTest {
             awaitNode(hasText("对 Aire 说…"))
             back()
             awaitNode(unlock)
+
+            val store = GlobalContext.get().get<SettingsStore>()
+            val old = runBlocking { store.awaitLoaded().infoOsSettings }
+            val salt = ByteArray(16) { it.toByte() }
+            try {
+                runBlocking {
+                    store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(
+                        passcodeSalt = Base64.encodeToString(salt, Base64.NO_WRAP),
+                        passcodeHash = hashPasscode("241305", salt),
+                        requirePasscode = RequirePasscode.IMMEDIATELY,
+                        fingerprintEnabled = false,
+                    )) }
+                }
+                back()
+                ready()
+                script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))")
+                awaitNode(hasText(ctx.getString(R.string.infoos_lock_enter_password)))
+                compose.onNode(hasTestTag("software.timeline")).assertDoesNotExist()
+                val submit = hasContentDescription(ctx.getString(R.string.infoos_lock_unlock))
+                compose.onNode(submit).performClick()
+                awaitNode(hasText(ctx.getString(R.string.infoos_lock_wrong_password)))
+                for (digit in "241305") compose.onNode(hasContentDescription(digit.toString())).performClick()
+                compose.onNode(submit).performClick()
+                awaitNode(hasTestTag("software.timeline"))
+            } finally {
+                runBlocking { store.update { it.copy(infoOsSettings = old) } }
+            }
         }
     }
 }
