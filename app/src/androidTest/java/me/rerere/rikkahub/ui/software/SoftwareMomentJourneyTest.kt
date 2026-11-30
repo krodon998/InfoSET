@@ -158,8 +158,11 @@ class SoftwareMomentJourneyTest {
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
                 val id = selected
                 if (id == null) {
-                    CompositionLocalProvider(LocalOpenChatMoment provides { selected = it }) {
-                        ChainOfThought(steps = listOf(result)) { ChatMessageToolStep(it) }
+                    CompositionLocalProvider(LocalOpenChatMoment provides { postId, messageId ->
+                        check(messageId == "synthetic-message")
+                        selected = postId
+                    }) {
+                        ChainOfThought(steps = listOf(result)) { ChatMessageToolStep(it, "synthetic-message") }
                     }
                 } else MomentDetailPage(id, "测试用户", { selected = null }, vm = detail, source = "chat", backLabel = "聊天")
             }

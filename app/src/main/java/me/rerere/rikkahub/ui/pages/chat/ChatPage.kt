@@ -63,6 +63,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.locateMomentOrigin
 import me.rerere.rikkahub.data.model.locateReplyTarget
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
@@ -97,6 +98,8 @@ fun ChatPage(
     nodeId: Uuid? = null,
     messageId: Uuid? = null,
     partId: Uuid? = null,
+    momentOrigin: Uuid? = null,
+    onMomentOriginHandled: () -> Unit = {},
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -155,7 +158,24 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
+    LaunchedEffect(momentOrigin, conversation.id, conversation.messageNodes.isNotEmpty()) {
+        val origin = momentOrigin ?: return@LaunchedEffect
+        if (conversation.id != id || conversation.messageNodes.isEmpty()) return@LaunchedEffect
+        val location = conversation.locateMomentOrigin(id, origin)
+        if (location == null) {
+            vm.chatListInitialized = true
+            onMomentOriginHandled()
+            return@LaunchedEffect
+        }
+        if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
+            vm.selectMessageNode(location.nodeId, location.branchIndex)
+        }
+        chatListState.scrollToItem(location.nodeIndex)
+        vm.chatListInitialized = true
+        onMomentOriginHandled()
+    }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size) {
+        if (momentOrigin != null) return@LaunchedEffect
         if (conversation.messageNodes.isEmpty()) return@LaunchedEffect
         val hasExplicitTarget = messageId != null || nodeId != null
         if (hasExplicitTarget || !vm.chatListInitialized) {

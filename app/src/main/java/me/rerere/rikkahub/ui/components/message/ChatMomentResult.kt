@@ -14,7 +14,7 @@ import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
 import org.koin.compose.koinInject
 
-val LocalOpenChatMoment = staticCompositionLocalOf<((String) -> Unit)?> { null }
+val LocalOpenChatMoment = staticCompositionLocalOf<((postId: String, messageId: String) -> Unit)?> { null }
 
 @Composable
 internal fun ChainOfThoughtScope.ChatMomentResult(postId: String?, open: (String) -> Unit) {

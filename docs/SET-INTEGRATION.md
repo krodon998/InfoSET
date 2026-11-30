@@ -66,3 +66,15 @@ XAPP-002/003/004/005/007：恢复的信箱跨页路由原来直接装载可拆�
 #284（f78f173）独立信箱 1/1，三张图和 XML 已留存；转换器启动后 Activity 无焦点，结束时 Launcher ANR。常规机离线，报告仅 3/77、1 项失败。[原始验收](https://github.com/krodon998/InfoSET/actions/runs/46526489876)。本次仅在转换器启动前检查真实 HOME 窗口可用，原手势和焦点断言保持。复跑入口为 bash scripts/run-set-journey.sh converter。
 
 按软件 README 和 XAPP-007，恢复嵌套来源时必须匹配同一角色、父路径 ID 和原目的对象。缺失来源显示既有不可用页；无效子路径不得套用另一记录的滚动位置。合成 JVM 回归在 CrossAppNavigationTest。待验：当前提交的开屏即时手势、全部返回、常规 77 项（含信件引用只读权限）、重建后实际设备上的滚动定位和真机。正常收寄的既有设备证据保留。
+
+## SET 本轮验收清单（同一草稿 #51）
+
+| 状态 | 操作与判据 |
+| --- | --- |
+| 已过 | [#285](https://github.com/krodon998/InfoSET/actions/runs/46529303379) 独立 API 35 信箱：寄出→已寄回看→到期仍密封→手拆→读原文；JVM 同角色父路径/对象匹配。#278 的常规 76 项与开屏绿为历史基线。 |
+| 需设备 | 稳定 API 35 上运行 bash scripts/run-set-journey.sh converter：设定返回立即滑棱、原生 timeline、解锁与三入口返回；运行 MemoryInstrumentationSuite 全部 77 项，包括旧信件只读引用、图片失效与返回。真机另验。#285 沿棱到 landing/line 后掉线，仅常规 3 项有 XML。 |
+| 本批聊天回源 | SET 聊天结果卡打开此刻，按返回应定位同一会话的原消息及分支；插入其他消息仍定位原 ID，删除目标或会话不符不改选分支。执行 ConversationMessagesTest；设备另核关详情后的屏幕位置。聊天结果卡仍通过 observeChatMoment 校验可见性。 |
+| 未实现 | NOW-012 当前 picker 限图片，视频的受管导入、失效占位、恢复和播放权限尚待端到端接线。已有共享 VideoPlayerDialog；待验证其 URI 与此刻媒体授权契约，再接入。 |
+| 本轮之外 | InfoOS 桌面、游戏、栖所电梯视觉概念、合并及发布。 |
+
+依据：[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md)、[功能总表 NOW-012、NOW-027、XAPP-007](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)。

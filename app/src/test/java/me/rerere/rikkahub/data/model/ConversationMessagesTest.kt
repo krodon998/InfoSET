@@ -16,6 +16,19 @@ import kotlin.uuid.Uuid
 
 class ConversationMessagesTest {
     @Test
+    fun momentReturnFindsOriginalBranchAfterInsertionOnlyInsideSourceChat() {
+        val original = UIMessage.assistant("synthetic")
+        val source = MessageNode(messages = listOf(original, UIMessage.assistant("alternative")), selectIndex = 1)
+        val chat = conversationOf(UIMessage.user("inserted").toMessageNode(), source)
+        val location = chat.locateMomentOrigin(chat.id, original.id)!!
+        assertEquals(1, location.nodeIndex)
+        assertEquals(0, location.branchIndex)
+        assertEquals(source.id, location.nodeId)
+        assertNull(chat.locateMomentOrigin(Uuid.random(), original.id))
+        assertNull(chat.deleteMessage(original.id)!!.locateMomentOrigin(chat.id, original.id))
+    }
+
+    @Test
     fun `deleting the only message of a node removes the node`() {
         val user = UIMessage.user("hi")
         val reply = UIMessage.assistant("hello")

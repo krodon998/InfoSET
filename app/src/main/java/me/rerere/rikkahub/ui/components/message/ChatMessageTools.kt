@@ -135,6 +135,7 @@ fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice) {
 @Composable
 fun ChainOfThoughtScope.ChatMessageToolStep(
     tool: UIMessagePart.Tool,
+    sourceMessageId: String,
     loading: Boolean = false,
     assistant: Assistant? = null,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
@@ -166,7 +167,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     if (openMoment != null && tool.isExecuted && tool.toolName in setOf(NowToolNames.POST, NowToolNames.INTERACT)) {
         val id = ((outputJson as? JsonObject)?.get("post_id") as? JsonPrimitive)
             ?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-        androidx.compose.runtime.key(id) { ChatMomentResult(id, openMoment) }
+        androidx.compose.runtime.key(id) { ChatMomentResult(id) { post -> openMoment(post, sourceMessageId) } }
         return
     }
     // 输出不是 JSON (例如超长被截断后只剩文本预览) 时, 定制渲染器读不到任何字段, 详情改用默认渲染展示原文

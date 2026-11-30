@@ -605,17 +605,25 @@ class RouteActivity : ComponentActivity() {
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
-                                val openMoment: ((String) -> Unit)? = if (Screen.SoftwareHome in backStack) ({ id ->
-                                    if (backStack.lastOrNull() == key) backStack.add(Screen.SoftwareMoment(id, "chat"))
+                                var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
+                                var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
+                                val openMoment: ((String, String) -> Unit)? = if (Screen.SoftwareHome in backStack) ({ id, message ->
+                                    if (backStack.lastOrNull() == key) {
+                                        returnedFromMoment = true
+                                        originMessage = message
+                                        backStack.add(Screen.SoftwareMoment(id, "chat"))
+                                    }
                                 }) else null
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
-                                        nodeId = key.nodeId?.let { Uuid.parse(it) },
-                                        messageId = key.messageId?.let { Uuid.parse(it) },
-                                        partId = key.partId?.let { Uuid.parse(it) },
+                                        nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        onMomentOriginHandled = { originMessage = null },
+                                        momentOrigin = originMessage?.takeIf { backStack.lastOrNull() == key }?.let { Uuid.parse(it) },
                                     )
                                 }
                             }

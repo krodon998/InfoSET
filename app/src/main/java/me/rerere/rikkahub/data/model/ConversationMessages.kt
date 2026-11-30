@@ -22,19 +22,27 @@ data class ReplyTargetLocation(
 fun Conversation.locateReplyTarget(
     reference: UIMessageAnnotation.ReplyReference,
 ): ReplyTargetLocation? {
+    return locateMessage(reference.targetMessageId)?.let { location ->
+        val message = messageNodes[location.nodeIndex].messages[location.branchIndex]
+        location.copy(partIndex = reference.targetPartId?.let(message::partIndexOf)
+            ?: reference.targetPartIndex?.takeIf { it in message.parts.indices })
+    }
+}
+
+internal fun Conversation.locateMomentOrigin(conversationId: Uuid, messageId: Uuid): ReplyTargetLocation? =
+    if (id == conversationId) locateMessage(messageId) else null
+
+private fun Conversation.locateMessage(messageId: Uuid): ReplyTargetLocation? {
     messageNodes.forEachIndexed { nodeIndex, node ->
-        val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
+        val branchIndex = node.messages.indexOfFirst { it.id == messageId }
         if (branchIndex == -1) return@forEachIndexed
         val message = node.messages[branchIndex]
-        val partIndex = reference.targetPartId
-            ?.let(message::partIndexOf)
-            ?: reference.targetPartIndex?.takeIf { it in message.parts.indices }
         return ReplyTargetLocation(
             nodeIndex = nodeIndex,
             nodeId = node.id,
             branchIndex = branchIndex,
             messageId = message.id,
-            partIndex = partIndex,
+            partIndex = null,
         )
     }
     return null
