@@ -109,6 +109,7 @@ fun MailboxScreen(
     importing: Boolean,
     statusInset: Dp,
     bottomInset: Dp,
+    sentPane: (@Composable () -> Unit)? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -132,6 +133,17 @@ fun MailboxScreen(
                 QuietAction(if (importing) "导入中…" else strings.import, onImport, enabled = !importing, color = p.ink2)
             }
             IText(strings.subtitle, t.bodySmall.copy(color = p.ink2), Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+            var sending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            if (sentPane != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    QuietAction("收信", { sending = false }, color = if (!sending) p.accent else p.ink2)
+                    QuietAction("寄信", { sending = true }, color = if (sending) p.accent else p.ink2)
+                }
+                if (sending) {
+                    sentPane()
+                    return@Column
+                }
+            }
             DrawerTabs(tab, onTab, strings, ready.size, upcoming.size, archive.size)
             val list = rememberLazyListState()
             val entries = when (tab) { MailboxTab.Ready -> ready; MailboxTab.Upcoming -> upcoming; MailboxTab.Archive -> archive }
@@ -331,22 +343,22 @@ fun LetterScreen(
     val env = Infoset.env
     val paper = archivePaper(p)
     var phase by remember(letter?.id) { mutableStateOf(if (letter?.openedAt != null) LetterPhase.Open else LetterPhase.Sealed) }
-    LaunchedEffect(letter?.openedAt) { if (letter?.openedAt != null && phase == LetterPhase.Sealed) phase = LetterPhase.Open }
-    val charge = remember { Animatable(0f) }
-    val seq = remember { Animatable(if (phase == LetterPhase.Open) 1f else 0f) }
+    val charge = remember(letter?.id) { Animatable(0f) }
+    val seq = remember(letter?.id) { Animatable(if (phase == LetterPhase.Open) 1f else 0f) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    LaunchedEffect(letter?.id, letter?.openedAt) {
+        if (letter?.openedAt == null) return@LaunchedEffect
+        if (phase == LetterPhase.Sealed && !env.reducedMotion) {
+            phase = LetterPhase.Unsealing
+            seq.animateTo(1f, tween(2300, easing = LinearEasing))
+        } else seq.snapTo(1f)
+        phase = LetterPhase.Open
+    }
     fun unseal() {
         if (phase != LetterPhase.Sealed) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onUnseal()
-        if (env.reducedMotion) { phase = LetterPhase.Open; scope.launch { seq.snapTo(1f) }; return }
-        phase = LetterPhase.Unsealing
-        scope.launch {
-            seq.snapTo(0f)
-            seq.animateTo(1f, tween(2300, easing = LinearEasing))
-            phase = LetterPhase.Open
-        }
     }
     Box(Modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
         Column(Modifier.fillMaxSize()) {

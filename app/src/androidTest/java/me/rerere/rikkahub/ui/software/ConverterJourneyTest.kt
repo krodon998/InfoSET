@@ -249,6 +249,15 @@ class ConverterJourneyTest {
             awaitNode(hasTestTag("software.timeline"))
             mark("mailbox from home")
             compose.onNode(hasText("信箱")).performClick()
+            awaitNode(hasText("收信"))
+            compose.onNode(hasText("寄信")).performClick()
+            awaitNode(hasText("写未来信"))
+            if (capture) {
+                shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png")
+            }
+            compose.onNode(hasText("收信")).performClick()
+            if (capture) shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png")
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("software.timeline")).fetchSemanticsNodes().isEmpty() }
             back()
             awaitNode(hasTestTag("software.timeline"))

@@ -51,14 +51,7 @@ object MailboxWriteToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val unlockAt = remember(context.arguments) { parseMailboxToolUnlockAt(context.arguments) }
-        return stringResource(
-            if (rememberMailboxToolLocked(context.arguments, unlockAt)) {
-                R.string.mailbox_tool_locked_title
-            } else {
-                R.string.mailbox_tool_arrived
-            }
-        )
+        return stringResource(R.string.mailbox_tool_locked_title)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -78,23 +71,8 @@ object MailboxWriteToolUI : ToolUIRenderer {
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
         val unlockAt = remember(context.arguments) { parseMailboxToolUnlockAt(context.arguments) }
-        if (rememberMailboxToolLocked(context.arguments, unlockAt)) {
-            SealedMailboxToolPreview(unlockAt = unlockAt)
-        } else {
-            DefaultToolPreview(context = context)
-        }
+        SealedMailboxToolPreview(unlockAt)
     }
-}
-
-@Composable
-private fun rememberMailboxToolLocked(arguments: JsonElement, unlockAt: Long?): Boolean {
-    val now by produceState(initialValue = System.currentTimeMillis(), unlockAt) {
-        val target = unlockAt ?: return@produceState
-        val remaining = target - System.currentTimeMillis()
-        if (remaining > 0) delay(remaining)
-        value = System.currentTimeMillis()
-    }
-    return isMailboxToolLocked(arguments, now)
 }
 
 @Composable
@@ -144,9 +122,6 @@ private fun SealedMailboxToolPreview(unlockAt: Long?) {
         }
     }
 }
-
-internal fun isMailboxToolLocked(arguments: JsonElement, nowMillis: Long): Boolean =
-    parseMailboxToolUnlockAt(arguments)?.let { it > nowMillis } ?: true
 
 internal fun parseMailboxToolUnlockAt(arguments: JsonElement): Long? {
     val value = arguments.getStringContent("unlock_at")?.trim()?.takeIf { it.isNotEmpty() } ?: return null

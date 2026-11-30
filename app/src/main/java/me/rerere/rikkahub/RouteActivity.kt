@@ -592,6 +592,7 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Mailbox> {
                                 MailboxPage(
+                                    outgoingRecipientId = settings.assistantId.toString().takeIf { Screen.SoftwareHome in backStack },
                                     onOpenLetter = { id -> backStack.add(Screen.MailboxLetter(id)) }
                                 )
                             }

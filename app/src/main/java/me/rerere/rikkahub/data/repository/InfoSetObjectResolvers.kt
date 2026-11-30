@@ -51,7 +51,7 @@ class MailboxLetterObjectResolver(
         if (requestingActorId != INFOSET_USER_ACTOR_ID || availability.unlockAt > now) {
             return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
         }
-        val letter = dao.getUnlocked(ref.objectId, now) ?: return null
+        val letter = dao.getOpened(ref.objectId, now) ?: return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
         return ObjectResolution(
             ref = ref,
             availability = ObjectAvailability.AVAILABLE,

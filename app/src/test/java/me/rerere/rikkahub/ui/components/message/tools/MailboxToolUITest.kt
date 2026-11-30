@@ -1,52 +1,23 @@
 package me.rerere.rikkahub.ui.components.message.tools
 
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.data.vault.forOrdinaryExport
+import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.time.LocalDateTime
-import java.time.ZoneId
 
 class MailboxToolUITest {
-    private val shanghai = ZoneId.of("Asia/Shanghai")
-
     @Test
-    fun futureLetterIsLocked() {
-        val arguments = buildJsonObject {
-            put("unlock_at", "2027-02-14T20:30:00")
-            put("title", "hidden")
-            put("body", "hidden")
+    fun expiredAndMalformedLettersRemainReceiptsOnOrdinarySurfaces() {
+        for (time in listOf("1", "invalid", "9999999999999")) {
+            val tool = UIMessagePart.Tool("call", "mailbox_write_letter",
+                """{"unlock_at":"$time","body":"秘密正文"}""", listOf(UIMessagePart.Text("秘密回显")))
+            val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+            for (projection in listOf(message.forOrdinaryChat(), message.forOrdinaryExport())) {
+                assertEquals("未来信 · 请前往信箱查看", (projection.parts.single() as UIMessagePart.Text).text)
+            }
         }
-        val beforeDelivery = LocalDateTime.parse("2027-02-14T20:29:59")
-            .atZone(shanghai)
-            .toInstant()
-            .toEpochMilli()
-
-        assertTrue(isMailboxToolLocked(arguments, beforeDelivery))
-    }
-
-    @Test
-    fun deliveredLetterCanUseNormalPreview() {
-        val arguments = buildJsonObject {
-            put("unlock_at", "2027-02-14T20:30:00")
-        }
-        val afterDelivery = LocalDateTime.parse("2027-02-14T20:30:01")
-            .atZone(shanghai)
-            .toInstant()
-            .toEpochMilli()
-
-        assertFalse(isMailboxToolLocked(arguments, afterDelivery))
-    }
-
-    @Test
-    fun missingOrMalformedTimeFailsClosed() {
-        assertTrue(isMailboxToolLocked(buildJsonObject { }, Long.MAX_VALUE))
-        assertTrue(
-            isMailboxToolLocked(
-                buildJsonObject { put("unlock_at", "not-a-time") },
-                Long.MAX_VALUE,
-            )
-        )
     }
 }

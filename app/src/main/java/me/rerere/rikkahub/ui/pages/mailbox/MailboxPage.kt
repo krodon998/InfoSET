@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -71,6 +72,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.platform.LocalDensity
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeUi
 import me.rerere.rikkahub.ui.pages.software.visual.LetterScreen
 import me.rerere.rikkahub.ui.pages.software.visual.LetterUi
@@ -95,6 +99,7 @@ private enum class MailboxSection { Ready, Upcoming, Archive }
 fun MailboxPage(
     onOpenLetter: (String) -> Unit,
     dao: MailboxLetterDAO = koinInject(),
+    outgoingRecipientId: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -181,7 +186,7 @@ fun MailboxPage(
                 }
             },
             // Sealed letters expose only their arrival time to the UI.
-            ready = ready.map { EnvelopeUi(it.id, it.title, it.summary, it.unlockAt) },
+            ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt) },
             upcoming = upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) },
             archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt) },
             now = now,
@@ -198,6 +203,7 @@ fun MailboxPage(
                 )
             },
             importing = isImporting,
+            sentPane = outgoingRecipientId?.let { recipient -> { SentLetters(dao, recipient) } },
             statusInset = statusInset,
             bottomInset = navInset,
         )
@@ -225,6 +231,71 @@ fun MailboxPage(
     }
 }
 
+@Composable
+private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
+    val sent by remember(dao) { dao.observeSentByUser() }.collectAsStateWithLifecycle(emptyList())
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val zone = ZoneId.systemDefault()
+    var writing by remember { mutableStateOf(false) }
+    var body by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(java.time.LocalDate.now(zone).plusDays(1)) }
+    var readingId by remember { mutableStateOf<String?>(null) }
+    var original by remember(readingId) { mutableStateOf<MailboxLetterEntity?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(readingId) { original = readingId?.let { dao.getSentByUser(it) } }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { QuietAction("写未来信", { writing = true; failed = false }) }
+        if (sent.isEmpty()) item { IText("还没有寄出的信。", Infoset.type.bodySmall) }
+        items(sent, key = { it.id }) { letter ->
+            val unlock = Instant.ofEpochMilli(letter.unlockAt).atZone(zone).toLocalDate()
+            QuietAction("已寄 · ${unlock} 可拆", { readingId = letter.id })
+        }
+    }
+    if (readingId != null) AlertDialog(
+        onDismissRequest = { readingId = null }, containerColor = Infoset.palette.paper,
+        title = { IText("已寄原文", Infoset.type.title) },
+        text = { LazyColumn { item { IText(original?.body.orEmpty(), Infoset.type.body) } } },
+        confirmButton = { QuietAction("关闭", { readingId = null }) },
+    )
+    if (writing) AlertDialog(
+        onDismissRequest = { if (!saving) writing = false }, containerColor = Infoset.palette.paper,
+        title = { IText("写给 Aire 的未来信", Infoset.type.title) },
+        text = { Column {
+            OutlinedTextField(body, { body = it }, enabled = !saving, label = { Text("正文") })
+            QuietAction("可拆日期 · $date", {
+                android.app.DatePickerDialog(context, { _, y, m, d -> date = java.time.LocalDate.of(y, m + 1, d) },
+                    date.year, date.monthValue - 1, date.dayOfMonth).apply {
+                    datePicker.minDate = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                }.show()
+            }, enabled = !saving)
+            IText("寄出后正文和可拆日期固定。", Infoset.type.bodySmall)
+            if (failed) IText("未寄出，请检查日期后重试。", Infoset.type.bodySmall)
+        } },
+        confirmButton = { QuietAction("正式寄出", {
+            if (!saving) {
+                saving = true
+                val unlock = date.atStartOfDay(zone).toInstant().toEpochMilli()
+                scope.launch {
+                    try {
+                        dao.sendFromUser(body, unlock, recipientId)
+                        body = ""
+                        writing = false
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        saving = false
+                    }
+                }
+            }
+        }, enabled = !saving && body.isNotBlank()) },
+        dismissButton = { QuietAction("取消", { writing = false }, enabled = !saving) },
+    )
+}
+
 /**
  * The letter page reads without marking it opened. The user unseals by hand (long-press the wax
  * seal or the 拆封 action); only then `MailboxLetterDAO.open` records openedAt (P139/P145).
@@ -236,6 +307,7 @@ fun MailboxLetterPage(
     dao: MailboxLetterDAO = koinInject(),
 ) {
     var letter by remember(id) { mutableStateOf<MailboxLetterEntity?>(null) }
+    var sealed by remember(id) { mutableStateOf(false) }
     var loaded by remember(id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val nav = LocalNavController.current
@@ -247,14 +319,20 @@ fun MailboxLetterPage(
         initialFirstVisibleItemScrollOffset = restoredNavigationState?.scrollOffset ?: 0,
     )
     LaunchedEffect(id) {
-        letter = dao.getUnlocked(id, System.currentTimeMillis())
+        val due = dao.getReferenceAvailability(id)?.unlockAt
+        loaded = true
+        if (due != null) {
+            delay((due - System.currentTimeMillis()).coerceAtLeast(0))
+            letter = dao.getOpened(id, System.currentTimeMillis())
+            sealed = letter == null && due <= System.currentTimeMillis()
+        }
         loaded = true
     }
     SoftwareVisualHost {
         LetterScreen(
             letter = letter?.let {
                 LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, it.openedAt)
-            },
+            } ?: if (sealed) LetterUi(id, "待拆的信", null, "", null, 0L, null) else null,
             loaded = loaded,
             unavailable = stringResource(R.string.mailbox_letter_unavailable),
             onUnseal = {

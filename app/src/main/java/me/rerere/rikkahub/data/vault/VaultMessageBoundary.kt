@@ -62,11 +62,34 @@ internal fun UIMessage.sealPrivateVaultParts(): UIMessage {
     )
 }
 
+/** Ordinary chat surfaces use a receipt. Only the mailbox opens the original. */
+@Suppress("DEPRECATION")
+internal fun UIMessage.forOrdinaryChat(): UIMessage {
+    val sealed = sealPrivateVaultParts()
+    fun isLetter(part: UIMessagePart): Boolean = when (part) {
+        is UIMessagePart.Tool -> part.toolName == "mailbox_write_letter" || part.output.any(::isLetter)
+        is UIMessagePart.ToolCall -> part.toolName == "mailbox_write_letter"
+        is UIMessagePart.ToolResult -> part.toolName == "mailbox_write_letter"
+        else -> false
+    }
+    val letters = sealed.parts.filter(::isLetter)
+    if (letters.isEmpty()) return sealed
+    val ids = letters.mapNotNull { it.callId()?.takeIf(String::isNotBlank) }.toSet()
+    return sealed.copy(
+        parts = sealed.parts.map {
+            if (it in letters || it.callId() in ids) UIMessagePart.Text("未来信 · 请前往信箱查看", partId = it.partId)
+            else it
+        },
+        translation = null,
+        annotations = emptyList(),
+    )
+}
+
 // A legacy TOOL envelope can contain bare text or attachments with no named
 // producer. Preserve its position and IDs without publishing that payload.
 @Suppress("DEPRECATION")
 internal fun UIMessage.forOrdinaryExport(): UIMessage {
-    val sealed = sealPrivateVaultParts()
+    val sealed = forOrdinaryChat()
     if (role != MessageRole.TOOL) return sealed
     return sealed.copy(
         parts = sealed.parts.map { part ->

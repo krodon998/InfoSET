@@ -78,7 +78,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
@@ -136,7 +136,7 @@ fun ChatMessage(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
-    val message = node.currentMessage.sealPrivateVaultParts()
+    val message = node.currentMessage.forOrdinaryChat()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,

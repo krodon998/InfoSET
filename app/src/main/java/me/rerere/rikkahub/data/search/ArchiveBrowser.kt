@@ -7,7 +7,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.partIdAt
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.model.Conversation
 
 enum class ArchiveBrowseKind {
@@ -38,7 +38,7 @@ fun Conversation.projectArchive(
     messageNodes.forEach { node ->
         node.messages.forEach messageLoop@ { raw ->
             if (raw.role == MessageRole.TOOL) return@messageLoop
-            val message = raw.sealPrivateVaultParts()
+            val message = raw.forOrdinaryChat()
             if (date != null && message.createdAt.date != date) return@messageLoop
             when (kind) {
                 ArchiveBrowseKind.MESSAGE -> add(

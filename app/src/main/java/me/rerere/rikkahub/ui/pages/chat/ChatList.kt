@@ -55,7 +55,7 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.rikkahub.data.datastore.Settings
@@ -354,7 +354,7 @@ private fun ChatListNormal(
                                 onRegenerate(node.currentMessage)
                             },
                             onEdit = {
-                                onEdit(node.currentMessage.sealPrivateVaultParts())
+                                onEdit(node.currentMessage.forOrdinaryChat())
                             },
                             onFork = {
                                 onForkMessage(node.currentMessage)
@@ -363,7 +363,7 @@ private fun ChatListNormal(
                                 onDelete(node.currentMessage)
                             },
                             onReply = { partIndex, segmentIndex ->
-                                onReply(node.currentMessage.sealPrivateVaultParts(), partIndex, segmentIndex)
+                                onReply(node.currentMessage.forOrdinaryChat(), partIndex, segmentIndex)
                             },
                             onOpenReplyReference = onOpenReplyReference,
                             onShare = {

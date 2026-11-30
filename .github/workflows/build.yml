@@ -229,6 +229,8 @@ jobs:
             timeout 15s adb logcat -d -s ConverterJourney:I TestRunner:I > app/build/outputs/software-preview/converter-steps.txt
             if test -d app/build/outputs/androidTest-results/connected; then cp -r app/build/outputs/androidTest-results/connected app/build/outputs/software-preview/converter; fi
             timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Entry.mp4 app/build/outputs/software-preview/InfoSET-Entry.mp4 || true
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png app/build/outputs/software-preview/InfoSET-Mail-sent.png || true
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png app/build/outputs/software-preview/InfoSET-Mail-inbox.png || true
             timeout 15s adb logcat -b crash -d > app/build/outputs/software-preview/emulator-crashes.txt
             test ! -e "$RUNNER_TEMP/converter-journey-failed"
 
