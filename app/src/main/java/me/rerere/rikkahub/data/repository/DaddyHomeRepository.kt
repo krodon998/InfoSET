@@ -18,6 +18,7 @@ const val HOME_GRANTOR_ID = "user:hidden"
 
 enum class DaddyCapability(val label: String, val description: String) {
     PRIVATE_VAULT_READ("阅读私密记录", "允许在受保护阅读页使用独立 Vault 授权"),
+    PRIVATE_VAULT_ORGANIZE("整理私密记录", "独立授权 Aire 维护选中条目的私密标题与分类"),
     PRIVATE_VAULT_APPEND("追加私密记录", "允许 Aire 使用独立 Vault 授权新增加密记录"),
     ARCHIVE_READ("读取聊天原文", "读取获准范围内的 Conversation Archive"),
     ARCHIVE_APPEND("追加聊天记录", "新增导入记录与工具事件"),

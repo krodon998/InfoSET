@@ -35,7 +35,7 @@ class VaultActorSessionTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         home = DaddyHomeRepository(db.daddyHomeDao())
     }
-    @After fun close() { VaultActorSession.writing.value = null; VaultActorSession.reading.value = null; db.close() }
+    @After fun close() { VaultActorSession.writing.value = null; VaultActorSession.reading.value = null; VaultOrganizer.current.value = null; db.close() }
 
     private fun brain(id: VaultBrainBinding = binding, respond: suspend () -> String = { draft }) = object : VaultBrain {
         override val binding = id
@@ -98,6 +98,46 @@ class VaultActorSessionTest {
         assertEquals("已写入", (write.execute(options).single() as UIMessagePart.Text).text)
         assertEquals(draft, stored)
     }
+    private val organizeCap = DaddyCapability.PRIVATE_VAULT_ORGANIZE
+    private suspend fun metadataSession(apply: (String, JsonObject) -> Unit) {
+        home.grant(organizeCap)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val grant = object : VaultMetadataGrant {
+            override val ref = this@VaultActorSessionTest.ref
+            override val expiresAt = Long.MAX_VALUE
+            override suspend fun inspect() = buildJsonObject {
+                put("version", "fixture-v1"); put("category", "journal"); put("title", JsonNull)
+            }
+            override suspend fun revise(version: String, patch: JsonObject) = apply(version, patch)
+        }
+        VaultOrganizer.current.value = VaultOrganization(VaultActorLease(binding, Long.MAX_VALUE, organizeCap,
+            checkNotNull(activeVaultGrants(home, organizeCap))), grant)
+    }
+
+    @Test fun organizingTouchesOnlyMetadataAndReturnsFixedStatus() = runBlocking {
+        var calls = 0
+        metadataSession { version, patch ->
+            assertEquals("fixture-v1", version)
+            assertEquals(setOf("category"), patch.keys)
+            assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
+            calls++
+        }
+        val tool = vaultActorTools(home, brain { """{"category":"fixture-category"}""" }, { error("ordinary context") }, {}).single()
+        val input = buildJsonObject { put("change", "category") }
+        assertEquals("已整理", (tool.execute(input).single() as UIMessagePart.Text).text)
+        assertEquals("私密操作暂不可用", (tool.execute(JsonObject(input + ("title" to JsonPrimitive("fixture")))).single() as UIMessagePart.Text).text)
+        assertEquals(1, calls)
+    }
+
+    @Test fun organizationNeedsSeparateBodyGrantAndChecksRevocationBeforeCommit() = runBlocking {
+        var calls = 0
+        metadataSession { _, _ -> calls++ }
+        val brain = brain { home.revoke(organizeCap); """{"title":"fixture"}""" }
+        assertEquals("私密操作暂不可用", VaultOrganizer.organize(home, brain, VaultMetadataChange.TITLE, true))
+        assertEquals("私密操作暂不可用", VaultOrganizer.organize(home, brain, VaultMetadataChange.TITLE, false))
+        assertEquals(0, calls)
+    }
+
     @Test fun androidEnvelopeDecryptsWithOaepSha256AndBoundAad() {
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val rsa = pair.public as RSAPublicKey

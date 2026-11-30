@@ -19,6 +19,22 @@ internal fun vaultActorTools(home: DaddyHomeRepository, brain: VaultBrain?, cont
                     VaultActorSession.perform(home, brain, null, context, written) else "私密操作暂不可用"
                 listOf(UIMessagePart.Text(status))
             }))
+        if (VaultOrganizer.current.value?.lease?.binding == brain.binding) add(Tool("infoset_vault_organize",
+            "Organize one authorized Vault entry in a private session. Supply only the change type. Use the record body only when independently authorized.",
+            parameters = { InputSchema.Obj(buildJsonObject {
+                put("change", buildJsonObject { put("type", "string")
+                    put("enum", JsonArray(VaultMetadataChange.entries.map { JsonPrimitive(it.name.lowercase()) })) })
+                put("use_authorized_body", buildJsonObject { put("type", "boolean") })
+            }, listOf("change")) }, execute = { args ->
+                val input = args as? JsonObject
+                val body = input?.get("use_authorized_body")
+                val valid = input != null && input.keys.all { it == "change" || it == "use_authorized_body" } &&
+                    (body == null || (body is JsonPrimitive && !body.isString && body.booleanOrNull != null))
+                val change = VaultMetadataChange.entries.find { valid &&
+                    (input?.get("change") as? JsonPrimitive)?.content == it.name.lowercase() }
+                val status = change?.let { VaultOrganizer.organize(home, brain, it, body == JsonPrimitive(true)) } ?: "私密操作暂不可用"
+                listOf(UIMessagePart.Text(status))
+            }))
         if (write?.binding == brain.binding) add(Tool("infoset_vault_append",
             "Write a private Aire journal, handoff, or intent using a separate private generation. Set use_authorized_record only to draw on the separately authorized record. Never put a draft in chat or in arguments.",
             parameters = { InputSchema.Obj(buildJsonObject {

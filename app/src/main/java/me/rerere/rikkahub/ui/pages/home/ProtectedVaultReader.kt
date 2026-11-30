@@ -91,6 +91,8 @@ internal fun ProtectedVaultReader(
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { failed = true; reading = false }
                         }
+                        entry?.title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                        entry?.category?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                         Text(entry?.plaintext ?: "正在读取…")
                     }
                     validGrant != null -> Button(onClick = { failed = false; reading = true }) { Text("阅读获准的记录") }
