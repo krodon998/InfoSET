@@ -58,6 +58,13 @@ class ConverterJourneyTest {
     @Test
     fun converterHandsOffToBothShellsAndReturnsThroughTheLock() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val places = listOf("lodge", "tide", "coast", "duplex", "villa", "garden", "studio", "glass", "train", "roof")
+        places.forEach { place ->
+            ctx.assets.open("converter/models/$place.bin").use { model ->
+                org.junit.Assert.assertEquals("packaged model $place", 0x1f, model.read())
+                org.junit.Assert.assertEquals("gzip header $place", 0x8b, model.read())
+            }
+        }
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val unlock = hasContentDescription(ctx.getString(R.string.infoset_lock_swipe_up))

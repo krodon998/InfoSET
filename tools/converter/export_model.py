@@ -1,5 +1,5 @@
 """Convert the authored Blender set to a batched, indexed glTF mesh for the phone.
-Run from render_scenes.py with MODEL_OUT pointing at a .glb.gz destination.
+Run from render_scenes.py with MODEL_OUT pointing at models/<place>.bin (gzip-wrapped GLB).
 """
 
 import bpy, struct, json, gzip, math, random

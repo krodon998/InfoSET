@@ -26,7 +26,7 @@ import java.io.ByteArrayInputStream
 
 private const val openingHost = "opening.infoset.invalid"
 private const val placeName = "(?:lodge|tide|coast|duplex|villa|garden|studio|glass|train|roof)"
-private val assetPath = Regex("""/(?:index\.html|opening\.js|scene3d\.min\.js|scenes/$placeName\.webp|models/$placeName\.glb\.gz)""")
+private val assetPath = Regex("""/(?:index\.html|opening\.js|scene3d\.min\.js|scenes/$placeName\.webp|models/$placeName\.bin)""")
 
 /** Renders packaged artwork. Only the native lock screen can grant access to either shell. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -67,11 +67,14 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
                             val mime = when {
                                 path.endsWith(".js") -> "application/javascript"
                                 path.endsWith(".webp") -> "image/webp"
-                                path.endsWith(".gz") -> "application/octet-stream"
+                                path.endsWith(".bin") -> "application/octet-stream"
                                 else -> "text/html"
                             }
                             val bytes = runCatching { context.assets.open("converter" + path) }.getOrNull()
-                            if (bytes != null) return WebResourceResponse(mime, if (mime.startsWith("text/") || mime == "application/javascript") "utf-8" else null, bytes)
+                            if (bytes != null) {
+                                val encoding = if (mime.startsWith("text/") || mime == "application/javascript") "utf-8" else null
+                                return WebResourceResponse(mime, encoding, 200, "OK", emptyMap(), bytes)
+                            }
                         }
                         return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(byteArrayOf()))
                     }

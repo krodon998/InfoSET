@@ -107,7 +107,7 @@ function makeSky(weather) {
     }),
   );
 }
-function trees(scene, instances) {
+function trees(scene, instances, target) {
   if (!instances.length) return;
   const coords = [],
     colors = [],
@@ -170,7 +170,7 @@ function trees(scene, instances) {
     m.updateMatrix();
     wood.setMatrixAt(i, m.matrix);
   });
-  const center = { value: V3(0, 2, 2.4) },
+  const center = { value: target },
     cut = { value: 0 };
   for (const mesh of [o, wood]) {
     mesh.material.onBeforeCompile = (sh) => {
@@ -687,8 +687,8 @@ async function load(place, weather, trace, image) {
     }
     return active;
   }
-  const res = await fetch("models/" + place + ".glb.gz");
-  if (!res.ok) throw Error("场景模型载入失败");
+  const res = await fetch("models/" + place + ".bin");
+  if (!res.ok) throw Error("场景模型载入失败 " + place + " (" + res.status + ")");
   const compressed = new Uint8Array(await res.arrayBuffer());
   const binary =
     compressed[0] === 31 && compressed[1] === 139
@@ -757,14 +757,15 @@ async function load(place, weather, trace, image) {
       instances.push([x, y, -0.08, h, h, h, i * 1.71]);
     }
   }
-  trees(scene, instances);
+  // Position the object upstream so its mirror image clears the near table from the first camera.
+  const target = baseCamera.clone().addScaledVector(forward, place === "lodge" ? 10.7 : 5.2);
+  target.y -= 0.067;
+  trees(scene, instances, target);
   surroundings(scene, place);
   if (place === "lodge") alder(scene);
   const porcelain = prismMesh(),
     anchor = extras.paper || [0, 1.44, 6.0],
     paper = paperMesh(anchor, trace);
-  const target = baseCamera.clone().addScaledVector(forward, 5.2);
-  target.y -= 0.067;
   const st = {
     scene,
     model,
@@ -911,7 +912,8 @@ function draw(
   const bend = Math.abs(Math.sin(azimuth * 0.5)),
     theta = a0 - azimuth;
   const pitch = Math.max(0.028, Math.min(1.4, e0 + elevation + bend * 0.44));
-  const distance = base.length() * (1 + 0.78 * bend) * (1 - world * 0.33);
+  const radius = st.place === "lodge" ? 1 - 0.23 * bend : 1 + 0.78 * bend;
+  const distance = base.length() * radius * (1 - world * 0.33);
   if (st.scene.userData.treeCut)
     st.scene.userData.treeCut.value = smooth(bend * 3.4);
   camera.position.set(
