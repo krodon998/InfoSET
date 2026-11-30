@@ -10,6 +10,23 @@ Built with Jetpack Compose, Kotlin, and follows Material 3 Expressive (MD3 Expre
 Do not merge upstream automatically. Review and port individual upstream changes when they are
 explicitly selected. Preserve `LICENSE`, `NOTICE`, and upstream attribution.
 
+## Start a scoped task
+
+Read [docs/README.md](docs/README.md), then the relevant [OS](OS/README.md),
+[software](软件/README.md), or [game](游戏/README.md) entry. Follow the linked Aire-memory
+document map, work-line README, engineering status and relevant feature IDs; load P/Q decisions
+and visual references for the affected scope. The source directories `OS/src/` and `软件/src/`
+are part of the app build, not separate data owners.
+
+Before editing, inspect the working tree, remote main, every open PR and relevant no-PR branches.
+In the 2026-11-30 audit, #50 is frozen at `d7fd088c`; `visual/claude-software-finish` is a separate
+remote delivery containing #50 and further visual work. Preserve both until an integration task
+explicitly covers them. Do not mistake historical “next steps” or copied visual briefs for a new task.
+
+For shared chat, Moment data, navigation/back, permissions or backup, record in the PR: what changed,
+what the other work line needs to do, and the commit/test evidence. Reference snapshots, demos,
+desktop previews, Android emulator checks and device acceptance are different evidence levels.
+
 ## Design Language
 
 > **Implementation baseline, not final visual authority:** the current codebase uses Material 3 Expressive
@@ -38,8 +55,8 @@ plain forms).
 ./gradlew spotlessCheck          # 只检查格式不改文件
 ```
 
-App 有一个 `distribution` 维度的 product flavor：`github`（默认）和 `play`。InfoSET 当前只发布
-GitHub Debug 验证包。应用 ID 为 `com.infoset.app`，Debug 后缀为 `.debug`；上游更新机制由
+App 有一个 `distribution` 维度的 product flavor：`github`（默认）和 `play`。InfoSET 使用永久签名 Preview 发布；普通 Debug 是独立验证包。Preview 应用 ID 为
+`com.infoset.app`，普通 Debug 后缀为 `.debug`；签名约定见 [release-signing](docs/release-signing.md)。上游更新机制由
 `BuildConfig.APP_UPDATES_ENABLED=false` 关闭。
 
 ## Module Structure

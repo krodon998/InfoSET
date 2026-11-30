@@ -1,5 +1,7 @@
 # InfoSET
 
+现行施工先读 [AGENTS](AGENTS.md) 与[文档入口](docs/README.md)。2026-11-30 核验代码基线为 Room v47；原生 OS／软件共用 app，游戏预留。PR #50 冻结、Claude 视觉分支尚未合入，详情见入口。以下“首个里程碑”按早期历史理解。
+
 InfoSET 是基于 RikkaHub 成熟代码建立、由我们独立维护的 Android AI 前端。
 
 产品目录分为 [OS](OS/README.md)、[软件](软件/README.md)、[游戏](游戏/README.md)。OS 和软件同包开发，共用 app 的导航、身份、业务仓库和数据库；游戏预留。
@@ -14,3 +16,5 @@ InfoSET 是基于 RikkaHub 成熟代码建立、由我们独立维护的 Android
 - 后续只按需人工移植上游功能，不自动跟随升级
 
 构建命令与后续工程落点见 [README.md](README.md)。
+
+永久签名 Preview 使用 `com.infoset.app`，普通 Debug 才有 `.debug` 后缀；InfoSET 自己的 Preview 发布链见 [release-signing](docs/release-signing.md)。

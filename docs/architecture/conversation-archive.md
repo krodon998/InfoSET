@@ -1,5 +1,7 @@
 # Unified conversation timeline
 
+> Scope note, 2026-11-30: preserve this contract and original plan as design evidence. Current completion and next work are tracked through the [documentation entry](../README.md). The current code includes `ArchiveBrowser.kt`, `ActiveMemoryRecallTools.kt` and the live conversation repository; check each planned slice against those implementations.
+
 The existing RikkaHub conversation tree remains the live-chat authority. InfoSET adds an archive
 projection beside it instead of flattening or rewriting those conversations.
 
@@ -19,7 +21,7 @@ keeps:
 message. Missing timestamps remain nullable and are ordered by their source order; imports must use
 stable source IDs so repeating an import is idempotent.
 
-Planned implementation slices:
+Historical implementation slices (original plan, not a current task queue):
 
 1. Room archive tables and migration fixtures.
 2. Projection of native InfoSET conversations without changing `ConversationSession` ownership.
