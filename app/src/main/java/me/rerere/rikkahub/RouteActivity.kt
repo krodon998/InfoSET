@@ -530,6 +530,12 @@ class RouteActivity : ComponentActivity() {
                             ) {
                                 SoftwareHomePage(
                                     authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                    onOpenHabitat = {
+                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
+                                    },
+                                    onOpenMailbox = {
+                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
+                                    },
                                     onOpenMoment = { id ->
                                         if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
                                     },
