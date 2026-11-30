@@ -607,7 +607,8 @@ function fabricPose(curve, i, t) {
     roll = mix(fabricKnots[k][1], fabricKnots[k + 1][1], u);
     // The inner circuit is broad; the descending end turns back onto its selvedge.
     const arch = Math.sin(pi * clamp(f / 11.5));
-    envelope = 0.096 + 0.068 * arch * arch;
+    const innerClearance = smooth((f - 3.7) / 1.2);
+    envelope = 0.083 + 0.11 * arch * arch * innerClearance;
   }
   return { z, roll, width: 0.66 + Math.abs(roll) * r * envelope };
 }
@@ -616,8 +617,8 @@ function paintFabric(t, front, curve, travel) {
     { head, tail } = travel,
     r = atlas().R;
   const selvedge = t < 0.04 ? "#f8fbff" : "#e8f3ff";
-  const silver = ["#7285ae", "#bccce2", "#f6f8fe", "#d3e2f1", "#9facca"];
-  const cobalt = ["#263b82", "#3955aa", "#7396eb", "#9fb9fc", "#455eb9"];
+  const silver = ["#9dacca", "#becee4", "#dce8f6", "#ecf3ff", "#c3d0e9"];
+  const cobalt = ["#314b9e", "#466bc2", "#537ace", "#82a7ed", "#9eb9ed"];
   let prev;
   for (let j = 1; j < path.length && lengths[j - 1] < head; j++) {
     if (lengths[j] <= tail) continue;

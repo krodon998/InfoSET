@@ -462,9 +462,28 @@ function prismMesh() {
     colors = ["#eceeea", "#a6bdcc", "#889baa", "#c1ced1", "#fff9e8"];
   faceIds.forEach((f, i) => {
     const g = new T.BufferGeometry(),
-      a = [];
-    for (let k = 1; k < f.length - 1; k++)
-      a.push(...vertices[f[0]], ...vertices[f[k + 1]], ...vertices[f[k]]);
+      a = [],
+      uv = [];
+    const isCap = f.length === 4;
+    const faceUV = isCap
+      ? [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ]
+      : [
+          [0, 0],
+          [1, 0],
+          [0.5, 1],
+        ];
+    for (let k = 1; k < f.length - 1; k++) {
+      for (const j of [0, k + 1, k]) {
+        a.push(...vertices[f[j]]);
+        uv.push(...faceUV[j]);
+      }
+    }
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
     g.setAttribute("position", new T.Float32BufferAttribute(a, 3));
     g.computeVertexNormals();
     const m = new T.MeshBasicMaterial({
@@ -473,6 +492,31 @@ function prismMesh() {
       transparent: true,
       toneMapped: false,
     });
+    // A cut glass edge catches more light than the broad, 80% transparent face.
+    // Use face coordinates so the square cap never exposes its triangulation.
+    m.customProgramCacheKey = () => (isCap ? "cut-square" : "cut-triangle");
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader =
+        "varying vec2 facetUV;\n" +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\n facetUV=uv;",
+        );
+      const distance = isCap
+        ? "min(min(q.x,1.-q.x),min(q.y,1.-q.y))"
+        : "min(q.y,min(q.x-.5*q.y,1.-q.x-.5*q.y))";
+      shader.fragmentShader =
+        "varying vec2 facetUV;\n" +
+        shader.fragmentShader.replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+        vec2 q=facetUV;float d=${distance};
+        float rim=1.-smoothstep(.001,.022,d);
+        float glint=.55+.45*pow(.5+.5*cos(6.1*q.x+3.4*q.y),3.);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.96,1.),rim);
+        diffuseColor.a+=min(1.,diffuseColor.a*5.)*(1.-diffuseColor.a)*rim*glint*.78;`,
+        );
+    };
     group.add(new T.Mesh(g, m));
   });
   group.rotation.order = "YXZ";
