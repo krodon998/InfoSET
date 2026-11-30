@@ -98,6 +98,9 @@ fun MomentDetailPage(
             publishedAt = post.publishedAt,
             body = post.body,
             photos = open.objects.momentPhotos(),
+            liked = open.reaction != null,
+            likes = open.reactionCount,
+            favorite = open.favorite,
             comments = comments.count { !it.deleted },
         )
     }
@@ -127,6 +130,10 @@ fun MomentDetailPage(
             arrivedId = arrived,
             statusInset = statusInset,
             bottomInset = navInset,
+            onLike = if (vm.changing) null else ({ vm.react(authorLabel, "LIKE") }),
+            onReaction = if (vm.changing) null else ({ vm.react(authorLabel, it) }),
+            onFavorite = if (vm.changing) null else ({ vm.favorite(authorLabel) }),
+            interactionFailed = vm.interactionFailed,
             editorModifier = Modifier.focusRequester(editor),
         )
     }

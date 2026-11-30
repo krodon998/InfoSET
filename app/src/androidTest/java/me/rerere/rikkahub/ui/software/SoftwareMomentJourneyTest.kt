@@ -93,6 +93,11 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) {
                 detail.detail.value is me.rerere.rikkahub.ui.pages.software.MomentState.Open
             }
+            compose.onNodeWithText("喜欢 0").performClick()
+            compose.onNodeWithText("喜欢 1").assertExists()
+            compose.onNodeWithText("收藏").performClick()
+            compose.onNodeWithText("已收藏").assertExists()
+            compose.onNodeWithText("评论 1").assertExists()
             compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
             compose.onNodeWithText("回复").performClick()
             compose.onNodeWithTag("software.comment.editor").performTextInput("在同一条下面")

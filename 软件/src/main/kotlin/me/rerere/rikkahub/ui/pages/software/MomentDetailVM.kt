@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
+import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,7 +39,14 @@ private fun commentLines(rows: List<DynamicPostInteractionEntity>): List<Comment
 sealed interface MomentState {
     data object Loading : MomentState
     data object Unavailable : MomentState
-    data class Open(val post: DynamicPostEntity, val comments: List<CommentLine>, val objects: List<me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity>) : MomentState
+    data class Open(
+        val post: DynamicPostEntity,
+        val comments: List<CommentLine>,
+        val objects: List<DynamicPostObjectEntity>,
+        val reaction: String?,
+        val reactionCount: Int,
+        val favorite: Boolean,
+    ) : MomentState
 }
 
 class MomentDetailVM(
@@ -47,7 +55,14 @@ class MomentDetailVM(
     private val saved: SavedStateHandle,
 ) : ViewModel() {
     val detail = posts.observePublishedDiscussion(postId).map { record ->
-        if (record == null) MomentState.Unavailable else MomentState.Open(record.post, commentLines(record.interactions), record.objects)
+        if (record == null) return@map MomentState.Unavailable
+        val reactions = record.interactions.filter { it.type == DynamicPostInteractionTypes.REACTION }
+        MomentState.Open(
+            post = record.post, comments = commentLines(record.interactions), objects = record.objects,
+            reaction = reactions.firstOrNull { it.actorId == INFOSET_USER_ACTOR_ID }?.value,
+            reactionCount = reactions.size,
+            favorite = record.interactions.any { it.actorId == INFOSET_USER_ACTOR_ID && it.type == DynamicPostInteractionTypes.FAVORITE },
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MomentState.Loading)
     val text = saved.getStateFlow("text", "")
     val target = saved.getStateFlow<String?>("target", null)
@@ -64,6 +79,37 @@ class MomentDetailVM(
 
     fun choose(id: String?) {
         if (!busy) { saved["target"] = id; error = false }
+    }
+
+    var changing by mutableStateOf(false)
+        private set
+    var interactionFailed by mutableStateOf(false)
+        private set
+
+    fun react(label: String, value: String) = changeInteraction { current ->
+        posts.setReaction(postId, INFOSET_USER_ACTOR_ID, label, value.takeUnless { it == current.reaction })
+    }
+
+    fun favorite(label: String) = changeInteraction { current ->
+        posts.setFavorite(postId, INFOSET_USER_ACTOR_ID, label, !current.favorite)
+    }
+
+    private fun changeInteraction(write: suspend (MomentState.Open) -> Unit) {
+        val current = detail.value as? MomentState.Open ?: return
+        if (changing) return
+        changing = true
+        interactionFailed = false
+        viewModelScope.launch {
+            try {
+                write(current)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                interactionFailed = true
+            } finally {
+                changing = false
+            }
+        }
     }
 
     fun acknowledged() { sentId = null }

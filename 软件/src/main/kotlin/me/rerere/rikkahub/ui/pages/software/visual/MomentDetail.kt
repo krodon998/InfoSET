@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +87,8 @@ fun MomentDetailScreen(
     bottomInset: Dp,
     onLike: (() -> Unit)? = null,
     onFavorite: (() -> Unit)? = null,
+    onReaction: ((String) -> Unit)? = null,
+    interactionFailed: Boolean = false,
     editorModifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
@@ -142,7 +146,8 @@ fun MomentDetailScreen(
                                 }
                             }
                             IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.bodyDetail, Modifier.afterArrival(0))
-                            Box(Modifier.afterArrival(1)) { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite) }
+                            Box(Modifier.afterArrival(1)) { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction) }
+                            if (interactionFailed) IText("互动未保存，请重试。", t.bodySmall)
                             Ornament(Modifier.fillMaxWidth().height(1.dp).afterArrival(1)) {
                                 metalRule(Offset(0f, 0f), Offset(size.width, 0f), p)
                             }
@@ -177,13 +182,26 @@ private fun PhotoCaption(photo: PhotoUi, modifier: Modifier) {
 }
 
 @Composable
-private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, onFavorite: (() -> Unit)?) {
+private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, onFavorite: (() -> Unit)?, onReaction: ((String) -> Unit)?) {
     val p = Infoset.palette
+    var choosing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (choosing && onReaction != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { choosing = false }) {
+            Column(Modifier.background(p.base, RoundedCornerShape(12.dp)).padding(16.dp)) {
+                IText("选择回应", Infoset.type.title)
+                for ((value, label) in listOf("LIKE" to "喜欢", "HEART" to "爱心")) {
+                    QuietAction(label, { choosing = false; onReaction(value) })
+                }
+                QuietAction("关闭", { choosing = false })
+            }
+        }
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         QuietAction(
             label = "喜欢 ${moment.likes}",
             onClick = { onLike?.invoke() },
             enabled = onLike != null,
+            onLongClick = onReaction?.let { { choosing = true } },
             color = p.ink2,
             leading = { GlyphIcon(Glyph.Heart, if (moment.liked) p.accent else p.ink2, size = 14.dp, filled = moment.liked) },
         )

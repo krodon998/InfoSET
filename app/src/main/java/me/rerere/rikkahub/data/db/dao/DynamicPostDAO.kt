@@ -262,6 +262,8 @@ interface DynamicPostDAO {
         actorId: String,
         type: String,
     ) {
+        val post = getPost(postId)
+        check(post?.status == DynamicPostStatuses.PUBLISHED && post.deletedAt == null)
         deleteActorInteraction(postId, actorId, type)
         interaction?.let { insertInteraction(it) }
     }

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -125,6 +126,7 @@ fun QuietAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     color: Color = Color.Unspecified,
+    onLongClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val p = Infoset.palette
@@ -138,7 +140,7 @@ fun QuietAction(
             .pressSink(source)
             .focusRing(focused)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .combinedClickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
