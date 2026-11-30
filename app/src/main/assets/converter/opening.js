@@ -26,6 +26,9 @@ const homeColors = darkHome
       gold: "#c9ab6c",
       glow: "rgba(111,147,255,",
       ground: "rgba(111,147,255,.30)",
+      lineRgb: "111,147,255",
+      line2Rgb: "143,170,255",
+      glowRgb: "111,147,255",
     }
   : {
       base: "#f3f6fb",
@@ -41,6 +44,9 @@ const homeColors = darkHome
       gold: "#b8995a",
       glow: "rgba(198,214,255,",
       ground: "rgba(36,66,214,.17)",
+      lineRgb: "36,66,214",
+      line2Rgb: "36,66,214",
+      glowRgb: "198,214,255",
     };
 const shortDate = new Date()
   .toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
@@ -227,6 +233,17 @@ function halo(x, y, r, c) {
   pen.fillStyle = g;
   pen.fillRect(x - r, y - r, r * 2, r * 2);
 }
+// Same-hue fade (no grey fringe on paper); `rgb` is "r,g,b".
+function softHalo(x, y, r, rgb, a) {
+  if (r <= 0 || a <= 0) return;
+  const g = pen.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, "rgba(" + rgb + "," + a + ")");
+  g.addColorStop(1, "rgba(" + rgb + ",0)");
+  pen.fillStyle = g;
+  pen.fillRect(x - r, y - r, r * 2, r * 2);
+}
+// Compose `color.copy(alpha = a)` semantics: absolute alpha on the token's hue.
+const tone = (rgb, a) => "rgba(" + rgb + "," + a + ")";
 function setVisibleFaces() {
   const pts = V.map(project);
   drawn = F.map((f, i) => ({ i, p: f.map((j) => pts[j]) })).filter(
@@ -940,7 +957,7 @@ function abyssColumn(home, bottom) {
       [cx, 0],
       [cx, bottom],
     ],
-    darkHome ? "rgba(143,170,255,.30)" : "rgba(36,66,214,.275)",
+    tone(homeColors.line2Rgb, 0.5),
     0.7,
   );
 }
@@ -988,7 +1005,7 @@ function homeMarks(home, a) {
   pen.setLineDash([1, 3]);
   pen.beginPath();
   pen.arc(mx, my, mr, 0, TAU);
-  pen.strokeStyle = homeColors.line;
+  pen.strokeStyle = tone(homeColors.lineRgb, 0.72);
   pen.lineWidth = 0.7;
   pen.stroke();
   pen.setLineDash([]);
@@ -1018,7 +1035,7 @@ function fourStar(x, y, r, a, glow = true) {
   if (a <= 0 || r <= 0) return;
   pen.save();
   pen.globalAlpha *= a;
-  if (glow) halo(x, y, r * 1.15, "rgba(255,255,255,.9)");
+  if (glow) softHalo(x, y, r * 1.15, "255,255,255", 0.9);
   const p = [];
   for (let j = 0; j < 8; j++) {
     const th = (j * pi) / 4 - pi / 2,
@@ -1036,8 +1053,8 @@ function precession(x, y, r, front, a) {
   pen.rotate(-0.32);
   pen.beginPath();
   pen.ellipse(0, 0, r * 1.62, r * 0.42, 0, front ? 0 : pi, front ? pi : TAU);
-  pen.globalAlpha *= front ? 0.85 * a : 0.35 * a;
-  pen.strokeStyle = homeColors.line2;
+  pen.globalAlpha *= a;
+  pen.strokeStyle = tone(homeColors.line2Rgb, front ? 0.85 : 0.35);
   pen.lineWidth = front ? 1.1 : 0.75;
   pen.stroke();
   pen.restore();
@@ -1047,7 +1064,7 @@ function homeCore(x, y, r, a, spin = REST_SPIN) {
   if (a <= 0 || r < 0.5) return;
   pen.save();
   pen.globalAlpha *= a;
-  halo(x, y, r * 3.1, homeColors.glow + (darkHome ? ".30)" : ".42)"));
+  softHalo(x, y, r * 3.1, homeColors.glowRgb, darkHome ? 0.3 : 0.42);
   precession(x, y, r, false, 1);
   const body = pen.createRadialGradient(x - r * 0.34, y - r * 0.4, 0, x - r * 0.34, y - r * 0.4, r * 1.55);
   body.addColorStop(0, "#f7faff");
@@ -1124,7 +1141,7 @@ function binaryStar(x, y, core, front, a) {
       c = mine ? homeColors.accent : homeColors.gold;
     pen.save();
     pen.globalAlpha *= a;
-    halo(px, py, mine ? 9 : 7, mine ? "rgba(36,66,214,.35)" : "rgba(184,153,90,.35)");
+    softHalo(px, py, mine ? 9 : 7, mine ? (darkHome ? "111,147,255" : "36,66,214") : darkHome ? "201,171,108" : "184,153,90", 0.35);
     pen.beginPath();
     pen.arc(px, py, mine ? 3.6 : 2.6, 0, TAU);
     pen.fillStyle = c;
@@ -1151,8 +1168,10 @@ function orbitAssembly(t, home, settle, cy) {
     pen.beginPath();
     pen.arc(cx, cy, r, -pi * 0.5, -pi * 0.5 + TAU * u);
     pen.setLineDash(i === 2 && settle > 0.5 ? [2, 5] : []);
-    pen.strokeStyle = outer ? homeColors.line2 : homeColors.line;
-    pen.globalAlpha = outer ? 0.62 : i === 2 ? 0.9 : 0.66;
+    pen.strokeStyle = outer
+      ? tone(homeColors.line2Rgb, 0.62)
+      : tone(homeColors.lineRgb, i === 2 ? 0.9 : 0.66);
+    pen.globalAlpha = 1;
     pen.lineWidth = outer ? 1.15 : 0.75;
     pen.lineCap = "round";
     pen.stroke();
@@ -1166,13 +1185,12 @@ function orbitAssembly(t, home, settle, cy) {
         y = Math.sin(a),
         r = far + 2,
         l = i % 5 ? 1.8 : 5;
-      pen.globalAlpha = settle * (i % 5 ? 0.55 : 0.9);
       line(
         [
           [cx + x * r, cy + y * r],
           [cx + x * (r + l), cy + y * (r + l)],
         ],
-        homeColors.line2,
+        tone(homeColors.line2Rgb, i % 5 ? 0.55 : 0.9),
         0.7,
       );
     }
@@ -1197,10 +1215,10 @@ function orbitAssembly(t, home, settle, cy) {
       pen.fill();
     }
     binaryStar(cx, cy, home.core, false, settle);
-    pen.globalAlpha = settle * 0.5;
+    pen.globalAlpha = settle;
     pen.beginPath();
     pen.ellipse(cx, cy, home.core * 1.84, home.core * 0.71, 0, 0, TAU);
-    pen.strokeStyle = homeColors.line2;
+    pen.strokeStyle = tone(homeColors.line2Rgb, 0.5);
     pen.lineWidth = 0.75;
     pen.stroke();
   }
@@ -1217,7 +1235,7 @@ function homeFurniture(a, home) {
   pen.fillText("此间", 22, home.inset + 44);
   pen.textAlign = "right";
   pen.fillStyle = homeColors.accent;
-  pen.font = '21.8px "Dancing Script",cursive';
+  pen.font = "21.8px cursive";
   pen.fillText("Here & Now", W - 22, home.inset + 32);
   pen.fillStyle = darkHome ? "rgba(228,233,246,.42)" : "rgba(12,20,48,.40)";
   pen.font = '9px "JetBrains Mono",monospace';
@@ -1292,32 +1310,27 @@ function horizon(t) {
   g.addColorStop(1, "rgba(0,0,0,0)");
   pen.fillStyle = g;
   pen.fillRect(0, apex, W, H - apex);
-  pen.globalAlpha = 0.55;
   for (let j = -14; j <= 14; j++)
     line(
       [
         [cx, cy],
         [cx + j * W * 0.15, apex + 144 * 1.9],
       ],
-      homeColors.line,
+      tone(homeColors.lineRgb, 0.55),
       0.65,
     );
   let spacing = 4;
   for (let k = 0; k < 7; k++) {
-    pen.globalAlpha = 0.62 - k * 0.06;
     line(
       pts.map(([x, y]) => [x, y + spacing]),
-      homeColors.line,
+      tone(homeColors.lineRgb, 0.62 - k * 0.06),
       0.65,
     );
     spacing *= 1.62;
   }
   pen.restore();
-  pen.save();
-  pen.globalAlpha = 0.95 * a + (1 - a) * 0.6;
-  line(pts, homeColors.line2, 1.1);
-  pen.restore();
-  halo(cx, cy, 30, homeColors.glow + "1)");
+  line(pts, tone(homeColors.line2Rgb, 0.95), 1.1);
+  softHalo(cx, cy, 30, homeColors.glowRgb, 1);
   fourStar(cx, cy, 7, 1);
 }
 

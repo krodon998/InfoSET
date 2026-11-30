@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -83,6 +84,8 @@ fun HomeHero(
     statusInset: Dp,
     modifier: Modifier = Modifier,
     columnTopFromItem: Dp = 0.dp,
+    /** 0 on the frame the converter hands over (only what the WebView drew), 1 when settled. */
+    furniture: Float = 1f,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -164,14 +167,14 @@ fun HomeHero(
                         .semantics { contentDescription = "Aire 的核心 · 与 Aire 聊天" }
                 )
                 // node chips
-                nodes.forEach { n ->
+                if (furniture > 0f) nodes.forEach { n ->
                     val a = n.angleDeg * PI.toFloat() / 180f
                     val pos = g.center.polar(g.radii[n.ring], a)
-                    NodeChip(n, pos, widthPx)
+                    Box(Modifier.graphicsLayer { alpha = furniture }) { NodeChip(n, pos, widthPx) }
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Mono(caption, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 22.dp), micro = true)
+            Mono(caption, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 22.dp).graphicsLayer { alpha = furniture }, micro = true)
         }
     }
 }

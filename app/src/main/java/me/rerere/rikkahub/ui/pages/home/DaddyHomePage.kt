@@ -109,6 +109,22 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("capability-atlas") {
+                me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
+                    me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas(
+                        sectors = DaddyCapability.entries.map {
+                            me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector(
+                                label = it.label,
+                                active = grants.isActive(it),
+                                risky = it == DaddyCapability.GITHUB_DIRECT_MAIN || it == DaddyCapability.ARCHIVE_PURGE,
+                            )
+                        },
+                        identity = accountTitle(status),
+                        auditCount = audit.size,
+                    )
+                }
+            }
+
             item("github-account") {
                 SectionTitle("GitHub 账号")
                 GitHubAccountCard(

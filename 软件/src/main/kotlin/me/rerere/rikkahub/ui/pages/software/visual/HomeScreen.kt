@@ -78,14 +78,17 @@ fun InfosetHomeScreen(
         ) {
             item(key = "home") {
                 Column(Modifier.fillMaxWidth()) {
-                    HomeHero(dateLabel, nodes, onOpenChat, caption, statusInset)
+                    HomeHero(dateLabel, nodes, onOpenChat, caption, statusInset, furniture = window(reveal, 0f, .7f))
                     Spacer(Modifier.height(12.dp))
-                    HomeAnnotations(annotations, Modifier.widthIn(max = 680.dp).align(Alignment.CenterHorizontally))
+                    HomeAnnotations(annotations, Modifier.widthIn(max = 680.dp).align(Alignment.CenterHorizontally).graphicsLayer {
+                        alpha = window(reveal, .1f, .8f)
+                        translationY = (1f - window(reveal, .1f, .8f)) * 10.dp.toPx()
+                    })
                 }
             }
             item(key = "composer") {
                 Column(
-                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp),
+                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp).graphicsLayer { alpha = window(reveal, .2f, 1f) },
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     SectionHead("此刻", "MOMENT · 两个人各自的此刻") {
