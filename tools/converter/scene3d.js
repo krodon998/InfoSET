@@ -8,6 +8,8 @@ import {
   makeAtmosphere,
   animateAir,
   waveGLSL,
+  lockTime,
+  settledTime,
   localClock,
 } from "./atmosphere.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -501,7 +503,7 @@ function projectionMaterials(stage) {
   );
   const mins = new T.Vector2(1 / depth.width, 1 / depth.height);
   stage.bakeWeight = { value: 1 };
-  stage.waveTime = { value: 5.3 };
+  stage.waveTime = { value: settledTime };
   stage.model.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = !obj.material.transparent;
@@ -1059,4 +1061,12 @@ function project(st, p) {
     -globes.z,
   ];
 }
-window.ConverterWorld = { load, draw, project, resize };
+window.ConverterWorld = {
+  load,
+  draw,
+  project,
+  resize,
+  lockTime,
+  settledTime,
+  opacity: 0.2,
+};

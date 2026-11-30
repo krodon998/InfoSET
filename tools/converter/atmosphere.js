@@ -2,16 +2,18 @@
 import * as T from "three";
 import { rainFloor } from "./orbit-camera.js";
 
-const begin = 2.48,
+export const lockTime = 4.35,
+  settledTime = 6.85;
+const begin = lockTime,
   speed = 8.0;
 export function localClock(time, radius) {
-  const stop = begin + Math.min(19, radius) / speed;
+  const stop = begin + Math.min(19, radius) / speed - 0.26;
   const u = Math.min(1, Math.max(0, (time - stop) / 0.26));
   return Math.min(time, stop) + 0.26 * (u - u * u * 0.5);
 }
 export const waveGLSL = `
-float stopClock(float t,float d){float stop=2.48+min(19.,d)/8.;float u=clamp((t-stop)/.26,0.,1.);return min(t,stop)+.26*(u-u*u*.5);}
-float waveEdge(float t,float d){float front=(t-2.48)*8.;return smoothstep(.0,.4,front)*(1.-smoothstep(.06,.59,abs(d-front)))*(1.-smoothstep(4.7,5.15,t));}
+float stopClock(float t,float d){float stop=${lockTime}+min(19.,d)/8.-.26;float u=clamp((t-stop)/.26,0.,1.);return min(t,stop)+.26*(u-u*u*.5);}
+float waveEdge(float t,float d){float front=(t-${lockTime})*8.;return smoothstep(.0,.4,front)*(1.-smoothstep(.06,.59,abs(d-front)))*(1.-smoothstep(${settledTime - 0.45},${settledTime},t));}
 `;
 const rand = (i, k) => {
   const v = Math.sin(i * 12.43 + k * 37.61) * 43758.5453;
