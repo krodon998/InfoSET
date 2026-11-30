@@ -84,3 +84,5 @@ XAPP-002/003/004/005/007：恢复的信箱跨页路由原来直接装载可拆�
 FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、提供方 MIME 为 video/mp4、文件带 ftyp 容器头且 Android MediaExtractor 能找到视频轨。单文件上限暂取 64 MiB，按实际读入字节执行。应用分配 UUID，不采用来源文件名。失败清除缓存，登记失败沿用共享文件回滚；FILE 备份目录名单已补。JVM 合成回归入口 MomentVideoStorageTest 检查上限、截断、伪类型、中断、路径归属及符号链接。
 
 此批仅文件层准备。动态成员归属和可见性、原件删除后占位、播放器交接及整屋重开仍需设备实证，发布器继续只提供已接通的图片。设备无 /dev/kvm 或 adb，真机未验。既有信箱、图片和开屏独立判据沿用上表。
+
+#287 视频文件层 JVM 已过。独立信箱留存三张画面，但退出时 observeArchived 遇到内存 Room 连接池已关闭，测试失败。后续用外层 JUnit 资源规则在 Compose 清理后关闭该合成数据库，收寄与保密断言原样保留；设备表现以对应提交的报告为准。[原始设备报告](https://github.com/krodon998/InfoSET/actions/runs/46534724033/artifacts/15433143976)。
