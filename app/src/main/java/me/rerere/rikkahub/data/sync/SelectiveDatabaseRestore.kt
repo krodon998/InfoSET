@@ -64,7 +64,7 @@ internal object SelectiveDatabaseRestore {
                 ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: break
                 lastRow = row.first
                 val safe = project(row.second)
-                if (safe != row.second) db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf(safe, lastRow))
+                if (safe != row.second) db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf<Any>(safe, lastRow))
             }
             db.setTransactionSuccessful()
         } finally {
