@@ -481,7 +481,7 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SoftwareHome> {
                                 SoftwareHomePage(
-                                    authorLabel = settings.userNickname.ifBlank { "我" },
+                                    authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                     onOpenChat = {
                                         if (backStack.lastOrNull() == Screen.SoftwareHome) {
                                             backStack.add(initialChatScreen)
