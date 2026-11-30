@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,19 +50,54 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
     QuietAction(if (path == null) "从表情图库选图" else "更换图片", { open = true }, enabled = enabled)
     if (path != null) QuietAction("移除已选图片", { select(null) }, enabled = enabled)
     if (!open) return
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    var importFailed by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            importing = true
+            importFailed = false
+            try {
+                require(uri.scheme == "content")
+                val mime = files.getFileMimeType(uri)
+                val extension = when (mime) {
+                    "image/png" -> "png"
+                    "image/jpeg" -> "jpg"
+                    "image/webp" -> "webp"
+                    "image/gif" -> "gif"
+                    else -> error("Unsupported image")
+                }
+                val image = files.saveManagedFromUri(FileFolders.STICKERS, uri, "此刻图片.$extension", mime)
+                select(image.relativePath)
+                open = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                importFailed = true
+            } finally {
+                importing = false
+            }
+        }
+    }
     val rows by remember(files) { files.observe(FileFolders.STICKERS) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val images = rows.filter { it.isMomentPhoto() }
     AlertDialog(
-        onDismissRequest = { open = false },
+        onDismissRequest = { if (!importing) open = false },
         title = { Text("选择一张图片") },
         text = {
+            androidx.compose.foundation.layout.Column {
+            QuietAction(if (importing) "导入中…" else "从设备导入到表情图库", {
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }, enabled = !importing)
+            if (importFailed) Text("图片未导入。请选择可读取的 PNG、JPEG、WebP 或 GIF。")
             if (images.isEmpty()) Text("表情图库还没有可用图片。")
             else LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 items(images, key = { it.relativePath }) { image ->
-                    QuietAction(image.displayName, { select(image.relativePath); open = false })
+                    QuietAction(image.displayName, { select(image.relativePath); open = false }, enabled = !importing)
                 }
             }
+            }
         },
-        confirmButton = { QuietAction("关闭", { open = false }) },
+        confirmButton = { QuietAction("关闭", { open = false }, enabled = !importing) },
     )
 }
