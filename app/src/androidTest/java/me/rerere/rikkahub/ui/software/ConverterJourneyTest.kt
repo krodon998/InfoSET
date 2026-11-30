@@ -12,7 +12,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -234,7 +233,7 @@ class ConverterJourneyTest {
             mark("habitat from home")
             compose.onNode(hasText("栖所")).performClick()
             awaitNode(hasText("Atelier"))
-            compose.onNode(hasScrollToNodeAction()).performScrollToKey("vault")
+            compose.onNode(hasTestTag("software.habitat.floors")).performScrollToKey("vault")
             awaitNode(hasText("保险箱 · Aire 的私密记录"))
             back()
             awaitNode(hasTestTag("software.timeline"))
