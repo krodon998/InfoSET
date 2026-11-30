@@ -29,6 +29,10 @@ import me.rerere.rikkahub.ui.pages.software.visual.PhotoUi
 
 // Only the user-selected moment image collection is selectable here. Restored rows cannot
 // name arbitrary local files, other collections, remote URLs, or content providers.
+internal val LocalMomentFiles = androidx.compose.runtime.staticCompositionLocalOf {
+    org.koin.core.context.GlobalContext.getOrNull()?.getOrNull<FilesManager>()
+}
+
 private val photoPath = Regex("""moment_images/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\.[a-zA-Z0-9]{1,8}""")
 
 internal fun ManagedFileEntity.isMomentPhoto() =
@@ -46,7 +50,7 @@ internal fun localMomentPhoto(root: File, item: ManagedFileEntity): File? {
 
 @Composable
 internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Boolean, select: (String?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     QuietAction(if (path == null) "添加图片" else "更换图片", { open = true }, enabled = enabled)
     if (path != null) QuietAction("移除已选图片", { select(null) }, enabled = enabled)
     if (!open) return

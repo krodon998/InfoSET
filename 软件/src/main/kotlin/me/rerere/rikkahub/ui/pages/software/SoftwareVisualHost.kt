@@ -103,7 +103,7 @@ private val AndroidPhotoPainter = PhotoPainter { photo, modifier ->
         SpecimenPhoto(photo.specimen, photo.seed, modifier, photo.description)
     } else {
         val root = LocalContext.current.filesDir
-        val files = remember { GlobalContext.getOrNull()?.getOrNull<FilesManager>() }
+        val files = LocalMomentFiles.current
         androidx.compose.runtime.key(photo.uri, photo.id) {
             val file by produceState<java.io.File?>(null, files, root) {
                 if (photo.uri != null) files?.observeByRelativePath(photo.uri)?.collectLatest { item ->

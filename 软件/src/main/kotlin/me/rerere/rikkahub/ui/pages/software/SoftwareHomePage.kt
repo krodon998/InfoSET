@@ -89,7 +89,7 @@ fun SoftwareHomePage(
         if (index >= 0) list.scrollToItem(index, offset)
         anchor = null
     }
-    val files = remember { GlobalContext.getOrNull()?.getOrNull<me.rerere.rikkahub.data.files.FilesManager>() }
+    val files = LocalMomentFiles.current
     val photo by vm.photo.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
     var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty()) }

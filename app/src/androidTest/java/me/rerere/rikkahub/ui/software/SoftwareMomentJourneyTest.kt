@@ -14,6 +14,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.runtime.CompositionLocalProvider
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.rikkahub.ui.pages.software.LocalMomentFiles
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
@@ -38,6 +45,58 @@ import org.junit.Test
 @org.junit.runner.RunWith(AndroidJUnit4::class)
 class SoftwareMomentJourneyTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun choosePhotoPublishOpenAndHandleRemovedSource() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val scope = AppScope()
+        val files = FilesManager(context, FilesRepository(db.managedFileDao()), scope)
+        val posts = DynamicPostRepository(db.dynamicPostDao())
+        val home = SoftwareHomeVM(posts, SavedStateHandle())
+        val bitmap = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        val bytes = java.io.ByteArrayOutputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            it.toByteArray()
+        }
+        val image = runBlocking { files.saveManagedFromBytes(FileFolders.MOMENT_IMAGES, bytes, "合成色块.png", "image/png") }
+        var detail: MomentDetailVM? = null
+        try {
+            compose.setContent {
+                var selected by rememberSaveable { mutableStateOf<String?>(null) }
+                CompositionLocalProvider(LocalMomentFiles provides files) {
+                    val id = selected
+                    if (id == null) SoftwareHomePage("测试用户", {}, { selected = it }, {}, {}, vm = home)
+                    else {
+                        val vm = androidx.compose.runtime.remember(id) { MomentDetailVM(id, posts, SavedStateHandle()).also { detail = it } }
+                        MomentDetailPage(id, "测试用户", onBack = { selected = null }, vm = vm)
+                    }
+                }
+            }
+            compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
+            compose.onNodeWithText("写一条").performClick()
+            compose.onNodeWithText("添加图片").performClick()
+            compose.onNodeWithText("合成色块.png").performClick()
+            compose.onNodeWithText("发布").performClick()
+            compose.waitUntil(10_000) { home.timeline.value?.size == 1 }
+            val row = home.timeline.value!!.single()
+            assertEquals(image.relativePath, row.objects.single().ref)
+            compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + row.post.id)
+            compose.onNodeWithTag("moment:" + row.post.id).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
+            runBlocking { files.delete(image.id) }
+            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })
+            compose.onNodeWithText("返回此间").performClick()
+        } finally {
+            runBlocking { files.delete(image.id) }
+            home.viewModelScope.cancel()
+            detail?.viewModelScope?.cancel()
+            scope.cancel()
+            db.close()
+        }
+    }
 
     @Test
     fun replyReturnsToSameTimelineItemWithUpdatedCount() {
