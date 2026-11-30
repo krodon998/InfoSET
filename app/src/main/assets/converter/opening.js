@@ -500,10 +500,12 @@ function paperWake(t, curve, travel) {
   wk.fillStyle = ground;
   wk.fillRect(0, 0, W, H);
   wk.globalCompositeOperation = "destination-in";
-  wk.filter = "blur(" + Math.round(3 + 22 * cover * cover) + "px)";
+  const flood = smooth((t - 0.19) / 0.14);
+  wk.filter = "blur(" + Math.round(4 + 26 * flood) + "px)";
   wk.lineCap = wk.lineJoin = "round";
   wk.strokeStyle = "#fff";
-  wk.lineWidth = mix(8, Math.hypot(W, H) * 2.4, cover ** 2.8);
+  // first a band the width of a hand trails the strip, then the band floods the frame
+  wk.lineWidth = mix(10, 150, smooth((t - 0.05) / 0.12)) + Math.hypot(W, H) * 2.4 * flood * flood;
   wk.beginPath();
   const { path, lengths } = curve;
   wk.moveTo(...path[0]);
@@ -1554,6 +1556,7 @@ function frame(ms) {
     focusPass(frame3d, a, route === "line" ? t : 0);
     setVisibleFaces();
     if (!reduce && !route) formation(a);
+    hintPass();
   }
   if (edgeScrub)
     line(
@@ -1602,10 +1605,82 @@ function frame(ms) {
   if (
     phase === "birth" ||
     (phase === "inspect" && !reduce && age < ConverterWorld.settledTime) ||
+    hintActive() ||
+    (phase === "inspect" && !touched && !reduce && age < ConverterWorld.settledTime + HINT_START + 0.1) ||
     phase === "enter" ||
     (phase === "landing" && route === "face" && !reduce)
   )
     wake();
+}
+// Affordance hints. The opening has no buttons, so the object itself teaches its three verbs once
+// the scene is still: the tip lights like a small point lamp (InfoOS), light runs along one
+// visible edge (Infoset), a face catches a sheen (设定). Two cycles at most, never after the
+// user has touched anything, never with reduced motion.
+const HINT_START = 0.9,
+  HINT_CYCLE = 4.6,
+  HINT_CYCLES = 2;
+let touched = false;
+function hintActive() {
+  if (touched || reduce || route || phase !== "inspect") return false;
+  const h = age - ConverterWorld.settledTime - HINT_START;
+  return h >= 0 && h < HINT_CYCLE * HINT_CYCLES;
+}
+function hintPass() {
+  if (!hintActive()) return;
+  const h = (age - ConverterWorld.settledTime - HINT_START) % HINT_CYCLE;
+  const fade = 1 - 0.35 * Math.floor((age - ConverterWorld.settledTime - HINT_START) / HINT_CYCLE);
+  const pts = V.map(project);
+  // 1 · point: warm pulse at the tip
+  const tipA = Math.sin(pi * clamp(h / 1.1)) * fade;
+  if (tipA > 0.01) {
+    const [x, y] = pts[4];
+    softHalo(x, y, 10 + 16 * tipA, "255,241,210", 0.55 * tipA);
+    softHalo(x, y, 3 + 3 * tipA, "255,255,255", 0.9 * tipA);
+  }
+  // 2 · line: a bead of light runs along the most visible edge from the tip
+  const u = clamp((h - 1.25) / 1.25);
+  if (u > 0 && u < 1) {
+    const visible = new Set(drawn.flatMap((f) => F[f.i]));
+    const edge =
+      [4, 5, 6, 7].map((i) => E[i]).find(([a, b]) => visible.has(a) && visible.has(b)) || E[4];
+    const A = pts[edge[1]],
+      B = pts[edge[0]];
+    const head = smooth(u),
+      tail = smooth(u - 0.22);
+    const env = Math.sin(pi * u) * fade;
+    line([lerp(A, B, tail), lerp(A, B, head)], "rgba(236,244,255," + 0.9 * env + ")", 1.6);
+    const at = lerp(A, B, head);
+    softHalo(at[0], at[1], 7, "200,218,255", 0.8 * env);
+  }
+  // 3 · face: a sheen sweeps across one visible face
+  const v = clamp((h - 2.75) / 1.3);
+  if (v > 0 && v < 1 && drawn.length) {
+    const face = drawn.reduce((m, f) => (polyArea(f.p) > polyArea(m.p) ? f : m), drawn[0]);
+    pen.save();
+    polygon(face.p);
+    pen.clip();
+    const xs = face.p.map((q) => q[0]),
+      x0 = Math.min(...xs),
+      x1 = Math.max(...xs),
+      sx = mix(x0 - 20, x1 + 20, smooth(v));
+    const g = pen.createLinearGradient(sx - 18, 0, sx + 18, 0);
+    const env = Math.sin(pi * v) * fade;
+    g.addColorStop(0, "rgba(255,255,255,0)");
+    g.addColorStop(0.5, "rgba(255,255,255," + 0.42 * env + ")");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    pen.fillStyle = g;
+    pen.fillRect(x0 - 40, 0, x1 - x0 + 80, H);
+    pen.restore();
+  }
+}
+function polyArea(p) {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const [x1, y1] = p[i],
+      [x2, y2] = p[(i + 1) % p.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(a / 2);
 }
 function wake() {
   if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
@@ -1615,6 +1690,7 @@ let drag = null,
   lastTap = null,
   hold = 0;
 fx.onpointerdown = (e) => {
+  touched = true;
   fx.setPointerCapture(e.pointerId);
   if (phase === "landing") {
     hold = setTimeout(returnToObject, 650);
@@ -1719,6 +1795,7 @@ fx.onpointercancel = () => {
 };
 fx.oncontextmenu = (e) => e.preventDefault();
 addEventListener("keydown", (e) => {
+  touched = true;
   if (e.key === "Escape") {
     returnToObject();
     return;
