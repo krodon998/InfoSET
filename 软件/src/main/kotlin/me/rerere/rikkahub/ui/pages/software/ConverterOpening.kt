@@ -8,7 +8,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.platform.LocalDensity
@@ -42,9 +44,31 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
     val density = LocalDensity.current
     val statusInset = WindowInsets.statusBars.getTop(density) / density.density
     var renderer by remember { mutableStateOf<WebView?>(null) }
-    var inWorld by remember { mutableStateOf(false) }
-    BackHandler(enabled = inWorld) {
-        renderer?.evaluateJavascript("returnToObject()", null)
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    DisposableEffect(dispatcher, renderer) {
+        val web = renderer
+        val callback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web?.evaluateJavascript(
+                    "typeof route !== 'undefined' && route === 'face' && " +
+                        "(phase === 'enter' || phase === 'landing') && (returnToObject(), true)"
+                ) { handled ->
+                    if (handled != "true" && isEnabled) {
+                        isEnabled = false
+                        try {
+                            dispatcher?.onBackPressed()
+                        } finally {
+                            isEnabled = true
+                        }
+                    }
+                }
+            }
+        }
+        if (web != null) dispatcher?.addCallback(callback)
+        onDispose {
+            callback.isEnabled = false
+            callback.remove()
+        }
     }
     AndroidView(
         modifier = Modifier.fillMaxSize().navigationBarsPadding().semantics {
@@ -93,8 +117,6 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
                             when (uri.path) {
                                 "/enter/point" -> choose(false)
                                 "/enter/line" -> choose(true)
-                                "/enter/face" -> inWorld = true
-                                "/enter/back" -> inWorld = false
                             }
                         }
                         return true
