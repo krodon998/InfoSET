@@ -339,14 +339,23 @@ function surroundings(scene, place) {
       timber(x, 2.25, 9.35, 0.13, 2.92, 0.14);
       timber(x, 2.25, 6.82, 0.13, 2.92, 0.14);
     }
-    timber(-1.12, 3.73, 8.1, 6.97, 0.16, 3.15);
+    for (let k = 0; k < 14; k++) {
+      const x = -4.58 + k * 0.53;
+      timber(x, 3.68, 8.18, 0.075, 0.14, 3.12);
+    }
+    timber(-1.1, 3.63, 9.32, 6.97, 0.15, 0.11);
+    timber(-1.1, 3.63, 6.98, 6.97, 0.15, 0.11);
+    for (let k = 0; k < 17; k++)
+      timber(-1.1, 3.77 + k * 0.006, 6.83 + k * 0.16, 6.97, 0.055, 0.12);
     timber(-1.12, 1.52, 9.36, 6.9, 0.083, 0.07);
     for (let i = 0; i < 32; i++)
       timber(-4.45 + i * 0.209, 1.14, 9.36, 0.036, 0.65, 0.04);
   } else if (["villa", "duplex", "studio", "roof"].includes(place)) {
     timber(0, 0.63, 7.8, 10, 0.22, 4.1);
     for (const x of [-4, 3]) timber(x, 2.04, 9, 0.13, 2.85, 0.13);
-    timber(-0.5, 3.52, 8.7, 7.8, 0.2, 2.1);
+    timber(-0.5, 3.4, 8.9, 7.8, 0.15, 0.13);
+    for (let k = 0; k < 24; k++)
+      timber(-4.3 + k * 0.33, 3.54, 8.73, 0.085, 0.14, 2.13);
   }
   if (place !== "lodge") {
     const right = new T.Vector3()
@@ -901,8 +910,8 @@ function draw(
     e0 = Math.asin(base.y / base.length());
   const bend = Math.abs(Math.sin(azimuth * 0.5)),
     theta = a0 - azimuth;
-  const pitch = Math.max(0.028, Math.min(1.4, e0 + elevation + bend * 0.58));
-  const distance = base.length() * (1 + 2.75 * bend) * (1 - world * 0.33);
+  const pitch = Math.max(0.028, Math.min(1.4, e0 + elevation + bend * 0.44));
+  const distance = base.length() * (1 + 0.78 * bend) * (1 - world * 0.33);
   if (st.scene.userData.treeCut)
     st.scene.userData.treeCut.value = smooth(bend * 3.4);
   camera.position.set(
@@ -913,7 +922,7 @@ function draw(
   camera.lookAt(
     target.x,
     target.y - world * 0.1,
-    target.z - world * 0.75 - bend * 2.25,
+    target.z - world * 0.75 - bend * 0.5,
   );
   camera.updateMatrixWorld(true);
   const pos = st.paper.geometry.attributes.position;
