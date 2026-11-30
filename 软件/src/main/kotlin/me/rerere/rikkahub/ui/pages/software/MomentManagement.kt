@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -18,20 +19,47 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 
 @Composable
-internal fun MomentOwnerActions(enabled: Boolean, remove: (Boolean) -> Unit) {
+internal fun MomentOwnerActions(
+    enabled: Boolean,
+    body: String?,
+    hasMembers: Boolean,
+    saveBody: (String, () -> Unit) -> Unit,
+    remove: (Boolean) -> Unit,
+) {
     var menu by rememberSaveable { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf<String?>(null) }
     QuietAction("管理动态", { menu = true }, enabled = enabled)
     if (menu) AlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { menu = false },
         title = { IText("管理动态", Infoset.type.title) },
         text = { Column {
+            QuietAction("编辑正文", { menu = false; draft = body.orEmpty() })
             QuietAction("移入归档", { menu = false; remove(false) })
             QuietAction("删除动态…", { menu = false; confirm = true })
         } },
         confirmButton = { QuietAction("返回", { menu = false }) },
     )
+    draft?.let { value ->
+        AlertDialog(
+            containerColor = Infoset.palette.paper,
+            onDismissRequest = { if (enabled) draft = null },
+            title = { IText("编辑正文", Infoset.type.title) },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = value, onValueChange = { draft = it }, enabled = enabled,
+                    label = { IText("正文", Infoset.type.bodySmall) },
+                    modifier = Modifier.testTag("moment.edit.body"),
+                )
+            },
+            confirmButton = {
+                QuietAction("保存", { saveBody(value) { draft = null } },
+                    enabled = enabled && (value.isNotBlank() || hasMembers))
+            },
+            dismissButton = { QuietAction("取消", { draft = null }, enabled = enabled) },
+        )
+    }
     if (confirm) AlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { confirm = false },

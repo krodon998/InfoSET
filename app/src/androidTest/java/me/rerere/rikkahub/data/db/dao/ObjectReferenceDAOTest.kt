@@ -90,14 +90,31 @@ class ObjectReferenceDAOTest {
         assertEquals("before", before.summary)
 
         assertEquals(1, database.dynamicPostDao().editPublishedBody("post-1", "assistant:aire", "after", 200))
+        val dao = database.dynamicPostDao()
+        assertEquals("after", dao.observeChatMoment(ref.objectId).first().body)
+        dao.archive(ref.objectId, "assistant:aire", 201, 201)
+        assertNull(dao.observeChatMoment(ref.objectId).first().body)
+        assertNull(dao.observePublishedDiscussion(ref.objectId).first())
+        dao.restoreArchive(ref.objectId, "assistant:aire", 202)
+        assertEquals("after", dao.observeChatMoment(ref.objectId).first().body)
+        repository.markUnrestored(ref, now = 203)
+        assertNull(dao.observeChatMoment(ref.objectId).first().body)
+        assertNull(dao.observePublishedDiscussion(ref.objectId).first())
+        repository.markAvailable(ref)
         val after = repository.resolve(ref, INFOSET_USER_ACTOR_ID)
         assertEquals("after", after.summary)
-        assertEquals(200L, after.updatedAt)
+        assertEquals(202L, after.updatedAt)
+        repository.markDeleted(ref, now = 204)
+        val deleted = dao.observeChatMoment(ref.objectId).first()
+        assertEquals("DELETED", deleted.state)
+        assertNull(deleted.body)
+        assertNull(dao.observeChatMoment("missing").first().body)
     }
 
     @Test
     fun lifecycleMarkersAndActorPolicyProduceSafePlaceholders() = runBlocking {
         insertPost("post-1", "secret", status = DynamicPostStatuses.DRAFT)
+        assertNull(database.dynamicPostDao().observeChatMoment(ref.objectId).first().body)
         val restricted = repository.resolve(ref, "assistant:other")
         assertEquals(ObjectAvailability.RESTRICTED, restricted.availability)
         assertNull(restricted.summary)

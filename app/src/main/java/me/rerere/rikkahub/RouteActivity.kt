@@ -108,6 +108,7 @@ import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
 import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
@@ -582,6 +583,7 @@ class RouteActivity : ComponentActivity() {
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
                                         source = key.source,
+                                        backLabel = if (key.source == "chat") "聊天" else "此间",
                                     )
                                 }
                             }
@@ -602,14 +604,19 @@ class RouteActivity : ComponentActivity() {
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
-                                ChatPage(
-                                    id = Uuid.parse(key.id),
-                                    text = key.text,
-                                    files = key.files.map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) },
-                                    messageId = key.messageId?.let { Uuid.parse(it) },
-                                    partId = key.partId?.let { Uuid.parse(it) },
-                                )
+                                val openMoment: ((String) -> Unit)? = if (Screen.SoftwareHome in backStack) ({ id ->
+                                    if (backStack.lastOrNull() == key) backStack.add(Screen.SoftwareMoment(id, "chat"))
+                                }) else null
+                                CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
+                                    ChatPage(
+                                        id = Uuid.parse(key.id),
+                                        text = key.text,
+                                        files = key.files.map { it.toUri() },
+                                        nodeId = key.nodeId?.let { Uuid.parse(it) },
+                                        messageId = key.messageId?.let { Uuid.parse(it) },
+                                        partId = key.partId?.let { Uuid.parse(it) },
+                                    )
+                                }
                             }
 
                             entry<Screen.ChatSettings> { key ->

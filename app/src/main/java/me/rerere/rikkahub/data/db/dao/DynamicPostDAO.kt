@@ -30,6 +30,8 @@ data class PublishedDiscussion(
     val objects: List<DynamicPostObjectEntity> = emptyList(),
 )
 
+data class ChatMomentPreview(val state: String, val body: String?)
+
 @Dao
 interface DynamicPostDAO {
     @Transaction
@@ -47,8 +49,23 @@ interface DynamicPostDAO {
     """)
     fun observePublishedRows(limit: Int, viewerId: String): Flow<List<PublishedMomentRow>>
 
+    @Query("""
+        SELECT CASE WHEN marker.state = 'DELETED' OR p.deleted_at IS NOT NULL OR p.status = 'DELETED' THEN 'DELETED'
+                    WHEN marker.state IS NOT NULL OR p.id IS NULL THEN 'UNAVAILABLE'
+                    WHEN p.status = 'PUBLISHED' THEN 'AVAILABLE' ELSE 'RESTRICTED' END AS state,
+               CASE WHEN marker.state IS NULL AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                    THEN substr(p.body, 1, 160) END AS body
+        FROM (SELECT :postId AS id) target
+        LEFT JOIN dynamic_post p ON p.id = target.id
+        LEFT JOIN object_source_state marker ON marker.source_object_id = target.id
+            AND marker.source_app_id = 'infoset.now' AND marker.source_object_type = 'post'
+    """)
+    fun observeChatMoment(postId: String): Flow<ChatMomentPreview>
+
     @Transaction
-    @Query("SELECT * FROM dynamic_post WHERE id = :postId AND status = 'PUBLISHED' AND deleted_at IS NULL")
+    @Query("""SELECT * FROM dynamic_post WHERE id = :postId AND status = 'PUBLISHED' AND deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM object_source_state WHERE source_object_id = :postId
+            AND source_app_id = 'infoset.now' AND source_object_type = 'post')""")
     fun observePublishedDiscussion(postId: String): Flow<PublishedDiscussion?>
 
     @Insert

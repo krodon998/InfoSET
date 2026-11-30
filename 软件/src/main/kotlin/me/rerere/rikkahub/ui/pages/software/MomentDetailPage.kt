@@ -140,7 +140,9 @@ fun MomentDetailPage(
             onReaction = if (vm.changing) null else ({ vm.react(authorLabel, it) }),
             onFavorite = if (vm.changing) null else ({ vm.favorite(authorLabel) }),
             ownerActions = {
-                if (open?.post?.authorId == INFOSET_USER_ACTOR_ID) MomentOwnerActions(!vm.changing, vm::removePublished)
+                if (open != null && open.post.authorId == INFOSET_USER_ACTOR_ID) {
+                    MomentOwnerActions(!vm.changing, open.post.body, open.objects.isNotEmpty(), vm::editPublishedBody, vm::removePublished)
+                }
             },
             interactionFailed = vm.interactionFailed,
             editorModifier = Modifier.focusRequester(editor),

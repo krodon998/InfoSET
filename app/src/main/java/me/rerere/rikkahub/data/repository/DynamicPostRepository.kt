@@ -32,6 +32,8 @@ class DynamicPostRepository(
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeTimeline(limit)
 
+    fun observeChatMoment(postId: String) = dao.observeChatMoment(postId)
+
     fun observeDrafts(authorId: String, limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeDrafts(authorId, limit)
 

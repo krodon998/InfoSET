@@ -114,6 +114,11 @@ class MomentDetailVM(
     var leftPublished by mutableStateOf(false)
         private set
 
+    fun editPublishedBody(body: String, onSaved: () -> Unit) = changeInteraction {
+        posts.editPublishedBody(postId, INFOSET_USER_ACTOR_ID, body)
+        onSaved()
+    }
+
     fun removePublished(permanently: Boolean) = changeInteraction {
         val current = detail.value as? MomentState.Open ?: return@changeInteraction
         if (current.post.authorId != INFOSET_USER_ACTOR_ID) return@changeInteraction

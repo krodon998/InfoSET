@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.software
 
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.NowToolNames
+import me.rerere.rikkahub.ui.components.message.ChatMessageToolStep
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
+import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.provider.MediaStore
@@ -77,6 +82,43 @@ class SoftwareMomentJourneyTest {
     }
 
     @Test
+    fun chatToolResultOpensOriginalPostAndReturnsToItsMessage() {
+        val posts = org.koin.core.context.GlobalContext.get().get<DynamicPostRepository>()
+        val post = runBlocking { posts.publishNow("assistant:test", "测试作者", body = "来自源帖的合成正文") }
+        val result = UIMessagePart.Tool(
+            toolCallId = "synthetic-chat-result", toolName = NowToolNames.POST,
+            input = """{"body":"旧参数不可显示"}""",
+            output = listOf(UIMessagePart.Text("""{"status":"published","post_id":"${post.id}"}""")),
+        )
+        val detail = MomentDetailVM(post.id, posts, SavedStateHandle())
+        try {
+            compose.setContent {
+                var selected by rememberSaveable { mutableStateOf<String?>(null) }
+                val id = selected
+                if (id == null) {
+                    CompositionLocalProvider(LocalOpenChatMoment provides { selected = it }) {
+                        ChainOfThought(steps = listOf(result)) { ChatMessageToolStep(it) }
+                    }
+                } else MomentDetailPage(id, "测试用户", { selected = null }, vm = detail, source = "chat", backLabel = "聊天")
+            }
+            awaitText("此刻动态")
+            compose.onNodeWithText("此刻动态").performClick()
+            awaitText("来自源帖的合成正文")
+            compose.onNodeWithText("前往此刻").performClick()
+            awaitText("返回聊天")
+            compose.onNodeWithText("返回聊天").performClick()
+            awaitText("此刻动态")
+            runBlocking { posts.archive(post.id, "assistant:test") }
+            awaitText("动态暂不可用")
+            compose.onNodeWithText("来自源帖的合成正文").assertDoesNotExist()
+            compose.onNodeWithText("旧参数不可显示").assertDoesNotExist()
+        } finally {
+            detail.viewModelScope.cancel()
+            runBlocking { posts.deletePost(post.id, "assistant:test") }
+        }
+    }
+
+    @Test
     fun choosePhotoPublishOpenAndHandleRemovedSource() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
@@ -120,6 +162,15 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("moment:" + row.post.id).performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
             capturePreview("InfoSET-Moment-photo.png")
+            compose.onNodeWithText("管理动态").performScrollTo().performClick()
+            compose.onNodeWithText("编辑正文").performClick()
+            compose.onNodeWithTag("moment.edit.body").performTextInput("修订的合成正文")
+            compose.onNodeWithText("保存").performClick()
+            awaitText("修订的合成正文")
+            val edited = runBlocking { posts.observePublishedRows().first().single() }
+            assertEquals(row.post.id, edited.post.id)
+            assertEquals(row.post.publishedAt, edited.post.publishedAt)
+            assertEquals(row.objects, edited.objects)
             check(runBlocking { files.removeMomentImage(image) })
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
             capturePreview("InfoSET-Moment-missing.png")
