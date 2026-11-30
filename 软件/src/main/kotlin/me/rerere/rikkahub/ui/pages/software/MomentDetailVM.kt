@@ -38,7 +38,7 @@ private fun commentLines(rows: List<DynamicPostInteractionEntity>): List<Comment
 sealed interface MomentState {
     data object Loading : MomentState
     data object Unavailable : MomentState
-    data class Open(val post: DynamicPostEntity, val comments: List<CommentLine>) : MomentState
+    data class Open(val post: DynamicPostEntity, val comments: List<CommentLine>, val objects: List<me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity>) : MomentState
 }
 
 class MomentDetailVM(
@@ -47,7 +47,7 @@ class MomentDetailVM(
     private val saved: SavedStateHandle,
 ) : ViewModel() {
     val detail = posts.observePublishedDiscussion(postId).map { record ->
-        if (record == null) MomentState.Unavailable else MomentState.Open(record.post, commentLines(record.interactions))
+        if (record == null) MomentState.Unavailable else MomentState.Open(record.post, commentLines(record.interactions), record.objects)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MomentState.Loading)
     val text = saved.getStateFlow("text", "")
     val target = saved.getStateFlow<String?>("target", null)

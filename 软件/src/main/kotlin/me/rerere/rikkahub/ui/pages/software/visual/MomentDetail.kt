@@ -128,7 +128,7 @@ fun MomentDetailScreen(
                                 Mono(moment.publishedAt?.let { stampFmt.format(Date(it)) } ?: "", micro = true)
                                 if (moment.demo) { Spacer(Modifier.weight(1f)); DemoTag() }
                             }
-                            moment.photos.firstOrNull()?.let { photo ->
+                            moment.photos.forEach { photo ->
                                 Box(
                                     Modifier
                                         .fillMaxWidth()

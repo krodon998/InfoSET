@@ -19,6 +19,12 @@ class SoftwareHomeVM(
 ) : ViewModel() {
     val timeline = posts.observePublishedRows()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val photo = state.getStateFlow<String?>("photo", null)
+
+    fun selectPhoto(path: String?) {
+        if (!publishing) state["photo"] = path
+    }
+
     val draft = state.getStateFlow("draft", "")
     var publishing by mutableStateOf(false)
         private set
@@ -31,14 +37,21 @@ class SoftwareHomeVM(
         publishFailed = false
     }
 
-    fun publish(authorLabel: String) {
+    fun publish(authorLabel: String, files: me.rerere.rikkahub.data.files.FilesManager? = null) {
         val text = draft.value.trim()
-        if (publishing || text.isEmpty()) return
+        val path = photo.value
+        if (publishing || (text.isEmpty() && path == null)) return
         publishing = true
         publishFailed = false
         viewModelScope.launch {
             try {
-                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text)
+                val objects = path?.let {
+                    val source = requireNotNull(files?.getByRelativePath(it))
+                    require(source.isMomentPhoto())
+                    listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("PHOTO", source.relativePath))
+                }.orEmpty()
+                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects)
+                state.set<String?>("photo", null)
                 state["draft"] = ""
             } catch (cancelled: CancellationException) {
                 throw cancelled

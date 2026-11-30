@@ -28,7 +28,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
-import coil3.compose.AsyncImage
+import androidx.compose.runtime.produceState
+import coil3.compose.SubcomposeAsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import org.koin.core.context.GlobalContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetEnv
@@ -91,11 +100,25 @@ fun NavObjectContinuity(content: @Composable () -> Unit) {
 }
 
 private val AndroidPhotoPainter = PhotoPainter { photo, modifier ->
-    val uri = photo.uri
-    if (uri != null) {
-        AsyncImage(model = uri, contentDescription = photo.description, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    if (photo.specimen != null) {
+        SpecimenPhoto(photo.specimen, photo.seed, modifier, photo.description)
     } else {
-        SpecimenPhoto(photo.specimen ?: SpecimenKind.LowCloudCity, photo.seed, modifier, photo.description)
+        val root = LocalContext.current.filesDir
+        val files = remember { GlobalContext.getOrNull()?.getOrNull<FilesManager>() }
+        androidx.compose.runtime.key(photo.uri, photo.id) {
+            val file by produceState<java.io.File?>(null, files, root) {
+                if (photo.uri != null) files?.observe(FileFolders.STICKERS)?.collectLatest { rows ->
+                    val item = rows.firstOrNull { it.relativePath == photo.uri }
+                    value = withContext(Dispatchers.IO) { item?.let { localMomentPhoto(root, it) } }
+                }
+            }
+            if (file == null) IText("图片不可用", Infoset.type.bodySmall, modifier)
+            else SubcomposeAsyncImage(
+                model = file, contentDescription = photo.description, modifier = modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                error = { IText("图片不可用", Infoset.type.bodySmall) },
+            )
+        }
     }
 }
 

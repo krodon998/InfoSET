@@ -97,6 +97,7 @@ fun MomentDetailPage(
             aire = post.authorId != INFOSET_USER_ACTOR_ID,
             publishedAt = post.publishedAt,
             body = post.body,
+            photos = open.objects.momentPhotos(),
             comments = comments.count { !it.deleted },
         )
     }

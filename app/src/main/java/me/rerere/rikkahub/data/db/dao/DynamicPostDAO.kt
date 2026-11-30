@@ -16,16 +16,21 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 data class PublishedMomentRow(
     @Embedded val post: DynamicPostEntity,
     val commentCount: Int,
+    @Relation(parentColumn = "id", entityColumn = "post_id")
+    val objects: List<DynamicPostObjectEntity> = emptyList(),
 )
 
 data class PublishedDiscussion(
     @Embedded val post: DynamicPostEntity,
     @Relation(parentColumn = "id", entityColumn = "post_id")
     val interactions: List<DynamicPostInteractionEntity>,
+    @Relation(parentColumn = "id", entityColumn = "post_id")
+    val objects: List<DynamicPostObjectEntity> = emptyList(),
 )
 
 @Dao
 interface DynamicPostDAO {
+    @Transaction
     @Query("""
         SELECT p.*, (
             SELECT COUNT(*) FROM dynamic_post_interaction i

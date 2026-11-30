@@ -205,6 +205,8 @@ fun MomentComposer(
     onPublish: () -> Unit,
     modifier: Modifier = Modifier,
     fieldModifier: Modifier = Modifier,
+    hasPhoto: Boolean = false,
+    attachmentPicker: @Composable () -> Unit = {},
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -226,10 +228,11 @@ fun MomentComposer(
                 modifier = fieldModifier.fillMaxWidth(),
             )
         }
+        attachmentPicker()
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (failed) IText("发布失败，内容已保留，可以再试一次。", t.label.copy(color = p.signal), Modifier.weight(1f))
             else Mono("${draft.length} 字", Modifier.weight(1f), micro = true)
-            PrimaryCapsule(if (publishing) "发布中…" else "发布", onPublish, enabled = draft.isNotBlank() && !publishing)
+            PrimaryCapsule(if (publishing) "发布中…" else "发布", onPublish, enabled = (hasPhoto || draft.isNotBlank()) && !publishing)
         }
     }
 }

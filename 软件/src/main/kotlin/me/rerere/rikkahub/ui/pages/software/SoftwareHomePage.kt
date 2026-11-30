@@ -53,6 +53,7 @@ fun PublishedMomentRow.toUi() = MomentUi(
     publishedAt = post.publishedAt,
     body = post.body,
     comments = commentCount,
+    photos = objects.momentPhotos(),
 )
 
 @Composable
@@ -86,6 +87,8 @@ fun SoftwareHomePage(
         if (index >= 0) list.scrollToItem(index, offset)
         anchor = null
     }
+    val files = remember { GlobalContext.getOrNull()?.getOrNull<me.rerere.rikkahub.data.files.FilesManager>() }
+    val photo by vm.photo.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
     var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty()) }
     val density = LocalDensity.current
@@ -132,7 +135,11 @@ fun SoftwareHomePage(
                 onDraft = vm::edit,
                 publishing = vm.publishing,
                 failed = vm.publishFailed,
-                onPublish = { vm.publish(authorLabel) },
+                onPublish = { vm.publish(authorLabel, files) },
+                hasPhoto = photo != null,
+                attachmentPicker = {
+                    if (files != null) MomentPhotoPicker(files, photo, !vm.publishing, vm::selectPhoto)
+                },
             ),
             onOpenMoment = { m, _ -> openFrom(m.id) },
             onOpenChat = onOpenChat,
