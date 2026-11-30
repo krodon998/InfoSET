@@ -66,7 +66,7 @@ class MessageFtsManagerTest {
         )
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun savingOnlyRewritesChangedMessages() = runBlocking {
         val apple = UIMessage.user("apple pie")
         val banana = UIMessage.assistant("banana split")
@@ -99,7 +99,7 @@ class MessageFtsManagerTest {
         assertEquals("renamed", result.title)
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun deletingConversationKeepsOthers() = runBlocking {
         val kept = conversation("kept", UIMessage.user("shared word kept"))
         val deleted = conversation("deleted", UIMessage.user("shared word deleted"))
@@ -112,7 +112,7 @@ class MessageFtsManagerTest {
         assertRowidTableMatches()
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun existingIndexGetsRowidTableOnOpen() = runBlocking {
         val first = conversation("first", UIMessage.user("legacy apple"))
         val second = conversation("second", UIMessage.user("legacy banana"))
@@ -155,19 +155,21 @@ class MessageFtsManagerTest {
         assertRowidTableMatches()
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun writesKeepPublicSiblingSearchable() = runBlocking {
         val fixture = fixture()
         // The same ID had ordinary text before its role was corrected on update.
         val last = fixture.messageNodes.last()
         val before = last.copy(messages = last.messages.map { it.copy(role = MessageRole.ASSISTANT) })
-        repository.insertConversation(fixture.copy(messageNodes = fixture.messageNodes.dropLast(1) + before))
+        repository.insertConversation(fixture)
+        assertSearchBoundary(fixture)
+        repository.updateConversation(fixture.copy(messageNodes = fixture.messageNodes.dropLast(1) + before))
         assertTrue(repository.searchMessages(secret).isNotEmpty())
         repository.updateConversation(fixture)
         assertSearchBoundary(fixture)
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun firstSearchAfterLegacyReopenDiscardsPoisonedSnippets() = runBlocking {
         val fixture = fixture()
         repository.insertConversation(fixture)
@@ -184,7 +186,7 @@ class MessageFtsManagerTest {
         assertSearchBoundary(fixture)
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun manualRebuildUsesCanonicalPublicText() = runBlocking {
         val fixture = fixture()
         repository.insertConversation(fixture)
