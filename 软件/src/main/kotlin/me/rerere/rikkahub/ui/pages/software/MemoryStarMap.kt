@@ -141,6 +141,27 @@ internal fun MemoryStarMap(
                             style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
                         )
 
+                        val byId = projected.associateBy { it.atom.id }
+                        val drawnRelations = HashSet<String>()
+                        for (star in projected) {
+                            for (relationId in star.atom.relations) {
+                                val target = byId[relationId] ?: continue
+                                val key = if (star.atom.id < target.atom.id) {
+                                    star.atom.id + "\u001f" + target.atom.id
+                                } else {
+                                    target.atom.id + "\u001f" + star.atom.id
+                                }
+                                if (drawnRelations.add(key)) {
+                                    drawLine(
+                                        color = p.line2.copy(alpha = .20f),
+                                        start = star.center,
+                                        end = target.center,
+                                        strokeWidth = 1.dp.toPx(),
+                                    )
+                                }
+                            }
+                        }
+
                         projected.forEach { star ->
                             val selectedStar = star.atom.id == selectedId
                             val activity = (
@@ -148,7 +169,10 @@ internal fun MemoryStarMap(
                                     ln(10.0)
                                 ).toFloat().coerceIn(0f, 1.5f)
                             val activation = star.atom.activation.toFloat().coerceIn(0f, 1f)
-                            val alpha = (.22f + activation * .48f + activity * .12f).coerceIn(.20f, .92f)
+                            val importance = (star.atom.importance ?: .5).toFloat().coerceIn(0f, 1f)
+                            val alpha = (
+                                .18f + activation * .38f + activity * .10f + importance * .20f
+                                ).coerceIn(.20f, .94f)
                             val color = if (star.atom.pinned || selectedStar) p.gold else p.accent
                             val halo = star.radius * if (selectedStar) 3.8f else 2.7f
                             drawCircle(
@@ -186,6 +210,9 @@ internal fun MemoryStarMap(
                     IText(atom.statement, t.body)
                     val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
                     Mono(counters, micro = true)
+                    atom.importance?.let { importance ->
+                        Mono("重要性 ${"%.2f".format(importance.coerceIn(0.0, 1.0))}", micro = true)
+                    }
                     atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
                         IText("来源 · $source", t.bodySmall)
                     }
@@ -244,10 +271,12 @@ private fun projectMemoryAtom(
         ln(1.0 + atom.recallCount + atom.surfaceCount) /
             ln(10.0)
         ).toFloat().coerceIn(0f, 1.6f)
+    val importance = (atom.importance ?: .5).toFloat().coerceIn(0f, 1f)
     val radius = (
-        2.1f +
-            atom.activation.toFloat().coerceIn(0f, 1f) * 3.4f +
-            activity * 1.15f +
+        1.7f +
+            atom.activation.toFloat().coerceIn(0f, 1f) * 2.8f +
+            importance * 2.2f +
+            activity * 1.05f +
             if (atom.pinned) 1.1f else 0f
         ) * depthScale.coerceIn(.68f, 1.42f)
 
