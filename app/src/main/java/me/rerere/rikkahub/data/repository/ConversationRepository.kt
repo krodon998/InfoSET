@@ -352,12 +352,12 @@ class ConversationRepository(
      */
     suspend fun invalidateReplySnapshots(
         targetMessageId: Uuid,
-        exceptConversationId: Uuid? = null,
+        exceptConversationIds: Set<Uuid> = emptySet(),
     ): Int {
         var changed = 0
         for (rawId in conversationDAO.getAllIds()) {
             val id = runCatching { Uuid.parse(rawId) }.getOrNull() ?: continue
-            if (id == exceptConversationId) continue
+            if (id in exceptConversationIds) continue
             val conversation = getConversationById(id) ?: continue
             val updated = conversation.invalidateReplySnapshots(targetMessageId)
             if (updated !== conversation) {
