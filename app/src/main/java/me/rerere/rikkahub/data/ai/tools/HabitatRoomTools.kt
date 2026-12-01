@@ -11,13 +11,32 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.ActivityCategory
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.ObjectRef
 import me.rerere.rikkahub.data.repository.sourceRefOrNull
 
 fun buildHabitatRoomTools(
     repository: HabitatRoomRepository,
-): List<Tool> = listOf(
+    daddyHome: DaddyHomeRepository,
+): List<Tool> {
+    suspend fun record(title: String, objectId: String, summary: String? = null) {
+        if (!daddyHome.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) return
+        runCatching {
+            daddyHome.recordInstantActivity(
+                category = ActivityCategory.ROOM,
+                title = title,
+                summary = summary,
+                executionSource = "INFOSET_TOOL",
+                relatedKind = "HABITAT_ROOM_OBJECT",
+                relatedRef = objectId,
+            )
+        }
+    }
+
+    return listOf(
     Tool(
         name = "infoset_habitat_room",
         description = """
@@ -101,6 +120,7 @@ fun buildHabitatRoomTools(
                         source = source,
                         slotIndex = obj.optionalInt("slot"),
                     )
+                    record("摆入栖所物件", row.id, row.label)
                     toolResult(buildJsonObject {
                         put("status", "added")
                         put("object_id", row.id)
@@ -108,30 +128,38 @@ fun buildHabitatRoomTools(
                 }
 
                 "move" -> {
-                    repository.moveObject(obj.string("object_id"), obj.int("slot"))
-                    simple("moved", obj.string("object_id"))
+                    val id = obj.string("object_id")
+                    repository.moveObject(id, obj.int("slot"))
+                    record("移动栖所物件", id)
+                    simple("moved", id)
                 }
 
                 "hide" -> {
-                    repository.setVisible(obj.string("object_id"), false)
-                    simple("hidden", obj.string("object_id"))
+                    val id = obj.string("object_id")
+                    repository.setVisible(id, false)
+                    record("收起栖所物件", id)
+                    simple("hidden", id)
                 }
 
                 "show" -> {
-                    repository.setVisible(obj.string("object_id"), true)
-                    simple("shown", obj.string("object_id"))
+                    val id = obj.string("object_id")
+                    repository.setVisible(id, true)
+                    record("展示栖所物件", id)
+                    simple("shown", id)
                 }
 
                 "remove" -> {
-                    repository.removeObject(obj.string("object_id"))
-                    simple("removed_from_habitat", obj.string("object_id"))
+                    val id = obj.string("object_id")
+                    repository.removeObject(id)
+                    record("移除栖所物件", id)
+                    simple("removed_from_habitat", id)
                 }
 
                 else -> error("Unsupported Habitat room action")
             }
         },
     )
-)
+}
 
 private fun toolResult(json: kotlinx.serialization.json.JsonObject): List<UIMessagePart> =
     listOf(UIMessagePart.Text(json.toString()))
