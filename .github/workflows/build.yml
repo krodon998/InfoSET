@@ -318,14 +318,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: ReactiveCircus/android-emulator-runner@v2
         with:
+          # Keep the API 35 graphics stack reproducible across runner-image upgrades.
+          emulator-build: 13610412 # Android Emulator 35.6.11 stable
           api-level: 35
           target: ${{ (startsWith(matrix.journey, 'video') || matrix.journey == 'wanxiang') && 'default' || 'google_apis' }}
           arch: x86_64
           profile: pixel_6
           cores: 2
-          ram-size: 3072M
+          ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          emulator-options: -no-snapshot -no-window -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4
         if: always()
