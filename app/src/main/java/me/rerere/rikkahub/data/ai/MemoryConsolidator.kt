@@ -49,6 +49,7 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.repository.memoryId
 import kotlin.uuid.Uuid
 
@@ -386,7 +387,9 @@ internal class PendingMemoryTurns(
 // 普通运行时通知仍跳过；InfoSET 结构化生活事件可显式标记为记忆候选。
 // 通知并进上一轮的话，没等到回复的通知会让上一轮一直算没结束。
 private fun memoryTurnsOf(messages: List<UIMessage>): List<MemoryTurn> {
-    val indexed = messages.withIndex().filterNot { it.value.isContextCheckpoint }
+    val indexed = messages.mapIndexed { index, message ->
+        IndexedValue(index, message.forOrdinaryChat())
+    }.filterNot { it.value.isContextCheckpoint }
     val starts = indexed.indices.filter { indexed[it].value.role == MessageRole.USER }
     return starts.mapIndexed { i, start ->
         MemoryTurn(indexed.subList(start, starts.getOrElse(i + 1) { indexed.size }))
@@ -477,7 +480,9 @@ internal fun pendingMemoryTurns(
  * 主对话里按用户要求改过记忆的地方单独标一行，整理器要以用户的明确修改为准。
  */
 internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(userLength: Int, assistantLength: Int): String =
-    flatMap { (position, message) ->
+    flatMap { indexed ->
+        val position = indexed.index
+        val message = indexed.value.forOrdinaryChat()
         val maxLength = if (message.role == MessageRole.USER) userLength else assistantLength
         val text = message.toText().trim().let { if (it.length > maxLength) it.take(maxLength) + "..." else it }
         val notices = message.parts.asSequence().flatMap { it.structuredNotices() }.toList()
