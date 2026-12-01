@@ -91,7 +91,12 @@ class ModelRoutingEngine(
         val settings = settingsStore.settingsFlow.value
         val explicitPool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
         val now = System.currentTimeMillis()
-        val candidates = settings.resolveModelCandidates(operation).map { it.ref }.distinct()
+        val candidates = buildList {
+            addAll(settings.resolveModelCandidates(operation).map { it.ref })
+            // Without an explicit pool, preserve the caller's legacy business preference too.
+            // This keeps per-conversation chat/compression/memory choices usable during migration.
+            if (explicitPool == null && preferredCandidate != null) add(preferredCandidate)
+        }.distinct()
         val task = RuntimeTaskExecution(
             taskId = taskId,
             operation = operation,

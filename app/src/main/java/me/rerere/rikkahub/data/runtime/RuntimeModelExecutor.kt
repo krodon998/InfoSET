@@ -141,6 +141,14 @@ class RuntimeModelExecutor(
         runtimeFacts.annotateAttempt(attemptId, params)
     }
 
+    suspend fun finishSingleStepSucceeded(
+        taskId: String,
+        attemptId: String,
+    ) {
+        routingEngine.finishAttempt(attemptId = attemptId, succeeded = true)
+        routingEngine.finishTask(taskId)
+    }
+
     suspend fun finishSucceeded(
         taskId: String,
         attemptId: String,

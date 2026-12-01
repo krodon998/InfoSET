@@ -207,8 +207,7 @@ val dataSourceModule = module {
 
     single {
         MemoryConsolidator(
-            providerManager = get(),
-            usageRecorder = get(),
+            runtimeModelExecutor = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             memoryGalaxyRepository = get(),
