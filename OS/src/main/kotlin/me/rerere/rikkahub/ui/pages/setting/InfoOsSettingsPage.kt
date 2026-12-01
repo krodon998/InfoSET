@@ -983,23 +983,7 @@ fun InfoOsSettingsPage(
                         switchItem(
                             checked = preference.enabled,
                             onCheckedChange = { value ->
-                                if (detail == "chat") {
-                                    vm.updateSettings { latest ->
-                                        val current = latest.infoOsSettings.notifications[detail]
-                                            ?: InfoOsNotificationPreference()
-                                        latest.copy(
-                                            displaySetting = latest.displaySetting.copy(
-                                                enableNotificationOnMessageGeneration = value,
-                                            ),
-                                            infoOsSettings = latest.infoOsSettings.copy(
-                                                notifications = latest.infoOsSettings.notifications +
-                                                    (detail to current.copy(enabled = value)),
-                                            ),
-                                        )
-                                    }
-                                } else {
-                                    updatePreference { it.copy(enabled = value) }
-                                }
+                                updatePreference { it.copy(enabled = value) }
                             },
                             headlineContent = { Text(stringResource(R.string.infoos_settings_allow_notifications)) },
                         )
