@@ -181,7 +181,7 @@ class MessageFtsManager(private val database: AppDatabase) {
                    node.messages, node.select_index
             FROM message_fts
             JOIN conversationentity AS conversation ON conversation.id = message_fts.conversation_id
-            JOIN message_node AS node ON node.id = message_fts.node_id
+            LEFT JOIN message_node AS node ON node.id = message_fts.node_id
             WHERE message_fts.text MATCH ?
             $assistantFilter
             ORDER BY ${sort.orderBy}
@@ -192,9 +192,11 @@ class MessageFtsManager(private val database: AppDatabase) {
         cursor.use {
             while (it.moveToNext()) {
                 val messageId = it.getString(1)
-                val nodeMessages = decodeSearchNodeMessages(it.getString(6))
-                val branchIndex = nodeMessages.indexOfFirst { message -> message.id.toString() == messageId }
-                val selectedIndex = it.getInt(7)
+                val nodeMessages = if (it.isNull(6)) emptyList() else decodeSearchNodeMessages(it.getString(6))
+                val rawBranchIndex = nodeMessages.indexOfFirst { message -> message.id.toString() == messageId }
+                val hasCanonicalNode = nodeMessages.isNotEmpty()
+                val branchIndex = rawBranchIndex.coerceAtLeast(0)
+                val selectedIndex = if (it.isNull(7)) 0 else it.getInt(7)
                 results.add(
                     MessageSearchResult(
                         nodeId = it.getString(0),
@@ -203,9 +205,9 @@ class MessageFtsManager(private val database: AppDatabase) {
                         title = it.getString(3),
                         updateAt = Instant.ofEpochMilli(it.getLong(4)),
                         snippet = it.getString(5),
-                        branchIndex = branchIndex.coerceAtLeast(0),
+                        branchIndex = branchIndex,
                         branchCount = nodeMessages.size.coerceAtLeast(1),
-                        selectedBranch = branchIndex >= 0 && branchIndex == selectedIndex,
+                        selectedBranch = !hasCanonicalNode || rawBranchIndex == selectedIndex,
                     )
                 )
             }
