@@ -213,8 +213,8 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        OutlinedButton(onClick = { navController.navigate(Screen.ActivityJournal) }) {
-                            Text("全部活动账本")
+                        OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                            Text("去栖所看活动记录")
                         }
                     }
                 }
@@ -414,10 +414,10 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
             item("journal-link") {
                 CardGroup {
                     item(
-                        onClick = { navController.navigate(Screen.ActivityJournal) },
+                        onClick = { navController.navigate(Screen.Habitat) },
                         leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
-                        headlineContent = { Text("看看 Daddy 做了什么") },
-                        supportingContent = { Text("日／周／月活动、工具、结果与产出") },
+                        headlineContent = { Text("去栖所看活动记录") },
+                        supportingContent = { Text("生活侧入口 · 同一份活动账本与详情") },
                         trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
                     )
                 }

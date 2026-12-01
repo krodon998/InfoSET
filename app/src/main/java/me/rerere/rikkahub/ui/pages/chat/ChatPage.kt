@@ -2,11 +2,13 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -16,6 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
@@ -67,6 +70,8 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.locateMomentOrigin
 import me.rerere.rikkahub.data.model.locateReplyTarget
+import me.rerere.rikkahub.data.db.entity.SharedStateKinds
+import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.service.BackgroundShellStatus
@@ -256,6 +261,33 @@ private fun ChatPageContent(
     val workspaceRepository: WorkspaceRepository = koinInject()
     val filesManager: FilesManager = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+    val sharedStateRepository: SharedStateRepository = koinInject()
+    val assistantActorId = assistant.id.toString()
+    val assistantStateRows by remember(sharedStateRepository, assistantActorId) {
+        sharedStateRepository.observeHistory(assistantActorId, limit = 20)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var sharedStateNow by remember { mutableStateOf(System.currentTimeMillis()) }
+    fun activeAssistantState(kind: String) = assistantStateRows.firstOrNull {
+        it.kind == kind &&
+            it.endedAt == null &&
+            it.expectedEndAt > sharedStateNow &&
+            it.visibleToPartner
+    }
+    val aireMoodEvent = activeAssistantState(SharedStateKinds.MOOD)
+    val aireMomentEvent = activeAssistantState(SharedStateKinds.MOMENT)
+    val nextSharedStateExpiry = listOfNotNull(
+        aireMoodEvent?.expectedEndAt,
+        aireMomentEvent?.expectedEndAt,
+    ).minOrNull()
+    LaunchedEffect(nextSharedStateExpiry) {
+        val target = nextSharedStateExpiry ?: return@LaunchedEffect
+        delay((target - System.currentTimeMillis()).coerceAtLeast(1L))
+        sharedStateNow = System.currentTimeMillis()
+    }
+    val aireMood = aireMoodEvent?.let { state ->
+        listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
+    }?.takeIf { it.isNotBlank() }
+    val aireMoment = aireMomentEvent?.value?.takeIf { it.isNotBlank() }
 
     val selectionState = rememberChatSelectionState()
     val hazeState = rememberHazeState()
@@ -319,6 +351,9 @@ private fun ChatPageContent(
                     loading = loadingJob != null,
                     processingStatus = processingStatus,
                     currentChatModel = currentChatModel,
+                    aireMood = aireMood,
+                    aireMoment = aireMoment,
+                    onOpenMoment = { navController.navigate(Screen.SetMoments) },
                     onOpenSettings = {
                         navController.navigate(Screen.ChatSettings(assistant.id.toString()))
                     },
@@ -640,16 +675,43 @@ private fun TopBar(
     loading: Boolean,
     processingStatus: String?,
     currentChatModel: Model?,
+    aireMood: String?,
+    aireMoment: String?,
+    onOpenMoment: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
+    var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
     if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, actorControls = { home, grant ->
         me.rerere.rikkahub.ui.pages.home.VaultActorControls(vaultBrain, home, grant)
     }, onClose = { vaultOpen = false })
+    if (sharedStateOpen) {
+        AlertDialog(
+            onDismissRequest = { sharedStateOpen = false },
+            title = { Text(assistant.name.ifBlank { "Aire" } + " · 此刻") },
+            text = {
+                Column {
+                    Text(aireMood?.let { "Mood · $it" } ?: "Mood · 暂无")
+                    Text(aireMoment?.let { "Moment · $it" } ?: "Moment · 暂无")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        sharedStateOpen = false
+                        onOpenMoment()
+                    },
+                ) { Text("前往此刻") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sharedStateOpen = false }) { Text("关闭") }
+            },
+        )
+    }
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
-            Column {
+            Column(Modifier.clickable { sharedStateOpen = true }) {
                 Text(
                     text = assistant.name.ifBlank { "Aire" },
                     maxLines = 1,
@@ -657,20 +719,23 @@ private fun TopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val running = processingStatus ?: if (loading) "正在输入…" else ""
-                val status = if (running.isNotEmpty() && currentChatModel != null) {
-                    "${currentChatModel.displayName} · $running"
-                } else {
-                    running
+                val sharedState = listOfNotNull(
+                    aireMood,
+                    aireMoment?.let { "Moment · $it" },
+                ).joinToString(" · ")
+                val status = when {
+                    running.isNotEmpty() && currentChatModel != null -> "${currentChatModel.displayName} · $running"
+                    running.isNotEmpty() -> running
+                    sharedState.isNotEmpty() -> sharedState
+                    else -> "查看此刻状态"
                 }
-                if (status.isNotEmpty()) {
-                    Text(
+                Text(
                         text = status,
                         maxLines = 1,
                         color = LocalContentColor.current.copy(alpha = 0.62f),
                         style = MaterialTheme.typography.labelSmall,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
             }
         },
         actions = {
