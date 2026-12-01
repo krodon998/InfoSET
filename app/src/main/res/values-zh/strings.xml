@@ -2051,6 +2051,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_settings_login_security">登录与安全</string>
   <string name="infoos_settings_general">通用</string>
   <string name="infoos_settings_aire_intelligence">Aire 与智能</string>
+  <string name="infoos_settings_autonomous_activity">自主活动</string>
   <string name="infoos_settings_apps_services">App 与服务</string>
   <string name="infoos_settings_software_update">软件更新</string>
   <string name="infoos_settings_automatic_updates">自动更新</string>
