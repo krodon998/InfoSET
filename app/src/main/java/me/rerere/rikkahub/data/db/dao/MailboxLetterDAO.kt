@@ -59,6 +59,13 @@ interface MailboxLetterDAO {
     )
     fun observeReady(now: Long): Flow<List<ReadyLetterProjection>>
 
+    /** Scheduler-safe projection: unread incoming letters expose only stable id + unlock time. */
+    @Query(
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE source != 'user_sent' AND opened_at IS NULL ORDER BY unlock_at, id"
+    )
+    suspend fun getUnopenedReceived(): List<UpcomingLetterProjection>
+
     @Query(
         "SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters " +
             "WHERE source != 'user_sent' AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"

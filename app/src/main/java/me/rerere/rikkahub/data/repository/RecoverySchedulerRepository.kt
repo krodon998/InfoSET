@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
+import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection
 import me.rerere.rikkahub.data.db.dao.RecoveryScheduleDAO
 import me.rerere.rikkahub.data.db.entity.ReminderDeliveryEventEntity
 import me.rerere.rikkahub.data.db.entity.ReminderDeliveryOutcomes
@@ -42,17 +44,26 @@ fun interface ReminderNotifier {
     fun notify(reminder: ReminderScheduleEntity, occurrenceAt: Long): Boolean
 }
 
+fun interface MailboxLetterNotifier {
+    /** Emits one generic signal for all mailbox letters delivered in one reconciliation. */
+    fun notify(): Boolean
+}
+
 fun interface RuntimePermissionGate {
     /** Returns the missing runtime permission key, or null when execution is allowed. */
     fun missingPermission(reminder: ReminderScheduleEntity): String?
+
+    fun missingMailboxNotificationPermission(): String? = null
 }
 
 class RecoverySchedulerRepository(
     private val database: AppDatabase,
     private val dao: RecoveryScheduleDAO,
     private val dynamicPostDao: DynamicPostDAO,
+    private val mailboxLetterDao: MailboxLetterDAO? = null,
     private val alarmScheduler: RecoveryAlarmScheduler = RecoveryAlarmScheduler { },
     private val notifier: ReminderNotifier = ReminderNotifier { _, _ -> true },
+    private val mailboxNotifier: MailboxLetterNotifier = MailboxLetterNotifier { true },
     private val permissionGate: RuntimePermissionGate = RuntimePermissionGate { null },
 ) {
     fun observeReminders(actorId: String): Flow<List<ReminderScheduleEntity>> {
@@ -281,6 +292,15 @@ class RecoverySchedulerRepository(
                     delivered += outcome.delivered
                 }
             }
+
+            mailboxLetterDao?.getUnopenedReceived()?.let { letters ->
+                val outcome = reconcileMailboxLetters(letters, reason, now)
+                pending += outcome.pending
+                waitingPermission += outcome.waitingPermission
+                missed += outcome.missed
+                delivered += outcome.delivered
+            }
+
             var next = dao.getNextPending()?.scheduledAt
             for (waiting in dao.getWaitingDependencies()) {
                 if (!isBlocked(waiting.sourceKind, waiting.sourceObjectId)) {
@@ -433,6 +453,119 @@ class RecoverySchedulerRepository(
         )
     }
 
+    private suspend fun reconcileMailboxLetters(
+        letters: List<UpcomingLetterProjection>,
+        reason: RecoveryReconcileReason,
+        now: Long,
+    ): MailboxOutcome {
+        if (letters.isEmpty()) return MailboxOutcome()
+
+        var pending = 0
+        var missed = 0
+        val due = mutableListOf<UpcomingLetterProjection>()
+
+        letters.forEach { letter ->
+            val existing = dao.getCheckpoint(
+                SchedulerSourceKinds.MAILBOX_LETTER,
+                letter.id,
+                occurrenceId(letter.unlockAt),
+            )
+            if (existing?.status in SchedulerCheckpointStatuses.FINAL) return@forEach
+
+            if (letter.unlockAt > now) {
+                dao.upsertCheckpoint(
+                    checkpoint(
+                        sourceKind = SchedulerSourceKinds.MAILBOX_LETTER,
+                        sourceObjectId = letter.id,
+                        occurrenceAt = letter.unlockAt,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        status = SchedulerCheckpointStatuses.PENDING,
+                        now = now,
+                    )
+                )
+                pending++
+            } else if (reason == RecoveryReconcileReason.RESTORE) {
+                dao.upsertCheckpoint(
+                    checkpoint(
+                        sourceKind = SchedulerSourceKinds.MAILBOX_LETTER,
+                        sourceObjectId = letter.id,
+                        occurrenceAt = letter.unlockAt,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        status = SchedulerCheckpointStatuses.MISSED,
+                        now = now,
+                        processedAt = now,
+                    )
+                )
+                missed++
+            } else {
+                due += letter
+            }
+        }
+
+        if (due.isEmpty()) return MailboxOutcome(pending = pending, missed = missed)
+
+        val missingPermission = permissionGate.missingMailboxNotificationPermission()
+        if (missingPermission != null) {
+            due.forEach { letter ->
+                dao.upsertCheckpoint(
+                    checkpoint(
+                        sourceKind = SchedulerSourceKinds.MAILBOX_LETTER,
+                        sourceObjectId = letter.id,
+                        occurrenceAt = letter.unlockAt,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        status = SchedulerCheckpointStatuses.WAITING_PERMISSION,
+                        now = now,
+                        requiredPermission = missingPermission,
+                    )
+                )
+            }
+            return MailboxOutcome(
+                pending = pending,
+                waitingPermission = due.size,
+                missed = missed,
+            )
+        }
+
+        if (mailboxNotifier.notify()) {
+            due.forEach { letter ->
+                dao.upsertCheckpoint(
+                    checkpoint(
+                        sourceKind = SchedulerSourceKinds.MAILBOX_LETTER,
+                        sourceObjectId = letter.id,
+                        occurrenceAt = letter.unlockAt,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        status = SchedulerCheckpointStatuses.DELIVERED,
+                        now = now,
+                        processedAt = now,
+                    )
+                )
+            }
+            return MailboxOutcome(
+                pending = pending,
+                missed = missed,
+                delivered = due.size,
+            )
+        }
+
+        due.forEach { letter ->
+            dao.upsertCheckpoint(
+                checkpoint(
+                    sourceKind = SchedulerSourceKinds.MAILBOX_LETTER,
+                    sourceObjectId = letter.id,
+                    occurrenceAt = letter.unlockAt,
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    status = SchedulerCheckpointStatuses.WAITING_PERMISSION,
+                    now = now,
+                )
+            )
+        }
+        return MailboxOutcome(
+            pending = pending,
+            waitingPermission = due.size,
+            missed = missed,
+        )
+    }
+
     private suspend fun recordReminderFinal(
         reminder: ReminderScheduleEntity,
         occurrenceAt: Long,
@@ -558,6 +691,13 @@ class RecoverySchedulerRepository(
         }
         return false
     }
+
+    private data class MailboxOutcome(
+        val pending: Int = 0,
+        val waitingPermission: Int = 0,
+        val missed: Int = 0,
+        val delivered: Int = 0,
+    )
 
     private data class ReminderOutcome(
         val pending: Int = 0,
