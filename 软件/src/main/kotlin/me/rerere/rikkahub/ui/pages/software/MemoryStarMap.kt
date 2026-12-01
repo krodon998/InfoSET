@@ -78,10 +78,32 @@ internal fun MemoryStarMap(
         val zone = remember { ZoneId.systemDefault() }
 
         val projected = remember(atoms, widthPx, heightPx, yaw, pitch, zoom) {
-            if (widthPx <= 0 || heightPx <= 0) emptyList()
-            else atoms.map { atom ->
-                projectMemoryAtom(atom, widthPx.toFloat(), heightPx.toFloat(), yaw, pitch, zoom)
-            }.sortedBy { it.depth }
+            if (widthPx <= 0 || heightPx <= 0) {
+                emptyList()
+            } else {
+                val ordered = atoms.sortedWith(
+                    compareBy<MemoryAtom> { memoryVisualTime(it) }
+                        .thenBy { it.id }
+                )
+                val firstTime = ordered.firstOrNull()?.let(::memoryVisualTime) ?: 0L
+                val lastTime = ordered.lastOrNull()?.let(::memoryVisualTime) ?: firstTime
+                val coreId = ordered.firstOrNull()?.id
+                ordered.mapIndexed { index, atom ->
+                    projectMemoryAtom(
+                        atom = atom,
+                        index = index,
+                        count = ordered.size,
+                        firstTime = firstTime,
+                        lastTime = lastTime,
+                        coreId = coreId,
+                        width = widthPx.toFloat(),
+                        height = heightPx.toFloat(),
+                        yaw = yaw,
+                        pitch = pitch,
+                        zoom = zoom,
+                    )
+                }.sortedBy { it.depth }
+            }
         }
         val selected = remember(atoms, selectedId) { atoms.firstOrNull { it.id == selectedId } }
         val editing = remember(atoms, editingId) { atoms.firstOrNull { it.id == editingId } }
@@ -165,7 +187,7 @@ internal fun MemoryStarMap(
                 Mono(if (atoms.isEmpty()) "NO MEMORY ATOMS" else "${atoms.size} REAL ATOMS · DRAG ROTATE · PINCH ZOOM", micro = true)
                 IText(
                     if (atoms.isEmpty()) "这里还没有真实原子记忆。"
-                    else "每颗星都对应同一记忆库里的真实 MemoryAtom；亮度与大小来自激活、浮现和主动召回记录。",
+                    else "真实记忆沿时间从核心向外生长；大小与亮度只读取 importance、activation、浮现和主动召回记录。",
                     t.bodySmall,
                 )
             }
@@ -211,18 +233,31 @@ internal fun MemoryStarMap(
                             radius = min(size.width, size.height) * .46f,
                             center = center,
                         )
-                        drawCircle(
-                            color = p.lineFaint,
-                            radius = min(size.width, size.height) * .34f,
-                            center = center,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
-                        )
-                        drawCircle(
-                            color = p.lineFaint,
-                            radius = min(size.width, size.height) * .21f,
-                            center = center,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
-                        )
+                        for (ring in listOf(.26f, .48f, .70f, .92f)) {
+                            var previous: Offset? = null
+                            for (step in 0..64) {
+                                val angle = (step / 64f) * (PI.toFloat() * 2f)
+                                val point = projectGalaxyPoint(
+                                    x = cos(angle) * ring,
+                                    y = 0f,
+                                    z = sin(angle) * ring,
+                                    width = size.width,
+                                    height = size.height,
+                                    yaw = yaw,
+                                    pitch = pitch,
+                                    zoom = zoom,
+                                ).first
+                                previous?.let {
+                                    drawLine(
+                                        color = p.gold.copy(alpha = .055f),
+                                        start = it,
+                                        end = point,
+                                        strokeWidth = 1.dp.toPx(),
+                                    )
+                                }
+                                previous = point
+                            }
+                        }
 
                         val byId = projected.associateBy { it.atom.id }
                         val drawnRelations = HashSet<String>()
@@ -296,6 +331,12 @@ internal fun MemoryStarMap(
                     atom.importance?.let { importance ->
                         Mono("重要性 ${"%.2f".format(importance.coerceIn(0.0, 1.0))}", micro = true)
                     }
+                    atom.occurredAt?.let { occurred ->
+                        Mono(
+                            "发生于 " + Instant.ofEpochMilli(occurred).atZone(zone).toLocalDate().toString(),
+                            micro = true,
+                        )
+                    } ?: Mono("发生时间未知", micro = true)
                     atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
                         IText("来源 · $source", t.bodySmall)
                     }
@@ -327,24 +368,84 @@ internal fun MemoryStarMap(
 
 private fun projectMemoryAtom(
     atom: MemoryAtom,
+    index: Int,
+    count: Int,
+    firstTime: Long,
+    lastTime: Long,
+    coreId: String?,
     width: Float,
     height: Float,
     yaw: Float,
     pitch: Float,
     zoom: Float,
 ): ProjectedMemoryStar {
-    val a = hash01(atom.id, 0x13579BDF)
-    val b = hash01(atom.id, 0x2468ACE)
-    val c = hash01(atom.id, 0x51ED270B)
-    val theta = (2.0 * PI * a).toFloat()
-    val vertical = (b * 2f - 1f).coerceIn(-1f, 1f)
-    val radial = sqrt((1f - vertical * vertical).coerceAtLeast(0f))
-    val shell = .22f + .78f * c.toDouble().pow(.58).toFloat()
+    if (atom.id == coreId) {
+        val (center, depthScale) = projectGalaxyPoint(
+            x = 0f,
+            y = 0f,
+            z = 0f,
+            width = width,
+            height = height,
+            yaw = yaw,
+            pitch = pitch,
+            zoom = zoom,
+        )
+        return ProjectedMemoryStar(
+            atom = atom,
+            center = center,
+            radius = memoryStarRadius(atom, depthScale, core = true),
+            depth = 0f,
+        )
+    }
 
-    val x = cos(theta) * radial * shell
-    val y = vertical * shell
-    val z = sin(theta) * radial * shell
+    val atomTime = memoryVisualTime(atom)
+    val timeProgress = if (lastTime > firstTime) {
+        ((atomTime - firstTime).toDouble() / (lastTime - firstTime).toDouble()).toFloat().coerceIn(0f, 1f)
+    } else {
+        if (count <= 1) 0f else index.toFloat() / (count - 1).toFloat()
+    }
 
+    // Single-galaxy reference: two diffuse spiral arms, time grows from the core outward,
+    // with a thin vertical disk and deterministic scatter so reopening never reshuffles stars.
+    val radial = .08f + timeProgress.toDouble().pow(.85).toFloat() * .90f
+    val branch = (index and 1) * PI.toFloat()
+    val spin = radial * 5.35f
+    val angleJitter = hashSigned(atom.id, 0x13C6EF37) * .24f
+    val radialJitter = hashSigned(atom.id, 0x4A39B70D) * (.025f + radial * .07f)
+    val r = (radial + radialJitter).coerceIn(.04f, 1f)
+    val angle = branch + spin + angleJitter
+    val x = cos(angle) * r
+    val z = sin(angle) * r
+    val y = hashSigned(atom.id, 0x5F356495) * (.018f + r * .045f)
+
+    val (center, depthScale) = projectGalaxyPoint(
+        x = x,
+        y = y,
+        z = z,
+        width = width,
+        height = height,
+        yaw = yaw,
+        pitch = pitch,
+        zoom = zoom,
+    )
+    return ProjectedMemoryStar(
+        atom = atom,
+        center = center,
+        radius = memoryStarRadius(atom, depthScale, core = false),
+        depth = rotatedDepth(x, y, z, yaw, pitch),
+    )
+}
+
+private fun projectGalaxyPoint(
+    x: Float,
+    y: Float,
+    z: Float,
+    width: Float,
+    height: Float,
+    yaw: Float,
+    pitch: Float,
+    zoom: Float,
+): Pair<Offset, Float> {
     val cy = cos(yaw)
     val sy = sin(yaw)
     val x1 = x * cy + z * sy
@@ -355,28 +456,47 @@ private fun projectMemoryAtom(
     val y1 = y * cp - z1 * sp
     val z2 = y * sp + z1 * cp
 
-    val perspective = 2.7f
+    val perspective = 2.75f
     val depthScale = perspective / (perspective - z2)
-    val screenScale = min(width, height) * .38f * zoom * depthScale
-    val center = Offset(
+    val screenScale = min(width, height) * .43f * zoom * depthScale
+    return Offset(
         x = width / 2f + x1 * screenScale,
         y = height / 2f + y1 * screenScale,
-    )
+    ) to depthScale
+}
+
+private fun rotatedDepth(x: Float, y: Float, z: Float, yaw: Float, pitch: Float): Float {
+    val cy = cos(yaw)
+    val sy = sin(yaw)
+    val z1 = -x * sy + z * cy
+    return y * sin(pitch) + z1 * cos(pitch)
+}
+
+private fun memoryStarRadius(atom: MemoryAtom, depthScale: Float, core: Boolean): Float {
     val activity = (
         ln(1.0 + atom.recallCount + atom.surfaceCount) /
             ln(10.0)
         ).toFloat().coerceIn(0f, 1.6f)
     val importance = (atom.importance ?: .5).toFloat().coerceIn(0f, 1f)
-    val radius = (
-        1.7f +
-            atom.activation.toFloat().coerceIn(0f, 1f) * 2.8f +
-            importance * 2.2f +
-            activity * 1.05f +
-            if (atom.pinned) 1.1f else 0f
-        ) * depthScale.coerceIn(.68f, 1.42f)
-
-    return ProjectedMemoryStar(atom, center, radius, z2)
+    val tierBonus = when {
+        core -> 2.4f
+        atom.pinned || importance >= .90f -> 1.8f
+        importance >= .70f -> .9f
+        else -> 0f
+    }
+    return (
+        1.8f +
+            atom.activation.toFloat().coerceIn(0f, 1f) * 2.1f +
+            importance * 2.5f +
+            activity * .95f +
+            tierBonus
+        ) * depthScale.coerceIn(.72f, 1.38f)
 }
+
+private fun memoryVisualTime(atom: MemoryAtom): Long =
+    atom.occurredAt ?: atom.importedAt ?: atom.createdAt
+
+private fun hashSigned(value: String, salt: Int): Float = hash01(value, salt) * 2f - 1f
 
 private fun hash01(value: String, salt: Int): Float {
     var x = value.hashCode() xor salt
