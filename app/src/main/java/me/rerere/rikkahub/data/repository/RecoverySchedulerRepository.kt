@@ -64,6 +64,7 @@ class RecoverySchedulerRepository(
     private val alarmScheduler: RecoveryAlarmScheduler = RecoveryAlarmScheduler { },
     private val notifier: ReminderNotifier = ReminderNotifier { _, _ -> true },
     private val mailboxNotifier: MailboxLetterNotifier = MailboxLetterNotifier { true },
+    private val dynamicPostNotifier: DynamicPostNotifier = DynamicPostNotifier { _, _ -> true },
     private val permissionGate: RuntimePermissionGate = RuntimePermissionGate { null },
 ) {
     fun observeReminders(actorId: String): Flow<List<ReminderScheduleEntity>> {
@@ -214,6 +215,7 @@ class RecoverySchedulerRepository(
         var missed = 0
         var delivered = 0
         var published = 0
+        val postNotifications = mutableListOf<String>()
         val nextAt = database.withTransaction {
             dao.clearDerivedPending()
 
@@ -256,6 +258,9 @@ class RecoverySchedulerRepository(
                                     processedAt = now,
                                 )
                             )
+                            if (reason != RecoveryReconcileReason.RESTORE && post.authorId != INFOSET_USER_ACTOR_ID) {
+                                postNotifications += post.authorLabel
+                            }
                             published++
                         }
                     }
@@ -310,6 +315,9 @@ class RecoverySchedulerRepository(
                 }
             }
             next
+        }
+        postNotifications.forEach {
+            dynamicPostNotifier.notify(DynamicPostNotificationKind.NEW_POST, it)
         }
         alarmScheduler.replace(nextAt)
         return RecoveryReconcileResult(
