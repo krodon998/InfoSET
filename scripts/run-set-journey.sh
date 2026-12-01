@@ -2,6 +2,7 @@
 set -euo pipefail
 case "$1" in
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
+  video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
   *) exit 2 ;;
 esac
