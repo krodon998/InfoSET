@@ -324,7 +324,7 @@ jobs:
       - uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: ${{ startsWith(matrix.journey, 'video') && 'default' || 'google_apis' }}
+          target: ${{ (startsWith(matrix.journey, 'video') || matrix.journey == 'wanxiang') && 'default' || 'google_apis' }}
           arch: x86_64
           profile: pixel_6
           cores: 2

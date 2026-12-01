@@ -203,3 +203,5 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 R2 四环按「星核、叙说、同轨、衡准」从内至外、从上至下排列。分离态标签按环向右、左、右、左交替；同一环内的标签各占一行。进入页面保持当前状态，首次进入为同心圆。两态各点同轨信箱，回到万象应恢复点开时的状态。叙说视觉缺口依软件 R2 图册 §7.2：时间河、Aire 直排纸面、隐轻玻璃气泡。InfoOS 双气泡裁决不能作为 SET 验收；共享 CHAT 分段与精确引用仍为正式协议。
 
 全局轴依 R2 css/base.css 的 .axis-line、.axis-node 与 js/app.js 的 IS.moveAxisNode：横向底栏和纵向侧栏使用同一定位圆点、内芯与辉光，沿细线按 orbit 弹簧参数（阻尼比 0.75，刚度 120）移动；系统减少动态时直接落位。原生底色用轻薄渐变，不引入 Web 或着色器依赖。
+
+#294 完成中间节点版截图及手势短片，随后设备掉线。[中间版原始产物](https://github.com/krodon998/InfoSET/actions/runs/46551103513/artifacts/15441726943)。#295 万象专项的 launcher-focus.txt 记录 Pixel Launcher 无响应，未启动应用。另一导航专项在开屏后 ADB 255。[启动器前台记录](https://github.com/krodon998/InfoSET/actions/runs/46553278274/artifacts/15442642832)；[独立导航日志](https://github.com/krodon998/InfoSET/actions/runs/46553278274/artifacts/15443026719)。仅万象专项更换 API 35 AOSP Launcher，沿用相同产品代码、手势断言与证据格式。
