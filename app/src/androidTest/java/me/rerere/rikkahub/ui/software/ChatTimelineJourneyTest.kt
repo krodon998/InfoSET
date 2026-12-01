@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
@@ -70,7 +71,13 @@ class ChatTimelineJourneyTest {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         val distance = context.resources.displayMetrics.density * 64f
 
-        fun dragForPage(oldStart: Int) {
+        fun releaseDrag() = list.performTouchInput {
+            advanceEventTime(300)
+            moveBy(Offset.Zero)
+            up()
+        }
+
+        fun dragForPage(oldStart: Int, restorePage: (() -> Unit)? = null) {
             list.performScrollToIndex(6)
             assertEquals(0, indexOf(oldStart))
             val anchor = compose.onNode(row(oldStart + 8))
@@ -80,19 +87,30 @@ class ChatTimelineJourneyTest {
                 moveBy(Offset(0f, distance / 2))
                 moveBy(Offset(0f, distance / 2))
             }
+            var released = false
             try {
+                var retryTop: Float? = null
+                if (restorePage != null) {
+                    val retry = hasText("加载旧消息失败，点此重试")
+                    awaitNode(retry)
+                    releaseDrag()
+                    released = true
+                    assertEquals(0, indexOf(oldStart))
+                    assertEquals(-1, indexOf(oldStart - 1))
+                    retryTop = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                    restorePage()
+                    compose.onNode(retry).performClick()
+                }
                 compose.waitUntil(25_000) { indexOf(oldStart - 64) == 0 }
                 assertEquals(64, indexOf(oldStart))
-                val displacement = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top - before
+                val after = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                retryTop?.let { assertEquals("Retry moved the reading position", it, after, 1f) }
+                val displacement = after - before
                 assertTrue("Anchor moved by $displacement pixels after a $distance pixel drag",
                     displacement in (distance - slop - 3f)..(distance + 3f))
                 Log.i("ChatHistory", "Loaded page at ${oldStart - 64}, kept anchor ${oldStart + 8} (dy=$displacement)")
             } finally {
-                list.performTouchInput {
-                    advanceEventTime(300)
-                    moveBy(Offset.Zero)
-                    up()
-                }
+                if (!released) releaseDrag()
             }
         }
 
@@ -101,7 +119,15 @@ class ChatTimelineJourneyTest {
             awaitNode(row(199))
             assertEquals(63, indexOf(199))
             assertEquals(-1, indexOf(135))
-            dragForPage(136)
+            val dao = koin.get<AppDatabase>().messageNodeDao()
+            val row = runBlocking { dao.getNodesOfConversation(chat.id.toString()).first { it.nodeIndex == 100 } }
+            runBlocking { dao.update(row.copy(messages = "{")) }
+            try {
+                dragForPage(136) { runBlocking { dao.update(row) } }
+            } finally {
+                runBlocking { dao.update(row) }
+            }
+            Log.i("ChatHistory", "Retried the same failed page and kept the original bubble position")
             dragForPage(72)
             list.performScrollToIndex(indexOf(20))
             assertEquals(-1, indexOf(0))

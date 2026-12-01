@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -58,7 +60,22 @@ class MessageTimelinePageTest {
                 val first = vm.conversation.first { it.messageNodes.size == 64 }
                 assertEquals(original.messageNodes.takeLast(64).map { it.id }, first.messageNodes.map { it.id })
                 vm.updateDraftFolder(null)
+                val dao = koin.get<AppDatabase>().messageNodeDao()
+                val row = dao.getNodesOfConversation(original.id.toString()).first { it.nodeIndex == 60 }
+                dao.update(row.copy(messages = "{"))
+                try {
+                    vm.prependHistory()
+                    assertEquals(first.messageNodes.first().id, vm.failedHistoryPage)
+                    assertEquals(first.messageNodes, vm.conversation.value.messageNodes)
+                } finally {
+                    dao.update(row)
+                }
+                val failedAt = requireNotNull(vm.failedHistoryPage)
                 vm.prependHistory()
+                assertEquals(failedAt, vm.failedHistoryPage)
+                listOf(async { vm.prependHistory(failedAt) }, async { vm.prependHistory(failedAt) }).awaitAll()
+                vm.prependHistory(failedAt)
+                assertEquals(null, vm.failedHistoryPage)
                 val older = vm.conversation.first { it.messageNodes.size == 128 }
                 assertEquals(original.messageNodes.takeLast(128).map { it.id }, older.messageNodes.map { it.id })
                 assertTrue(!vm.sessionReady.value)

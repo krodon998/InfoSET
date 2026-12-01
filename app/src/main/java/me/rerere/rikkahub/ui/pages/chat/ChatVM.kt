@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.repository.ChatTimelineWindow
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -97,22 +96,35 @@ class ChatVM(
         return live.value
     }
 
-    suspend fun prependHistory() = pageMutex.withLock {
-        val current = window.value ?: return@withLock
-        val before = current.oldestNodeId ?: return@withLock
-        if (sessionReady.value) return@withLock
+    var failedHistoryPage by mutableStateOf<Uuid?>(null)
+        private set
+
+    suspend fun prependHistory(retryAt: Uuid? = null) {
+        if (!pageMutex.tryLock()) return
         try {
-            val older = conversationRepo.readTimelinePage(_conversationId, before)
-            if (!sessionReady.value) window.value = ChatTimelineWindow(
-                current.display.copy(messageNodes = older.nodes + current.display.messageNodes),
-                older.oldestNodeId,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            chatService.addError(e, _conversationId)
+            val current = window.value ?: return
+            val before = current.oldestNodeId ?: return
+            if (sessionReady.value || failedHistoryPage != retryAt || (retryAt != null && before != retryAt)) return
+            val older = try {
+                conversationRepo.readTimelinePage(_conversationId, before)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!sessionReady.value) failedHistoryPage = before
+                return
+            }
+            if (!sessionReady.value) {
+                window.value = ChatTimelineWindow(
+                    current.display.copy(messageNodes = older.nodes + current.display.messageNodes),
+                    older.oldestNodeId,
+                )
+                failedHistoryPage = null
+            }
+        } finally {
+            pageMutex.unlock()
         }
     }
+
     var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
@@ -165,6 +177,7 @@ class ChatVM(
                 settingsStore.selectAssistant(display.assistantId)
                 window.value = first.copy(display = display)
                 sessionReady.first { it }
+                failedHistoryPage = null
                 window.value = null
             }
         }
