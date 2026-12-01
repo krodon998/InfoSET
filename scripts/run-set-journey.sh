@@ -9,6 +9,7 @@ case "$1" in
   moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
+  archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
   surface-restart) class=SoftwareRestartJourneyTest; method=reopenNineSurfacesAfterProcessStop ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;

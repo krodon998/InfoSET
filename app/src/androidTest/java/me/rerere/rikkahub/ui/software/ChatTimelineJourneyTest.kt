@@ -8,10 +8,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
@@ -23,6 +28,7 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.ui.hooks.readStringPreference
@@ -57,9 +63,6 @@ class ChatTimelineJourneyTest {
         )
         messages[20] = messages[20].copy(annotations = listOf(reference))
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner).updateCurrentMessages(messages)
-        val preference = "infoset.primaryConversationId.$owner"
-        val previous = context.readStringPreference(preference)
-        val last = context.readStringPreference("lastConversationId")
         val listTag = hasTestTag("chat.timeline")
         val list = compose.onNode(listTag)
         fun indexOf(i: Int) = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[i].id)
@@ -93,6 +96,63 @@ class ChatTimelineJourneyTest {
             }
         }
 
+        withPrimaryChat(chat) {
+            awaitNode(listTag)
+            awaitNode(row(199))
+            assertEquals(63, indexOf(199))
+            assertEquals(-1, indexOf(135))
+            dragForPage(136)
+            dragForPage(72)
+            list.performScrollToIndex(indexOf(20))
+            assertEquals(-1, indexOf(0))
+            compose.onNode(hasText(reference.previewSnapshot)).performTouchInput { click() }
+            awaitNode(row(0))
+            compose.onNode(row(0)).assertIsDisplayed()
+            compose.onNode(hasText("历史消息 0")).assertIsDisplayed()
+            Log.i("ChatHistory", "Opened quoted original outside both loaded pages")
+        }
+    }
+
+    @Test
+    fun archiveSearchOpensOlderUnselectedMessage() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val keyword = "archivetimelineprobe"
+        val original = "A saved $keyword from the older branch"
+        val target = MessageNode(messages = listOf(UIMessage.user("默认版本"), UIMessage.user(original)))
+        val nodes = (0 until 140).map { if (it == 4) target else MessageNode.of(UIMessage.user("历史消息 $it")) }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner).copy(title = "跨页搜索验收", messageNodes = nodes)
+        withPrimaryChat(chat) {
+            val timeline = compose.onNode(hasTestTag("chat.timeline"))
+            awaitNode(hasTestTag("chat.node.${nodes.last().id}"))
+            val indexForKey = timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            assertEquals(63, indexForKey(nodes.last().id))
+            assertEquals(-1, indexForKey(target.id))
+
+            for (entry in listOf(hasContentDescription("聊天设置"), hasText("查找聊天记录"))) {
+                awaitNode(entry)
+                compose.onNode(entry).performClick()
+            }
+            val search = hasSetTextAction()
+            awaitNode(search)
+            compose.onNode(search).performTextReplacement(keyword)
+            compose.onNode(search).performImeAction()
+            val hit = hasText(chat.title) and hasText(keyword, substring = true)
+            awaitNode(hit)
+            compose.onNode(hit).performClick()
+
+            val originalInChat = hasText(original) and hasAnyAncestor(hasTestTag("chat.node.${target.id}"))
+            awaitNode(originalInChat)
+            compose.onNode(originalInChat).assertIsDisplayed()
+            Log.i("ChatHistory", "Opened the older branch from Archive search outside the initial page")
+        }
+    }
+
+    private fun withPrimaryChat(chat: Conversation, checkChat: () -> Unit) {
+        val koin = GlobalContext.get()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preference = "infoset.primaryConversationId.${chat.assistantId}"
+        val previous = context.readStringPreference(preference)
+        val last = context.readStringPreference("lastConversationId")
         runBlocking { koin.get<ConversationRepository>().insertConversation(chat) }
         try {
             context.writeStringPreference(preference, chat.id.toString())
@@ -103,19 +163,7 @@ class ChatTimelineJourneyTest {
                     awaitNode(entry)
                     compose.onNode(entry).performClick()
                 }
-                awaitNode(listTag)
-                awaitNode(row(199))
-                assertEquals(63, indexOf(199))
-                assertEquals(-1, indexOf(135))
-                dragForPage(136)
-                dragForPage(72)
-                list.performScrollToIndex(indexOf(20))
-                assertEquals(-1, indexOf(0))
-                compose.onNode(hasText(reference.previewSnapshot)).performTouchInput { click() }
-                awaitNode(row(0))
-                compose.onNode(row(0)).assertIsDisplayed()
-                compose.onNode(hasText("历史消息 0")).assertIsDisplayed()
-                Log.i("ChatHistory", "Opened quoted original outside both loaded pages")
+                checkChat()
             }
         } finally {
             context.writeStringPreference(preference, previous)
