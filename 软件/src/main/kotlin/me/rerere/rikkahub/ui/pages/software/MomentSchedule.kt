@@ -57,7 +57,7 @@ internal fun MomentScheduleBox(
         QuietAction(
             if (editingScheduledAt == null) "定时当前动态" else "修改发布时间",
             {
-                pickMomentSchedule(context) { at ->
+                pickMomentSchedule(context, editingScheduledAt) { at ->
                     vm.scheduleCurrent(authorLabel, at, files)
                 }
             },

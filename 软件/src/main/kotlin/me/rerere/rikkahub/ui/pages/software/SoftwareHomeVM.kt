@@ -335,6 +335,8 @@ class SoftwareHomeVM(
                     state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
                     state["editingDraftId"] = id
                     state.set<Long?>("editingScheduledAt", null)
+                } else if (editingDraftId.value == id) {
+                    clearComposer()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
