@@ -5,8 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -47,8 +51,10 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
@@ -316,6 +322,14 @@ private fun ChatPageContent(
     val listScrolledUnderTopBar by remember(chatListState) {
         derivedStateOf { chatListState.canScrollBackward }
     }
+    val hiddenMessages = remember(conversation.messageNodes) {
+        conversation.messageNodes.flatMap { node ->
+            node.messages
+                .filter { it.id in node.hiddenMessageIds }
+                .map { message -> node.id to message }
+        }
+    }
+
     val questionnaireAnswers = remember(conversation.currentMessages) {
         conversation.currentMessages
             .asSequence()
@@ -353,6 +367,10 @@ private fun ChatPageContent(
                     currentChatModel = currentChatModel,
                     aireMood = aireMood,
                     aireMoment = aireMoment,
+                    hiddenMessages = hiddenMessages,
+                    onRestoreHidden = { nodeId, hiddenMessageId ->
+                        vm.setMessageHidden(nodeId, hiddenMessageId, false)
+                    },
                     onOpenMoment = { navController.navigate(Screen.SetMoments) },
                     onOpenSettings = {
                         navController.navigate(Screen.ChatSettings(assistant.id.toString()))
@@ -471,6 +489,13 @@ private fun ChatPageContent(
                     scope.launch {
                         val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
                         navigateToChatPage(navController, chatId = fork.id)
+                    }
+                },
+                onHide = { node ->
+                    if (loadingJob != null) {
+                        vm.showDeleteBlockedWhileGeneratingError()
+                    } else {
+                        vm.setMessageHidden(node.id, node.currentMessage.id, true)
                     }
                 },
                 onDelete = {
@@ -677,11 +702,14 @@ private fun TopBar(
     currentChatModel: Model?,
     aireMood: String?,
     aireMoment: String?,
+    hiddenMessages: List<Pair<Uuid, UIMessage>>,
+    onRestoreHidden: (Uuid, Uuid) -> Unit,
     onOpenMoment: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
     var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
+    var hiddenOpen by remember(assistant.id) { mutableStateOf(false) }
     if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, actorControls = { home, grant ->
         me.rerere.rikkahub.ui.pages.home.VaultActorControls(vaultBrain, home, grant)
     }, onClose = { vaultOpen = false })
@@ -705,6 +733,47 @@ private fun TopBar(
             },
             dismissButton = {
                 TextButton(onClick = { sharedStateOpen = false }) { Text("关闭") }
+            },
+        )
+    }
+    if (hiddenOpen) {
+        AlertDialog(
+            onDismissRequest = { hiddenOpen = false },
+            title = { Text("隐藏的消息 · " + hiddenMessages.size) },
+            text = {
+                if (hiddenMessages.isEmpty()) {
+                    Text("没有隐藏消息。")
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                        items(
+                            items = hiddenMessages,
+                            key = { pair -> pair.first.toString() + ":" + pair.second.id.toString() },
+                        ) { (nodeId, message) ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Text(
+                                    if (message.role == MessageRole.USER) "我" else assistant.name.ifBlank { "Aire" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                Text(
+                                    message.parts.filterIsInstance<UIMessagePart.Text>()
+                                        .joinToString(" ") { it.text }
+                                        .replace('\n', ' ')
+                                        .take(120)
+                                        .ifBlank { "结构化 / 附件消息" },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                TextButton(
+                                    onClick = { onRestoreHidden(nodeId, message.id) },
+                                ) { Text("恢复到时间线") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { hiddenOpen = false }) { Text("关闭") }
             },
         )
     }
@@ -745,6 +814,11 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
+                if (hiddenMessages.isNotEmpty()) {
+                    TextButton(onClick = { hiddenOpen = true }) {
+                        Text("隐藏 " + hiddenMessages.size)
+                    }
+                }
                 IconButton(onClick = { vaultOpen = true }) { Icon(HugeIcons.Key01, "受保护阅读") }
                 IconButton(
                     onClick = onOpenSettings,
