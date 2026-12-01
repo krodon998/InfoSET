@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
 enum class RuntimeReconcileTrigger {
+    PROCESS_START,
     APP_START,
     RESTORE,
     PROVIDER_CHANGED,
@@ -351,11 +352,51 @@ class ModelRoutingEngine(
         return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
     }
 
+    suspend fun markToolStarted(
+        taskId: String,
+        toolName: String,
+        toolKey: String,
+        autoRetryAllowed: Boolean,
+    ): RuntimeTaskExecution {
+        val now = System.currentTimeMillis()
+        val state = runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.taskId != taskId) task else task.copy(
+                    status = RuntimeExecutionStatus.RUNNING,
+                    activeToolKey = toolKey,
+                    activeToolName = toolName,
+                    toolAutoRetryAllowed = autoRetryAllowed,
+                    waitingToolKey = null,
+                    waitingToolName = null,
+                    waitingReason = null,
+                    updatedAt = now,
+                )
+            })
+        }
+        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+    }
+
+    suspend fun markToolFinished(taskId: String, toolKey: String): RuntimeTaskExecution {
+        val now = System.currentTimeMillis()
+        val state = runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.taskId != taskId || task.activeToolKey != toolKey) task else task.copy(
+                    activeToolKey = null,
+                    activeToolName = null,
+                    toolAutoRetryAllowed = false,
+                    updatedAt = now,
+                )
+            })
+        }
+        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+    }
+
     suspend fun waitForTool(
         taskId: String,
         toolKey: String,
         reason: String,
         autoRetryAllowed: Boolean,
+        toolName: String? = null,
     ): RuntimeTaskExecution {
         val now = System.currentTimeMillis()
         val state = runtimeStore.update { current ->
@@ -367,7 +408,10 @@ class ModelRoutingEngine(
                     waitingFingerprint = null,
                     resumeClaimId = null,
                     waitingToolKey = toolKey,
+                    waitingToolName = toolName ?: task.activeToolName,
                     toolAutoRetryAllowed = autoRetryAllowed,
+                    activeToolKey = null,
+                    activeToolName = null,
                     updatedAt = now,
                 )
             })
@@ -459,6 +503,7 @@ class ModelRoutingEngine(
      */
     suspend fun reconcile(trigger: RuntimeReconcileTrigger): List<String> {
         settingsStore.awaitLoaded()
+        if (trigger == RuntimeReconcileTrigger.PROCESS_START) recoverInterruptedRunning()
         val current = runtimeStore.state.value
         val readyIds = mutableListOf<String>()
         for (task in current.tasks) {
@@ -478,7 +523,8 @@ class ModelRoutingEngine(
                     RuntimeReconcileTrigger.LOGIN_CHANGED,
                     RuntimeReconcileTrigger.MANUAL,
                 ) && changed
-                else -> changed || trigger == RuntimeReconcileTrigger.MANUAL
+                else -> changed || trigger == RuntimeReconcileTrigger.MANUAL ||
+                    trigger == RuntimeReconcileTrigger.PROCESS_START
             }
             if (!mayRetry) continue
             val now = System.currentTimeMillis()
@@ -503,6 +549,112 @@ class ModelRoutingEngine(
             readyIds += task.taskId
         }
         return readyIds
+    }
+
+    suspend fun readyInterruptedTool(taskId: String): RuntimeTaskExecution? {
+        var ready: RuntimeTaskExecution? = null
+        runtimeStore.update { state ->
+            state.copy(tasks = state.tasks.map { task ->
+                if (task.taskId == taskId &&
+                    task.status == RuntimeExecutionStatus.WAITING_TOOL &&
+                    task.waitingReason == "process_interrupted_tool_confirmation"
+                ) {
+                    task.copy(
+                        status = RuntimeExecutionStatus.READY_TO_RESUME,
+                        waitingReason = null,
+                        waitingToolKey = null,
+                        waitingToolName = null,
+                        resumeClaimId = null,
+                        attemptEpoch = task.attemptEpoch + 1,
+                        updatedAt = System.currentTimeMillis(),
+                    ).also { ready = it }
+                } else task
+            })
+        }
+        return ready
+    }
+
+    private suspend fun recoverInterruptedRunning() {
+        val interrupted = runtimeStore.state.value.tasks.filter { it.status == RuntimeExecutionStatus.RUNNING }
+        if (interrupted.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val attemptIds = interrupted.mapNotNull { it.currentAttemptId }.toSet()
+        runtimeStore.update { state ->
+            state.copy(
+                attempts = state.attempts.map { attempt ->
+                    if (attempt.id in attemptIds && attempt.status == ModelAttemptStatus.RUNNING) {
+                        attempt.copy(
+                            status = ModelAttemptStatus.CANCELLED,
+                            failureReason = "process_interrupted",
+                            endedAt = now,
+                        )
+                    } else attempt
+                },
+                tasks = state.tasks.map { task ->
+                    if (task.status != RuntimeExecutionStatus.RUNNING) return@map task
+                    when {
+                        task.currentAttemptId != null -> task.copy(
+                            status = RuntimeExecutionStatus.WAITING_MODEL,
+                            currentAttemptId = null,
+                            waitingReason = "process_interrupted_model",
+                            waitingFingerprint = null,
+                            resumeClaimId = null,
+                            updatedAt = now,
+                        )
+                        task.activeToolKey != null && task.toolAutoRetryAllowed -> task.copy(
+                            status = RuntimeExecutionStatus.READY_TO_RESUME,
+                            waitingReason = null,
+                            waitingToolKey = null,
+                            waitingToolName = null,
+                            activeToolKey = null,
+                            activeToolName = null,
+                            resumeClaimId = null,
+                            attemptEpoch = task.attemptEpoch + 1,
+                            updatedAt = now,
+                        )
+                        task.activeToolKey != null -> task.copy(
+                            status = RuntimeExecutionStatus.WAITING_TOOL,
+                            waitingReason = "process_interrupted_tool_confirmation",
+                            waitingToolKey = task.activeToolKey,
+                            waitingToolName = task.activeToolName,
+                            activeToolKey = null,
+                            activeToolName = null,
+                            resumeClaimId = null,
+                            updatedAt = now,
+                        )
+                        else -> task.copy(
+                            status = RuntimeExecutionStatus.READY_TO_RESUME,
+                            resumeClaimId = null,
+                            attemptEpoch = task.attemptEpoch + 1,
+                            updatedAt = now,
+                        )
+                    }
+                },
+            )
+        }
+        attemptIds.forEach { attemptId ->
+            runtimeFacts.finishAttempt(
+                attemptId = attemptId,
+                status = ModelAttemptStatus.CANCELLED,
+                failureReason = "process_interrupted",
+                finishedAt = now,
+            )
+        }
+        interrupted.forEach { task ->
+            daddyHome.recordAudit(
+                action = "PROCESS_RECOVERY",
+                sourceRef = "task:${task.taskId}",
+                targetRef = task.activeToolKey?.let { "tool:$it" } ?: "step:${task.currentStepKey}",
+                result = "WAITING",
+                detail = when {
+                    task.currentAttemptId != null -> "model_interrupted"
+                    task.activeToolKey != null && task.toolAutoRetryAllowed -> "safe_tool_resume"
+                    task.activeToolKey != null -> "tool_confirmation_required"
+                    else -> "step_resume"
+                },
+                executionSource = "RUNTIME",
+            )
+        }
     }
 
     /** Atomic resume claim: the same task can be claimed once per reconcile. */

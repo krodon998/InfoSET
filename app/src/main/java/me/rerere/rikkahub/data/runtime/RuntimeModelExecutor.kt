@@ -119,16 +119,31 @@ class RuntimeModelExecutor(
         )
     }
 
+    suspend fun markToolStarted(
+        taskId: String,
+        toolName: String,
+        toolKey: String,
+        autoRetryAllowed: Boolean,
+    ) = routingEngine.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+
+    suspend fun markToolFinished(taskId: String, toolKey: String) =
+        routingEngine.markToolFinished(taskId, toolKey)
+
+    suspend fun readyInterruptedTool(taskId: String) =
+        routingEngine.readyInterruptedTool(taskId)
+
     suspend fun waitForTool(
         taskId: String,
         toolKey: String,
         reason: String,
         autoRetryAllowed: Boolean,
+        toolName: String? = null,
     ): RuntimeTaskExecution = routingEngine.waitForTool(
         taskId = taskId,
         toolKey = toolKey,
         reason = reason,
         autoRetryAllowed = autoRetryAllowed,
+        toolName = toolName,
     )
 
     suspend fun completeTask(taskId: String) {
