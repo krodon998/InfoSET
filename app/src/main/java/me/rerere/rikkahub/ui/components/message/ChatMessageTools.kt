@@ -79,7 +79,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
     val loading = !tool.isFinished
     ChainOfThoughtStep(
         icon = {
-            if (loading) {
+            if (effectiveLoading) {
                 DotLoading(size = 10.dp)
             } else {
                 Icon(
@@ -95,7 +95,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
                 text = stringResource(R.string.chat_message_tool_call_generic, tool.toolName),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.shimmer(isLoading = loading),
+                modifier = Modifier.shimmer(isLoading = effectiveLoading),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -203,10 +203,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
-    val duration = rememberToolDuration(tool, loading)
+    val childTools = tool.output.filterIsInstance<UIMessagePart.Tool>()
+    val treeBusy = childTools.any(UIMessagePart.Tool::hasUnfinishedToolTree)
+    val effectiveLoading = loading || treeBusy
+    val duration = rememberToolDuration(tool, effectiveLoading)
 
-    // 摘要由注册的渲染器决定; 图片输出与拒绝原因为所有工具通用
-    val hasExtraContent = renderer.hasSummary(context) || isDenied || images.isNotEmpty()
+    // 摘要由注册的渲染器决定; 图片、拒绝原因与嵌套工具树为所有工具通用
+    val hasExtraContent = renderer.hasSummary(context) || isDenied || images.isNotEmpty() || childTools.isNotEmpty()
 
     ControlledChainOfThoughtStep(
         expanded = expanded,
@@ -279,6 +282,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     renderer.Summary(context)
+                    if (childTools.isNotEmpty()) {
+                        NestedToolTree(childTools)
+                    }
                     if (images.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -341,6 +347,53 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         )
     }
 }
+
+private fun UIMessagePart.Tool.hasUnfinishedToolTree(): Boolean {
+    if (!isExecuted && approvalState !is ToolApprovalState.Denied && approvalState !is ToolApprovalState.Answered) {
+        return true
+    }
+    return output.filterIsInstance<UIMessagePart.Tool>().any(UIMessagePart.Tool::hasUnfinishedToolTree)
+}
+
+@Composable
+private fun NestedToolTree(
+    tools: List<UIMessagePart.Tool>,
+    depth: Int = 0,
+) {
+    if (depth >= MAX_NESTED_TOOL_DEPTH) {
+        Text(
+            text = "… 更深的子步骤已折叠",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(start = (depth * 12).dp),
+    ) {
+        tools.forEach { child ->
+            val state = when {
+                child.isPending -> "等待确认"
+                child.hasUnfinishedToolTree() -> "进行中"
+                child.approvalState is ToolApprovalState.Denied -> "已拒绝"
+                child.isExecuted -> "完成"
+                else -> "等待执行"
+            }
+            Text(
+                text = "↳ ${child.toolName} · $state",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val grandchildren = child.output.filterIsInstance<UIMessagePart.Tool>()
+            if (grandchildren.isNotEmpty()) {
+                NestedToolTree(grandchildren, depth + 1)
+            }
+        }
+    }
+}
+
+private const val MAX_NESTED_TOOL_DEPTH = 12
 
 /**
  * 工具执行耗时；执行中随时间刷新，没有计时（拒绝、问答、旧消息）时为 null
