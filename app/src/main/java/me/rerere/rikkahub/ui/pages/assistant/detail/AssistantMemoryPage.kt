@@ -158,6 +158,7 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                 when (MemoryTab.entries[page]) {
                     MemoryTab.OVERVIEW -> MemoryOverviewTab(
                         assistant = assistant,
+                        memoryId = vm.memoryId,
                         atoms = memoryAtoms,
                         showStarMap = libraryKey != null,
                         atomCount = memoryAtoms.size,
@@ -207,6 +208,7 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
 @Composable
 private fun MemoryOverviewTab(
     assistant: Assistant,
+    memoryId: String,
     atoms: List<MemoryAtom>,
     showStarMap: Boolean,
     atomCount: Int,
@@ -229,6 +231,7 @@ private fun MemoryOverviewTab(
     ) {
         if (showStarMap) {
             MemoryStarMap(
+                memoryId = memoryId,
                 atoms = atoms,
                 modifier = Modifier.fillMaxWidth(),
                 onOpenMarkdownSource = onOpenMarkdownSource,
