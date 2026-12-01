@@ -368,7 +368,7 @@ class ModelRoutingEngine(
                     toolAutoRetryAllowed = false,
                     activeToolKey = null,
                     activeToolName = null,
-                    attemptEpoch = if (nextStepKey == null) task.attemptEpoch else 0,
+                    attemptEpoch = if (nextStepKey == null) task.attemptEpoch else task.attemptEpoch + 1,
                     completedStepKeys = if (task.currentStepKey in task.completedStepKeys) {
                         task.completedStepKeys
                     } else {
