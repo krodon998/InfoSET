@@ -15,6 +15,8 @@ import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointStatuses
 import me.rerere.rikkahub.data.db.entity.SchedulerDependencyEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerSourceKinds
+import me.rerere.rikkahub.data.event.AppEvent
+import me.rerere.rikkahub.data.event.AppEventBus
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.time.Clock
@@ -65,6 +67,7 @@ class RecoverySchedulerRepository(
     private val notifier: ReminderNotifier = ReminderNotifier { _, _ -> true },
     private val mailboxNotifier: MailboxLetterNotifier = MailboxLetterNotifier { true },
     private val permissionGate: RuntimePermissionGate = RuntimePermissionGate { null },
+    private val eventBus: AppEventBus? = null,
 ) {
     fun observeReminders(actorId: String): Flow<List<ReminderScheduleEntity>> {
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -245,6 +248,7 @@ class RecoverySchedulerRepository(
                     }
                     scheduledAt <= now -> {
                         if (dynamicPostDao.publishDue(post.id, now, now) == 1) {
+                            emitPublishedPost(post.copy(status = me.rerere.rikkahub.data.db.entity.DynamicPostStatuses.PUBLISHED, publishedAt = now, updatedAt = now))
                             dao.upsertCheckpoint(
                                 checkpoint(
                                     sourceKind = SchedulerSourceKinds.DYNAMIC_POST,
@@ -320,6 +324,21 @@ class RecoverySchedulerRepository(
             delivered,
             published,
             nextAt,
+        )
+    }
+
+    private fun emitPublishedPost(post: me.rerere.rikkahub.data.db.entity.DynamicPostEntity) {
+        if (post.authorId == INFOSET_USER_ACTOR_ID) return
+        eventBus?.tryEmit(
+            AppEvent.NowActivity(
+                eventId = post.id,
+                kind = "POST",
+                postId = post.id,
+                actorId = post.authorId,
+                actorLabel = post.authorLabel,
+                targetActorId = INFOSET_USER_ACTOR_ID,
+                contentPreview = post.body,
+            )
         )
     }
 
