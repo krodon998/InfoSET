@@ -93,6 +93,16 @@ fun Settings.withOperationModelPool(
     )
 }
 
+fun Settings.withoutOperationModelPool(operation: ModelOperation): Settings {
+    if (modelRoutingPolicy.pools.none { it.operation == operation }) return this
+    return copy(
+        modelRoutingPolicy = modelRoutingPolicy.copy(
+            version = modelRoutingPolicy.version + 1L,
+            pools = modelRoutingPolicy.pools.filterNot { it.operation == operation },
+        )
+    )
+}
+
 private fun Settings.legacyCandidate(operation: ModelOperation): ModelCandidateRef? {
     val modelId = when (operation) {
         ModelOperation.CHAT -> chatModelId

@@ -84,6 +84,7 @@ import kotlinx.coroutines.flow.collectLatest
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
@@ -166,6 +167,7 @@ fun ChatInput(
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    val reasoningChoices = chatModel?.supportedReasoningLevels() ?: listOf(ReasoningLevel.OFF)
     fun sendMessage() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
@@ -279,7 +281,7 @@ fun ChatInput(
                         ModelHoldPickerButton(
                             state = modelListState,
                             reasoningLevel = assistant.reasoningLevel,
-                            reasoningEnabled = chatModel?.abilities?.contains(ModelAbility.REASONING) == true,
+                            reasoningChoices = reasoningChoices,
                             onUpdateReasoningLevel = {
                                 onUpdateAssistant(assistant.copy(reasoningLevel = it))
                             },
@@ -329,7 +331,6 @@ fun ChatInput(
     )
 }
 
-private val reasoningHoldChoices = ReasoningLevel.entries
 private val ReasoningHoldRowHeight = 42.dp
 private val ReasoningHoldPopupWidth = 116.dp
 private val HoldTargetGap = 10.dp
@@ -338,17 +339,19 @@ private val HoldTargetGap = 10.dp
 private fun ModelHoldPickerButton(
     state: ModelListState,
     reasoningLevel: ReasoningLevel,
-    reasoningEnabled: Boolean,
+    reasoningChoices: List<ReasoningLevel>,
     onUpdateReasoningLevel: (ReasoningLevel) -> Unit,
 ) {
     val model = state.currentModel
+    val choices = reasoningChoices.distinct().ifEmpty { listOf(ReasoningLevel.OFF) }
+    val reasoningEnabled = choices.size > 1
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val buttonSize = 48.dp
     val rowHeightPx = with(density) { ReasoningHoldRowHeight.toPx() }
     val popupWidthPx = with(density) { ReasoningHoldPopupWidth.toPx() }
     val gapPx = with(density) { HoldTargetGap.toPx() }
-    val popupHeightPx = rowHeightPx * reasoningHoldChoices.size
+    val popupHeightPx = rowHeightPx * choices.size
     var holding by remember { mutableStateOf(false) }
     var highlightedIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -357,7 +360,7 @@ private fun ModelHoldPickerButton(
         modifier = Modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .pointerInput(reasoningEnabled) {
+            .pointerInput(reasoningEnabled, choices) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val pointerId = down.id
@@ -404,7 +407,7 @@ private fun ModelHoldPickerButton(
                             y = change.position.y,
                             popupWidth = popupWidthPx,
                             rowHeight = rowHeightPx,
-                            choiceCount = reasoningHoldChoices.size,
+                            choiceCount = choices.size,
                             gap = gapPx,
                         )
                         highlightedIndex = index
@@ -414,7 +417,7 @@ private fun ModelHoldPickerButton(
                         previousIndex = index
                         change.consume()
                         if (!change.pressed) {
-                            index?.let { onUpdateReasoningLevel(reasoningHoldChoices[it]) }
+                            index?.let { onUpdateReasoningLevel(choices[it]) }
                             break
                         }
                     }
@@ -459,7 +462,7 @@ private fun ModelHoldPickerButton(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Column {
-                        reasoningHoldChoices.forEachIndexed { index, level ->
+                        choices.forEachIndexed { index, level ->
                             Surface(
                                 color = if (highlightedIndex == index) {
                                     MaterialTheme.colorScheme.primaryContainer

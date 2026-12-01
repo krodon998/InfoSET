@@ -48,22 +48,21 @@ import me.rerere.ui.icons.ReasoningLow
 import me.rerere.ui.icons.ReasoningMedium
 import kotlin.math.roundToInt
 
-private val levels = ReasoningLevel.entries
-private val levelCount = levels.size
-private val levelShapes = levels.map { it.shape() }
-
 @Composable
 fun ReasoningButton(
     modifier: Modifier = Modifier,
     onlyIcon: Boolean = false,
     reasoningLevel: ReasoningLevel,
+    levels: List<ReasoningLevel> = ReasoningLevel.entries,
     onUpdateReasoningLevel: (ReasoningLevel) -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
 
-    if (showPicker) {
+    val availableLevels = levels.distinct().ifEmpty { listOf(ReasoningLevel.OFF) }
+    if (showPicker && availableLevels.size > 1) {
         ReasoningPicker(
             reasoningLevel = reasoningLevel,
+            levels = availableLevels,
             onDismissRequest = { showPicker = false },
             onUpdateReasoningLevel = onUpdateReasoningLevel
         )
@@ -71,7 +70,7 @@ fun ReasoningButton(
 
     ToggleSurface(
         checked = reasoningLevel.isEnabled,
-        onClick = { showPicker = true },
+        onClick = { if (availableLevels.size > 1) showPicker = true },
         modifier = modifier,
     ) {
         Row(
@@ -93,21 +92,25 @@ fun ReasoningButton(
 @Composable
 fun ReasoningPicker(
     reasoningLevel: ReasoningLevel,
+    levels: List<ReasoningLevel> = ReasoningLevel.entries,
     onDismissRequest: () -> Unit = {},
     onUpdateReasoningLevel: (ReasoningLevel) -> Unit,
 ) {
-    val currentIndex = levels.indexOf(reasoningLevel).coerceAtLeast(0)
-    val sliderState = remember {
+    val availableLevels = levels.distinct().ifEmpty { listOf(ReasoningLevel.OFF, ReasoningLevel.AUTO) }
+    val levelCount = availableLevels.size
+    val levelShapes = availableLevels.map { it.shape() }
+    val currentIndex = availableLevels.indexOf(reasoningLevel).takeIf { it >= 0 } ?: 0
+    val sliderState = remember(availableLevels) {
         SliderState(
             value = currentIndex.toFloat(),
             trackRange = 0f..(levelCount - 1).toFloat(),
-            steps = levelCount - 2,
+            steps = (levelCount - 2).coerceAtLeast(0),
         )
     }
     val interactionSource = remember { MutableInteractionSource() }
     val hapticFeedback = LocalHapticFeedback.current
     // 拖动过程中就跟随滑块预览，松手后才真正提交
-    val previewLevel = levels[sliderState.value.roundToInt().coerceIn(0, levelCount - 1)]
+    val previewLevel = availableLevels[sliderState.value.roundToInt().coerceIn(0, levelCount - 1)]
 
     LaunchedEffect(currentIndex) {
         sliderState.value = currentIndex.toFloat()
@@ -139,7 +142,7 @@ fun ReasoningPicker(
                 // 等级越高形状越「激烈」
                 PickerHero(
                     shapes = levelShapes,
-                    index = levels.indexOf(previewLevel),
+                    index = availableLevels.indexOf(previewLevel),
                     icon = previewLevel.icon(),
                     containerColor = when {
                         !previewLevel.isEnabled -> MaterialTheme.colorScheme.surfaceContainerHighest
@@ -160,7 +163,7 @@ fun ReasoningPicker(
                 onValueChangeFinished = {
                     val snappedIndex = sliderState.value.roundToInt().coerceIn(0, levelCount - 1)
                     sliderState.value = snappedIndex.toFloat()
-                    onUpdateReasoningLevel(levels[snappedIndex])
+                    onUpdateReasoningLevel(availableLevels[snappedIndex])
                 },
                 modifier = Modifier.fillMaxWidth(),
                 interactionSource = interactionSource,

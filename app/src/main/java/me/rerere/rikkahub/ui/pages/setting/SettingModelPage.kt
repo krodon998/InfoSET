@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiBrain01
 import me.rerere.hugeicons.stroke.AiEditing
@@ -183,6 +184,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     trailingContent = {
                         ReasoningButton(
                             reasoningLevel = settings.fastModelReasoningLevel,
+                            levels = fastModel.currentModel?.supportedReasoningLevels().orEmpty(),
                             onUpdateReasoningLevel = {
                                 vm.updateSettings { latest -> latest.copy(fastModelReasoningLevel = it) }
                             },

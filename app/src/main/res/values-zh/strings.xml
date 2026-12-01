@@ -2167,4 +2167,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
     <string name="chat_page_reply_whole">回复整条消息</string>
     <string name="chat_page_reply_part">回复第 %1$d 个气泡</string>
     <string name="chat_page_reply_to">正在回复 %1$s</string>
+  <string name="setting_model_routing_title">模型调度</string>
+  <string name="setting_model_routing_desc">分别选择各操作允许使用的模型范围，由 Aire 在运行时决定调用顺序。</string>
+  <string name="setting_model_routing_policy_version">策略版本 %1$d</string>
+  <string name="setting_model_routing_inherited">尚未单独配置，当前沿用已有默认模型</string>
+  <string name="setting_model_routing_allowed_count">已允许 %1$d 个模型</string>
+  <string name="setting_model_routing_reset">沿用默认</string>
+  <string name="setting_model_routing_save">保存候选池</string>
 </resources>

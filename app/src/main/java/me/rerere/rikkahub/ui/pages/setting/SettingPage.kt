@@ -548,6 +548,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.ASSISTANTS -> Screen.Assistant
         SettingDestination.EXTENSIONS -> Screen.Extensions
         SettingDestination.MODELS -> Screen.SettingModels
+        SettingDestination.MODEL_ROUTING -> Screen.SettingModelRouting
         SettingDestination.PROVIDERS -> Screen.SettingProvider
         SettingDestination.SEARCH_SERVICE -> Screen.SettingSearch
         SettingDestination.SPEECH -> Screen.SettingSpeech

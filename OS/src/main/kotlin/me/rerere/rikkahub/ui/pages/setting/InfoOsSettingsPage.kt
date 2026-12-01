@@ -501,6 +501,12 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
+                            onClick = { navController.navigate(Screen.SettingModelRouting) },
+                            headlineContent = { Text(stringResource(R.string.setting_model_routing_title)) },
+                            supportingContent = { Text(stringResource(R.string.setting_model_routing_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.SettingProvider) },
                             headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_providers_desc)) },
