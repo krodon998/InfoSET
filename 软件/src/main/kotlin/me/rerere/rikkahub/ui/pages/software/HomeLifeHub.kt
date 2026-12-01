@@ -173,7 +173,10 @@ internal fun HomeLifeHub(
         MomentSharedStateSummary(authorLabel)
 
         val activeTasks = projection.runtime.tasks.filterNot { it.status.isTerminal() }
-        val waitingTasks = activeTasks.count { it.status != RuntimeExecutionStatus.RUNNING }
+        val permissionWaiting = activeTasks.count { it.status == RuntimeExecutionStatus.WAITING_PERMISSION }
+        val modelWaiting = activeTasks.count { it.status == RuntimeExecutionStatus.WAITING_MODEL }
+        val toolWaiting = activeTasks.count { it.status == RuntimeExecutionStatus.WAITING_TOOL }
+        val readyToResume = activeTasks.count { it.status == RuntimeExecutionStatus.READY_TO_RESUME }
         val currentAttemptIds = activeTasks.mapNotNull { it.currentAttemptId }.toSet()
         val currentModel = projection.runtime.attempts
             .filter { it.id in currentAttemptIds }
@@ -181,7 +184,10 @@ internal fun HomeLifeHub(
             ?.modelName
         val runtimeText = when {
             activeTasks.isEmpty() -> "Runtime · 空闲"
-            waitingTasks > 0 -> "Runtime · ${activeTasks.size} 项进行中 · $waitingTasks 项等待"
+            permissionWaiting > 0 -> "Runtime · $permissionWaiting 项等待权限"
+            modelWaiting > 0 -> "Runtime · $modelWaiting 项等待模型"
+            toolWaiting > 0 -> "Runtime · $toolWaiting 项等待工具"
+            readyToResume > 0 -> "Runtime · $readyToResume 项可以恢复"
             currentModel != null -> "Runtime · ${activeTasks.size} 项进行中 · $currentModel"
             else -> "Runtime · ${activeTasks.size} 项进行中"
         }
