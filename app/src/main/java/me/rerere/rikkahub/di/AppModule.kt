@@ -115,6 +115,7 @@ val appModule = module {
             atomicMemoryRepository = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
+            habitatRoomRepository = get(),
             objectReferenceRepository = get(),
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
