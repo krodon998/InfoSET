@@ -125,7 +125,7 @@ class SoftwareMomentJourneyTest {
         compose.onNode(hasText("写未来信")).performClick()
         compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
         compose.onNode(hasText("正式寄出")).performClick()
-        val sentCard = hasText("已寄 ·", substring = true)
+        val sentCard = hasText("已寄给 Aire ·", substring = true)
         compose.waitUntil(10_000) { compose.onAllNodes(sentCard).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(sentCard).performClick()
         awaitText("合成的已寄原文")
@@ -305,7 +305,7 @@ class SoftwareMomentJourneyTest {
             }
             compose.onNodeWithText("图片不可用").assertExists()
             compose.onNodeWithText("喜欢 0").performClick()
-            awaitText("喜欢 1")
+            awaitText("👍 喜欢 1")
             compose.onNodeWithText("收藏").performClick()
             awaitText("已收藏")
             compose.onNodeWithText("评论 1").assertExists()

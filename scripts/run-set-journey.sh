@@ -6,6 +6,9 @@ case "$1" in
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
   video-ui) class=ManagedMomentVideoUiTest; method=pickerCancelPublishAndOpenPlayer ;;
+  moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
+  moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
+  moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
   *) exit 2 ;;
 esac
@@ -34,19 +37,16 @@ if [[ "$1" == axis || "$1" == wanxiang ]]; then adb shell settings put secure sh
 adb shell settings put system screen_off_timeout 1800000
 adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk
-# A boot-complete broadcast can precede a usable launcher. Probe the actual HOME
-# window before the converter starts, outside the timed return-and-swipe journey.
+# Physical gestures wait for the actual Activity's window focus inside the journey.
+# A cold emulator's launcher can ANR while resizing; dismiss that unrelated process before instrumentation.
 if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
-    home=$(timeout 10s adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
-    [[ "$home" == */* ]] || exit 1
-    timeout 15s adb shell am start -W -n "$home" > journey-results/launcher-start.txt
-    ready=false
-    for _ in {1..20}; do
-        timeout 5s adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
-        if grep -Fq " ${home%%/*}/" journey-results/launcher-focus.txt; then ready=true; break; fi
-        sleep 1
-    done
-    if [[ "$ready" != true ]]; then echo "Launcher failed to acquire foreground" >&2; exit 1; fi
+    home=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
+    if [[ "$home" == */* && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+        adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
+        if grep -Fq "Application Not Responding: ${home%%/*}" journey-results/launcher-focus.txt; then
+            adb shell am force-stop "${home%%/*}"
+        fi
+    fi
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 status=0
@@ -78,3 +78,13 @@ ET.ElementTree(suite).write("journey-results/test.xml", encoding="utf-8", xml_de
 if not passed:
     sys.exit(f"Android runner status {status}, case events {events}; see instrumentation.txt")
 CHECK
+
+case "$1" in
+  mailbox) pictures=(Mail-sent Mail-inbox) ;;
+  moment-photo) pictures=(Moment-photo Moment-missing) ;;
+  moment-reply) pictures=(Home) ;;
+  *) pictures=() ;;
+esac
+for picture in "${pictures[@]}"; do
+    test -s "journey-results/InfoSET-$picture.png"
+done

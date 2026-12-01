@@ -24,7 +24,6 @@ import org.junit.runners.Suite
 
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
-    me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest::class,
     me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest::class,
     MemoryAtomDAOTest::class,
     SharedStateDAOTest::class,
@@ -50,5 +49,12 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.db.migrations.Migration_50_51_Test::class,
     me.rerere.rikkahub.data.db.migrations.Migration_51_52_Test::class,
     BackupManagerTest::class,
+)
+class MemoryDataInstrumentationSuite
+
+@RunWith(Suite::class)
+@Suite.SuiteClasses(
+    MemoryDataInstrumentationSuite::class,
+    me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest::class,
 )
 class MemoryInstrumentationSuite

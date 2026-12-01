@@ -242,13 +242,8 @@ jobs:
             adb shell input keyevent KEYCODE_WAKEUP
             adb shell wm dismiss-keyguard
             adb shell settings put system screen_off_timeout 1800000
-            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
             timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-photo.png app/build/outputs/software-preview/InfoSET-Moment-photo.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-missing.png app/build/outputs/software-preview/InfoSET-Moment-missing.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png app/build/outputs/software-preview/InfoSET-Mail-sent.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png app/build/outputs/software-preview/InfoSET-Mail-inbox.png
             test ! -e "$RUNNER_TEMP/memory-suite-failed"
 
       - name: Verify memory instrumentation result
@@ -263,10 +258,6 @@ jobs:
               raise SystemExit("memory instrumentation produced no XML report")
 
           cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
-          if not any(case.get("classname", "").endswith(".SoftwareMomentJourneyTest")
-                     and case.get("name", "").startswith("replyReturnsToSameTimelineItemWithUpdatedCount") for case in cases):
-              raise SystemExit("software Moment return journey was not executed")
-
           vault_cases = {case.get("name", "").split("[")[0] for case in cases
                          if case.get("classname", "").endswith(".MessageFtsManagerTest")}
           if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
@@ -286,7 +277,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 86, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 82, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
@@ -313,7 +304,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -334,7 +325,7 @@ jobs:
           cores: 2
           ram-size: 3072M
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4
         if: always()
