@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -223,14 +224,20 @@ private data class Signals(val ready: Int = 0, val next: Long? = null, val activ
 @Composable
 private fun rememberHomeSignals(): Signals {
     val koin = remember { GlobalContext.getOrNull() }
-    val now = remember { System.currentTimeMillis() }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val mailbox = remember { koin?.getOrNull<MailboxLetterDAO>() }
     val daddy = remember { koin?.getOrNull<DaddyHomeRepository>() }
     val start = remember {
         Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     }
-    val ready by remember { mailbox?.observeReady(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
-    val upcoming by remember { mailbox?.observeUpcoming(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
+    val ready by remember(mailbox, now) { mailbox?.observeReady(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
+    val upcoming by remember(mailbox, now) { mailbox?.observeUpcoming(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
+    val nextArrival = upcoming.firstOrNull()?.unlockAt
+    LaunchedEffect(nextArrival, now) {
+        val remaining = nextArrival?.let { (it - System.currentTimeMillis()).coerceAtLeast(1L) }
+        kotlinx.coroutines.delay(minOf(remaining ?: 60_000L, 60_000L))
+        now = System.currentTimeMillis()
+    }
     val activities by remember {
         (daddy?.observeActivities(ActivityRange(start, start + 86_400_000L)) ?: flowOf(emptyList())).safe()
     }.collectAsState(emptyList())
