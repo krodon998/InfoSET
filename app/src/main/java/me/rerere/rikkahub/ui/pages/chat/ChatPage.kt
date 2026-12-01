@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.ai.ui.UIMessage
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable

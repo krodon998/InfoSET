@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.mailbox
 
+import me.rerere.rikkahub.utils.plus
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings

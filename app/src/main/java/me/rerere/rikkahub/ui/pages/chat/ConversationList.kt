@@ -173,6 +173,7 @@ fun ColumnScope.ConversationList(
                         loading = item.conversation.id in conversationJobs,
                         onClick = onClick,
                         onDelete = onDelete,
+                        onRename = onRename,
                         onRegenerateTitle = onRegenerateTitle,
                         onPin = onPin,
                         onMoveToAssistant = onMoveToAssistant,
@@ -240,6 +241,7 @@ private fun PinnedHeader(
 @Composable
 private fun ConversationItem(
     conversation: Conversation,
+    onRename: (Conversation) -> Unit,
     selected: Boolean,
     loading: Boolean,
     modifier: Modifier = Modifier,

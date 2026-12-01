@@ -77,6 +77,12 @@ class ProviderAccountManager(
         appScope.launch(Dispatchers.IO) { migrateLegacyCredentials() }
     }
 
+    fun hasStoredCredential(providerId: Uuid): Boolean = try {
+        credentialVault.read(providerId)?.accessToken?.isNotBlank() == true
+    } catch (_: Exception) {
+        false
+    }
+
     fun startLogin(providerId: Uuid, context: Context) {
         val provider = findAccount(providerId) ?: return
         loginJobs.remove(providerId)?.cancel()
