@@ -119,6 +119,10 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         appSettings.providers.firstOrNull { it.id.toString() == providerId }?.name ?: providerId
     }
     val memoryRepository = koinInject<me.rerere.rikkahub.data.repository.AtomicMemoryRepository>()
+    val habitatRoom = koinInject<me.rerere.rikkahub.data.repository.HabitatRoomRepository>()
+    val vaultTargetBound by produceState(initialValue = false, key1 = habitatRoom) {
+        value = runCatching { habitatRoom.vaultSourceRef() != null }.getOrDefault(false)
+    }
     val memoryId = appSettings.assistantId.toString()
     val memoryAtoms by remember(memoryRepository, memoryId) {
         memoryRepository.observeAtoms(memoryId)
@@ -287,6 +291,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 Text("模型调度")
                             }
                         }
+                        TextButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                            Text("Activity / 栖所")
+                        }
                         currentRuntimeTask?.let { task ->
                             TextButton(onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }) {
                                 Text("Task Cost Detail")
@@ -352,6 +359,10 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                             "read " + if (read) "on" else "off" +
                                 " · organize " + if (organize) "on" else "off" +
                                 " · append " + if (append) "on" else "off",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            "storage link · " + if (vaultTargetBound) "已绑定" else "未绑定",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
