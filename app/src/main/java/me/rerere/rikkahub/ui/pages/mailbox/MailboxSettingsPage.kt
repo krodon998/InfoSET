@@ -1,0 +1,217 @@
+package me.rerere.rikkahub.ui.pages.mailbox
+
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.setting.SettingVM
+import me.rerere.rikkahub.ui.theme.CustomColors
+import org.koin.androidx.compose.koinViewModel
+
+/**
+ * Software-mode mailbox settings. This page only projects existing mailbox/settings/backup
+ * facts; it never owns a second copy of letter or notification state.
+ */
+@Composable
+fun MailboxSettingsPage(
+    section: String = "",
+    vm: SettingVM = koinViewModel(),
+) {
+    val nav = LocalNavController.current
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val preference = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
+
+    fun updatePreference(transform: (InfoOsNotificationPreference) -> InfoOsNotificationPreference) {
+        vm.updateSettings { latest ->
+            val current = latest.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
+            latest.copy(
+                infoOsSettings = latest.infoOsSettings.copy(
+                    notifications = latest.infoOsSettings.notifications +
+                        ("mailbox" to transform(current))
+                )
+            )
+        }
+    }
+
+    val title = when (section) {
+        "data" -> "信箱 · 数据管理"
+        "storage" -> "信箱 · 存储维护"
+        "lifecycle" -> "信箱 · 信件生命周期"
+        "notifications" -> "信箱 · 通知"
+        else -> "信箱设置"
+    }
+
+    Scaffold(
+        topBar = {
+            LargeFlexibleTopAppBar(
+                title = { Text(title) },
+                navigationIcon = { BackButton() },
+                scrollBehavior = scrollBehavior,
+                colors = CustomColors.topBarColors,
+            )
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = CustomColors.topBarColors.containerColor,
+    ) { contentPadding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (section) {
+                "" -> item {
+                    CardGroup {
+                        item(
+                            onClick = { nav.navigate(Screen.MailboxSettings("data")) },
+                            headlineContent = { Text("数据管理") },
+                            supportingContent = { Text("存储维护、单 App 导出与信件生命周期") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { nav.navigate(Screen.MailboxSettings("notifications")) },
+                            headlineContent = { Text("通知") },
+                            supportingContent = { Text("内部到期提醒与 Android 外部通知分开管理") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                    }
+                }
+
+                "data" -> item {
+                    CardGroup {
+                        item(
+                            onClick = { nav.navigate(Screen.MailboxSettings("storage")) },
+                            headlineContent = { Text("存储维护") },
+                            supportingContent = { Text("信箱单 App 导出、恢复与历史导入") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) },
+                            headlineContent = { Text("信件生命周期管理") },
+                            supportingContent = { Text("未来信封存、到期与拆封规则") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                    }
+                }
+
+                "storage" -> {
+                    item {
+                        CardGroup {
+                            item(
+                                onClick = { nav.navigate(Screen.Backup) },
+                                headlineContent = { Text("导出 / 恢复信箱") },
+                                supportingContent = {
+                                    Text("使用现有选择性备份，只勾选“信箱”即可生成单 App 导出；不会夹带其他 App 正文或媒体。")
+                                },
+                                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                            )
+                            item(
+                                onClick = { nav.navigate(Screen.Mailbox) },
+                                headlineContent = { Text("历史信件导入") },
+                                supportingContent = { Text("回到信箱使用只追加导入；重复内容按稳定来源身份跳过。") },
+                                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                            )
+                        }
+                    }
+                }
+
+                "lifecycle" -> item {
+                    CardGroup {
+                        item(
+                            headlineContent = { Text("新增只写未来信") },
+                            supportingContent = { Text("新信只保存纯文字正文与必要元数据，不新增普通即时信或媒体附件。") },
+                        )
+                        item(
+                            headlineContent = { Text("寄出后冻结") },
+                            supportingContent = { Text("正文与可拆时间寄出后固定；寄信人仍可回看自己的原文。") },
+                        )
+                        item(
+                            headlineContent = { Text("到期仍需亲手拆封") },
+                            supportingContent = { Text("到达可拆时间只改变可拆状态；真正拆封后才记录 openedAt 并显示正文。") },
+                        )
+                    }
+                }
+
+                "notifications" -> {
+                    item {
+                        CardGroup(title = { Text("InfoSET 内部提醒") }) {
+                            switchItem(
+                                checked = preference.enabled,
+                                onCheckedChange = { enabled ->
+                                    updatePreference { it.copy(enabled = enabled) }
+                                },
+                                headlineContent = { Text("允许信箱内部提醒") },
+                            )
+                            switchItem(
+                                checked = preference.categoryEnabled("ready"),
+                                enabled = preference.enabled,
+                                onCheckedChange = { enabled ->
+                                    updatePreference {
+                                        it.copy(categories = it.categories + ("ready" to enabled))
+                                    }
+                                },
+                                headlineContent = { Text("未来信到期") },
+                                supportingContent = { Text("只显示“有一封可以拆开的信”，不暴露标题、寄件者或正文。") },
+                            )
+                            switchItem(
+                                checked = preference.badge,
+                                enabled = preference.enabled,
+                                onCheckedChange = { enabled ->
+                                    updatePreference { it.copy(badge = enabled) }
+                                },
+                                headlineContent = { Text("角标") },
+                            )
+                        }
+                    }
+                    item {
+                        CardGroup(title = { Text("Android 外部通知") }) {
+                            item(
+                                onClick = {
+                                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            putExtra(Settings.EXTRA_CHANNEL_ID, MAILBOX_NOTIFICATION_CHANNEL_ID)
+                                        }
+                                    } else {
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    }
+                                    context.startActivity(intent)
+                                },
+                                headlineContent = { Text("未来信到期 Channel") },
+                                supportingContent = { Text("由 Android 系统单独控制；不跟随上面的内部提醒开关。") },
+                                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
