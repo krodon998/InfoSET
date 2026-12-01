@@ -50,6 +50,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.messageBreakDisplayText
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
@@ -310,6 +311,7 @@ internal fun ChatMessageContextMenu(
     onTranslate: (() -> Unit)?,
     onEdit: () -> Unit,
     onFork: () -> Unit,
+    onHide: (() -> Unit)?,
     onDelete: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
@@ -396,6 +398,9 @@ internal fun ChatMessageContextMenu(
                 }
                 ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
                 ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
+                if (onHide != null) {
+                    ListAction(HugeIcons.Cancel01, "隐藏", onClick = onHide)
+                }
                 ListAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete)
             }
         }
