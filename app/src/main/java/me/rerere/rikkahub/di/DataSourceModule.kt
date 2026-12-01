@@ -173,6 +173,10 @@ val dataSourceModule = module {
         get<AppDatabase>().recoveryScheduleDao()
     }
 
+    single {
+        get<AppDatabase>().habitatRoomDao()
+    }
+
     single { DaddyHomeRepository(dao = get()) }
 
     single {
