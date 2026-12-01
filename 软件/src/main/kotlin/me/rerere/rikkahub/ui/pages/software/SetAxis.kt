@@ -143,6 +143,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 DirectoryAction("备份与恢复") { open(Screen.Backup) }
 
                 IText("运行与恢复", Infoset.type.section)
+                DirectoryAction("自主活动") { open(Screen.AutonomousActivity) }
                 DirectoryAction("恢复与排程") { open(Screen.RecoveryScheduler) }
                 DirectoryAction("请求日志") { open(Screen.Log) }
 
@@ -151,7 +152,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText("权限与运行记录", Infoset.type.section)
                 IText(records?.let { if (it.isEmpty()) "暂无授权记录" else "授权记录 · ${it.size}" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看能力与授权") { open(Screen.DaddyHome) }
-                DirectoryAction("查看活动账本") { open(Screen.ActivityJournal) }
+                DirectoryAction("去栖所看活动记录") { open(Screen.Habitat) }
                 val operations = koinInject<CrossAppOperationRepository>()
                 val pending by remember(operations) { operations.observeWaitingForHumanCount() }
                     .collectAsStateWithLifecycle(initialValue = null)
