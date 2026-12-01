@@ -29,6 +29,7 @@ if [[ "$capture_video" == true && ( "$1" == axis || "$1" == wanxiang ) ]]; then
     snapshot_pid=$!
 fi
 trap 'kill "$log_pid" ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
+adb shell cat /proc/meminfo > journey-results/guest-memory.txt
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell wm size 720x1560

@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -171,6 +173,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     label = { IText("找一个 Surface", Infoset.type.bodySmall) },
                     modifier = Modifier.fillMaxWidth().testTag("software.armillary.search"),
                 )
@@ -395,11 +398,16 @@ private fun ArmillaryInstrument(
             val left = node.left
             val cardWidth = minOf(112.dp, width * .34f)
             val nearX = if (left) x - cardWidth else x
-            val separatedLeft = ring % 2 == 1
+            // Keep each expanded label reachable. Only the two right-hand life nodes share a column.
+            val separatedLeft = left || node.key == "core"
             val sideX = if (separatedLeft) 0.dp else width - cardWidth
             val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
             val nearY = y + (if (node.angle < 0) (-23).dp else 2.dp)
-            val rowOffset = if (ring != 0 && ring != 2) 0.dp else if (node.angle < 0) (-24).dp else 24.dp
+            val rowOffset = when (node.key) {
+                "moment" -> (-32).dp
+                "mailbox" -> 32.dp
+                else -> 0.dp
+            }
             val labelY = interpolate(nearY, centerY(ring) - 24.dp + rowOffset).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
             val alignEnd = if (progress < .5f) left else separatedLeft
             val endX = if (alignEnd) labelX + cardWidth else labelX
