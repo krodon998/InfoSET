@@ -105,11 +105,12 @@ val repositoryModule = module {
             notifier = get(),
             mailboxNotifier = get(),
             permissionGate = get(),
+            eventBus = get(),
         )
     }
 
     single {
-        DynamicPostRepository(get(), get())
+        DynamicPostRepository(get(), get(), get())
     }
 
     single {
