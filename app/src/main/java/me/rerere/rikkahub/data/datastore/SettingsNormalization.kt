@@ -113,6 +113,13 @@ private fun Settings.withValuesInRange(): Settings = copy(
     defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
     autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
     autoCompressTokenThreshold = autoCompressTokenThreshold.coerceIn(8_000, 1_000_000),
+    autonomousActivityPolicy = autonomousActivityPolicy.copy(
+        heartbeatIntervalMinutes = autonomousActivityPolicy.heartbeatIntervalMinutes.coerceIn(30, 720),
+        activeStartMinutes = autonomousActivityPolicy.activeStartMinutes.coerceIn(0, 23 * 60 + 59),
+        activeEndMinutes = autonomousActivityPolicy.activeEndMinutes.coerceIn(0, 23 * 60 + 59),
+        maxActivitiesPerDay = autonomousActivityPolicy.maxActivitiesPerDay.coerceIn(1, 12),
+        allowedKinds = autonomousActivityPolicy.allowedKinds.intersect(AutonomousActivityKind.entries.toSet()),
+    ),
 )
 
 /** 自动压缩触发比例的可选范围，设置页的滑块也用它 */

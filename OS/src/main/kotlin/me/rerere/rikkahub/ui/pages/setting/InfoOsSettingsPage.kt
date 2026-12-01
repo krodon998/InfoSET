@@ -483,6 +483,12 @@ fun InfoOsSettingsPage(
                 InfoOsSettingSection.AIRE_INTELLIGENCE -> item {
                     CardGroup {
                         item(
+                            onClick = { navController.navigate(Screen.AutonomousActivity) },
+                            headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
+                            supportingContent = { Text("heartbeat · 活跃时段 · 暂停与每日额度") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.Assistant) },
                             headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_assistant_desc)) },

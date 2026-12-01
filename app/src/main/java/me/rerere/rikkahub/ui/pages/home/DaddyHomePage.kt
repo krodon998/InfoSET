@@ -213,6 +213,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        OutlinedButton(onClick = { navController.navigate(Screen.AutonomousActivity) }) {
+                            Text("自主活动设置")
+                        }
                         OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
                             Text("去栖所看活动记录")
                         }

@@ -180,6 +180,11 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },
 
+        // Aire 自主活动
+        json(AUTONOMOUS_ACTIVITY_POLICY, Settings::autonomousActivityPolicy) {
+            copy(autonomousActivityPolicy = it)
+        },
+
         // InfoOS 系统设置
         json(INFO_OS_SETTINGS, Settings::infoOsSettings) { copy(infoOsSettings = it) },
 

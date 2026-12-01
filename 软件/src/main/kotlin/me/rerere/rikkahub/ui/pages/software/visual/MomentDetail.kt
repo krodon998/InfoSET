@@ -196,12 +196,32 @@ private fun PhotoCaption(photo: PhotoUi, modifier: Modifier) {
 private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, onFavorite: (() -> Unit)?, onReaction: ((String) -> Unit)?) {
     val p = Infoset.palette
     var choosing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val choices = listOf(
+        Triple("LIKE", "👍", "喜欢"),
+        Triple("HEART", "❤️", "爱心"),
+        Triple("LAUGH", "😂", "笑"),
+        Triple("WOW", "😮", "哇"),
+        Triple("HUG", "🥺", "抱抱"),
+        Triple("CELEBRATE", "🎉", "庆祝"),
+    )
+    val current = choices.firstOrNull { it.first == moment.reaction }
     if (choosing && onReaction != null) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { choosing = false }) {
             Column(Modifier.background(p.base, RoundedCornerShape(12.dp)).padding(16.dp)) {
                 IText("选择回应", Infoset.type.title)
-                for ((value, label) in listOf("LIKE" to "喜欢", "HEART" to "爱心")) {
-                    QuietAction(label, { choosing = false; onReaction(value) })
+                IText("每个人对一条动态只保留一个当前回应。", Infoset.type.bodySmall)
+                for ((value, emoji, label) in choices) {
+                    QuietAction(
+                        emoji + " " + label + if (moment.reaction == value) " · 当前" else "",
+                        { choosing = false; onReaction(value) },
+                        color = if (moment.reaction == value) p.accent else p.ink2,
+                    )
+                }
+                if (moment.reaction != null) {
+                    QuietAction("取消当前回应", {
+                        choosing = false
+                        onReaction(moment.reaction)
+                    }, color = p.ink3)
                 }
                 QuietAction("关闭", { choosing = false })
             }
@@ -209,11 +229,15 @@ private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, on
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         QuietAction(
-            label = "喜欢 ${moment.likes}",
+            label = buildString {
+                if (current != null) append(current.second).append(" ").append(current.third)
+                else append("喜欢")
+                append(" ").append(moment.likes)
+            },
             onClick = { onLike?.invoke() },
             enabled = onLike != null,
             onLongClick = onReaction?.let { { choosing = true } },
-            color = p.ink2,
+            color = if (moment.liked) p.accent else p.ink2,
             leading = { GlyphIcon(Glyph.Heart, if (moment.liked) p.accent else p.ink2, size = 14.dp, filled = moment.liked) },
         )
         Row(Modifier.heightIn(min = 44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

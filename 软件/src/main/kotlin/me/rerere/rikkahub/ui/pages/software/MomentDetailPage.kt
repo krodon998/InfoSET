@@ -104,6 +104,7 @@ fun MomentDetailPage(
             body = post.body,
             photos = open.objects.momentPhotos(),
             liked = open.reaction != null,
+            reaction = open.reaction,
             likes = open.reactionCount,
             favorite = open.favorite,
             comments = comments.count { !it.deleted },
