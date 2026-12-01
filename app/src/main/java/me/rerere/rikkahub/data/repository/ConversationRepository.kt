@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.Serializable
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.partIdAt
@@ -29,6 +30,7 @@ import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
@@ -595,13 +597,16 @@ class ConversationRepository(
                 }
                 if (page.isEmpty()) break
                 page.forEach { entity ->
-                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages).map { it.sealPrivateVaultParts() }
+                    val payload = decodeMessageNodePayload(entity.messages)
+                    val messages = payload.messages.map { it.sealPrivateVaultParts() }
                     val nodeId = Uuid.parse(entity.id)
                     nodes.add(
                         MessageNode(
                             id = nodeId,
                             messages = messages,
                             selectIndex = entity.selectIndex,
+                            reactions = payload.reactions,
+                            hiddenMessageIds = payload.hiddenMessageIds,
                             isFavorite = favoriteNodeIds.contains(nodeId)
                         )
                     )
@@ -618,7 +623,11 @@ class ConversationRepository(
                 id = node.id.toString(),
                 conversationId = conversationId,
                 nodeIndex = index,
-                messages = JsonInstant.encodeToString(node.messages.map { it.sealPrivateVaultParts() }),
+                messages = encodeMessageNodePayload(
+                    messages = node.messages.map { it.sealPrivateVaultParts() },
+                    reactions = node.reactions,
+                    hiddenMessageIds = node.hiddenMessageIds,
+                ),
                 selectIndex = node.selectIndex
             )
         }
@@ -643,3 +652,35 @@ data class ConversationPageResult(
     val items: List<Conversation>,
     val nextOffset: Int?,
 )
+
+@Serializable
+internal data class PersistedMessageNodePayload(
+    val messages: List<UIMessage>,
+    val reactions: List<MessageReaction> = emptyList(),
+    val hiddenMessageIds: Set<Uuid> = emptySet(),
+)
+
+internal fun encodeMessageNodePayload(
+    messages: List<UIMessage>,
+    reactions: List<MessageReaction>,
+    hiddenMessageIds: Set<Uuid> = emptySet(),
+): String = JsonInstant.encodeToString(
+    PersistedMessageNodePayload(
+        messages = messages,
+        reactions = reactions,
+        hiddenMessageIds = hiddenMessageIds,
+    )
+)
+
+internal fun decodeMessageNodePayload(raw: String): PersistedMessageNodePayload =
+    runCatching {
+        JsonInstant.decodeFromString<PersistedMessageNodePayload>(raw)
+    }.getOrElse {
+        // v50 and earlier stored a plain List<UIMessage> in this column.
+        PersistedMessageNodePayload(
+            messages = JsonInstant.decodeFromString<List<UIMessage>>(raw),
+            reactions = emptyList(),
+            hiddenMessageIds = emptySet(),
+        )
+    }
+
