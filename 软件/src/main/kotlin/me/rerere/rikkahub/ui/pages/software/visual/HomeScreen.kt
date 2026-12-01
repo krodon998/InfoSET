@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 /** Stable keys of the home list, in order. Used to restore the anchor after returning. */
 fun homeItemKeys(moments: List<MomentUi>?, demo: List<MomentUi>): List<String> = buildList {
     add("home")
+    add("life")
     add("composer")
     if (moments.isNullOrEmpty()) add("empty") else {
         var day: String? = null
@@ -72,6 +73,7 @@ fun InfosetHomeScreen(
     modifier: Modifier = Modifier,
     composerField: Modifier = Modifier,
     momentsOnly: Boolean = false,
+    life: @Composable () -> Unit = {},
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -89,6 +91,18 @@ fun InfosetHomeScreen(
                         alpha = window(reveal, .1f, .8f)
                         translationY = (1f - window(reveal, .1f, .8f)) * 10.dp.toPx()
                     })
+                }
+            }
+            if (!momentsOnly) {
+                item(key = "life") {
+                    Column(
+                        Modifier.widthIn(max = 680.dp).fillMaxWidth().graphicsLayer {
+                            alpha = window(reveal, .16f, .9f)
+                            translationY = (1f - window(reveal, .16f, .9f)) * 10.dp.toPx()
+                        }
+                    ) {
+                        life()
+                    }
                 }
             }
             item(key = "composer") {
@@ -170,7 +184,6 @@ fun InfosetHomeScreen(
         }
         if (showHorizon) {
             HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset))
-            // the ground continues under the navigation bar
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomInset).background(p.base))
         }
     }
