@@ -346,6 +346,7 @@ val dataSourceModule = module {
             scope = get(),
             settingsStore = get(),
             accounts = get(),
+            mcpManager = get(),
             engine = get(),
         )
     }

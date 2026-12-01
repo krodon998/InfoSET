@@ -66,6 +66,8 @@ data class RuntimeTaskExecution(
     val updatedAt: Long,
     val conversationId: kotlin.uuid.Uuid? = null,
     val completedStepKeys: List<String> = emptyList(),
+    val waitingToolKey: String? = null,
+    val toolAutoRetryAllowed: Boolean = false,
 )
 
 @Serializable

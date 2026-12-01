@@ -111,6 +111,18 @@ class RuntimeModelExecutor(
         )
     }
 
+    suspend fun waitForTool(
+        taskId: String,
+        toolKey: String,
+        reason: String,
+        autoRetryAllowed: Boolean,
+    ): RuntimeTaskExecution = routingEngine.waitForTool(
+        taskId = taskId,
+        toolKey = toolKey,
+        reason = reason,
+        autoRetryAllowed = autoRetryAllowed,
+    )
+
     suspend fun completeTask(taskId: String) {
         routingEngine.finishTask(taskId)
     }

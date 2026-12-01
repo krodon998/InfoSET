@@ -31,6 +31,7 @@ import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.RetryAttempt
 import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -862,6 +863,7 @@ class ChatService(
         session.replyMessageId.value = null
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
         var senderName = ""
+        var activeRuntimeTaskId: String? = runtimeTaskIdOverride
         try {
             val settings = settingsStore.awaitLoaded()
             // 清掉上一轮的建议；没法继续执行的工具调用发给模型会被拒绝，先去掉。
@@ -879,6 +881,7 @@ class ChatService(
             val runtimeTaskId = runtimeTaskIdOverride
                 ?: runtimeModelExecutor.activeTask(ModelOperation.CHAT, runtimeCheckpointRef)?.taskId
                 ?: java.util.UUID.randomUUID().toString()
+            activeRuntimeTaskId = runtimeTaskId
             // 接着上一条助手消息写时就是它，否则等第一次输出。要在 createContext 之前换掉，
             // 它会挂起也可能失败，期间或失败后不能还指着上一轮的回复
             session.replyMessageId.value = target.continuedMessageId
@@ -1017,6 +1020,21 @@ class ChatService(
         } catch (e: CancellationException) {
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
+        } catch (e: ToolUnavailableException) {
+            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            session.inbox.pause()
+            val taskId = activeRuntimeTaskId ?: throw e
+            val waiting = runtimeModelExecutor.waitForTool(
+                taskId = taskId,
+                toolKey = e.toolKey,
+                reason = e.safeReason,
+                autoRetryAllowed = e.autoRetryAllowed,
+            )
+            session.processingStatus.value = context.getString(
+                if (e.autoRetryAllowed) R.string.runtime_status_waiting_tool
+                else R.string.runtime_status_waiting_confirmation
+            )
+            return TurnResult.Waiting(waiting)
         } catch (e: RuntimeExecutionWaitingException) {
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()

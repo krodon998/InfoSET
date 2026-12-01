@@ -2181,4 +2181,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="runtime_status_resumed">已恢复</string>
   <string name="setting_mcp_page_safe_retry">断线后安全重试</string>
   <string name="setting_mcp_page_safe_retry_desc">仅在重复执行幂等且安全时自动续办。</string>
+  <string name="runtime_status_waiting_tool">正在等待工具…</string>
+  <string name="runtime_status_waiting_confirmation">正在等待确认…</string>
 </resources>

@@ -234,6 +234,8 @@ class ModelRoutingEngine(
                         waitingReason = null,
                         waitingFingerprint = null,
                         resumeClaimId = null,
+                        waitingToolKey = null,
+                        toolAutoRetryAllowed = false,
                         updatedAt = now,
                     ) else it
                 },
@@ -316,6 +318,8 @@ class ModelRoutingEngine(
                     waitingReason = null,
                     waitingFingerprint = null,
                     resumeClaimId = null,
+                    waitingToolKey = null,
+                    toolAutoRetryAllowed = false,
                     attemptEpoch = if (nextStepKey == null) task.attemptEpoch else 0,
                     completedStepKeys = if (task.currentStepKey in task.completedStepKeys) {
                         task.completedStepKeys
@@ -329,6 +333,89 @@ class ModelRoutingEngine(
         return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
     }
 
+    suspend fun waitForTool(
+        taskId: String,
+        toolKey: String,
+        reason: String,
+        autoRetryAllowed: Boolean,
+    ): RuntimeTaskExecution {
+        val now = System.currentTimeMillis()
+        val state = runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.taskId != taskId) task else task.copy(
+                    status = RuntimeExecutionStatus.WAITING_TOOL,
+                    currentAttemptId = null,
+                    waitingReason = reason,
+                    waitingFingerprint = null,
+                    resumeClaimId = null,
+                    waitingToolKey = toolKey,
+                    toolAutoRetryAllowed = autoRetryAllowed,
+                    updatedAt = now,
+                )
+            })
+        }
+        val task = requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+        daddyHome.recordAudit(
+            action = "TOOL_UNAVAILABLE",
+            sourceRef = "task:$taskId",
+            targetRef = "tool:$toolKey",
+            result = "WAITING",
+            detail = "reason=$reason;autoRetry=$autoRetryAllowed",
+            executionSource = "RUNTIME",
+        )
+        return task
+    }
+
+    suspend fun updateToolAvailability(
+        toolKey: String,
+        available: Boolean,
+        reason: String,
+    ): List<String> {
+        val previous = runtimeStore.state.value.tools.firstOrNull { it.toolKey == toolKey }
+        if (previous?.available == available && previous.reason == reason) return emptyList()
+        runtimeStore.setToolAvailability(
+            ToolAvailabilityFact(
+                toolKey = toolKey,
+                available = available,
+                reason = reason,
+                changedAt = System.currentTimeMillis(),
+            )
+        )
+        if (!available) return emptyList()
+
+        val ready = mutableListOf<String>()
+        runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.status == RuntimeExecutionStatus.WAITING_TOOL &&
+                    task.waitingToolKey == toolKey &&
+                    task.toolAutoRetryAllowed
+                ) {
+                    ready += task.taskId
+                    task.copy(
+                        status = RuntimeExecutionStatus.READY_TO_RESUME,
+                        waitingReason = null,
+                        resumeClaimId = null,
+                        attemptEpoch = task.attemptEpoch + 1,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    task
+                }
+            })
+        }
+        ready.forEach { taskId ->
+            daddyHome.recordAudit(
+                action = "TOOL_RESUME_READY",
+                sourceRef = "task:$taskId",
+                targetRef = "tool:$toolKey",
+                result = "SUCCEEDED",
+                detail = "reason=$reason",
+                executionSource = "RUNTIME",
+            )
+        }
+        return ready
+    }
+
     suspend fun finishTask(taskId: String): RuntimeTaskExecution {
         val now = System.currentTimeMillis()
         val state = runtimeStore.update { current ->
@@ -339,6 +426,8 @@ class ModelRoutingEngine(
                     waitingReason = null,
                     waitingFingerprint = null,
                     resumeClaimId = null,
+                    waitingToolKey = null,
+                    toolAutoRetryAllowed = false,
                     updatedAt = now,
                 )
             })
@@ -461,6 +550,8 @@ class ModelRoutingEngine(
             waitingReason = reason,
             waitingFingerprint = availabilityFingerprint(task),
             resumeClaimId = null,
+            waitingToolKey = null,
+            toolAutoRetryAllowed = false,
             updatedAt = System.currentTimeMillis(),
         )
         runtimeStore.upsertTask(waiting)

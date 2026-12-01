@@ -2180,4 +2180,6 @@
   <string name="runtime_status_resumed">Resumed</string>
   <string name="setting_mcp_page_safe_retry">Safe outage retry</string>
   <string name="setting_mcp_page_safe_retry_desc">Auto-resume only when repeating this tool is idempotent and safe.</string>
+  <string name="runtime_status_waiting_tool">Waiting for tool…</string>
+  <string name="runtime_status_waiting_confirmation">Waiting for confirmation…</string>
 </resources>
