@@ -144,7 +144,16 @@ fun SoftwareHomePage(
                 failed = vm.publishFailed,
                 onPublish = { vm.publish(authorLabel, files) },
                 hasPhoto = photo != null || video != null || taskId != null,
-                archive = { MomentArchive(vm) },
+                archive = {
+                    MomentDraftBox(
+                        vm = vm,
+                        authorLabel = authorLabel,
+                        files = files,
+                        hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null,
+                        onContinue = { composing = true },
+                    )
+                    MomentArchive(vm)
+                },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
                     if (files != null) {
