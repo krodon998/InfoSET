@@ -57,6 +57,7 @@ import me.rerere.hugeicons.stroke.FavouriteCircle
 import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh03
+import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.StopCircle
@@ -305,6 +306,7 @@ internal fun ChatMessageContextMenu(
     onToggleFavorite: (() -> Unit)?,
     onRegenerate: () -> Unit,
     onReply: () -> Unit,
+    onReact: () -> Unit,
     onTranslate: (() -> Unit)?,
     onEdit: () -> Unit,
     onFork: () -> Unit,
@@ -388,6 +390,7 @@ internal fun ChatMessageContextMenu(
                     )
                 }
                 ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
+                ListAction(HugeIcons.Smile, "回应", onClick = onReact)
                 if (onTranslate != null) {
                     ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
                 }

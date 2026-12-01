@@ -332,13 +332,34 @@ class ChatVM(
         }
     }
 
-    suspend fun forkMessage(message: UIMessage): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id)
+    suspend fun forkMessage(message: UIMessage, throughPartId: Uuid? = null): Conversation {
+        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId)
     }
 
     fun deleteMessage(message: UIMessage) {
         viewModelScope.launch {
             chatService.deleteMessage(_conversationId, message)
+        }
+    }
+
+    fun toggleMessageReaction(
+        nodeId: Uuid,
+        messageId: Uuid,
+        partId: Uuid?,
+        actorId: String,
+        actorLabel: String,
+        emoji: String,
+    ) {
+        viewModelScope.launch {
+            chatService.toggleMessageReaction(
+                conversationId = _conversationId,
+                nodeId = nodeId,
+                messageId = messageId,
+                partId = partId,
+                actorId = actorId,
+                actorLabel = actorLabel,
+                emoji = emoji,
+            )
         }
     }
 

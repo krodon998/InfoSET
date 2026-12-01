@@ -8,13 +8,19 @@ InfoOS shell, shared-life state, capability control, and durable backup/runtime 
 
 [OS · InfoOS](OS/README.md) houses the desktop and lock screen. [软件 · Infoset](软件/README.md) houses the native software experience. [游戏 · Infoset设定](游戏/README.md) reserves the game track. Android navigation, shared data and capabilities live in the existing app and Gradle modules. Both active presentations build into the same Android application.
 
+## Contributor entry
+
+Read [AGENTS.md](AGENTS.md), the [documentation entry](docs/README.md), and the README for your work line.
+The live product/design authority is in Aire-memory; dated branch snapshots and implementation notes
+are evidence, not independent requirements. Check all remote work branches as well as open PRs.
+
 ## Current baseline
 
 - Upstream source: [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub)
 - Fixed upstream revision: 1fb09152942a0f3ae46bf796fe17eeaf2b022f19
 - License: GNU AGPL-3.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE)
 - Android application ID: com.infoset.app
-- Current main milestone: Room v41 with durable Mood/Moment shared state and dynamic-post core
+- Audited code baseline (2026-11-30): `87ba2ccb`, Room v47, merged PRs #1–#49; see [status and in-flight work](docs/README.md)
 - Upstream updates are reviewed and ported manually; InfoSET does not auto-merge upstream releases
 
 ## InfoSET-owned capabilities already in main
@@ -28,7 +34,10 @@ InfoOS shell, shared-life state, capability control, and durable backup/runtime 
 - ChatGPT/Codex and GitHub OAuth credential isolation
 - Durable Mood + Moment shared-state core
 - Durable dynamic-post core for 「此刻」
-- Room migration and Android instrumentation coverage through v41
+- Cross-app references, durable navigation, operations, selective restore, recovery scheduling and App-local search
+- Protected Vault surfaces and ordinary search/export/message-detail boundaries
+- Software 「此间」, real text posts/comments, converter opening and mode navigation
+- Room migration and Android instrumentation coverage through v47 (published preview.265: 73 regular device tests; vivo checks remain separate)
 
 The repository still contains inherited RikkaHub modules and historical architecture notes. Product
 requirements and final InfoOS visual direction evolve separately from the current implementation baseline;
@@ -45,11 +54,14 @@ cd ..
 ./gradlew test assembleGithubDebug
 ```
 
+Permanently signed Preview uses `com.infoset.app`; ordinary Debug uses `com.infoset.app.debug`.
+Release behavior is documented in [release-signing.md](docs/release-signing.md).
+
 The debug APK is produced under `app/build/outputs/apk/github/debug/`. The committed
 `google-services.json` contains local placeholder identifiers; analytics and Crashlytics collection
 are disabled in the manifest.
 
-## Planned InfoSET capabilities
+## Architecture and historical implementation plans
 
 - [Unified conversation timeline](docs/architecture/conversation-archive.md)
 - [Daily Gifts](docs/architecture/daily-gifts.md)

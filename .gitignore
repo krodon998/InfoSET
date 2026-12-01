@@ -15,3 +15,11 @@ local.properties
 *.keystore
 *.p12
 *.pfx
+
+# Reproducible local tooling output; committed runtime assets and evidence remain tracked.
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+/tools/**/build/

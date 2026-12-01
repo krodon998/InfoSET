@@ -83,6 +83,7 @@ import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.model.withAssistantUpdate
 import me.rerere.rikkahub.data.model.withNodeFavorite
+import me.rerere.rikkahub.data.model.toggleMessageReaction
 import me.rerere.rikkahub.data.model.withToolApproval
 import me.rerere.rikkahub.data.model.withTranslation
 import me.rerere.rikkahub.data.model.withoutConversationFields
@@ -1578,11 +1579,12 @@ class ChatService(
 
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
-        messageId: Uuid
+        messageId: Uuid,
+        throughPartId: Uuid? = null,
     ): Conversation {
         val source = withLoadedSession(conversationId) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.fork(messageId, existingTitles, copyFile = ::copyChatFile)
+        val fork = source.fork(messageId, existingTitles, throughPartId, copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
@@ -1614,6 +1616,27 @@ class ChatService(
     suspend fun setNodeFavorite(conversationId: Uuid, nodeId: Uuid, favorite: Boolean) {
         val session = sessionManager.get(conversationId)?.takeIf { it.isInitialized } ?: return
         session.updateMetadata(transform = { it.withNodeFavorite(nodeId, favorite) }, persist = {})
+    }
+
+    suspend fun toggleMessageReaction(
+        conversationId: Uuid,
+        nodeId: Uuid,
+        messageId: Uuid,
+        partId: Uuid?,
+        actorId: String,
+        actorLabel: String,
+        emoji: String,
+    ) {
+        mutate(conversationId) { conversation ->
+            conversation.toggleMessageReaction(
+                nodeId = nodeId,
+                messageId = messageId,
+                partId = partId,
+                actorId = actorId,
+                actorLabel = actorLabel,
+                emoji = emoji,
+            )
+        }
     }
 
     suspend fun deleteMessage(

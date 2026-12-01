@@ -95,7 +95,7 @@ fun ChatList(
     onClearAllErrors: () -> Unit = {},
     onRegenerate: (UIMessage) -> Unit = {},
     onEdit: (UIMessage) -> Unit = {},
-    onForkMessage: (UIMessage) -> Unit = {},
+    onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit = {},
@@ -106,6 +106,8 @@ fun ChatList(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
+    onToggleReaction: ((MessageNode, Uuid?, String) -> Unit)? = null,
+    onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
     ChatListNormal(
@@ -135,6 +137,8 @@ fun ChatList(
         onToolApproval = onToolApproval,
         onToolAnswer = onToolAnswer,
         onToggleFavorite = onToggleFavorite,
+        onToggleReaction = onToggleReaction,
+        onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
     )
@@ -176,7 +180,7 @@ private fun ChatListNormal(
     onClearAllErrors: () -> Unit,
     onRegenerate: (UIMessage) -> Unit,
     onEdit: (UIMessage) -> Unit,
-    onForkMessage: (UIMessage) -> Unit,
+    onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
@@ -187,6 +191,8 @@ private fun ChatListNormal(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
+    onToggleReaction: ((MessageNode, Uuid?, String) -> Unit)? = null,
+    onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
 ) {
@@ -356,8 +362,8 @@ private fun ChatListNormal(
                             onEdit = {
                                 onEdit(node.currentMessage.forOrdinaryChat())
                             },
-                            onFork = {
-                                onForkMessage(node.currentMessage)
+                            onFork = { partId ->
+                                onForkMessage(node.currentMessage, partId)
                             },
                             onDelete = {
                                 onDelete(node.currentMessage)
@@ -380,6 +386,10 @@ private fun ChatListNormal(
                             onToggleFavorite = {
                                 onToggleFavorite?.invoke(node)
                             },
+                            onToggleReaction = { partId, emoji ->
+                                onToggleReaction?.invoke(node, partId, emoji)
+                            },
+                            onTapAssistant = onTapAssistant,
                             onTranslate = onTranslate,
                             onClearTranslation = onClearTranslation,
                             onToolApproval = onToolApproval,

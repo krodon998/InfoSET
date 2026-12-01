@@ -8,6 +8,7 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.withStablePartIds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,6 +54,37 @@ class ConversationMessagesTest {
     @Test
     fun `deleting a missing message returns null`() {
         assertNull(conversationOf(UIMessage.user("hi").toMessageNode()).deleteMessage(Uuid.random()))
+    }
+
+    @Test
+    fun `one actor can keep several independent reactions`() {
+        val message = UIMessage.assistant("dessert").withStablePartIds()
+        val node = message.toMessageNode()
+        val first = conversationOf(node).toggleMessageReaction(
+            node.id, message.id, message.partIdAt(0), "user:self", "隐", "💙",
+        )
+        val second = first.toggleMessageReaction(
+            node.id, message.id, message.partIdAt(0), "user:self", "隐", "🍰",
+        )
+
+        assertEquals(listOf("💙", "🍰"), second.messageNodes.single().reactions.map { it.emoji })
+    }
+
+    @Test
+    fun `toggling one reaction leaves the others and deleting its message clears it`() {
+        val message = UIMessage.assistant("dessert")
+        val node = message.toMessageNode()
+        val reacted = conversationOf(node)
+            .toggleMessageReaction(node.id, message.id, null, "user:self", "隐", "💙")
+            .toggleMessageReaction(node.id, message.id, null, "user:self", "隐", "🍰")
+            .toggleMessageReaction(node.id, message.id, null, "aire:self", "Aire", "💙")
+        val toggled = reacted.toggleMessageReaction(
+            node.id, message.id, null, "user:self", "隐", "💙",
+        )
+
+        assertFalse(toggled.messageNodes.single().reactions.any { it.actorId == "user:self" && it.emoji == "💙" })
+        assertEquals(2, toggled.messageNodes.single().reactions.size)
+        assertTrue(toggled.deleteMessage(message.id)!!.messageNodes.isEmpty())
     }
 
     @Test

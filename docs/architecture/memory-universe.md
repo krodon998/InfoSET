@@ -9,7 +9,7 @@ silently become a replacement for the others.
 | Layer | Authority | Mutable | Purpose |
 | --- | --- | --- | --- |
 | Conversation archive | Original and imported conversations | Append/project only | Canonical record, provenance, branches, attachments, and source order |
-| Working memory | Existing assistant/global Markdown memory repositories | Yes, version checked | Facts and summaries that may be recalled or injected into a request |
+| Working memory | Sparse MemoryAtom records; Markdown is a compatibility projection | Yes, version checked | Facts and summaries that may be recalled or injected into a request |
 | Context and checkpoints | Conversation messages plus `ContextComposer` projection | Derived | Short recent context, cache-stable request projection, and continuation summaries |
 | Candidates | Extractor/worker proposals with source references | Reviewable | Possible memories waiting for organization or rejection |
 | Core bond and persona | Pinned, explicitly owned memory entries | Explicit edits only | Stable identity, relationship agreements, and long-lived preferences |
@@ -81,7 +81,13 @@ Aire can therefore receive a few simple facts without tool-like retrieval on eve
 still having a deliberate recall mechanism for questions such as "what happened that day?" or
 "find the original wording".
 
-## Implementation correction: surfacing is not recall
+## Historical v37 correction: surfacing is not recall
+
+> Current status note (2026-11-30): PR #22 is merged. The code now contains a separate
+> `data/ai/tools/ActiveMemoryRecallTools.kt` with the `memory_recall` tool alongside the automatic
+> request-time path. The following v37 diagnosis and steps are historical context, not an instruction
+> to implement the split again. Validate remaining behavior against the feature table linked from
+> [docs/README](../README.md).
 
 The first Room v37 node currently calls `AtomicMemoryRecallEngine` automatically from
 `ChatRequestFactory` on the newest user message and injects the selected atoms into the request.

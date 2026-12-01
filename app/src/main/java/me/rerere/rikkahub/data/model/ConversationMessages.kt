@@ -60,9 +60,53 @@ internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
         if (index != targetNodeIndex) return@mapIndexedNotNull node
         val nextMessages = node.messages.filterNot { it.id == messageId }
         if (nextMessages.isEmpty()) return@mapIndexedNotNull null
-        node.copy(messages = nextMessages, selectIndex = node.selectIndex.coerceAtMost(nextMessages.lastIndex))
+        node.copy(
+            messages = nextMessages,
+            selectIndex = node.selectIndex.coerceAtMost(nextMessages.lastIndex),
+            reactions = node.reactions.filterNot { it.messageId == messageId },
+        )
     }
     return copy(messageNodes = updatedNodes)
+}
+
+/**
+ * Add or remove one actor's emoji on a concrete message/part. Different emoji are independent, so one participant
+ * can keep several reactions at once. Repeating the same tuple toggles only that tuple off.
+ */
+internal fun Conversation.toggleMessageReaction(
+    nodeId: Uuid,
+    messageId: Uuid,
+    partId: Uuid?,
+    actorId: String,
+    actorLabel: String,
+    emoji: String,
+): Conversation {
+    val normalized = emoji.trim()
+    if (normalized.isEmpty()) return this
+    return copy(
+        messageNodes = messageNodes.map { node ->
+            if (node.id != nodeId || node.messages.none { it.id == messageId }) return@map node
+            val existing = node.reactions.indexOfFirst {
+                it.messageId == messageId &&
+                    it.partId == partId &&
+                    it.actorId == actorId &&
+                    it.emoji == normalized
+            }
+            node.copy(
+                reactions = if (existing >= 0) {
+                    node.reactions.toMutableList().also { it.removeAt(existing) }
+                } else {
+                    node.reactions + MessageReaction(
+                        messageId = messageId,
+                        partId = partId,
+                        actorId = actorId,
+                        actorLabel = actorLabel,
+                        emoji = normalized,
+                    )
+                },
+            )
+        },
+    )
 }
 
 /**

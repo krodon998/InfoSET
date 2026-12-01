@@ -132,6 +132,12 @@ data class MessageNode(
     val id: Uuid = Uuid.random(),
     val messages: List<UIMessage>,
     val selectIndex: Int = 0,
+    /**
+     * Lightweight social reactions belong to the conversation archive itself. A reaction points at a concrete
+     * message/version (and optionally one stable part) so switching branches never moves it to another response.
+     * Keeping them in the serialized node also makes old JSON/backups forward-compatible without another Room table.
+     */
+    val reactions: List<MessageReaction> = emptyList(),
     @Transient
     val isFavorite: Boolean = false,
 ) {
@@ -152,6 +158,17 @@ data class MessageNode(
         )
     }
 }
+
+@Serializable
+data class MessageReaction(
+    val messageId: Uuid,
+    val partId: Uuid? = null,
+    val actorId: String,
+    val actorLabel: String,
+    val emoji: String,
+    @Serializable(with = InstantSerializer::class)
+    val createdAt: Instant = Instant.now(),
+)
 
 /**
  * 最近一次回复结束时的上下文占用（token），取不到时返回 null。
