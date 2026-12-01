@@ -104,6 +104,12 @@ interface MailboxLetterDAO {
     @Query("SELECT id, unlock_at FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC, id")
     fun observeSentByUser(): Flow<List<UpcomingLetterProjection>>
 
+    @Query(
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE source = 'user_sent' AND source_ref = :recipientId ORDER BY written_at DESC, id"
+    )
+    fun observeSentByUserTo(recipientId: String): Flow<List<UpcomingLetterProjection>>
+
     @Query("SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id")
     suspend fun getSentByUser(id: String): MailboxLetterEntity?
 
