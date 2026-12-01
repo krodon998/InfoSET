@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.db.dao.HabitatRoomDAO
 import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
+import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
@@ -58,6 +59,8 @@ import me.rerere.rikkahub.data.db.entity.MediaCreationRecordEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationSessionEntity
 import me.rerere.rikkahub.data.db.entity.MemoryConsolidationEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.NavigationOriginEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
@@ -120,8 +123,10 @@ import me.rerere.rikkahub.utils.JsonInstant
         ReminderDeliveryEventEntity::class,
         HabitatRoomObjectEntity::class,
         HabitatRoomPlacementEntity::class,
+        MemoryGalaxyEntity::class,
+        MemoryGalaxyMembershipEntity::class,
     ],
-    version = 51,
+    version = 52,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -161,6 +166,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 48, to = 49),
         AutoMigration(from = 49, to = 50),
         AutoMigration(from = 50, to = 51),
+        AutoMigration(from = 51, to = 52),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -210,6 +216,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recoveryScheduleDao(): RecoveryScheduleDAO
 
     abstract fun habitatRoomDao(): HabitatRoomDAO
+
+    abstract fun memoryGalaxyDao(): MemoryGalaxyDAO
 }
 
 object TokenUsageConverter {
