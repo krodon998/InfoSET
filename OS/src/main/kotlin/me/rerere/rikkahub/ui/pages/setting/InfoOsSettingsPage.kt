@@ -553,6 +553,12 @@ fun InfoOsSettingsPage(
                             supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
+                        item(
+                            onClick = { navController.navigate(Screen.MailboxSettings()) },
+                            headlineContent = { Text("信箱") },
+                            supportingContent = { Text("数据管理、生命周期与通知") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
                     }
                 }
 
