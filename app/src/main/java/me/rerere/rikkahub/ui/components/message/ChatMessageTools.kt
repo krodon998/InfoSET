@@ -79,7 +79,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
     val loading = !tool.isFinished
     ChainOfThoughtStep(
         icon = {
-            if (effectiveLoading) {
+            if (loading) {
                 DotLoading(size = 10.dp)
             } else {
                 Icon(
@@ -95,7 +95,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
                 text = stringResource(R.string.chat_message_tool_call_generic, tool.toolName),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.shimmer(isLoading = effectiveLoading),
+                modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -215,7 +215,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         icon = {
-            if (loading) {
+            if (effectiveLoading) {
                 DotLoading(
                     size = 10.dp
                 )
@@ -233,7 +233,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 text = renderer.title(context),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.shimmer(isLoading = loading),
+                modifier = Modifier.shimmer(isLoading = effectiveLoading),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
