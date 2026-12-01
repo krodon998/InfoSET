@@ -133,6 +133,15 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
             .padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             IText(tab.label, Infoset.type.heading)
             if (tab == SetAxis.CORE) {
+                IText("设置与模型", Infoset.type.section)
+                DirectoryAction("软件设置") { open(Screen.Setting) }
+                DirectoryAction("助手与角色") { open(Screen.Assistant) }
+                DirectoryAction("模型") { open(Screen.SettingModels) }
+                DirectoryAction("Provider") { open(Screen.SettingProvider) }
+                DirectoryAction("搜索服务") { open(Screen.SettingSearch) }
+                DirectoryAction("通知") { open(Screen.SettingPreferencesNotification) }
+                DirectoryAction("备份与恢复") { open(Screen.Backup) }
+
                 val home = koinInject<DaddyHomeRepository>()
                 val records by remember(home) { home.observeGrants() }.collectAsStateWithLifecycle(initialValue = null)
                 IText("权限与运行记录", Infoset.type.section)
