@@ -259,12 +259,19 @@ data class InfoOsNotificationPreference(
     val floating: Boolean = true,
     val badge: Boolean = true,
     val showDetails: Boolean = true,
-)
+    /** App-internal categories. They never mutate Android NotificationChannel state. */
+    val categories: Map<String, Boolean> = emptyMap(),
+    /** Last explicit read time for the app-internal notification list. */
+    val lastSeenAt: Long = 0L,
+) {
+    fun categoryEnabled(key: String): Boolean = categories[key] ?: true
+}
 
 private fun defaultInfoOsNotifications() = mapOf(
     "chat" to InfoOsNotificationPreference(),
     "memory" to InfoOsNotificationPreference(),
     "mailbox" to InfoOsNotificationPreference(),
+    "now" to InfoOsNotificationPreference(),
     "settings" to InfoOsNotificationPreference(),
 )
 

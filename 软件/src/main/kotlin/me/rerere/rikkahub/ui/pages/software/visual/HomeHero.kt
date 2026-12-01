@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -70,6 +71,7 @@ data class HomeNode(
     val glyph: Glyph,
     val gold: Boolean = false,
     val chip: ChipSide = ChipSide.Auto,
+    val badgeCount: Int = 0,
     val onClick: () -> Unit,
 )
 
@@ -205,6 +207,18 @@ private fun NodeChip(n: HomeNode, pos: Offset, widthPx: Float) {
                 IText(n.number, t.number, color = if (n.gold) p.gold else p.accent)
                 Box(Modifier.hairlineGlass(shape, p, elevation = 0.dp).padding(horizontal = 9.dp, vertical = 3.dp)) {
                     IText(n.label, t.label.copy(color = p.ink, fontFamily = Infoset.fonts.serif))
+                }
+                if (n.badgeCount > 0) {
+                    Box(
+                        Modifier.size(18.dp).clip(CircleShape).background(p.accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IText(
+                            if (n.badgeCount > 99) "99+" else n.badgeCount.toString(),
+                            t.micro,
+                            color = p.base,
+                        )
+                    }
                 }
             }
         },
