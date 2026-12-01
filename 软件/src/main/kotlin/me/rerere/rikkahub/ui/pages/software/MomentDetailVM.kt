@@ -97,6 +97,10 @@ class MomentDetailVM(
         posts.setFavorite(postId, INFOSET_USER_ACTOR_ID, label, enabled = true, toggleIfCurrent = true)
     }
 
+    fun deleteComment(id: String) = changeInteraction {
+        posts.deleteComment(id, INFOSET_USER_ACTOR_ID)
+    }
+
     private fun changeInteraction(write: suspend () -> Unit) {
         if (changing || detail.value !is MomentState.Open) return
         changing = true
