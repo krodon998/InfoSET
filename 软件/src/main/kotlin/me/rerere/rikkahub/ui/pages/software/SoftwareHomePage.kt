@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
+import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.repository.ActivityRange
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
@@ -34,6 +35,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
 import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
 import me.rerere.rikkahub.ui.pages.software.visual.homeItemKeys
 import me.rerere.rikkahub.ui.pages.software.visual.timeLabel
+import me.rerere.rikkahub.ui.context.LocalSettings
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.context.GlobalContext
 import java.text.SimpleDateFormat
@@ -101,6 +103,8 @@ fun SoftwareHomePage(
     val showHorizon = !momentsOnly && !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val settings = LocalSettings.current
+    val mailboxNotification = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
     val signals = if (momentsOnly) Signals() else rememberHomeSignals()
     val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenChat, onOpenMemory, onOpenDaddyHome) {
         homeNodes(onOpenMailbox, onOpenHabitat, { composing = true }, onOpenChat, onOpenMemory, onOpenDaddyHome)
@@ -108,7 +112,8 @@ fun SoftwareHomePage(
     val today = moments.orEmpty().filter { isToday(it.publishedAt) }
     val annotations = listOf(
         Triple(nodes[0], when {
-            signals.ready > 0 -> "${signals.ready} 封信可以拆了"
+            signals.ready > 0 && mailboxNotification.enabled && mailboxNotification.floating ->
+                "有一封可以拆开的信"
             signals.next != null -> "下一封未来信"
             else -> "收信与寄信"
         }, signals.next?.let { "开启 · " + dayFmt.format(Date(it)) }),
