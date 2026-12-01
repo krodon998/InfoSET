@@ -85,24 +85,24 @@ internal fun rememberHomeProjection(): HomeProjection {
 
     val conversationLoad by remember(conversations, settings.assistantId) {
         conversations?.getConversationsOfAssistant(settings.assistantId)?.projection()
-            ?: flowOf(ProjectionLoad(failed = true))
+            ?: flowOf(ProjectionLoad<List<Conversation>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val readyLoad by remember(mailbox, now) {
-        mailbox?.observeReady(now)?.projection() ?: flowOf(ProjectionLoad(failed = true))
+        mailbox?.observeReady(now)?.projection() ?: flowOf(ProjectionLoad<List<me.rerere.rikkahub.data.db.dao.ReadyLetterProjection>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val upcomingLoad by remember(mailbox, now) {
-        mailbox?.observeUpcoming(now)?.projection() ?: flowOf(ProjectionLoad(failed = true))
+        mailbox?.observeUpcoming(now)?.projection() ?: flowOf(ProjectionLoad<List<me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val archiveLoad by remember(mailbox, now) {
-        mailbox?.observeArchived(now)?.projection() ?: flowOf(ProjectionLoad(failed = true))
+        mailbox?.observeArchived(now)?.projection() ?: flowOf(ProjectionLoad<List<ArchivedLetterProjection>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val activityLoad by remember(daddy, from, to) {
         daddy?.observeActivities(ActivityRange(from, to))?.projection()
-            ?: flowOf(ProjectionLoad(failed = true))
+            ?: flowOf(ProjectionLoad<List<ActivityJournalEntity>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val pendingLoad by remember(operations) {
         operations?.observeWaitingForHumanCount()?.projection()
-            ?: flowOf(ProjectionLoad(failed = true))
+            ?: flowOf(ProjectionLoad<Int>(failed = true))
     }.collectAsState(ProjectionLoad())
     val runtime by (runtimeStore?.state ?: flowOf(RuntimePersistedState())).collectAsState(RuntimePersistedState())
 
