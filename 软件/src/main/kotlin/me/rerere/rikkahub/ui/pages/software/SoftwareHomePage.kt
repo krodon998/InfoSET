@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
-import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -29,7 +28,6 @@ import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
 import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
 import me.rerere.rikkahub.ui.pages.software.visual.homeItemKeys
 import me.rerere.rikkahub.ui.pages.software.visual.timeLabel
-import me.rerere.rikkahub.ui.context.LocalSettings
 import org.koin.androidx.compose.koinViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -104,8 +102,6 @@ fun SoftwareHomePage(
     val showHorizon = !momentsOnly && !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
-    val settings = LocalSettings.current
-    val mailboxNotification = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
     val projection = if (momentsOnly) HomeProjection(loading = false) else rememberHomeProjection()
     val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, onOpenDaddyHome) {
         homeNodes(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, onOpenDaddyHome)
@@ -113,8 +109,7 @@ fun SoftwareHomePage(
     val today = moments.orEmpty().filter { isToday(it.publishedAt) }
     val annotations = listOf(
         Triple(nodes[0], when {
-            projection.readyLetters > 0 && mailboxNotification.enabled && mailboxNotification.floating ->
-                "有一封可以拆开的信"
+            projection.readyLetters > 0 -> "${projection.readyLetters} 封可以拆开的信"
             projection.nextLetterAt != null -> "下一封未来信"
             else -> "收信与寄信"
         }, projection.nextLetterAt?.let { "开启 · " + dayFmt.format(Date(it)) }),
