@@ -114,6 +114,7 @@ fun MailboxPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val settings = LocalSettings.current
     val scheduler = koinInject<RecoverySchedulerRepository>()
     val importer = remember(dao) { MailboxArchiveImporter(dao) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -128,6 +129,16 @@ fun MailboxPage(
     val ready by readyFlow.collectAsStateWithLifecycle(emptyList())
     val upcoming by upcomingFlow.collectAsStateWithLifecycle(emptyList())
     val archive by archiveFlow.collectAsStateWithLifecycle(emptyList())
+    val mailboxNotification = settings.infoOsSettings.notifications["mailbox"]
+    val internalReadyNotice = if (
+        ready.isNotEmpty() &&
+        mailboxNotification?.enabled != false &&
+        (mailboxNotification?.categoryEnabled("ready") != false)
+    ) {
+        "有一封可以拆开的信"
+    } else {
+        null
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -222,6 +233,7 @@ fun MailboxPage(
             statusInset = statusInset,
             bottomInset = navInset,
             onSearch = { searchOpen = true },
+            internalNotice = internalReadyNotice,
         )
         if (searchOpen) {
             MailboxSearchDialog(
