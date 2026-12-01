@@ -88,6 +88,8 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
         SharedStateHistoryDialog(
             repo = repo,
             actorId = INFOSET_USER_ACTOR_ID,
+            title = "我的状态历史",
+            partnerView = false,
             onDismiss = { historyOpen = false },
         )
         return
@@ -196,22 +198,25 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
 private fun SharedStateHistoryDialog(
     repo: SharedStateRepository,
     actorId: String,
+    title: String,
+    partnerView: Boolean,
     onDismiss: () -> Unit,
 ) {
     val rows by remember(repo, actorId) {
         repo.observeHistory(actorId, limit = 100)
     }.collectAsStateWithLifecycle(initialValue = null)
+    val visibleRows = rows?.filter { !partnerView || it.visibleToPartner }
 
     AlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = onDismiss,
-        title = { IText("我的状态历史", Infoset.type.title) },
+        title = { IText(title, Infoset.type.title) },
         text = {
             when {
-                rows == null -> IText("正在读取…", Infoset.type.bodySmall)
-                rows.isNullOrEmpty() -> IText("还没有状态历史。", Infoset.type.bodySmall)
+                visibleRows == null -> IText("正在读取…", Infoset.type.bodySmall)
+                visibleRows.isEmpty() -> IText("还没有可查看的状态历史。", Infoset.type.bodySmall)
                 else -> LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                    items(rows.orEmpty(), key = { it.id }) { row ->
+                    items(visibleRows, key = { it.id }) { row ->
                         SharedStateHistoryRow(row)
                     }
                 }
@@ -251,6 +256,7 @@ internal fun MomentSharedStateSummary(
     val settings = LocalSettings.current
     val assistantId = settings.assistantId.toString()
     val assistantLabel = settings.assistants.firstOrNull { it.id == settings.assistantId }?.name?.ifBlank { "Aire" } ?: "Aire"
+    var partnerHistoryOpen by rememberSaveable { mutableStateOf(false) }
     val userRows by remember(repo) {
         repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = 20)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -301,6 +307,16 @@ internal fun MomentSharedStateSummary(
             mood = aireMood,
             moment = aireMoment,
             modifier = Modifier.weight(1f),
+        )
+    }
+    QuietAction("$assistantLabel 的状态历史", { partnerHistoryOpen = true }, color = Infoset.palette.ink2)
+    if (partnerHistoryOpen) {
+        SharedStateHistoryDialog(
+            repo = repo,
+            actorId = assistantId,
+            title = "$assistantLabel 的状态历史",
+            partnerView = true,
+            onDismiss = { partnerHistoryOpen = false },
         )
     }
 }
