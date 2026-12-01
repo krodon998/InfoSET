@@ -37,6 +37,7 @@ class SoftwareHomeVM(
     val drafts = posts.observeDrafts(INFOSET_USER_ACTOR_ID)
     val scheduled = posts.observeScheduled(INFOSET_USER_ACTOR_ID)
     val editingDraftId = state.getStateFlow<String?>("editingDraftId", null)
+    val editingScheduledAt = state.getStateFlow<Long?>("editingScheduledAt", null)
     val taskId = state.getStateFlow<String?>("taskId", null)
 
     fun selectTask(id: String?) {
@@ -131,6 +132,7 @@ class SoftwareHomeVM(
                 state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                 state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
                 state["editingDraftId"] = id
+                state.set<Long?>("editingScheduledAt", null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -226,6 +228,63 @@ class SoftwareHomeVM(
         }
     }
 
+    fun loadScheduled(id: String) {
+        if (publishing || importingVideo || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                val objects = posts.observeObjects(id).first()
+                state["draft"] = post.body.orEmpty()
+                state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
+                state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
+                state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                state["editingDraftId"] = id
+                state["editingScheduledAt"] = post.scheduledAt
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun saveScheduledChanges(files: me.rerere.rikkahub.data.files.FilesManager? = null) {
+        if (publishing || importingVideo || draftBusy || scheduleBusy) return
+        val id = editingDraftId.value ?: return
+        val scheduledAt = editingScheduledAt.value ?: return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                val objects = composerObjects(files)
+                val text = draft.value.trim()
+                require(text.isNotEmpty() || objects.isNotEmpty())
+                posts.updatePending(
+                    postId = id,
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    body = text,
+                    objects = objects,
+                    scheduledAt = scheduledAt,
+                    timeZoneId = post.originalTimeZoneId,
+                )
+                clearComposer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
     fun reschedule(id: String, scheduledAt: Long) {
         if (publishing || draftBusy || scheduleBusy) return
         scheduleBusy = true
@@ -242,6 +301,7 @@ class SoftwareHomeVM(
                     scheduledAt = scheduledAt,
                     timeZoneId = post.originalTimeZoneId,
                 )
+                if (editingDraftId.value == id) state["editingScheduledAt"] = scheduledAt
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -274,6 +334,7 @@ class SoftwareHomeVM(
                     state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                     state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
                     state["editingDraftId"] = id
+                    state.set<Long?>("editingScheduledAt", null)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -294,6 +355,7 @@ class SoftwareHomeVM(
                 val post = requireNotNull(posts.getPost(id))
                 require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
                 posts.publishPending(id, INFOSET_USER_ACTOR_ID)
+                if (editingDraftId.value == id) clearComposer()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -313,6 +375,7 @@ class SoftwareHomeVM(
                 val post = requireNotNull(posts.getPost(id))
                 require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED)
                 posts.deletePost(id, INFOSET_USER_ACTOR_ID)
+                if (editingDraftId.value == id) clearComposer()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -415,6 +478,7 @@ class SoftwareHomeVM(
 
     private fun clearComposer() {
         state.set<String?>("editingDraftId", null)
+        state.set<Long?>("editingScheduledAt", null)
         state.set<String?>("taskId", null)
         state.set<String?>("video", null)
         state.set<String?>("photo", null)

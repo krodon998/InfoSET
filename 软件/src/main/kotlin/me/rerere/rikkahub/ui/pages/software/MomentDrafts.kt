@@ -32,6 +32,7 @@ internal fun MomentDraftBox(
 ) {
     val drafts by vm.drafts.collectAsStateWithLifecycle(initialValue = emptyList())
     val editingId by vm.editingDraftId.collectAsStateWithLifecycle()
+    val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
     var open by rememberSaveable { mutableStateOf(false) }
 
     QuietAction(
@@ -39,7 +40,7 @@ internal fun MomentDraftBox(
         { open = true },
         enabled = !vm.draftBusy && !vm.publishing,
     )
-    if (hasComposerContent) {
+    if (hasComposerContent && editingScheduledAt == null) {
         QuietAction(
             if (editingId == null) "保存草稿" else "保存草稿修改",
             { vm.saveDraft(authorLabel, files) },

@@ -37,6 +37,7 @@ internal fun MomentScheduleBox(
     onContinue: () -> Unit,
 ) {
     val rows by vm.scheduled.collectAsStateWithLifecycle(initialValue = emptyList())
+    val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
 
@@ -45,9 +46,16 @@ internal fun MomentScheduleBox(
         { open = true },
         enabled = !vm.scheduleBusy && !vm.publishing,
     )
+    if (hasComposerContent && editingScheduledAt != null) {
+        QuietAction(
+            "保存排程修改",
+            { vm.saveScheduledChanges(files) },
+            enabled = !vm.scheduleBusy && !vm.draftBusy && !vm.publishing && !vm.importingVideo,
+        )
+    }
     if (hasComposerContent) {
         QuietAction(
-            "定时当前动态",
+            if (editingScheduledAt == null) "定时当前动态" else "修改发布时间",
             {
                 pickMomentSchedule(context) { at ->
                     vm.scheduleCurrent(authorLabel, at, files)
@@ -75,6 +83,11 @@ internal fun MomentScheduleBox(
                                 micro = true,
                             )
                             IText(row.body?.takeIf { it.isNotBlank() } ?: "附件动态", Infoset.type.body, maxLines = 3)
+                            QuietAction("编辑正文与附件", {
+                                vm.loadScheduled(row.id)
+                                open = false
+                                onContinue()
+                            }, enabled = !vm.scheduleBusy && !vm.draftBusy)
                             QuietAction("修改发布时间", {
                                 pickMomentSchedule(context, row.scheduledAt) { at -> vm.reschedule(row.id, at) }
                             }, enabled = !vm.scheduleBusy)
