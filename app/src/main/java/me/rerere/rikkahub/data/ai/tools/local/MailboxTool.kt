@@ -23,6 +23,7 @@ private val MAILBOX_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 internal fun buildMailboxWriteTool(
     mailboxLetterDAO: MailboxLetterDAO,
     nowMillis: () -> Long = System::currentTimeMillis,
+    onScheduled: suspend () -> Unit = {},
 ): Tool = Tool(
     name = "mailbox_write_letter",
     description = """
@@ -108,6 +109,7 @@ internal fun buildMailboxWriteTool(
                 sourceRef = sourceRef,
             )
         )
+        onScheduled()
 
         listOf(
             UIMessagePart.Text(
