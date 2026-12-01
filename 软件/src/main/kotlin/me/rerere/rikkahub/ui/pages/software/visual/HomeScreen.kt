@@ -64,6 +64,7 @@ fun InfosetHomeScreen(
     annotations: List<Triple<HomeNode, String, String?>>,
     caption: String,
     moments: List<MomentUi>?,
+    timelineFailed: Boolean = false,
     demo: List<MomentUi>,
     composer: HomeComposerState,
     onOpenMoment: (moment: MomentUi, photoId: String?) -> Unit,
@@ -126,7 +127,7 @@ fun InfosetHomeScreen(
             if (moments.isNullOrEmpty()) {
                 item(key = "empty") {
                     Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp)) {
-                        IText(if (moments == null) "正在读取动态…" else "还没有已发布的动态。", t.bodySmall)
+                        IText(when { moments == null -> "正在读取动态…"; timelineFailed -> "动态暂时没有读到。"; else -> "还没有已发布的动态。" }, t.bodySmall)
                     }
                 }
             } else {
