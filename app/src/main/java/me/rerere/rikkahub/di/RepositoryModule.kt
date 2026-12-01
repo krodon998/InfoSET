@@ -17,6 +17,7 @@ import me.rerere.rikkahub.data.repository.GenMediaRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
@@ -82,6 +83,10 @@ val repositoryModule = module {
 
     single {
         MemoryRepository(get(), get())
+    }
+
+    single {
+        MemoryGalaxyRepository(get())
     }
 
     single {
