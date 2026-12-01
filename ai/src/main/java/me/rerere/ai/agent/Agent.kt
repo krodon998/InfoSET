@@ -77,6 +77,20 @@ interface AgentHooks {
      * another Provider/Model without creating a second assistant turn.
      */
     suspend fun onStepRequestFailed(error: Throwable): Boolean = false
+
+    suspend fun onStepCommitted(message: UIMessage) = Unit
+
+    suspend fun onToolExecutionStarted(
+        toolName: String,
+        toolKey: String,
+        autoRetryAllowed: Boolean,
+    ) = Unit
+
+    suspend fun onToolExecutionCommitted(
+        message: UIMessage,
+        toolName: String,
+        toolKey: String,
+    ) = Unit
 }
 
 data class StepRequest(

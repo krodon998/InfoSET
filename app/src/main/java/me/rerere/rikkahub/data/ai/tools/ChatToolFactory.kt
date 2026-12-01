@@ -173,6 +173,7 @@ class ChatToolFactory(
                         parameters = { tool.inputSchema },
                         needsApproval = { tool.needsApproval },
                         safeToRetryAfterUnavailable = tool.safeToRetryAfterUnavailable,
+                        runtimeKey = me.rerere.rikkahub.data.ai.mcp.mcpRuntimeToolKey(serverId, tool.name),
                         execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
                     )
                 )

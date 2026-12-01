@@ -245,14 +245,18 @@ class ChatService(
         appScope.launch(Dispatchers.IO) {
             runtimeModelExecutor.state.collect { state ->
                 state.tasks
-                    .filter {
-                        it.operation == ModelOperation.CHAT &&
-                            it.status == RuntimeExecutionStatus.READY_TO_RESUME &&
-                            it.conversationId != null
-                    }
-                    .forEach { ready ->
-                        val claimed = runtimeModelExecutor.claimResume(ready.taskId) ?: return@forEach
-                        resumeClaimedChatTask(claimed)
+                    .filter { it.operation == ModelOperation.CHAT && it.conversationId != null }
+                    .forEach { task ->
+                        when {
+                            task.status == RuntimeExecutionStatus.READY_TO_RESUME -> {
+                                val claimed = runtimeModelExecutor.claimResume(task.taskId) ?: return@forEach
+                                resumeClaimedChatTask(claimed)
+                            }
+                            task.status == RuntimeExecutionStatus.WAITING_TOOL &&
+                                task.waitingReason == "process_interrupted_tool_confirmation" -> {
+                                prepareInterruptedToolConfirmation(task)
+                            }
+                        }
                     }
             }
         }
@@ -264,6 +268,43 @@ class ChatService(
                         sessionManager.get(event.conversationId)?.inbox?.withdraw(event.key)
                 }
             }
+        }
+    }
+
+    private suspend fun prepareInterruptedToolConfirmation(execution: RuntimeTaskExecution) {
+        val conversationId = execution.conversationId ?: return
+        val session = sessionManager.getOrCreate(conversationId)
+        ensureInitialized(session)
+        var found = false
+        var changed = false
+        session.update { latest ->
+            val updated = latest.currentMessages.map { message ->
+                if (message.runtimeTaskId != execution.taskId) return@map message
+                message.copy(parts = message.parts.map { part ->
+                    if (part is UIMessagePart.Tool &&
+                        !part.isExecuted &&
+                        (execution.waitingToolName == null || part.toolName == execution.waitingToolName)
+                    ) {
+                        found = true
+                        if (!part.isPending || part.startedAt != null) {
+                            changed = true
+                            part.copy(
+                                approvalState = ToolApprovalState.Pending,
+                                startedAt = null,
+                                finishedAt = null,
+                            )
+                        } else part
+                    } else part
+                })
+            }
+            if (changed) latest.updateCurrentMessages(updated) else latest
+        }
+        if (found) {
+            if (changed) session.flush()
+            session.inbox.pause()
+            session.processingStatus.value = context.getString(R.string.runtime_status_waiting_confirmation)
+        } else {
+            runtimeModelExecutor.readyInterruptedTool(execution.taskId)
         }
     }
 
@@ -932,6 +973,7 @@ class ChatService(
                         },
                         runtimeTaskId = runtimeTaskId,
                         runtimeCheckpointRef = runtimeCheckpointRef,
+                        commitRuntimeState = { session.flush() },
                         onRuntimeModelSelected = { selected ->
                             session.activeRequestModel.value = ActiveChatRequestModel(
                                 modelId = selected.model.id.toString(),
@@ -1029,6 +1071,7 @@ class ChatService(
                 toolKey = e.toolKey,
                 reason = e.safeReason,
                 autoRetryAllowed = e.autoRetryAllowed,
+                toolName = e.toolKey.substringAfterLast(':'),
             )
             session.processingStatus.value = context.getString(
                 if (e.autoRetryAllowed) R.string.runtime_status_waiting_tool

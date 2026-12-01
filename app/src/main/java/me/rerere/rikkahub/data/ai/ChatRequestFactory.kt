@@ -198,6 +198,7 @@ class ChatRequestFactory(
         runtimeTaskId: String? = null,
         runtimeCheckpointRef: String? = null,
         onRuntimeModelSelected: (RuntimePreparedModelStep) -> Unit = {},
+        commitRuntimeState: suspend (UIMessage) -> Unit = {},
     ): Pair<AgentRequest, AgentHooks> {
         val request = AgentRequest(
             provider = usageRecorder.wrap(
@@ -252,9 +253,20 @@ class ChatRequestFactory(
                 )
             }
 
-            override suspend fun onStepRequestSucceeded() {
+            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
+                if (runtimeTaskId == null) return false
+                val attemptId = routedAttemptId ?: return false
+                runtimeModelExecutor.finishFailed(attemptId, error)
+                routedAttemptId = null
+                // Re-enter prepareStep at the same boundary. Failed candidates are excluded by
+                // Runtime for the current epoch; exhaustion becomes waitingModel.
+                return true
+            }
+
+            override suspend fun onStepCommitted(message: UIMessage) {
                 val taskId = runtimeTaskId ?: return
                 val attemptId = routedAttemptId ?: return
+                commitRuntimeState(message)
                 routedStepIndex += 1
                 runtimeModelExecutor.finishSucceeded(
                     taskId = taskId,
@@ -264,14 +276,23 @@ class ChatRequestFactory(
                 routedAttemptId = null
             }
 
-            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
-                if (runtimeTaskId == null) return false
-                val attemptId = routedAttemptId ?: return false
-                runtimeModelExecutor.finishFailed(attemptId, error)
-                routedAttemptId = null
-                // Re-enter prepareStep at the same boundary. Failed candidates are excluded by
-                // Runtime for the current epoch; exhaustion becomes waitingModel.
-                return true
+            override suspend fun onToolExecutionStarted(
+                toolName: String,
+                toolKey: String,
+                autoRetryAllowed: Boolean,
+            ) {
+                val taskId = runtimeTaskId ?: return
+                runtimeModelExecutor.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+            }
+
+            override suspend fun onToolExecutionCommitted(
+                message: UIMessage,
+                toolName: String,
+                toolKey: String,
+            ) {
+                val taskId = runtimeTaskId ?: return
+                commitRuntimeState(message)
+                runtimeModelExecutor.markToolFinished(taskId, toolKey)
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =

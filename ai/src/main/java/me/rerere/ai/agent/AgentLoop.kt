@@ -136,6 +136,7 @@ internal class AgentLoop(
                     newPartsFrom = base.parts.size,
                 ).copy(finishedAt = now())
             )
+            hooks.onStepCommitted(checkNotNull(message))
             return
         }
     }
@@ -229,9 +230,15 @@ internal class AgentLoop(
     private suspend fun executeTools() {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
         for (tool in tools) {
-            // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
+            val definition = findTool(tool.toolName)
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
-            if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
+            val toolKey = definition?.runtimeKey ?: tool.toolName
+            val autoRetryAllowed = definition?.safeToRetryAfterUnavailable == true &&
+                runCatching { definition.needsApproval(tool.inputAsJson()) }.getOrDefault(true).not()
+            if (runs) {
+                hooks.onToolExecutionStarted(tool.toolName, toolKey, autoRetryAllowed)
+                updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
+            }
             val output = try {
                 execute(tool)
             } catch (e: ToolUnavailableException) {
@@ -249,6 +256,7 @@ internal class AgentLoop(
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
+            if (runs) hooks.onToolExecutionCommitted(checkNotNull(message), tool.toolName, toolKey)
         }
     }
 

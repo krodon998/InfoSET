@@ -16,6 +16,7 @@ data class Tool(
     val systemPrompt: (model: Model, messages: List<UIMessage>) -> String = { _, _ -> "" },
     val needsApproval: (JsonElement) -> Boolean = { false },
     val safeToRetryAfterUnavailable: Boolean = false,
+    val runtimeKey: String? = null,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
 
