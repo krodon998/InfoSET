@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,7 +32,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxySnapshot
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -47,6 +52,8 @@ import kotlin.math.sqrt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 
 private data class ProjectedMemoryStar(
     val atom: MemoryAtom,
@@ -57,6 +64,7 @@ private data class ProjectedMemoryStar(
 
 @Composable
 internal fun MemoryStarMap(
+    memoryId: String,
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
     onOpenMarkdownSource: (String) -> Unit = {},
@@ -66,6 +74,18 @@ internal fun MemoryStarMap(
         ObservationSurface {
         val p = Infoset.palette
         val t = Infoset.type
+        val galaxyRepository = koinInject<MemoryGalaxyRepository>()
+        val galaxySnapshot by remember(galaxyRepository, memoryId) {
+            galaxyRepository.observe(memoryId)
+        }.collectAsStateWithLifecycle(
+            initialValue = MemoryGalaxySnapshot(emptyList(), emptyList())
+        )
+        val scope = rememberCoroutineScope()
+        var galaxyManagerOpen by rememberSaveable { mutableStateOf(false) }
+        var editingGalaxyId by rememberSaveable { mutableStateOf<String?>(null) }
+        var galaxyName by remember { mutableStateOf("") }
+        var galaxyColorIndex by remember { mutableIntStateOf(0) }
+        var newGalaxyName by remember { mutableStateOf("") }
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(0.18f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -109,6 +129,121 @@ internal fun MemoryStarMap(
         }
         val selected = remember(atoms, selectedId) { atoms.firstOrNull { it.id == selectedId } }
         val editing = remember(atoms, editingId) { atoms.firstOrNull { it.id == editingId } }
+        val selectedGalaxy = remember(galaxySnapshot.galaxies, editingGalaxyId) {
+            galaxySnapshot.galaxies.firstOrNull { it.id == editingGalaxyId }
+        }
+
+        if (galaxyManagerOpen) {
+            AlertDialog(
+                onDismissRequest = { galaxyManagerOpen = false },
+                containerColor = p.paper,
+                title = { IText("记忆星系", t.title) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (galaxySnapshot.galaxies.isEmpty()) {
+                            IText("还没有星系。游离星会继续保留在全局星图里。", t.bodySmall)
+                        } else {
+                            galaxySnapshot.galaxies.forEach { galaxy ->
+                                val count = galaxySnapshot.memberships.count { it.galaxyId == galaxy.id }
+                                QuietAction(
+                                    "${galaxy.name} · ${count} 颗",
+                                    {
+                                        editingGalaxyId = galaxy.id
+                                        galaxyName = galaxy.name
+                                        galaxyColorIndex = galaxy.colorIndex
+                                    },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = newGalaxyName,
+                            onValueChange = { newGalaxyName = it },
+                            label = { IText("新星系名称", t.bodySmall) },
+                            singleLine = true,
+                        )
+                        QuietAction(
+                            "新建星系",
+                            {
+                                val name = newGalaxyName.trim()
+                                if (name.isNotEmpty()) {
+                                    scope.launch {
+                                        galaxyRepository.createGalaxy(
+                                            memoryId = memoryId,
+                                            name = name,
+                                            colorIndex = galaxySnapshot.galaxies.size,
+                                            actorId = INFOSET_USER_ACTOR_ID,
+                                        )
+                                        newGalaxyName = ""
+                                    }
+                                }
+                            },
+                            enabled = newGalaxyName.isNotBlank(),
+                        )
+                    }
+                },
+                confirmButton = { QuietAction("关闭", { galaxyManagerOpen = false }) },
+            )
+        }
+
+        selectedGalaxy?.let { galaxy ->
+            AlertDialog(
+                onDismissRequest = { editingGalaxyId = null },
+                containerColor = p.paper,
+                title = { IText("编辑星系", t.title) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = galaxyName,
+                            onValueChange = { galaxyName = it },
+                            label = { IText("名称", t.bodySmall) },
+                            singleLine = true,
+                        )
+                        QuietAction(
+                            "颜色序号 · ${galaxyColorIndex + 1} / ${MemoryGalaxyRepository.GALAXY_COLOR_COUNT}",
+                            {
+                                galaxyColorIndex =
+                                    (galaxyColorIndex + 1) % MemoryGalaxyRepository.GALAXY_COLOR_COUNT
+                            },
+                        )
+                        QuietAction(
+                            "删除这个星系",
+                            {
+                                scope.launch {
+                                    galaxyRepository.deleteGalaxy(
+                                        memoryId = memoryId,
+                                        galaxyId = galaxy.id,
+                                        actorId = INFOSET_USER_ACTOR_ID,
+                                    )
+                                    editingGalaxyId = null
+                                }
+                            },
+                            color = p.signal,
+                        )
+                    }
+                },
+                confirmButton = {
+                    QuietAction(
+                        "保存",
+                        {
+                            if (galaxyName.isNotBlank()) {
+                                scope.launch {
+                                    galaxyRepository.updateGalaxy(
+                                        memoryId = memoryId,
+                                        galaxyId = galaxy.id,
+                                        name = galaxyName,
+                                        colorIndex = galaxyColorIndex,
+                                        actorId = INFOSET_USER_ACTOR_ID,
+                                    )
+                                    editingGalaxyId = null
+                                }
+                            }
+                        },
+                        enabled = galaxyName.isNotBlank(),
+                    )
+                },
+                dismissButton = { QuietAction("取消", { editingGalaxyId = null }) },
+            )
+        }
 
         editing?.let { atom ->
             AlertDialog(
@@ -186,7 +321,12 @@ internal fun MemoryStarMap(
         ) {
             Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 IText("原子星图", t.section)
-                Mono(if (atoms.isEmpty()) "NO MEMORY ATOMS" else "${atoms.size} REAL ATOMS · DRAG ROTATE · PINCH ZOOM", micro = true)
+                Mono(
+                    if (atoms.isEmpty()) "NO MEMORY ATOMS"
+                    else "${atoms.size} REAL ATOMS · ${galaxySnapshot.galaxies.size} GALAXIES · DRAG ROTATE · PINCH ZOOM",
+                    micro = true,
+                )
+                QuietAction("管理星系 · ${galaxySnapshot.galaxies.size}", { galaxyManagerOpen = true })
                 IText(
                     if (atoms.isEmpty()) "这里还没有真实原子记忆。"
                     else "真实记忆沿时间从核心向外生长；大小与亮度只读取 importance、activation、浮现和主动召回记录。",
@@ -350,6 +490,38 @@ internal fun MemoryStarMap(
                         ?.let { sourcePath ->
                             QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
                         }
+
+                    if (galaxySnapshot.galaxies.isNotEmpty()) {
+                        Mono("GALAXY MEMBERSHIP", micro = true, color = p.ink2)
+                        val memberIds = galaxySnapshot.galaxyIdsByAtom[atom.id].orEmpty()
+                        galaxySnapshot.galaxies.forEach { galaxy ->
+                            val member = galaxy.id in memberIds
+                            QuietAction(
+                                (if (member) "◈ " else "◇ ") + galaxy.name,
+                                {
+                                    scope.launch {
+                                        if (member) {
+                                            galaxyRepository.removeAtom(
+                                                memoryId = memoryId,
+                                                galaxyId = galaxy.id,
+                                                atomId = atom.id,
+                                                actorId = INFOSET_USER_ACTOR_ID,
+                                            )
+                                        } else {
+                                            galaxyRepository.addAtom(
+                                                memoryId = memoryId,
+                                                galaxyId = galaxy.id,
+                                                atomId = atom.id,
+                                                actorId = INFOSET_USER_ACTOR_ID,
+                                            )
+                                        }
+                                    }
+                                },
+                                color = if (member) p.gold else p.ink2,
+                            )
+                        }
+                    }
+
                     if (atom.sourceKind != "MARKDOWN") {
                         QuietAction(
                             "编辑星星",
