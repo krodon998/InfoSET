@@ -39,6 +39,7 @@
   <string name="cross_app_operation_approve">Approve</string>
   <string name="infoset_desktop_chat">Chat</string>
   <string name="infoset_desktop_memory">Memory</string>
+  <string name="infoset_desktop_moment">此刻</string>
   <string name="infoset_lock_camera">Camera</string>
   <string name="infoset_lock_flashlight">Flashlight</string>
   <string name="infoset_lock_swipe_up">Swipe up to unlock</string>
