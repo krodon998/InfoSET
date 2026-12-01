@@ -121,6 +121,86 @@ internal fun buildMailboxWriteTool(
     },
 )
 
+
+internal fun buildMailboxOpenTool(
+    mailboxLetterDAO: MailboxLetterDAO,
+    recipientId: String,
+    nowMillis: () -> Long = System::currentTimeMillis,
+): Tool {
+    require(recipientId.isNotBlank()) { "recipientId must not be blank" }
+    return Tool(
+        name = "mailbox_open_letter",
+        description = """
+            Open one future letter addressed to you by its stable letter_id.
+            Before unlock_at, this returns only a sealed status and the delivery time.
+            On or after unlock_at, calling this tool is your deliberate opening action: openedAt is recorded
+            and the plain-text body is returned. It cannot read letters addressed to another assistant.
+        """.trimIndent().replace("\n", " "),
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("letter_id", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Stable mailbox letter id.")
+                    })
+                },
+                required = listOf("letter_id"),
+            )
+        },
+        execute = { args ->
+            val id = args.jsonObject.string("letter_id")?.trim().orEmpty()
+            if (id.isEmpty()) {
+                return@Tool mailboxToolResult("MISSING_REQUIRED", "letter_id is required.")
+            }
+
+            val availability = mailboxLetterDAO.getRecipientAvailability(id, recipientId)
+                ?: return@Tool listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "unavailable")
+                            put("id", id)
+                        }.toString()
+                    )
+                )
+
+            val now = nowMillis()
+            if (availability.unlockAt > now) {
+                return@Tool listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "sealed")
+                            put("id", id)
+                            put("unlock_at", Instant.ofEpochMilli(availability.unlockAt).atZone(MAILBOX_ZONE).toString())
+                        }.toString()
+                    )
+                )
+            }
+
+            val opened = mailboxLetterDAO.open(id, now, recipientId)
+                ?: return@Tool listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "unavailable")
+                            put("id", id)
+                        }.toString()
+                    )
+                )
+
+            listOf(
+                UIMessagePart.Text(
+                    buildJsonObject {
+                        put("status", "opened")
+                        put("id", opened.id)
+                        put("unlock_at", Instant.ofEpochMilli(opened.unlockAt).atZone(MAILBOX_ZONE).toString())
+                        put("opened_at", Instant.ofEpochMilli(opened.openedAt ?: now).atZone(MAILBOX_ZONE).toString())
+                        put("body", opened.body)
+                    }.toString()
+                )
+            )
+        },
+    )
+}
+
 internal fun parseMailboxUnlockAt(value: String): Long {
     value.toLongOrNull()?.let { return it }
 
