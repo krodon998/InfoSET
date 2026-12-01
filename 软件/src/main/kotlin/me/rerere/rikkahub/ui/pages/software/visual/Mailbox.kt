@@ -111,6 +111,7 @@ fun MailboxScreen(
     bottomInset: Dp,
     sentPane: (@Composable () -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
+    internalNotice: String? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -135,6 +136,16 @@ fun MailboxScreen(
                 QuietAction(if (importing) "导入中…" else strings.import, onImport, enabled = !importing, color = p.ink2)
             }
             IText(strings.subtitle, t.bodySmall.copy(color = p.ink2), Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+            internalNotice?.let {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Ornament(Modifier.size(7.dp)) { drawCircle(p.gold) }
+                    IText(it, t.bodySmall.copy(color = p.gold))
+                }
+            }
             var sending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             if (sentPane != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
