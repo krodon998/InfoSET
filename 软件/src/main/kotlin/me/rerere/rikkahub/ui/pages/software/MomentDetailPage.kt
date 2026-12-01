@@ -135,6 +135,13 @@ fun MomentDetailPage(
         MomentDetailScreen(
             moment = moment,
             loading = state == MomentState.Loading,
+            unavailableMessage = when (state) {
+                MomentState.Deleted -> "动态已删除"
+                MomentState.Unrestored -> "动态尚未恢复"
+                MomentState.Restricted -> "当前没有权限查看这条动态"
+                MomentState.Unavailable -> "这条动态暂时无法读取"
+                else -> null
+            },
             source = source,
             backLabel = backLabel,
             onBack = onBack,

@@ -75,6 +75,7 @@ class DetailComposerState(
 fun MomentDetailScreen(
     moment: MomentUi?,
     loading: Boolean,
+    unavailableMessage: String? = null,
     source: String,
     backLabel: String,
     onBack: () -> Unit,
@@ -111,7 +112,7 @@ fun MomentDetailScreen(
                 IText("此刻 · 动态", t.title, Modifier.semantics { heading() })
             }
             if (moment == null) {
-                IText(if (loading) "正在读取动态…" else "这条动态已无法查看。", t.body, Modifier.padding(22.dp))
+                IText(if (loading) "正在读取动态…" else unavailableMessage ?: "这条动态已无法查看。", t.body, Modifier.padding(22.dp))
                 return@Column
             }
             LazyColumn(

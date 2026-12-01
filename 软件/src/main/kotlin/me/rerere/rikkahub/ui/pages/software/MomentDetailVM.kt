@@ -9,7 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
@@ -38,6 +38,9 @@ private fun commentLines(rows: List<DynamicPostInteractionEntity>): List<Comment
 
 sealed interface MomentState {
     data object Loading : MomentState
+    data object Deleted : MomentState
+    data object Unrestored : MomentState
+    data object Restricted : MomentState
     data object Unavailable : MomentState
     data class Open(
         val post: DynamicPostEntity,
@@ -57,8 +60,18 @@ class MomentDetailVM(
     suspend fun videoFile(memberId: String, files: me.rerere.rikkahub.data.files.FilesManager) =
         posts.publishedVideo(postId, memberId, files)
 
-    val detail = posts.observePublishedDiscussion(postId).map { record ->
-        if (record == null) return@map MomentState.Unavailable
+    val detail = combine(
+        posts.observePublishedDiscussion(postId),
+        posts.observeChatMoment(postId),
+    ) { record, availability ->
+        if (record == null) {
+            return@combine when (availability.state) {
+                "DELETED" -> MomentState.Deleted
+                "UNAVAILABLE" -> MomentState.Unrestored
+                "RESTRICTED" -> MomentState.Restricted
+                else -> MomentState.Unavailable
+            }
+        }
         val reactions = record.interactions.filter { it.type == DynamicPostInteractionTypes.REACTION }
         MomentState.Open(
             post = record.post, comments = commentLines(record.interactions), objects = record.objects,
