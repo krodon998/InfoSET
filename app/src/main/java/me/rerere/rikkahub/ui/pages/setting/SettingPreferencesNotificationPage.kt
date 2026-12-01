@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -23,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +33,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,6 +41,9 @@ import java.time.Instant
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.BuildConfig
+import me.rerere.rikkahub.MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.MOMENT_POST_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.MOMENT_REACTION_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -82,10 +88,12 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     val context = LocalContext.current
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var ignoringBatteryOptimizations by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var notificationChannelRefresh by remember { mutableIntStateOf(0) }
     // 从系统设置页授权回来后刷新
     LifecycleResumeEffect(Unit) {
         canDrawOverlays = Settings.canDrawOverlays(context)
         ignoringBatteryOptimizations = isIgnoringBatteryOptimizations(context)
+        notificationChannelRefresh++
         onPauseOrDispose {}
     }
 
@@ -136,6 +144,33 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                                             Instant.ofEpochMilli(displaySetting.updateCheckDisabledUntilEpochMillis)
                                                 .toLocalDateTime(),
                                         )
+                                    }
+                                )
+                            },
+                            trailingContent = {
+                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                            },
+                        )
+                    }
+                }
+            }
+            item {
+                CardGroup(title = { Text("此刻 · Android 外部通知") }) {
+                    listOf(
+                        MOMENT_POST_NOTIFICATION_CHANNEL_ID to "新动态",
+                        MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID to "评论与回复",
+                        MOMENT_REACTION_NOTIFICATION_CHANNEL_ID to "Reaction",
+                    ).forEach { (channelId, label) ->
+                        item(
+                            onClick = { openNotificationChannelSettings(context, channelId) },
+                            headlineContent = { Text(label) },
+                            supportingContent = {
+                                notificationChannelRefresh
+                                Text(
+                                    if (isNotificationChannelEnabled(context, channelId)) {
+                                        "系统允许"
+                                    } else {
+                                        "系统已关闭"
                                     }
                                 )
                             },
@@ -270,6 +305,38 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                 }
             },
         )
+    }
+}
+
+private fun isNotificationChannelEnabled(context: Context, channelId: String): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    return manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+private fun openNotificationChannelSettings(context: Context, channelId: String) {
+    val intents = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            add(
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                }
+            )
+        }
+        add(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        })
+        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+    }
+    for (intent in intents) {
+        try {
+            context.startActivity(intent)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Try the next supported system page.
+        }
     }
 }
 

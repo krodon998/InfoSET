@@ -32,6 +32,14 @@ data class PublishedDiscussion(
 
 data class ChatMomentPreview(val state: String, val body: String?)
 
+data class MomentNotificationSummary(
+    val newPosts: Int,
+    val comments: Int,
+    val reactions: Int,
+) {
+    val total: Int get() = newPosts + comments + reactions
+}
+
 @Dao
 interface DynamicPostDAO {
     @Transaction
@@ -93,6 +101,41 @@ interface DynamicPostDAO {
             "ORDER BY published_at DESC, created_at DESC LIMIT :limit"
     )
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>>
+
+    /**
+     * Internal notification facts for the local viewer. No copied notification rows:
+     * unread state is derived from canonical posts/interactions newer than [since].
+     */
+    @Query("""
+        SELECT
+            (
+                SELECT COUNT(*) FROM dynamic_post p
+                WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                  AND p.author_id != :viewerId
+                  AND COALESCE(p.published_at, p.created_at) > :since
+            ) AS newPosts,
+            (
+                SELECT COUNT(*) FROM dynamic_post_interaction i
+                JOIN dynamic_post p ON p.id = i.post_id
+                LEFT JOIN dynamic_post_interaction parent ON parent.id = i.parent_interaction_id
+                WHERE i.type IN ('COMMENT','REPLY')
+                  AND i.deleted_at IS NULL
+                  AND i.actor_id != :viewerId
+                  AND i.created_at > :since
+                  AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                  AND (p.author_id = :viewerId OR parent.actor_id = :viewerId)
+            ) AS comments,
+            (
+                SELECT COUNT(*) FROM dynamic_post_interaction i
+                JOIN dynamic_post p ON p.id = i.post_id
+                WHERE i.type = 'REACTION'
+                  AND i.actor_id != :viewerId
+                  AND i.created_at > :since
+                  AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                  AND p.author_id = :viewerId
+            ) AS reactions
+    """)
+    fun observeNotificationSummary(viewerId: String, since: Long): Flow<MomentNotificationSummary>
 
     @Query(
         "SELECT * FROM dynamic_post WHERE status = 'DRAFT' AND author_id = :authorId " +

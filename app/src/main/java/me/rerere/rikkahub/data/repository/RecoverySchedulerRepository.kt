@@ -64,6 +64,7 @@ class RecoverySchedulerRepository(
     private val alarmScheduler: RecoveryAlarmScheduler = RecoveryAlarmScheduler { },
     private val notifier: ReminderNotifier = ReminderNotifier { _, _ -> true },
     private val mailboxNotifier: MailboxLetterNotifier = MailboxLetterNotifier { true },
+    private val dynamicPostNotifier: DynamicPostNotifier = DynamicPostNotifier { _, _ -> true },
     private val permissionGate: RuntimePermissionGate = RuntimePermissionGate { null },
 ) {
     fun observeReminders(actorId: String): Flow<List<ReminderScheduleEntity>> {
@@ -256,6 +257,9 @@ class RecoverySchedulerRepository(
                                     processedAt = now,
                                 )
                             )
+                            if (post.authorId != INFOSET_USER_ACTOR_ID) {
+                                dynamicPostNotifier.notify(DynamicPostNotificationKind.NEW_POST, post.authorLabel)
+                            }
                             published++
                         }
                     }

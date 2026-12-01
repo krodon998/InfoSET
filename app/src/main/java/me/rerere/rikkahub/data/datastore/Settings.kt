@@ -232,12 +232,19 @@ data class InfoOsNotificationPreference(
     val floating: Boolean = true,
     val badge: Boolean = true,
     val showDetails: Boolean = true,
-)
+    /** App-internal category switches. Missing keys inherit true for backward compatibility. */
+    val categories: Map<String, Boolean> = emptyMap(),
+    /** Last time this App's internal notification surface was explicitly viewed. */
+    val lastSeenAt: Long = 0L,
+) {
+    fun categoryEnabled(key: String): Boolean = categories[key] ?: true
+}
 
 private fun defaultInfoOsNotifications() = mapOf(
     "chat" to InfoOsNotificationPreference(),
     "memory" to InfoOsNotificationPreference(),
     "mailbox" to InfoOsNotificationPreference(),
+    "now" to InfoOsNotificationPreference(),
     "settings" to InfoOsNotificationPreference(),
 )
 

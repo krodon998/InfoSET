@@ -39,6 +39,7 @@
   <string name="cross_app_operation_approve">确认</string>
   <string name="infoset_desktop_chat">聊天</string>
   <string name="infoset_desktop_memory">记忆</string>
+  <string name="infoset_desktop_moment">此刻</string>
   <string name="infoset_lock_camera">相机</string>
   <string name="infoset_lock_flashlight">手电筒</string>
   <string name="infoset_lock_swipe_up">上滑解锁</string>

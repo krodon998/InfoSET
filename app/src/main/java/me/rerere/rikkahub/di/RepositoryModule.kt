@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
+import me.rerere.rikkahub.data.repository.DynamicPostNotifier
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
@@ -43,6 +44,7 @@ import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.ssh.SshConnectionPool
+import me.rerere.rikkahub.service.AndroidDynamicPostNotifier
 import me.rerere.rikkahub.service.AndroidMailboxLetterNotifier
 import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
 import me.rerere.rikkahub.service.AndroidReminderNotifier
@@ -93,6 +95,8 @@ val repositoryModule = module {
 
     single<MailboxLetterNotifier> { AndroidMailboxLetterNotifier(get()) }
 
+    single<DynamicPostNotifier> { AndroidDynamicPostNotifier(get()) }
+
     single<RuntimePermissionGate> { AndroidRuntimePermissionGate(get()) }
 
     single {
@@ -104,12 +108,13 @@ val repositoryModule = module {
             alarmScheduler = get(),
             notifier = get(),
             mailboxNotifier = get(),
+            dynamicPostNotifier = get(),
             permissionGate = get(),
         )
     }
 
     single {
-        DynamicPostRepository(get(), get())
+        DynamicPostRepository(get(), get(), get())
     }
 
     single {
