@@ -144,7 +144,10 @@ fun SoftwareHomePage(
                 failed = vm.publishFailed,
                 onPublish = { vm.publish(authorLabel, files) },
                 hasPhoto = photo != null || video != null || taskId != null,
-                archive = { MomentArchive(vm) },
+                archive = {
+                    MomentSharedStateEditor(authorLabel)
+                    MomentArchive(vm)
+                },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
                     if (files != null) {
