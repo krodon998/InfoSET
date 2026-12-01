@@ -20,6 +20,7 @@ const val INFOSET_QUESTIONNAIRE_ID_METADATA = "infoset_questionnaire_id"
 const val INFOSET_QUESTIONNAIRE_PAYLOAD_METADATA = "infoset_questionnaire_payload"
 const val INFOSET_QUESTIONNAIRE_MEMORY_CANDIDATE_METADATA = "infoset_questionnaire_memory_candidate"
 
+const val INFOSET_QUESTIONNAIRE_PHASE_DRAFT = "draft"
 const val INFOSET_QUESTIONNAIRE_PHASE_PROMPT = "prompt"
 const val INFOSET_QUESTIONNAIRE_PHASE_ANSWER = "answer"
 
@@ -150,6 +151,20 @@ fun createInfoSetQuestionnaireAnswer(
     ).also { it.validateAgainst(questionnaire) }
 }
 
+fun infoSetQuestionnaireDraftNotice(questionnaire: InfoSetQuestionnaire): UIMessagePart.Notice {
+    questionnaire.validate()
+    return UIMessagePart.Notice(
+        title = "问卷草稿",
+        text = questionnaire.modelFacingText(),
+        metadata = questionnaireMetadata(
+            questionnaireId = questionnaire.id,
+            phase = INFOSET_QUESTIONNAIRE_PHASE_DRAFT,
+            payload = Json.encodeToJsonElement(InfoSetQuestionnaire.serializer(), questionnaire),
+            memoryCandidate = false,
+        ),
+    )
+}
+
 fun infoSetQuestionnaireNotice(questionnaire: InfoSetQuestionnaire): UIMessagePart.Notice {
     questionnaire.validate()
     return UIMessagePart.Notice(
@@ -181,6 +196,13 @@ fun infoSetQuestionnaireAnswerNotice(
             memoryCandidate = memoryCandidate,
         ),
     )
+}
+
+fun UIMessagePart.Notice.infoSetQuestionnaireDraftOrNull(): InfoSetQuestionnaire? {
+    val metadata = metadata ?: return null
+    if (metadata.string(INFOSET_KIND_METADATA) != INFOSET_QUESTIONNAIRE_KIND) return null
+    if (metadata.string(INFOSET_QUESTIONNAIRE_PHASE_METADATA) != INFOSET_QUESTIONNAIRE_PHASE_DRAFT) return null
+    return metadata[INFOSET_QUESTIONNAIRE_PAYLOAD_METADATA]?.decodeQuestionnaire()
 }
 
 fun UIMessagePart.Notice.infoSetQuestionnaireOrNull(): InfoSetQuestionnaire? {
@@ -232,6 +254,29 @@ private fun questionnaireMetadata(
     put(INFOSET_QUESTIONNAIRE_ID_METADATA, JsonPrimitive(questionnaireId))
     put(INFOSET_QUESTIONNAIRE_PAYLOAD_METADATA, payload)
     put(INFOSET_QUESTIONNAIRE_MEMORY_CANDIDATE_METADATA, JsonPrimitive(memoryCandidate))
+}
+
+fun reviseInfoSetQuestionnaire(
+    questionnaire: InfoSetQuestionnaire,
+    question: String,
+    optionLabels: List<String>,
+): InfoSetQuestionnaire {
+    val revised = questionnaire.copy(
+        question = question.trim(),
+        options = if (
+            questionnaire.type == InfoSetQuestionnaireType.SINGLE ||
+            questionnaire.type == InfoSetQuestionnaireType.MULTI ||
+            questionnaire.type == InfoSetQuestionnaireType.RANKING
+        ) {
+            questionnaire.options.mapIndexed { index, option ->
+                option.copy(label = optionLabels.getOrNull(index)?.trim().orEmpty())
+            }
+        } else {
+            questionnaire.options
+        },
+    )
+    revised.validate()
+    return revised
 }
 
 private fun InfoSetQuestionnaire.validate() {
