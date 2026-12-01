@@ -15,6 +15,7 @@ import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.MediaCreationService
+import me.rerere.rikkahub.service.NowNotificationManager
 import me.rerere.rikkahub.ui.floating.ChatFloatingWindows
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalSessionManager
 import me.rerere.rikkahub.utils.EmojiData
@@ -84,6 +85,14 @@ val appModule = module {
             appScope = get(),
             eventBus = get(),
             settingsStore = get(),
+        )
+    }
+
+    single(createdAtStart = true) {
+        NowNotificationManager(
+            context = get(),
+            appScope = get(),
+            eventBus = get(),
         )
     }
 
