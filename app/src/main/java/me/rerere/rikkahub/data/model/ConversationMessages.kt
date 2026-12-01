@@ -4,6 +4,10 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.MessageLifecycleState
+import me.rerere.ai.ui.asPermanentDeleteTombstone
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.withLifecycleState
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.withoutPartIds
@@ -48,26 +52,87 @@ private fun Conversation.locateMessage(messageId: Uuid): ReplyTargetLocation? {
     return null
 }
 
+/** Hide one concrete message version from the ordinary timeline without changing its content or model history. */
+internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
+    var found = false
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            if (message.id != messageId) return@map message
+            found = true
+            if (message.isPermanentlyDeleted) message else message.withLifecycleState(MessageLifecycleState.HIDDEN)
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (found) copy(messageNodes = nodes) else null
+}
+
+/** Restore a previously hidden message to the ordinary timeline. */
+internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
+    var found = false
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            if (message.id != messageId) return@map message
+            found = true
+            if (message.isPermanentlyDeleted) message else message.withLifecycleState(null)
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (found) copy(messageNodes = nodes) else null
+}
+
 /**
- * 删除一条消息：节点里没有别的分支时整个节点一起删掉，否则选中的分支向前收拢。
- * 消息不存在时返回 null。
+ * Permanently clear one message's user content while preserving its stable messageId and branch position.
+ * Reply snapshots in the same Conversation are invalidated immediately so cached excerpts cannot reveal deleted text.
  */
 internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
-    val targetNodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
-    if (targetNodeIndex == -1) return null
+    if (messageNodes.none { node -> node.messages.any { it.id == messageId } }) return null
 
-    val updatedNodes = messageNodes.mapIndexedNotNull { index, node ->
-        if (index != targetNodeIndex) return@mapIndexedNotNull node
-        val nextMessages = node.messages.filterNot { it.id == messageId }
-        if (nextMessages.isEmpty()) return@mapIndexedNotNull null
+    val nodes = messageNodes.map { node ->
         node.copy(
-            messages = nextMessages,
-            selectIndex = node.selectIndex.coerceAtMost(nextMessages.lastIndex),
+            messages = node.messages.map { message ->
+                when {
+                    message.id == messageId -> message.asPermanentDeleteTombstone()
+                    else -> message.invalidateReplySnapshot(messageId)
+                }
+            },
             reactions = node.reactions.filterNot { it.messageId == messageId },
         )
     }
-    return copy(messageNodes = updatedNodes)
+    return copy(messageNodes = nodes)
 }
+
+/** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
+internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
+    var changed = false
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            val updated = message.invalidateReplySnapshot(targetMessageId)
+            if (updated !== message) changed = true
+            updated
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (changed) copy(messageNodes = nodes) else this
+}
+
+private fun UIMessage.invalidateReplySnapshot(targetMessageId: Uuid): UIMessage {
+    var changed = false
+    val next = annotations.map { annotation ->
+        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId == targetMessageId) {
+            if (annotation.previewSnapshot == DELETED_REPLY_PREVIEW) {
+                annotation
+            } else {
+                changed = true
+                annotation.copy(previewSnapshot = DELETED_REPLY_PREVIEW)
+            }
+        } else {
+            annotation
+        }
+    }
+    return if (changed) copy(annotations = next) else this
+}
+
+internal const val DELETED_REPLY_PREVIEW = "原文已删除"
 
 /**
  * Add or remove one actor's emoji on a concrete message/part. Different emoji are independent, so one participant
