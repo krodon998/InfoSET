@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
@@ -50,6 +51,7 @@ class ChatToolFactory(
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
+    private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
     private val objectReferenceRepository: ObjectReferenceRepository,
@@ -76,6 +78,7 @@ class ChatToolFactory(
         val tools = buildList {
             if (assistant.enableMemory) {
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
+                addAll(buildMemoryGalaxyTools(assistant, memoryGalaxyRepository, atomicMemoryRepository))
                 addAll(
                     buildActiveMemoryRecallTools(
                         repository = atomicMemoryRepository,

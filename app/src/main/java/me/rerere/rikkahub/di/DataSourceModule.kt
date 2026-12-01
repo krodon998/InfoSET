@@ -102,6 +102,10 @@ val dataSourceModule = module {
     }
 
     single {
+        get<AppDatabase>().memoryGalaxyDao()
+    }
+
+    single {
         get<AppDatabase>().memoryConsolidationDao()
     }
 
