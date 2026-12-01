@@ -148,6 +148,7 @@ fun SoftwareHomePage(
             annotations = annotations,
             caption = "AIRE · 此间 · " + (projection.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
             moments = moments,
+            timelineFailed = vm.timelineFailed,
             demo = emptyList(),
             composer = HomeComposerState(
                 composing = composing,
