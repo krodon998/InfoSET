@@ -76,6 +76,7 @@ internal fun MemoryStarMap(
     onOpenMarkdownSource: (String) -> Unit = {},
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
+    onDeleteAtom: (MemoryAtom) -> Unit = {},
 ) {
     SoftwareVisualHost {
         ObservationSurface {
@@ -518,6 +519,13 @@ internal fun MemoryStarMap(
                                 editStatement = atom.statement
                                 editDate = atom.occurredAt
                                     ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                            },
+                        )
+                        QuietAction(
+                            "删除星星",
+                            {
+                                onDeleteAtom(atom)
+                                selectedId = null
                             },
                         )
                     }

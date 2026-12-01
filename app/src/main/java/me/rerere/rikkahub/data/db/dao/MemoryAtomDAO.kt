@@ -97,6 +97,9 @@ interface MemoryAtomDAO {
         sourceRefs: List<String>,
     )
 
+    @Query("DELETE FROM memory_atom_source WHERE atom_id = :atomId")
+    suspend fun deleteAllAtomSources(atomId: String)
+
     @Query("DELETE FROM memory_atom WHERE id = :id")
     suspend fun deleteAtom(id: String)
 

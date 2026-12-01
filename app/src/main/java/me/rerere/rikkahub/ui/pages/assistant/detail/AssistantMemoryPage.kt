@@ -117,6 +117,7 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val providers by vm.providers.collectAsStateWithLifecycle()
     val memories by vm.memories.collectAsStateWithLifecycle()
     val memoryAtoms by vm.memoryAtoms.collectAsStateWithLifecycle()
+    val visibleMemoryAtoms = memoryAtoms.filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val context = LocalContext.current
@@ -170,9 +171,9 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                     MemoryTab.OVERVIEW -> MemoryOverviewTab(
                         assistant = assistant,
                         memoryId = vm.memoryId,
-                        atoms = memoryAtoms,
+                        atoms = visibleMemoryAtoms,
                         showStarMap = libraryKey != null,
-                        atomCount = memoryAtoms.size,
+                        atomCount = visibleMemoryAtoms.size,
                         memoryCount = memories.size,
                         consolidation = consolidation.takeIf { assistant.enableMemory },
                         onOpenArchive = { navController.navigate(Screen.History) },
@@ -208,6 +209,7 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                             }
                         },
                         onUpdateAtom = vm::updateMemoryAtom,
+                        onDeleteAtom = vm::deleteMemoryAtom,
                     )
 
                     MemoryTab.FILES -> MemoryFilesTab(
@@ -251,6 +253,7 @@ private fun MemoryOverviewTab(
     onOpenMarkdownSource: (String) -> Unit,
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit,
     onUpdateAtom: (MemoryAtom) -> Unit,
+    onDeleteAtom: (MemoryAtom) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -267,6 +270,7 @@ private fun MemoryOverviewTab(
                 onOpenMarkdownSource = onOpenMarkdownSource,
                 onOpenChatSource = onOpenChatSource,
                 onUpdateAtom = onUpdateAtom,
+                onDeleteAtom = onDeleteAtom,
             )
         }
 

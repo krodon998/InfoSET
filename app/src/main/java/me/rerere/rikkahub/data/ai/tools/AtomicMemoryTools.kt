@@ -62,9 +62,10 @@ fun buildAtomicMemoryTools(
                         put("enum", buildJsonArray {
                             add(JsonPrimitive("create"))
                             add(JsonPrimitive("update"))
+                            add(JsonPrimitive("delete"))
                         })
                     })
-                    put("atom_id", stringSchema("Required for update; omitted for create."))
+                    put("atom_id", stringSchema("Required for update/delete; omitted for create."))
                     put("statement", stringSchema("Concise durable statement. Required for create."))
                     put("topic", stringSchema("Optional topic/title. Empty string clears it on update."))
                     put("occurred_at_ms", buildJsonObject {
@@ -175,7 +176,21 @@ fun buildAtomicMemoryTools(
                     atomOutput(next)
                 }
 
-                else -> error("action must be create or update")
+                "delete" -> {
+                    val atomId = obj.requiredString("atom_id")
+                    val current = repository.getAtom(memoryId, atomId)
+                        ?: error("memory atom not found")
+                    check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
+                        "Markdown-projected atoms must be deleted through their source file"
+                    }
+                    repository.delete(atomId)
+                    atomToolOutput {
+                        put("status", "tombstoned")
+                        put("atom_id", atomId)
+                    }
+                }
+
+                else -> error("action must be create, update, or delete")
             }
         },
     ),

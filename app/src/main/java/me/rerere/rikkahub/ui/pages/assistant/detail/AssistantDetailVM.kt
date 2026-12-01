@@ -237,6 +237,15 @@ class AssistantDetailVM(
         }
     }
 
+    fun deleteMemoryAtom(atom: MemoryAtom) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentMemoryId = memoryIdOf(assistant.value)
+            if (atom.memoryId != currentMemoryId) return@launch
+            if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
+            atomicMemoryRepository.delete(atom.id)
+        }
+    }
+
     fun updateMemoryAtom(atom: MemoryAtom) {
         viewModelScope.launch(Dispatchers.IO) {
             val currentMemoryId = memoryIdOf(assistant.value)

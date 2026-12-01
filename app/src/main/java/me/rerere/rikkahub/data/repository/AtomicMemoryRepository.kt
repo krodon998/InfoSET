@@ -106,7 +106,17 @@ class AtomicMemoryRepository(
         return ids
     }
 
-    suspend fun delete(id: String) = dao.deleteAtom(id)
+    /**
+     * User/Aire deletion is a semantic tombstone, never a physical row delete. Stable IDs remain
+     * resolvable from relations/Galaxy history while the deleted body and provenance disappear.
+     */
+    suspend fun delete(id: String): Boolean {
+        val atom = dao.getAtom(id)?.toModel() ?: return false
+        if (atom.state == MemoryAtomState.TOMBSTONED) return true
+        dao.deleteAllAtomSources(id)
+        dao.upsertAtom(tombstone(atom).toEntity())
+        return true
+    }
 
     /**
      * Permanent chat deletion keeps the atom id as a safe tombstone so Galaxy/relation references
