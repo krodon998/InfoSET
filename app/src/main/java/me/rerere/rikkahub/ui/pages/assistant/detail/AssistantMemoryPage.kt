@@ -94,8 +94,9 @@ private enum class MemoryTab(
 }
 
 @Composable
-fun AssistantMemoryPage(id: String) {
+fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val vm: AssistantDetailVM = koinViewModel(
+        key = libraryKey?.let { "set-memory/$id/$it" },
         parameters = {
             parametersOf(id)
         }

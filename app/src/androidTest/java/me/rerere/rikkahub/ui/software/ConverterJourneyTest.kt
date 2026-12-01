@@ -238,6 +238,73 @@ class ConverterJourneyTest {
     }
 
     @Test
+    fun memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val files = GlobalContext.get().get<me.rerere.rikkahub.data.repository.MemoryRepository>()
+        val previous = runBlocking { store.awaitLoaded().assistantId }
+        val first = me.rerere.rikkahub.data.model.Assistant(name = "Synthetic A", useGlobalMemory = false)
+        val second = me.rerere.rikkahub.data.model.Assistant(name = "Synthetic B", useGlobalMemory = false)
+        val path = "fixture-" + java.util.UUID.randomUUID() + ".md"
+        val titleA = "Fixture A " + first.id
+        val titleB = "Fixture B " + second.id
+        fun global(enabled: Boolean) = runBlocking {
+            store.update { settings -> settings.copy(assistants = settings.assistants.map {
+                if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
+            }) }
+        }
+        fun openFile(title: String) {
+            val documents = hasText(ctx.getString(R.string.memory_universe_documents))
+            awaitNode(documents)
+            compose.onNode(documents).performScrollTo().performClick()
+            awaitNode(hasText(title))
+            compose.onNode(hasText(title)).performClick()
+        }
+        try {
+            runBlocking {
+                store.update { it.copy(assistants = it.assistants + first + second, assistantId = first.id) }
+                files.writeFile(first.id.toString(), path, "---\ntitle: $titleA\n---\nBody A")
+                files.writeFile(second.id.toString(), path, "---\ntitle: $titleB\n---\nBody B")
+            }
+            val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+                compose.waitUntil(30_000) {
+                    var focused = false
+                    activity.onActivity { focused = it.hasWindowFocus() }
+                    focused
+                }
+                swipeVisibleEdge(activity)
+                awaitNode(hasTestTag("software.timeline"))
+                val axis = hasTestTag("software.axis.memory")
+                compose.onNode(axis).performClick()
+                openFile(titleA)
+                awaitNode(hasText("Body A", substring = true))
+                runBlocking { store.selectAssistant(second.id) }
+                awaitNode(hasTestTag("software.timeline"))
+                compose.onNode(axis).performClick()
+                openFile(titleB)
+                awaitNode(hasText("Body B", substring = true))
+                compose.onNode(hasText("Body A", substring = true)).assertDoesNotExist()
+                global(true)
+                awaitNode(hasText(ctx.getString(R.string.memory_universe_documents)))
+                compose.onNode(hasText("Body B", substring = true)).assertDoesNotExist()
+                global(false)
+                openFile(titleB)
+                awaitNode(hasText("Body B", substring = true))
+            }
+        } finally {
+            runBlocking {
+                store.update { settings -> settings.copy(assistantId = previous,
+                    assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
+                files.deleteFilesOfAssistant(first.id.toString())
+                files.deleteFilesOfAssistant(second.id.toString())
+            }
+        }
+    }
+
+    @Test
     fun wanxiangMomentPublishesAndReopensFromTheSameRing() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -372,11 +373,14 @@ class RouteActivity : ComponentActivity() {
             axis = axisOrigin ?: SetAxis.HOME
             axisOrigin = null
         }
+        val selectedMemoryLibrary = settings.selectedSetMemoryLibrary()
         val stacks = buildMap {
             put(SetAxis.HOME, shellStack)
             if (inSet) androidx.compose.runtime.key(settings.assistantId.toString()) {
                 put(SetAxis.CHAT, rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart))
-                put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
+                androidx.compose.runtime.key(selectedMemoryLibrary) {
+                    put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
+                }
                 put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.SetCore))
                 put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
             }
@@ -707,15 +711,21 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.AssistantMemory> { key ->
-                                AssistantMemoryPage(key.id)
+                                if (axis != SetAxis.MEMORY || (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
+                                    AssistantMemoryPage(key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY })
+                                } else Text("记忆来源暂不可用")
                             }
 
                             entry<Screen.MemoryFile> { key ->
-                                MemoryFilePage(memoryId = key.memoryId, path = key.path)
+                                if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
+                                    MemoryFilePage(memoryId = key.memoryId, path = key.path)
+                                } else Text("记忆来源暂不可用")
                             }
 
                             entry<Screen.MemoryRecallInspector> { key ->
-                                MemoryRecallInspectorPage(memoryId = key.memoryId)
+                                if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
+                                    MemoryRecallInspectorPage(memoryId = key.memoryId)
+                                } else Text("记忆来源暂不可用")
                             }
 
                             entry<Screen.AssistantRequest> { key ->

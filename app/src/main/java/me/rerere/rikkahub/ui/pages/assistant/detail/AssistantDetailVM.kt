@@ -69,7 +69,8 @@ class AssistantDetailVM(
         .map { settings ->
             settings.assistants.find { it.id == assistantId } ?: Assistant()
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = Assistant()
+            scope = viewModelScope, started = SharingStarted.Eagerly,
+            initialValue = settingsStore.settingsFlow.value.assistants.firstOrNull { it.id == assistantId } ?: Assistant()
         )
 
     val memories = assistant
