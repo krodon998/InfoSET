@@ -21,6 +21,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
@@ -124,7 +125,7 @@ class ChatRequestFactory(
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val memoryId = assistant.memoryId
         val legacyMemories = if (assistant.enableMemory) memoryRepository.getFiles(memoryId) else emptyList()
-        val recallQuery = conversation.currentMessages.lastOrNull {
+        val recallQuery = conversation.currentMessages.withoutPermanentlyDeleted().lastOrNull {
             it.role == MessageRole.USER && !it.isContextCheckpoint
         }
         var atoms = if (assistant.enableMemory) atomicMemoryRepository.getAtoms(memoryId) else emptyList()

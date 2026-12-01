@@ -336,7 +336,19 @@ class ChatVM(
         return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId)
     }
 
-    fun deleteMessage(message: UIMessage) {
+    fun hideMessage(message: UIMessage) {
+        viewModelScope.launch {
+            chatService.hideMessage(_conversationId, message.id)
+        }
+    }
+
+    fun restoreHiddenMessage(message: UIMessage) {
+        viewModelScope.launch {
+            chatService.restoreHiddenMessage(_conversationId, message.id)
+        }
+    }
+
+    fun permanentlyDeleteMessage(message: UIMessage) {
         viewModelScope.launch {
             chatService.deleteMessage(_conversationId, message)
         }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -288,6 +289,8 @@ private fun ChatPageContent(
         listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
     }?.takeIf { it.isNotBlank() }
     val aireMoment = aireMomentEvent?.value?.takeIf { it.isNotBlank() }
+    var lifecycleTarget by remember { mutableStateOf<UIMessage?>(null) }
+    var permanentDeleteTarget by remember { mutableStateOf<UIMessage?>(null) }
 
     val selectionState = rememberChatSelectionState()
     val hazeState = rememberHazeState()
@@ -334,6 +337,55 @@ private fun ChatPageContent(
     }
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
+
+    lifecycleTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { lifecycleTarget = null },
+            title = { Text("处理这条消息") },
+            text = {
+                Text("隐藏后只从普通时间线移走，Archive 与模型历史仍保留；永久删除会清除正文、附件和引用快照。")
+            },
+            confirmButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            lifecycleTarget = null
+                            vm.hideMessage(target)
+                        }
+                    ) { Text("隐藏") }
+                    TextButton(
+                        onClick = {
+                            lifecycleTarget = null
+                            permanentDeleteTarget = target
+                        }
+                    ) { Text("永久删除…") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { lifecycleTarget = null }) { Text("取消") }
+            },
+        )
+    }
+    permanentDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { permanentDeleteTarget = null },
+            title = { Text("永久删除这条消息？") },
+            text = {
+                Text("正文与附件会被清除，普通搜索和 Archive 不再返回；稳定 messageId 墓碑会留下，旧引用只显示“原文已删除”。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        permanentDeleteTarget = null
+                        vm.permanentlyDeleteMessage(target)
+                    }
+                ) { Text("永久删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { permanentDeleteTarget = null }) { Text("取消") }
+            },
+        )
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -477,9 +529,10 @@ private fun ChatPageContent(
                     if (loadingJob != null) {
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
-                        vm.deleteMessage(it)
+                        lifecycleTarget = it
                     }
                 },
+                onRestoreHidden = vm::restoreHiddenMessage,
                 onReply = { message, partIndex, segmentIndex ->
                     val speaker = when (message.role) {
                         me.rerere.ai.core.MessageRole.USER -> setting.displaySetting.userNickname.ifBlank { "自己" }
