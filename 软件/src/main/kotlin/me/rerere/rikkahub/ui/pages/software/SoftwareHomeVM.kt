@@ -8,7 +8,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
@@ -21,7 +23,16 @@ class SoftwareHomeVM(
     private val state: SavedStateHandle,
     private val taskReferences: me.rerere.rikkahub.data.repository.MomentTaskReferences? = null,
 ) : ViewModel() {
+    var timelineFailed by mutableStateOf(false)
+        private set
+
     val timeline = posts.observePublishedRows()
+        .onEach { timelineFailed = false }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            timelineFailed = true
+            emit(emptyList())
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val drafts = posts.observeDrafts(INFOSET_USER_ACTOR_ID)
     val scheduled = posts.observeScheduled(INFOSET_USER_ACTOR_ID)
