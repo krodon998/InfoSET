@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.event.AppEvent
+import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
@@ -24,6 +26,7 @@ data class DynamicPostObjectDraft(
 class DynamicPostRepository(
     private val dao: DynamicPostDAO,
     private val recoveryScheduler: RecoverySchedulerRepository? = null,
+    private val eventBus: AppEventBus? = null,
 ) {
     fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit, INFOSET_USER_ACTOR_ID)
 
@@ -120,18 +123,22 @@ class DynamicPostRepository(
         sourceRef: String? = null,
         now: Long = Clock.System.now().toEpochMilliseconds(),
         id: String = Uuid.random().toString(),
-    ): DynamicPostEntity = createPost(
-        id = id,
-        authorId = authorId,
-        authorLabel = authorLabel,
-        body = body,
-        objects = objects,
-        status = DynamicPostStatuses.PUBLISHED,
-        publishedAt = now,
-        sourceKind = sourceKind,
-        sourceRef = sourceRef,
-        now = now,
-    )
+    ): DynamicPostEntity {
+        val post = createPost(
+            id = id,
+            authorId = authorId,
+            authorLabel = authorLabel,
+            body = body,
+            objects = objects,
+            status = DynamicPostStatuses.PUBLISHED,
+            publishedAt = now,
+            sourceKind = sourceKind,
+            sourceRef = sourceRef,
+            now = now,
+        )
+        emitPublished(post)
+        return post
+    }
 
     suspend fun updatePending(
         postId: String,
@@ -193,13 +200,26 @@ class DynamicPostRepository(
             "Only your draft or scheduled post can be published"
         }
         recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
-        return requireNotNull(dao.getPost(postId))
+        return requireNotNull(dao.getPost(postId)).also { emitPublished(it) }
     }
 
     suspend fun publishScheduledIfDue(
         postId: String,
         now: Long = Clock.System.now().toEpochMilliseconds(),
-    ): Boolean = dao.publishDue(postId, now, now) == 1
+    ): Boolean {
+        val post = dao.getPost(postId) ?: return false
+        val changed = dao.publishDue(postId, now, now) == 1
+        if (changed) {
+            emitPublished(
+                post.copy(
+                    status = DynamicPostStatuses.PUBLISHED,
+                    publishedAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+        return changed
+    }
 
     suspend fun editPublishedBody(
         postId: String,
@@ -266,7 +286,7 @@ class DynamicPostRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
         toggleIfCurrent: Boolean = false,
     ) {
-        requireInteractivePost(postId)
+        val post = requireInteractivePost(postId)
         require(actorId.isNotBlank()) { "actorId must not be blank" }
         require(actorLabel.isNotBlank()) { "actorLabel must not be blank" }
         val normalized = reaction.normalized()?.uppercase()
@@ -291,6 +311,8 @@ class DynamicPostRepository(
             actorId = actorId,
             type = DynamicPostInteractionTypes.REACTION,
         )
+        val current = dao.getReaction(postId, actorId)
+        if (current != null && current.value == normalized) emitInteraction(current, post)
     }
 
     suspend fun setFavorite(
@@ -340,7 +362,7 @@ class DynamicPostRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
         id: String = Uuid.random().toString(),
     ): DynamicPostInteractionEntity {
-        return createCommentLike(
+        val interaction = createCommentLike(
             id = id,
             postId = postId,
             parentInteractionId = null,
@@ -352,6 +374,8 @@ class DynamicPostRepository(
             sourceRef = sourceRef,
             now = now,
         )
+        emitInteraction(interaction)
+        return interaction
     }
 
     suspend fun reply(
@@ -365,7 +389,7 @@ class DynamicPostRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
         id: String = Uuid.random().toString(),
     ): DynamicPostInteractionEntity {
-        return createCommentLike(
+        val interaction = createCommentLike(
             id = id,
             postId = postId,
             parentInteractionId = parentInteractionId,
@@ -377,6 +401,8 @@ class DynamicPostRepository(
             sourceRef = sourceRef,
             now = now,
         )
+        emitInteraction(interaction)
+        return interaction
     }
 
     suspend fun deleteComment(
@@ -466,6 +492,43 @@ class DynamicPostRepository(
         )
         dao.insertPublishedComment(row)
         return row
+    }
+
+    private suspend fun emitPublished(post: DynamicPostEntity) {
+        if (post.authorId == INFOSET_USER_ACTOR_ID || post.status != DynamicPostStatuses.PUBLISHED) return
+        eventBus?.emit(
+            AppEvent.NowPostPublished(
+                eventId = post.id,
+                postId = post.id,
+                actorLabel = post.authorLabel,
+            )
+        )
+    }
+
+    private suspend fun emitInteraction(
+        interaction: DynamicPostInteractionEntity,
+        knownPost: DynamicPostEntity? = null,
+    ) {
+        if (interaction.actorId == INFOSET_USER_ACTOR_ID) return
+        val post = knownPost ?: dao.getPost(interaction.postId) ?: return
+        val targetsUser = when (interaction.type) {
+            DynamicPostInteractionTypes.REACTION,
+            DynamicPostInteractionTypes.COMMENT -> post.authorId == INFOSET_USER_ACTOR_ID
+            DynamicPostInteractionTypes.REPLY -> {
+                post.authorId == INFOSET_USER_ACTOR_ID ||
+                    interaction.parentInteractionId?.let { dao.getInteraction(it)?.actorId == INFOSET_USER_ACTOR_ID } == true
+            }
+            else -> false
+        }
+        if (!targetsUser) return
+        eventBus?.emit(
+            AppEvent.NowInteractionCreated(
+                eventId = interaction.id,
+                postId = interaction.postId,
+                actorLabel = interaction.actorLabel,
+                interactionType = interaction.type,
+            )
+        )
     }
 
     private suspend fun requireOwnedPost(postId: String, actorId: String): DynamicPostEntity {
