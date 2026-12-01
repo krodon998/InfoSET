@@ -9,23 +9,16 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
-import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
-import me.rerere.rikkahub.data.repository.ActivityRange
-import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -38,7 +31,6 @@ import me.rerere.rikkahub.ui.pages.software.visual.homeItemKeys
 import me.rerere.rikkahub.ui.pages.software.visual.timeLabel
 import me.rerere.rikkahub.ui.context.LocalSettings
 import org.koin.androidx.compose.koinViewModel
-import org.koin.core.context.GlobalContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -236,38 +228,4 @@ private fun isToday(at: Long?): Boolean {
     val a = Calendar.getInstance().apply { timeInMillis = at }
     val b = Calendar.getInstance()
     return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
-}
-
-private data class Signals(val ready: Int = 0, val next: Long? = null, val activities: Int = 0, val lastActivityAt: Long? = null)
-
-/**
- * Read-only counts for the home annotations. Only counts and times are shown: activity titles are
- * not, because the journal may describe protected work. Missing Koin (isolated UI tests) or a
- * failing source simply shows the neutral caption.
- */
-@Composable
-private fun rememberHomeSignals(): Signals {
-    val koin = remember { GlobalContext.getOrNull() }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val mailbox = remember { koin?.getOrNull<MailboxLetterDAO>() }
-    val daddy = remember { koin?.getOrNull<DaddyHomeRepository>() }
-    val start = remember {
-        Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-    }
-    val ready by remember(mailbox, now) { mailbox?.observeReady(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
-    val upcoming by remember(mailbox, now) { mailbox?.observeUpcoming(now) ?: flowOf(emptyList()) }.collectAsState(emptyList())
-    val nextArrival = upcoming.firstOrNull()?.unlockAt
-    LaunchedEffect(nextArrival, now) {
-        val remaining = nextArrival?.let { (it - System.currentTimeMillis()).coerceAtLeast(1L) }
-        kotlinx.coroutines.delay(minOf(remaining ?: 60_000L, 60_000L))
-        now = System.currentTimeMillis()
-    }
-    val activities by remember {
-        (daddy?.observeActivities(ActivityRange(start, start + 86_400_000L)) ?: flowOf(emptyList())).safe()
-    }.collectAsState(emptyList())
-    return Signals(ready.size, upcoming.firstOrNull()?.unlockAt, activities.size, activities.maxOfOrNull { it.startedAt })
-}
-
-private fun <T> Flow<List<T>>.safe(): Flow<List<T>> = kotlinx.coroutines.flow.flow {
-    try { collect { emit(it) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emit(emptyList()) }
 }
