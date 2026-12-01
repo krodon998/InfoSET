@@ -359,7 +359,17 @@ class AtomicMemoryRepository(
                 mode = trace.mode.toMemoryAccessMode(),
             )
         }
-        val atoms = getAtoms(memoryId).filter { atom -> filters.matches(atom) }
+        val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
+        val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
+        val atoms = getAtoms(memoryId).filter { atom ->
+            contentFilters.matches(atom) && (
+                sourceFilter == null ||
+                    sourcesOf(memoryId, atom.id).any { (kind, ref) ->
+                        ref == sourceFilter ||
+                            (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
+                    }
+                )
+        }
         val selection = AtomicMemoryRecallEngine.recall(
             atoms = atoms,
             query = query,
