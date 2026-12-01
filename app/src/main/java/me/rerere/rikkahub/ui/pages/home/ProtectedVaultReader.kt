@@ -316,7 +316,7 @@ internal fun ProtectedVaultReader(
                         scope.launch {
                             try {
                                 check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
-                                val authorized = AireVaultGateway.authorize(context)
+                                val authorized = AireVaultGateway.authorize(context, persistedTarget)
                                 room.bindVaultSource(authorized.ref.id.toString())
                                 persistedTarget = authorized.ref
                             } catch (cancelled: CancellationException) { throw cancelled }
