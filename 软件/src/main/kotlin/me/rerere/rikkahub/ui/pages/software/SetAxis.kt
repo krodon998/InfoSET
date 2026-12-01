@@ -226,6 +226,7 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
             OrbitNode("栖所", "星核", 0, -.72f, false) { open(Screen.Habitat) },
             OrbitNode("Daddy Home", "星核", 0, 2.49f, true) { open(Screen.DaddyHome) },
             OrbitNode("聊天", "叙说", 1, -2.18f, true) { switch(SetAxis.CHAT) },
+            OrbitNode("此刻", "同轨", 2, -1.35f, false) { open(Screen.SetMoments) },
             OrbitNode("信箱", "同轨", 2, .65f, false) { open(Screen.Mailbox) },
             OrbitNode("衡准", "暂无已接入应用", 3, 1.65f, true, null),
         )
@@ -240,7 +241,7 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
             val sideX = if (separatedLeft) 0.dp else width - cardWidth
             val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
             val nearY = y + (if (node.angle < 0) (-23).dp else 2.dp)
-            val rowOffset = if (ring != 0) 0.dp else if (node.angle < 0) (-24).dp else 24.dp
+            val rowOffset = if (ring != 0 && ring != 2) 0.dp else if (node.angle < 0) (-24).dp else 24.dp
             val labelY = interpolate(nearY, centerY(ring) - 24.dp + rowOffset).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
             val alignEnd = if (progress < .5f) left else separatedLeft
             val endX = if (alignEnd) labelX + cardWidth else labelX

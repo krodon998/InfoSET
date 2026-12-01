@@ -70,6 +70,7 @@ fun InfosetHomeScreen(
     reveal: Float,
     modifier: Modifier = Modifier,
     composerField: Modifier = Modifier,
+    momentsOnly: Boolean = false,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -77,10 +78,10 @@ fun InfosetHomeScreen(
         LazyColumn(
             modifier = Modifier.testTag("software.timeline").fillMaxSize(),
             state = list,
-            contentPadding = PaddingValues(bottom = if (showHorizon) HorizonHeight + bottomInset + 24.dp else 24.dp),
+            contentPadding = PaddingValues(bottom = when { showHorizon -> HorizonHeight + bottomInset + 24.dp; momentsOnly -> bottomInset + 24.dp; else -> 24.dp }),
         ) {
             item(key = "home") {
-                Column(Modifier.fillMaxWidth()) {
+                if (momentsOnly) Spacer(Modifier.height(statusInset)) else Column(Modifier.fillMaxWidth()) {
                     HomeHero(dateLabel, nodes, onOpenChat, caption, statusInset, furniture = window(reveal, 0f, .7f))
                     Spacer(Modifier.height(12.dp))
                     HomeAnnotations(annotations, Modifier.widthIn(max = 680.dp).align(Alignment.CenterHorizontally).graphicsLayer {

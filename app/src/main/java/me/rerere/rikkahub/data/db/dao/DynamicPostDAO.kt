@@ -45,6 +45,8 @@ interface DynamicPostDAO {
         EXISTS(SELECT 1 FROM dynamic_post_interaction i
                WHERE i.post_id = p.id AND i.type = 'REACTION' AND i.actor_id = :viewerId) AS viewerReacted
         FROM dynamic_post p WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id = p.id
+            AND m.source_app_id = 'infoset.now' AND m.source_object_type = 'post')
         ORDER BY p.published_at DESC, p.created_at DESC, p.id DESC LIMIT :limit
     """)
     fun observePublishedRows(limit: Int, viewerId: String): Flow<List<PublishedMomentRow>>

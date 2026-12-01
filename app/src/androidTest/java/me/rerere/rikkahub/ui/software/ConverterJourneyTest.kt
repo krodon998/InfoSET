@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -24,6 +25,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.util.Base64
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.RequirePasscode
@@ -169,6 +171,53 @@ class ConverterJourneyTest {
                 shell("kill -2 $pid")
                 reader.readText()
             }
+        }
+    }
+
+    @Test
+    fun wanxiangMomentPublishesAndReopensFromTheSameRing() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val body = "Synthetic ring post " + java.util.UUID.randomUUID()
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(30_000) {
+                var focused = false
+                activity.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
+            swipeVisibleEdge(activity)
+            awaitNode(hasTestTag("software.timeline"))
+            compose.onNode(hasTestTag("software.axis.armillary")).performClick()
+            val ring = hasTestTag("software.armillary.instrument")
+            awaitNode(ring)
+            compose.onNode(ring).performTouchInput { swipeUp() }
+            val expanded = androidx.compose.ui.test.hasStateDescription("分离圆环")
+            awaitNode(expanded)
+            val moment = hasContentDescription("此刻节点")
+            compose.onNode(moment).performClick()
+            awaitNode(hasText("写一条"))
+            compose.onNode(hasText("写一条")).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput(body)
+            compose.onNode(hasText("发布")).performScrollTo().performClick()
+            val repo = GlobalContext.get().get<me.rerere.rikkahub.data.repository.DynamicPostRepository>()
+            var id: String? = null
+            compose.waitUntil(10_000) {
+                id = runBlocking { repo.observeTimeline().first().singleOrNull { it.body == body }?.id }
+                id != null
+            }
+            fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            back()
+            awaitNode(expanded)
+            compose.onNode(moment).performClick()
+            compose.onNode(hasTestTag("software.timeline")).performScrollToKey("post:" + id)
+            compose.onNode(hasTestTag("moment:" + id)).performClick()
+            awaitNode(hasText(body))
+            back()
+            awaitNode(hasTestTag("software.timeline"))
+            back()
+            awaitNode(expanded)
         }
     }
 

@@ -561,6 +561,19 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.SetMoments> {
+                                NavObjectContinuity {
+                                    SoftwareHomePage(
+                                        authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                        momentsOnly = true,
+                                        onOpenMoment = { id -> backStack.add(Screen.SoftwareMoment(id)) },
+                                        onOpenChat = { axisOrigin = axis; axis = SetAxis.CHAT },
+                                        onOpenHabitat = { backStack.add(Screen.Habitat) },
+                                        onOpenMailbox = { backStack.add(Screen.Mailbox) },
+                                    )
+                                }
+                            }
+
                             // 此刻 detail: the source page stays under while the panel and photo fly
                             // (shared objects); back / predictive back reverses the same transition.
                             entry<Screen.SoftwareMoment>(
@@ -1056,6 +1069,7 @@ sealed interface Screen : NavKey {
     data object SoftwareHome : Screen
 
     @Serializable data object SetChatStart : Screen
+    @Serializable data object SetMoments : Screen
     @Serializable data object SetCore : Screen
     @Serializable data object SetArmillary : Screen
 

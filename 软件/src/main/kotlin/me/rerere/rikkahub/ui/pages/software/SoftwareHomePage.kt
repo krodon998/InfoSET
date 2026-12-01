@@ -70,6 +70,7 @@ fun SoftwareHomePage(
     onOpenDaddyHome: () -> Unit = onOpenHabitat,
     onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
     videoPublishingEnabled: Boolean = false,
+    momentsOnly: Boolean = false,
 ) {
     val posts by vm.timeline.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
@@ -96,10 +97,10 @@ fun SoftwareHomePage(
     val draft by vm.draft.collectAsStateWithLifecycle()
     var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null || video != null) }
     val density = LocalDensity.current
-    val showHorizon = !composing && WindowInsets.ime.getBottom(density) == 0
+    val showHorizon = !momentsOnly && !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
-    val signals = rememberHomeSignals()
+    val signals = if (momentsOnly) Signals() else rememberHomeSignals()
     val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenChat, onOpenMemory, onOpenDaddyHome) {
         homeNodes(onOpenMailbox, onOpenHabitat, { composing = true }, onOpenChat, onOpenMemory, onOpenDaddyHome)
     }
@@ -125,6 +126,7 @@ fun SoftwareHomePage(
         InfosetHomeScreen(
             list = list,
             dateLabel = shortDate(),
+            momentsOnly = momentsOnly,
             statusInset = statusInset,
             bottomInset = navInset,
             nodes = nodes,
