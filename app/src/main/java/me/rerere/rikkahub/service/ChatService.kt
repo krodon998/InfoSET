@@ -83,6 +83,7 @@ import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.model.withAssistantUpdate
 import me.rerere.rikkahub.data.model.withNodeFavorite
+import me.rerere.rikkahub.data.model.setMessageHidden
 import me.rerere.rikkahub.data.model.toggleMessageReaction
 import me.rerere.rikkahub.data.model.withToolApproval
 import me.rerere.rikkahub.data.model.withTranslation
@@ -1616,6 +1617,21 @@ class ChatService(
     suspend fun setNodeFavorite(conversationId: Uuid, nodeId: Uuid, favorite: Boolean) {
         val session = sessionManager.get(conversationId)?.takeIf { it.isInitialized } ?: return
         session.updateMetadata(transform = { it.withNodeFavorite(nodeId, favorite) }, persist = {})
+    }
+
+    suspend fun setMessageHidden(
+        conversationId: Uuid,
+        nodeId: Uuid,
+        messageId: Uuid,
+        hidden: Boolean,
+    ) {
+        mutate(conversationId) { conversation ->
+            conversation.setMessageHidden(
+                nodeId = nodeId,
+                messageId = messageId,
+                hidden = hidden,
+            )
+        }
     }
 
     suspend fun toggleMessageReaction(
