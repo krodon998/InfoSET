@@ -79,6 +79,7 @@ import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
 import me.rerere.rikkahub.data.model.insertContextCheckpoint
+import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
@@ -1672,10 +1673,21 @@ class ChatService(
             conversation.deleteMessage(messageId)
                 ?: if (failIfMissing) throw NotFoundException("Message not found") else conversation
         }
+        val hotSessions = sessionManager.snapshot().filter { it.isInitialized }
+        val hotIds = hotSessions.mapTo(linkedSetOf()) { it.id } + conversationId
         conversationRepo.invalidateReplySnapshots(
             targetMessageId = messageId,
-            exceptConversationId = conversationId,
+            exceptConversationIds = hotIds,
         )
+        hotSessions
+            .filter { it.id != conversationId }
+            .forEach { session ->
+                val changed = session.tryUpdate { current ->
+                    val updated = current.invalidateReplySnapshots(messageId)
+                    updated.takeIf { it !== current }
+                }
+                if (changed != null) session.flush()
+            }
     }
 
     suspend fun deleteMessage(
