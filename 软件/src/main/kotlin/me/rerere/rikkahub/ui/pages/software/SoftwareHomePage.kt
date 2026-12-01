@@ -71,6 +71,14 @@ fun SoftwareHomePage(
     vm: SoftwareHomeVM = koinViewModel(),
     onOpenMemory: () -> Unit = onOpenChat,
     onOpenDaddyHome: () -> Unit = onOpenHabitat,
+    onOpenMoments: () -> Unit = {},
+    onOpenConversation: (String) -> Unit = { onOpenChat() },
+    onOpenLetter: (String) -> Unit = { onOpenMailbox() },
+    onOpenActivity: (String) -> Unit = { onOpenHabitat() },
+    onOpenPending: () -> Unit = onOpenDaddyHome,
+    onOpenRuntime: () -> Unit = onOpenDaddyHome,
+    onOpenArmillary: () -> Unit = onOpenDaddyHome,
+    onOpenSettings: () -> Unit = onOpenDaddyHome,
     onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
     videoPublishingEnabled: Boolean = true,
     momentsOnly: Boolean = false,
@@ -106,19 +114,19 @@ fun SoftwareHomePage(
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val settings = LocalSettings.current
     val mailboxNotification = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
-    val signals = if (momentsOnly) Signals() else rememberHomeSignals()
-    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenChat, onOpenMemory, onOpenDaddyHome) {
-        homeNodes(onOpenMailbox, onOpenHabitat, { composing = true }, onOpenChat, onOpenMemory, onOpenDaddyHome)
+    val projection = if (momentsOnly) HomeProjection(loading = false) else rememberHomeProjection()
+    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, onOpenDaddyHome) {
+        homeNodes(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, onOpenDaddyHome)
     }
     val today = moments.orEmpty().filter { isToday(it.publishedAt) }
     val annotations = listOf(
         Triple(nodes[0], when {
-            signals.ready > 0 && mailboxNotification.enabled && mailboxNotification.floating ->
+            projection.readyLetters > 0 && mailboxNotification.enabled && mailboxNotification.floating ->
                 "有一封可以拆开的信"
-            signals.next != null -> "下一封未来信"
+            projection.nextLetterAt != null -> "下一封未来信"
             else -> "收信与寄信"
-        }, signals.next?.let { "开启 · " + dayFmt.format(Date(it)) }),
-        Triple(nodes[1], "Aire 的生活痕迹", if (signals.activities > 0) "今天 ${signals.activities} 项活动" else "陈列 · 工作台 · 门"),
+        }, projection.nextLetterAt?.let { "开启 · " + dayFmt.format(Date(it)) }),
+        Triple(nodes[1], "Aire 的生活痕迹", if (projection.todayActivityCount > 0) "今天 ${projection.todayActivityCount} 项活动" else "陈列 · 工作台 · 门"),
         Triple(nodes[2], if (today.isEmpty()) "今天还没有动态" else "今天 ${today.size} 条", moments?.firstOrNull()?.let { "最近 · ${it.author} · ${timeLabel(it.publishedAt)}" }),
         Triple(nodes[3], "主线时间河", "继续与 Aire 的对话"),
         Triple(nodes[4], "星系与原子记忆", "进入观察面"),
@@ -138,7 +146,7 @@ fun SoftwareHomePage(
             bottomInset = navInset,
             nodes = nodes,
             annotations = annotations,
-            caption = "AIRE · 此间 · " + (signals.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
+            caption = "AIRE · 此间 · " + (projection.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
             moments = moments,
             demo = emptyList(),
             composer = HomeComposerState(
@@ -169,7 +177,7 @@ fun SoftwareHomePage(
                     )
                     MomentArchive(vm)
                 },
-                sharedState = { MomentSharedStateSummary(authorLabel) },
+                sharedState = { if (momentsOnly) MomentSharedStateSummary(authorLabel) },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
                     if (files != null) {
@@ -182,6 +190,21 @@ fun SoftwareHomePage(
             onOpenChat = onOpenChat,
             showHorizon = showHorizon,
             reveal = reveal.value,
+            life = {
+                HomeLifeHub(
+                    authorLabel = authorLabel,
+                    projection = projection,
+                    moments = moments,
+                    onOpenConversation = onOpenConversation,
+                    onOpenMoment = ::openFrom,
+                    onOpenLetter = onOpenLetter,
+                    onOpenActivity = onOpenActivity,
+                    onOpenPending = onOpenPending,
+                    onOpenRuntime = onOpenRuntime,
+                    onOpenArmillary = onOpenArmillary,
+                    onOpenSettings = onOpenSettings,
+                )
+            },
         )
     }
 }
