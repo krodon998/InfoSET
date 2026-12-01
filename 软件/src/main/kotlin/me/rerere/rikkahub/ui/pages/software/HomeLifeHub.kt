@@ -80,8 +80,9 @@ internal fun rememberHomeProjection(): HomeProjection {
     val operations = remember { koin?.getOrNull<CrossAppOperationRepository>() }
     val runtimeStore = remember { koin?.getOrNull<RuntimeExecutionStore>() }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val from = remember { dayStart(System.currentTimeMillis()) - 6L * DAY_MS }
-    val to = remember { dayStart(System.currentTimeMillis()) + DAY_MS }
+    val todayStart = dayStart(now)
+    val from = todayStart - 6L * DAY_MS
+    val to = todayStart + DAY_MS
 
     val conversationLoad by remember(conversations, settings.assistantId) {
         conversations?.getConversationsOfAssistant(settings.assistantId)?.projection()
