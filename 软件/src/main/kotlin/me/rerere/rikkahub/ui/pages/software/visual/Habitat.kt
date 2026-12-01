@@ -88,6 +88,7 @@ fun HabitatScreen(
     onOpenTrace: (String) -> Unit,
     onOpenJournal: () -> Unit,
     onOpenDaddyHome: () -> Unit,
+    onOpenAutonomousActivity: (() -> Unit)? = null,
     onOpenVault: () -> Unit,
     vaultLabel: String,
     onBack: () -> Unit,
@@ -136,6 +137,7 @@ fun HabitatScreen(
                     MachineFloor(
                         runtime = runtime,
                         onOpenFailure = onOpenRuntimeFailure,
+                        onOpenAutonomousActivity = onOpenAutonomousActivity,
                         onOpen = onOpenDaddyHome,
                     )
                 }
@@ -384,6 +386,7 @@ private fun CollectionFloor() {
 private fun MachineFloor(
     runtime: HabitatRuntimeUi,
     onOpenFailure: (String) -> Unit,
+    onOpenAutonomousActivity: (() -> Unit)?,
     onOpen: () -> Unit,
 ) {
     val p = Infoset.palette
@@ -475,6 +478,9 @@ private fun MachineFloor(
                 }
             } else {
                 IText("最近两天没有失败活动。", t.bodySmall.copy(color = p.ink2))
+            }
+            if (onOpenAutonomousActivity != null) {
+                QuietAction("自主活动设置", onOpenAutonomousActivity, color = p.ink2)
             }
             IText("身份、授权与运行记录都在这扇门后面。", t.bodySmall)
         }
