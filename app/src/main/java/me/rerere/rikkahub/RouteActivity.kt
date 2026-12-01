@@ -386,7 +386,7 @@ class RouteActivity : ComponentActivity() {
                 androidx.compose.runtime.key(selectedMemoryLibrary) {
                     put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
                 }
-                put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.SetCore))
+                put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.DaddyHome))
                 put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
             }
         }
@@ -396,7 +396,7 @@ class RouteActivity : ComponentActivity() {
                 backStack.add(when (axis) {
                     SetAxis.CHAT -> Screen.SetChatStart
                     SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
-                    SetAxis.CORE -> Screen.SetCore
+                    SetAxis.CORE -> Screen.DaddyHome
                     SetAxis.ARMILLARY -> Screen.SetArmillary
                     SetAxis.HOME -> return@LaunchedEffect
                 })
@@ -1040,7 +1040,7 @@ class RouteActivity : ComponentActivity() {
                         SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
                         SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
                         SetAxis.MEMORY -> backStack.size == 2 && backStack.last() is Screen.AssistantMemory
-                        SetAxis.CORE -> backStack.lastOrNull() == Screen.SetCore
+                        SetAxis.CORE -> backStack.lastOrNull() == Screen.DaddyHome
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
                     SetAxisFrame(axis, primaryVisible, { axisOrigin = null; axis = it }) {

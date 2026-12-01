@@ -34,12 +34,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.context.LocalSettings
 
 internal enum class SetAxis(val label: String) {
     HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("星核"), ARMILLARY("万象")
@@ -161,24 +165,161 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 DirectoryAction("查看跨应用操作") { open(Screen.CrossAppOperations) }
             } else {
                 var expanded by rememberSaveable { mutableStateOf(false) }
-                ArmillaryInstrument(expanded, { expanded = it }, open, switch)
-
+                var query by rememberSaveable { mutableStateOf("") }
+                val projection = rememberArmillaryProjection()
+                androidx.compose.material3.OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { IText("找一个 Surface", Infoset.type.bodySmall) },
+                    modifier = Modifier.fillMaxWidth().testTag("software.armillary.search"),
+                )
+                if (query.isNotBlank()) {
+                    val matches = armillaryDestinations(open, switch, { query = "" })
+                        .filter { destination -> destination.matches(query) }
+                    if (matches.isEmpty()) {
+                        IText("没有匹配的功能入口。", Infoset.type.bodySmall, color = Infoset.palette.ink2)
+                    } else {
+                        matches.forEach { destination ->
+                            DirectoryAction(
+                                destination.name + projection.statusFor(destination.key)?.let { " · " + it }.orEmpty(),
+                                destination.activate,
+                            )
+                        }
+                    }
+                    IText("这里只找功能入口，不搜索聊天、信箱、记忆或其他 App 正文。", Infoset.type.micro, color = Infoset.palette.ink2)
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    ArmillaryInstrument(expanded, { expanded = it }, open, switch, projection)
+                }
             }
         }
     }
 }
 
 private data class OrbitNode(
+    val key: String,
     val name: String,
     val domain: String,
     val ring: Int,
     val angle: Float,
     val left: Boolean,
+    val status: String?,
     val activate: (() -> Unit)?,
 )
 
+private data class ArmillaryProjection(
+    val chat: String? = null,
+    val memory: String? = null,
+    val runtime: String? = null,
+    val home: String? = null,
+    val moment: String? = null,
+    val mailbox: String? = null,
+    val habitat: String? = null,
+    val core: String? = null,
+) {
+    fun statusFor(key: String): String? = when (key) {
+        "chat" -> chat
+        "memory" -> memory
+        "runtime" -> runtime
+        "home" -> home
+        "moment" -> moment
+        "mailbox" -> mailbox
+        "habitat" -> habitat
+        "core" -> core
+        "armillary" -> "当前"
+        else -> null
+    }
+}
+
 @Composable
-private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Unit, open: (Screen) -> Unit, switch: (SetAxis) -> Unit) {
+private fun rememberArmillaryProjection(): ArmillaryProjection {
+    val settings = LocalSettings.current
+    val home = rememberHomeProjection()
+    val posts = koinInject<DynamicPostRepository>()
+    val published by remember(posts) { posts.observePublishedRows(limit = 20) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val memory = koinInject<AtomicMemoryRepository>()
+    val memoryId = settings.assistantId.toString()
+    val atoms by remember(memory, memoryId) { memory.observeAtoms(memoryId) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val recalls by remember(memory, memoryId) { memory.observeRecentTraces(memoryId) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val recentChat = home.conversations.maxByOrNull { it.updateAt }
+    val recentPost = published.maxByOrNull { it.post.publishedAt ?: it.post.createdAt }
+    val latestActivity = home.activities.maxByOrNull { it.startedAt }
+    val activeTasks = home.runtime.tasks.filterNot {
+        it.status in setOf(
+            RuntimeExecutionStatus.COMPLETED,
+            RuntimeExecutionStatus.FAILED,
+            RuntimeExecutionStatus.CANCELLED,
+        )
+    }
+    val currentAttemptIds = activeTasks.mapNotNull { it.currentAttemptId }.toSet()
+    val currentModel = home.runtime.attempts
+        .filter { it.id in currentAttemptIds }
+        .maxByOrNull { it.startedAt }
+        ?.modelName
+
+    return ArmillaryProjection(
+        chat = recentChat?.title?.ifBlank { "未命名对话" }?.take(24) ?: "暂无会话",
+        memory = "Atom " + atoms.size + " · Recall " + recalls.size,
+        runtime = when {
+            activeTasks.isNotEmpty() && currentModel != null -> currentModel + " · " + activeTasks.size + " task"
+            activeTasks.isNotEmpty() -> activeTasks.size.toString() + " task"
+            else -> settings.providers.size.toString() + " Provider · 空闲"
+        },
+        home = "生活首页 · 今日活动 " + home.todayActivityCount,
+        moment = recentPost?.let {
+            val body = it.post.body?.trim()?.takeIf(String::isNotEmpty)?.take(20)
+            body ?: (it.post.authorLabel + " 的动态")
+        } ?: "暂无动态",
+        mailbox = if (home.readyLetters > 0) "可拆 " + home.readyLetters else "暂无可拆信",
+        habitat = latestActivity?.let { it.title.take(24) } ?: "暂无活动",
+        core = buildString {
+            append(if (activeTasks.isEmpty()) "Runtime 空闲" else "Runtime " + activeTasks.size)
+            if (home.pendingHuman > 0) append(" · 待确认 ").append(home.pendingHuman)
+        },
+    )
+}
+
+private data class ArmillaryDestination(
+    val key: String,
+    val name: String,
+    val aliases: List<String>,
+    val activate: () -> Unit,
+) {
+    fun matches(query: String): Boolean {
+        val needle = query.trim().lowercase()
+        return needle.isNotEmpty() && (name.lowercase().contains(needle) || aliases.any { it.lowercase().contains(needle) })
+    }
+}
+
+private fun armillaryDestinations(
+    open: (Screen) -> Unit,
+    switch: (SetAxis) -> Unit,
+    current: () -> Unit,
+): List<ArmillaryDestination> = listOf(
+    ArmillaryDestination("chat", "叙说", listOf("聊天", "chat")) { switch(SetAxis.CHAT) },
+    ArmillaryDestination("memory", "记忆之宇 / 忆脉", listOf("记忆", "忆脉", "memory")) { switch(SetAxis.MEMORY) },
+    ArmillaryDestination("runtime", "设置 / Provider / Runtime", listOf("设置", "provider", "模型", "runtime")) { open(Screen.Setting) },
+    ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
+    ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
+    ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
+    ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { open(Screen.Habitat) },
+    ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { switch(SetAxis.CORE) },
+    ArmillaryDestination("armillary", "万象", listOf("总导航", "directory", "万象")) { current() },
+)
+
+@Composable
+private fun ArmillaryInstrument(
+    expanded: Boolean,
+    setExpanded: (Boolean) -> Unit,
+    open: (Screen) -> Unit,
+    switch: (SetAxis) -> Unit,
+    projection: ArmillaryProjection,
+) {
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion
     val progress by animateFloatAsState(if (expanded) 1f else 0f, tween(if (reduced) 0 else 320), label = "万象四环")
@@ -237,15 +378,15 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
             drawCircle(accent, 3.dp.toPx(), Offset(center.x, interpolate(cy, height * .04f).toPx()))
         }
         val nodes = listOf(
-            OrbitNode("栖所", "星核", 0, -.72f, false) { open(Screen.Habitat) },
-            OrbitNode("设置", "星核", 0, .82f, false) { open(Screen.Setting) },
-            OrbitNode("Daddy Home", "星核", 0, 2.49f, true) { open(Screen.DaddyHome) },
-            OrbitNode("聊天", "叙说", 1, -2.18f, true) { switch(SetAxis.CHAT) },
-            OrbitNode("记忆之宇", "叙说", 1, .82f, false) { switch(SetAxis.MEMORY) },
-            OrbitNode("此刻", "同轨", 2, -1.35f, false) { open(Screen.SetMoments) },
-            OrbitNode("信箱", "同轨", 2, .65f, false) { open(Screen.Mailbox) },
-            OrbitNode("此间", "同轨", 2, 2.55f, true) { switch(SetAxis.HOME) },
-            OrbitNode("待办", "衡准", 3, 1.65f, true) { open(Screen.Todo) },
+            OrbitNode("core", "星核 / Daddy Home", "星核", 0, -.72f, false, projection.core) { switch(SetAxis.CORE) },
+            OrbitNode("runtime", "设置 / Runtime", "运行", 0, .82f, false, projection.runtime) { open(Screen.Setting) },
+            OrbitNode("chat", "叙说", "叙说", 1, -2.18f, true, projection.chat) { switch(SetAxis.CHAT) },
+            OrbitNode("memory", "记忆之宇", "忆脉", 1, .82f, false, projection.memory) { switch(SetAxis.MEMORY) },
+            OrbitNode("moment", "此刻", "同轨", 2, -1.35f, false, projection.moment) { open(Screen.SetMoments) },
+            OrbitNode("mailbox", "信箱", "同轨", 2, .65f, false, projection.mailbox) { open(Screen.Mailbox) },
+            OrbitNode("home", "此间", "同轨", 2, 2.55f, true, projection.home) { switch(SetAxis.HOME) },
+            OrbitNode("habitat", "栖所", "生活", 3, -.65f, false, projection.habitat) { open(Screen.Habitat) },
+            OrbitNode("armillary", "万象", "总导航", 3, 1.65f, true, "当前") { setExpanded(true) },
         )
         for (node in nodes) {
             val ring = node.ring
@@ -277,6 +418,10 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
                 IText(node.domain, Infoset.type.mono, Modifier.background(Infoset.palette.base), color = Infoset.palette.ink2)
                 IText(node.name, Infoset.type.label, Modifier.background(Infoset.palette.base),
                     color = if (node.activate == null) Infoset.palette.ink2 else accent)
+                node.status?.let { status ->
+                    IText(status, Infoset.type.micro, Modifier.background(Infoset.palette.base),
+                        color = Infoset.palette.ink2, maxLines = 2)
+                }
             }
         }
     }
