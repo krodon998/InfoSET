@@ -101,6 +101,36 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
     val githubMcpEnabled by vm.githubMcpEnabled.collectAsStateWithLifecycle()
     val chatGPTProvider by vm.chatGPTProvider.collectAsStateWithLifecycle()
     val providerLoginStatus by vm.providerLoginStatus.collectAsStateWithLifecycle()
+    val appSettings = me.rerere.rikkahub.ui.context.LocalSettings.current
+    val runtimeStore = koinInject<me.rerere.rikkahub.data.runtime.RuntimeExecutionStore>()
+    val runtimeState by runtimeStore.state.collectAsStateWithLifecycle()
+    val activeRuntimeTasks = runtimeState.tasks.filterNot {
+        it.status in setOf(
+            me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.COMPLETED,
+            me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.FAILED,
+            me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.CANCELLED,
+        )
+    }.sortedByDescending { it.updatedAt }
+    val currentRuntimeTask = activeRuntimeTasks.firstOrNull()
+    val currentRuntimeAttempt = currentRuntimeTask?.let { task ->
+        runtimeState.attempts.filter { it.taskId == task.taskId }.maxByOrNull { it.startedAt }
+    }
+    val currentRuntimeProvider = currentRuntimeAttempt?.providerId?.let { providerId ->
+        appSettings.providers.firstOrNull { it.id.toString() == providerId }?.name ?: providerId
+    }
+    val memoryRepository = koinInject<me.rerere.rikkahub.data.repository.AtomicMemoryRepository>()
+    val memoryId = appSettings.assistantId.toString()
+    val memoryAtoms by remember(memoryRepository, memoryId) {
+        memoryRepository.observeAtoms(memoryId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val recallTraces by remember(memoryRepository, memoryId) {
+        memoryRepository.observeRecentTraces(memoryId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val currentAssistant = appSettings.assistants.firstOrNull { it.id == appSettings.assistantId }
+    val autonomousPolicy = appSettings.autonomousActivityPolicy
+    val latestAutonomousActivity = runtimeActivities.firstOrNull {
+        it.executionSource.contains("AUTONOMOUS", ignoreCase = true)
+    }
     var owner by remember { mutableStateOf("") }
     var repository by remember { mutableStateOf("") }
     var pathPrefix by remember { mutableStateOf("") }
@@ -114,7 +144,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("Daddy 回家") },
+                title = { Text("星核 · Daddy Home") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -140,6 +170,38 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                         identity = accountTitle(status),
                         auditCount = audit.size,
                     )
+                }
+            }
+
+            item("identity") {
+                SectionTitle("身份")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Aire / Daddy", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "actor · " + me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        Text(
+                            "GitHub · " + accountTitle(status),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            "ChatGPT / Codex · " +
+                                if (chatGPTProvider?.credential != null) "已连接" else "未连接",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            "当前授权 · " + grants.count {
+                                it.revokedAt == null && (it.expiresAt == null || it.expiresAt > System.currentTimeMillis())
+                            } + " 项",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
 
@@ -174,54 +236,156 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
             }
 
             item("runtime-status") {
-                SectionTitle("运行状态")
+                SectionTitle("Runtime")
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (runningActivities.isEmpty()) "当前没有运行中的任务"
-                            else "正在运行 · ${runningActivities.size}",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        runningActivities.take(3).forEach { activity ->
-                            Text(
-                                activity.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        val failed = latestFailure
-                        if (failed != null) {
-                            Text(
-                                "最近故障 · " + failed.title,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            failed.failureReason?.takeIf { it.isNotBlank() }?.let {
-                                Text(
-                                    it.take(220),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            TextButton(onClick = { navController.navigate(Screen.ActivityDetail(failed.id)) }) {
-                                Text("查看故障详情")
-                            }
+                        val task = currentRuntimeTask
+                        if (task == null) {
+                            Text("当前没有运行或等待恢复的 Runtime task", style = MaterialTheme.typography.titleMedium)
                         } else {
                             Text(
-                                "最近两天没有失败活动",
+                                task.operation.name + " · " + task.status.name,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text("task · " + task.taskId, style = MaterialTheme.typography.labelSmall)
+                            Text("step · " + task.currentStepKey, style = MaterialTheme.typography.bodySmall)
+                            currentRuntimeAttempt?.let { attempt ->
+                                Text(
+                                    "model · " + attempt.modelName +
+                                        " · provider · " + (currentRuntimeProvider ?: attempt.providerId),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            task.waitingToolName?.let {
+                                Text("waitingTool · " + it, style = MaterialTheme.typography.bodySmall)
+                            }
+                            task.waitingReason?.takeIf { it.isNotBlank() }?.let {
+                                Text("waiting · " + it.take(220), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Text(
+                            "running " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.RUNNING } +
+                                " · waitingModel " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_MODEL } +
+                                " · waitingTool " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_TOOL } +
+                                " · waitingPermission " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_PERMISSION } +
+                                " · readyToResume " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.READY_TO_RESUME },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { navController.navigate(Screen.RecoveryScheduler) }) {
+                                Text("恢复")
+                            }
+                            OutlinedButton(onClick = { navController.navigate(Screen.Stats) }) {
+                                Text("Usage")
+                            }
+                            OutlinedButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
+                                Text("模型调度")
+                            }
+                        }
+                        currentRuntimeTask?.let { task ->
+                            TextButton(onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }) {
+                                Text("Task Cost Detail")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item("autonomous") {
+                SectionTitle("自主活动")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            when {
+                                !autonomousPolicy.enabled -> "关闭"
+                                autonomousPolicy.paused -> "已暂停"
+                                else -> "运行中"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "heartbeat · " + autonomousPolicy.heartbeatIntervalMinutes + " 分钟 · 每日上限 " +
+                                autonomousPolicy.maxActivitiesPerDay,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        latestAutonomousActivity?.let {
+                            Text(
+                                "最近 · " + it.title + " · " + formatTime(it.startedAt),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         OutlinedButton(onClick = { navController.navigate(Screen.AutonomousActivity) }) {
-                            Text("自主活动设置")
+                            Text("同一自主活动设置")
                         }
                         OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
-                            Text("去栖所看活动记录")
+                            Text("去栖所看 Activity")
                         }
+                    }
+                }
+            }
+
+            item("vault-status") {
+                SectionTitle("Private Vault")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val read = grants.isActive(DaddyCapability.PRIVATE_VAULT_READ)
+                        val organize = grants.isActive(DaddyCapability.PRIVATE_VAULT_ORGANIZE)
+                        val append = grants.isActive(DaddyCapability.PRIVATE_VAULT_APPEND)
+                        Text(
+                            if (read || organize || append) "受保护能力已授权" else "受保护能力未授权",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "read " + if (read) "on" else "off" +
+                                " · organize " + if (organize) "on" else "off" +
+                                " · append " + if (append) "on" else "off",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            "星核只显示授权/存储高层状态；正文仍只在 ProtectedVaultReader / Vault Tool 内出现。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                            Text("去栖所保险箱")
+                        }
+                    }
+                }
+            }
+
+            item("memory-status") {
+                SectionTitle("记忆")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            (currentAssistant?.name?.ifBlank { "Aire" } ?: "Aire") +
+                                " · Memory " + if (currentAssistant?.enableMemory == true) "开启" else "关闭",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "Atoms · " + memoryAtoms.size + " · 最近 Recall traces · " + recallTraces.size,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(
+                            onClick = { navController.navigate(Screen.AssistantMemory(appSettings.assistantId.toString())) }
+                        ) { Text("进入记忆之宇") }
                     }
                 }
             }
@@ -444,9 +608,11 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                             )
                             Text(
                                 listOfNotNull(
+                                    "actor=" + event.actorId,
                                     event.capability?.let(::auditCapabilityLabel),
-                                    event.targetRef,
-                                    event.detail,
+                                    "source=" + event.executionSource,
+                                    event.targetRef?.let { "target=" + it },
+                                    event.sourceRef?.let { "ref=" + it },
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
