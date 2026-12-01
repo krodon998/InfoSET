@@ -72,7 +72,6 @@ class ChatNotificationManager(
         if (isForeground.value) return
         val settings = settingsStore.settingsFlow.value
         val displaySetting = settings.displaySetting
-        if (settings.infoOsSettings.notifications["chat"]?.enabled == false) return
         if (!displaySetting.enableNotificationOnMessageGeneration) return
         if (!displaySetting.enableLiveUpdateNotification) return
 
@@ -90,7 +89,6 @@ class ChatNotificationManager(
         val contentPreview = event.contentPreview ?: return
         if (isForeground.value) return
         val settings = settingsStore.settingsFlow.value
-        if (settings.infoOsSettings.notifications["chat"]?.enabled == false) return
         if (!settings.displaySetting.enableNotificationOnMessageGeneration) return
         sendGenerationDoneNotification(event.conversationId, event.senderName, contentPreview)
     }
@@ -100,22 +98,13 @@ class ChatNotificationManager(
         senderName: String,
         contentPreview: String
     ) {
-        val preference = settingsStore.settingsFlow.value.infoOsSettings.notifications["chat"]
         context.sendNotification(
             channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
             notificationId = 1
         ) {
             title = senderName
-            content = if (preference?.showDetails == false) {
-                context.getString(R.string.infoos_notification_hidden_content)
-            } else {
-                contentPreview
-            }
-            visibility = when {
-                preference?.lockScreen == false -> NotificationCompat.VISIBILITY_SECRET
-                preference?.showDetails == false -> NotificationCompat.VISIBILITY_PRIVATE
-                else -> NotificationCompat.VISIBILITY_PUBLIC
-            }
+            content = contentPreview
+            visibility = NotificationCompat.VISIBILITY_PRIVATE
             autoCancel = true
             useDefaults = true
             category = NotificationCompat.CATEGORY_MESSAGE
@@ -130,24 +119,14 @@ class ChatNotificationManager(
     ) {
         // 确定当前状态
         val (chipText, statusText, contentText) = determineNotificationContent(lastMessage)
-        val preference = settingsStore.settingsFlow.value.infoOsSettings.notifications["chat"]
-
         context.sendNotification(
             channelId = CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID,
             // 更新前台服务正在使用的同一条通知，避免重复显示生成进度。
             notificationId = ChatGenerationForegroundService.NOTIFICATION_ID
         ) {
             title = senderName
-            content = if (preference?.showDetails == false) {
-                context.getString(R.string.infoos_notification_hidden_content)
-            } else {
-                contentText
-            }
-            visibility = when {
-                preference?.lockScreen == false -> NotificationCompat.VISIBILITY_SECRET
-                preference?.showDetails == false -> NotificationCompat.VISIBILITY_PRIVATE
-                else -> NotificationCompat.VISIBILITY_PUBLIC
-            }
+            content = contentText
+            visibility = NotificationCompat.VISIBILITY_PRIVATE
             subText = statusText
             ongoing = true
             onlyAlertOnce = true
