@@ -1091,12 +1091,17 @@ class ChatService(
         } catch (e: RuntimeExecutionWaitingException) {
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
+            val waiting = if (e.execution.operation != ModelOperation.CHAT && activeRuntimeTaskId != null) {
+                runtimeModelExecutor.waitForModelDependency(activeRuntimeTaskId, e.execution.taskId)
+            } else {
+                e.execution
+            }
             session.processingStatus.value = when (e.execution.status) {
                 RuntimeExecutionStatus.WAITING_PERMISSION ->
                     context.getString(R.string.runtime_status_waiting_permission)
                 else -> context.getString(R.string.runtime_status_waiting_model)
             }
-            return TurnResult.Waiting(e.execution)
+            return TurnResult.Waiting(waiting)
         } catch (e: InvalidMcpServerNamesException) {
             session.inbox.pause()
             addError(
@@ -1194,14 +1199,13 @@ class ChatService(
             if (!force && !settings.enableAutoTitle) return@withLoadedSession
 
             runCatching {
-                val title = metaGenerator.generateTitle(settings, conversation)
-                // 只写标题这一列：这时可能已经在生成下一轮，不能把还没生成完的内容一起落库。
-                // 生成期间会话被删除的话不写入
-                session.updateMetadata(
-                    transform = { it.copy(title = title) },
-                    persist = { conversationRepo.updateTitle(conversationId, title) },
-                    expectedIncarnation = incarnation,
-                )
+                metaGenerator.generateTitle(settings, conversation) { title ->
+                    session.updateMetadata(
+                        transform = { it.copy(title = title) },
+                        persist = { conversationRepo.updateTitle(conversationId, title) },
+                        expectedIncarnation = incarnation,
+                    )
+                }
             }.onFailure {
                 it.printStackTrace()
                 addError(
@@ -1225,15 +1229,13 @@ class ChatService(
                 // 上一轮的建议在这一轮开始时已经清掉了
                 ensureInitialized(session)
                 val incarnation = session.incarnation
-                val suggestions = metaGenerator.generateSuggestions(settings, session.state.value)
-                    ?: return@runCatching
-
-                // 只写建议这一列，理由同标题
-                session.updateMetadata(
-                    transform = { it.copy(chatSuggestions = suggestions) },
-                    persist = { conversationRepo.updateChatSuggestions(conversationId, suggestions) },
-                    expectedIncarnation = incarnation,
-                )
+                metaGenerator.generateSuggestions(settings, session.state.value) { suggestions ->
+                    session.updateMetadata(
+                        transform = { it.copy(chatSuggestions = suggestions) },
+                        persist = { conversationRepo.updateChatSuggestions(conversationId, suggestions) },
+                        expectedIncarnation = incarnation,
+                    )
+                }
             }.onFailure {
                 it.printStackTrace()
             }
@@ -1728,13 +1730,32 @@ class ChatService(
                     translationHandler.translateText(
                         settings = settings,
                         sourceText = messageText,
-                        targetLanguage = targetLanguage
-                    ) { translatedText ->
-                        // Update translation field in real-time
-                        session.update { it.withTranslation(message.id, translatedText) }
-                    }.collect { /* Final translation already handled in onStreamUpdate */ }
-
-                    session.flush()
+                        targetLanguage = targetLanguage,
+                        conversationId = conversationId,
+                        messageId = message.id,
+                        onStreamUpdate = { translatedText ->
+                            session.update { it.withTranslation(message.id, translatedText) }
+                        },
+                        commitTranslation = { translatedText ->
+                            session.update { it.withTranslation(message.id, translatedText) }
+                            session.flush()
+                        },
+                    ).collect { /* Final translation is committed by the handler callback. */ }
+                } catch (e: RuntimeExecutionWaitingException) {
+                    if (session.isInitialized) {
+                        session.update {
+                            it.withTranslation(
+                                message.id,
+                                context.getString(
+                                    if (e.execution.status == RuntimeExecutionStatus.WAITING_PERMISSION) {
+                                        R.string.runtime_status_waiting_permission
+                                    } else {
+                                        R.string.runtime_status_waiting_model
+                                    }
+                                )
+                            )
+                        }
+                    }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     // Clear translation field on error

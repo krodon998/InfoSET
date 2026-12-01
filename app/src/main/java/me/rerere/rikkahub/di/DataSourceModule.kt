@@ -228,11 +228,11 @@ val dataSourceModule = module {
     }
 
     single {
-        TranslationHandler(providerManager = get(), usageRecorder = get())
+        TranslationHandler(runtimeModelExecutor = get())
     }
 
     single {
-        ConversationMetaGenerator(context = get(), providerManager = get(), usageRecorder = get())
+        ConversationMetaGenerator(runtimeModelExecutor = get())
     }
 
     single<OkHttpClient> {

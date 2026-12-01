@@ -94,6 +94,46 @@ class RuntimeModelExecutor(
         )
     }
 
+    suspend fun <T> executeSingleStep(
+        taskId: String,
+        operation: ModelOperation,
+        checkpointRef: String,
+        usageTag: UsageTag,
+        preferredCandidate: ModelCandidateRef? = null,
+        requiredAbilities: Set<ModelAbility> = emptySet(),
+        requiredInputModalities: Set<Modality> = emptySet(),
+        request: suspend (RuntimePreparedModelStep) -> T,
+        commit: suspend (T) -> Unit = {},
+    ): T {
+        while (true) {
+            val prepared = prepareStep(
+                taskId = taskId,
+                operation = operation,
+                stepKey = "model:0",
+                checkpointRef = checkpointRef,
+                usageTag = usageTag,
+                preferredCandidate = preferredCandidate,
+                requiredAbilities = requiredAbilities,
+                requiredInputModalities = requiredInputModalities,
+            )
+            val value = try {
+                request(prepared)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeExecutionWaitingException) {
+                throw e
+            } catch (e: Throwable) {
+                finishFailed(prepared.attempt.id, e)
+                continue
+            }
+
+            commit(value)
+            routingEngine.finishAttempt(attemptId = prepared.attempt.id, succeeded = true)
+            routingEngine.finishTask(taskId)
+            return value
+        }
+    }
+
     suspend fun annotateAttempt(
         attemptId: String,
         params: me.rerere.ai.provider.TextGenerationParams,
@@ -131,6 +171,14 @@ class RuntimeModelExecutor(
 
     suspend fun readyInterruptedTool(taskId: String) =
         routingEngine.readyInterruptedTool(taskId)
+
+    suspend fun waitForModelDependency(
+        taskId: String,
+        dependencyTaskId: String,
+    ): RuntimeTaskExecution = routingEngine.waitForModel(
+        taskId = taskId,
+        reason = "dependency_wait:$dependencyTaskId",
+    )
 
     suspend fun waitForTool(
         taskId: String,

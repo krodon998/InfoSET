@@ -394,6 +394,14 @@ class ModelRoutingEngine(
         return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
     }
 
+    suspend fun waitForModel(
+        taskId: String,
+        reason: String,
+    ): RuntimeTaskExecution {
+        val task = requireNotNull(runtimeStore.task(taskId)) { "Unknown runtime task $taskId" }
+        return markWaiting(task, RuntimeExecutionStatus.WAITING_MODEL, reason)
+    }
+
     suspend fun waitForTool(
         taskId: String,
         toolKey: String,
