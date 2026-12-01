@@ -87,6 +87,7 @@ data class Settings(
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
+    val autonomousActivityPolicy: AutonomousActivityPolicy = AutonomousActivityPolicy(),
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
@@ -95,6 +96,30 @@ data class Settings(
         fun dummy() = Settings(init = true)
     }
 }
+
+@Serializable
+enum class AutonomousActivityKind {
+    PLAY,
+    ORGANIZE,
+    CREATE,
+    MAINTAIN,
+}
+
+@Serializable
+data class AutonomousActivityPolicy(
+    /** Master switch. Runtime stays silent while disabled. */
+    val enabled: Boolean = false,
+    /** A persisted pause chosen by Aire or the user; it survives restarts. */
+    val paused: Boolean = false,
+    /** Heartbeat is only an internal opportunity to act, never an Android notification cadence. */
+    val heartbeatIntervalMinutes: Int = 120,
+    /** Local wall-clock active window; end <= start means the window crosses midnight. */
+    val activeStartMinutes: Int = 8 * 60,
+    val activeEndMinutes: Int = 23 * 60,
+    /** Completed autonomous activities. Choosing to rest does not consume this budget. */
+    val maxActivitiesPerDay: Int = 4,
+    val allowedKinds: Set<AutonomousActivityKind> = AutonomousActivityKind.entries.toSet(),
+)
 
 @Serializable
 data class InfoOsSettings(
