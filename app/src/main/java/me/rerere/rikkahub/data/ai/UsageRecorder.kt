@@ -110,7 +110,7 @@ class UsageRecorder(
 
     private fun isLoopbackEndpoint(baseUrl: String): Boolean = runCatching {
         when (URI(baseUrl.trim()).host?.lowercase()) {
-            "localhost", "127.0.0.1", "::1", "0.0.0.0" -> true
+            "localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0" -> true
             else -> false
         }
     }.getOrDefault(false)

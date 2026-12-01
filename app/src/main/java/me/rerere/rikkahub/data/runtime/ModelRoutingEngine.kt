@@ -510,6 +510,38 @@ class ModelRoutingEngine(
         return ready
     }
 
+    suspend fun failTask(
+        taskId: String,
+        reason: String,
+    ): RuntimeTaskExecution {
+        val now = System.currentTimeMillis()
+        val state = runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.taskId != taskId) task else task.copy(
+                    status = RuntimeExecutionStatus.FAILED,
+                    currentAttemptId = null,
+                    waitingReason = reason,
+                    waitingFingerprint = null,
+                    resumeClaimId = null,
+                    waitingToolKey = null,
+                    waitingToolName = null,
+                    toolAutoRetryAllowed = false,
+                    activeToolKey = null,
+                    activeToolName = null,
+                    updatedAt = now,
+                )
+            })
+        }
+        daddyHome.recordAudit(
+            action = "RUNTIME_TASK_FAILED",
+            sourceRef = "task:$taskId",
+            result = "FAILED",
+            detail = "reason=$reason",
+            executionSource = "RUNTIME",
+        )
+        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+    }
+
     suspend fun finishTask(taskId: String): RuntimeTaskExecution {
         val now = System.currentTimeMillis()
         val state = runtimeStore.update { current ->

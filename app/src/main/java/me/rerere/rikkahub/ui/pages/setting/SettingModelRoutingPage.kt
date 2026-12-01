@@ -42,11 +42,13 @@ import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.datastore.withOperationModelPool
 import me.rerere.rikkahub.data.datastore.withoutOperationModelPool
+import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,6 +140,7 @@ private fun ModelPoolSheet(
     onReset: () -> Unit,
     onSave: (List<ModelCandidateRef>) -> Unit,
 ) {
+    val availability = koinInject<ProviderAvailabilityRepository>()
     val explicit = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
     val inherited = settings.resolveModelCandidates(operation).map { it.ref }
     var selected by remember(operation, settings.modelRoutingPolicy.version) {
@@ -163,6 +166,7 @@ private fun ModelPoolSheet(
                 options.forEach { (provider, model, ref) ->
                     item("candidate:${provider.id}:${model.id}") {
                         val checked = ref in selected
+                        val runtimeStatus = availability.status(provider)
                         ListItem(
                             headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
                             supportingContent = {
@@ -173,13 +177,13 @@ private fun ModelPoolSheet(
                                     if (Modality.IMAGE in model.inputModalities) append(" · image")
                                     if (ModelAbility.TOOL in model.abilities) append(" · tool")
                                     if (ModelAbility.REASONING in model.abilities) append(" · reasoning")
-                                    if (!provider.enabled) append(" · disabled")
+                                    if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
                                 })
                             },
                             leadingContent = {
                                 Checkbox(
                                     checked = checked,
-                                    enabled = provider.enabled,
+                                    enabled = runtimeStatus.ready,
                                     onCheckedChange = { value ->
                                         selected = if (value) selected + ref else selected - ref
                                     },

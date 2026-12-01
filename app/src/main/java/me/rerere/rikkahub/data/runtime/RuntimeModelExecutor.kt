@@ -127,7 +127,19 @@ class RuntimeModelExecutor(
                 continue
             }
 
-            commit(value)
+            try {
+                commit(value)
+            } catch (e: CancellationException) {
+                // Keep the attempt running: process/start recovery can safely replay from the same
+                // business checkpoint because commit completion was not observed.
+                throw e
+            } catch (e: Throwable) {
+                // The Provider call succeeded; the business projection did not. Record those facts
+                // separately instead of misclassifying the model as failed and falling back.
+                routingEngine.finishAttempt(attemptId = prepared.attempt.id, succeeded = true)
+                routingEngine.failTask(taskId, "business_commit_failed:${e::class.simpleName ?: "unknown"}")
+                throw e
+            }
             routingEngine.finishAttempt(attemptId = prepared.attempt.id, succeeded = true)
             routingEngine.finishTask(taskId)
             return value

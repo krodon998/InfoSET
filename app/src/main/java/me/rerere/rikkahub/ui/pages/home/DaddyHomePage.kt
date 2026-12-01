@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,8 @@ import me.rerere.rikkahub.data.repository.ActivityPeriod
 import me.rerere.rikkahub.data.repository.ActivityRange
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -608,6 +611,16 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
     val anchor by vm.anchor.collectAsStateWithLifecycle()
     val activities by vm.activities.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val runtimeTasks by produceState(
+        initialValue = emptyList<RuntimeTaskCostSummary>(),
+        key1 = period,
+        key2 = anchor,
+    ) {
+        val range = activityRange(period, anchor)
+        value = runtimeFacts.recentTaskCostSummaries(range.fromInclusive, limit = 50)
+            .filter { it.startedAt < range.toExclusive }
+    }
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -687,6 +700,39 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
             } else {
                 items(activities, key = { it.id }) { activity ->
                     ActivityRow(activity) { navController.navigate(Screen.ActivityDetail(activity.id)) }
+                }
+            }
+            if (runtimeTasks.isNotEmpty()) {
+                item("runtimeTaskHeader") {
+                    Text("模型调用任务", style = MaterialTheme.typography.titleMedium)
+                }
+                items(runtimeTasks, key = { "runtime:${it.taskId}" }) { task ->
+                    Surface(
+                        onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Row(
+                            Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(task.operation, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${task.attemptCount} 次模型调用 · " +
+                                        (task.totalUsage?.let { "${it.promptTokens + it.completionTokens} tok" } ?: "无 Token 记录"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                        }
+                    }
                 }
             }
         }
