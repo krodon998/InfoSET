@@ -16,7 +16,8 @@ adb logcat -v threadtime -s ConverterJourney:I MailJourney:I VideoJourney:I Test
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
-if [[ "$1" == axis || "$1" == wanxiang ]]; then
+capture_video=${CAPTURE_JOURNEY_VIDEO:-true}
+if [[ "$capture_video" == true && ( "$1" == axis || "$1" == wanxiang ) ]]; then
     (
         while sleep 3; do
             timeout 5s adb pull -a /sdcard/Download/InfoSET-native-preview/. journey-results/ >/dev/null 2>&1 || true
@@ -49,7 +50,7 @@ if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 status=0
-timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" -e captureSoftwareHome true com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
+timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" -e captureSoftwareHome true -e captureJourneyVideo "$capture_video" com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
 timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/. journey-results/ || true
 timeout 5s adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' > journey-results/focus.txt || true
 python3 - "$fqcn" "$method" "$status" <<'CHECK'

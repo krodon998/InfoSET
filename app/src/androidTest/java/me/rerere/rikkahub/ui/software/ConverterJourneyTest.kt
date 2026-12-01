@@ -15,6 +15,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -148,6 +150,10 @@ class ConverterJourneyTest {
 
     /** Keep a device recording only for the opt-in preview CI invocation. */
     private fun recordEntry(name: String = "Entry", block: () -> Unit) {
+        if (InstrumentationRegistry.getArguments().getString("captureJourneyVideo") == "false") {
+            block()
+            return
+        }
         val folder = "/sdcard/Download/InfoSET-native-preview"
         shell("mkdir -p $folder")
         fun recorderPids() = shell("pidof screenrecord").split(" ").mapNotNull(String::toIntOrNull).toSet()
@@ -465,14 +471,20 @@ class ConverterJourneyTest {
             awaitNode(hasText("Atelier"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
-            compose.onNode(hasText("设置 / Runtime")).performClick()
-            awaitNode(hasText(ctx.getString(R.string.setting_search_placeholder)))
+            val directorySearch = hasTestTag("software.armillary.search")
+            compose.onNode(directorySearch).performScrollTo().performTextInput("runtime")
+            compose.onNode(directorySearch).performImeAction()
+            compose.onNode(hasText("设置 / Provider / Runtime", substring = true)).performScrollTo().performClick()
+            awaitNode(hasTestTag("settings.root"))
             compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToKey("modelServices")
             compose.onNode(hasText(ctx.getString(R.string.setting_page_providers))).performScrollTo().performClick()
-            awaitNode(hasText(ctx.getString(R.string.setting_provider_page_title)))
+            awaitNode(hasTestTag("settings.providers"))
             back()
-            awaitNode(hasText(ctx.getString(R.string.setting_search_placeholder)))
+            awaitNode(hasTestTag("settings.root"))
             back()
+            awaitNode(directorySearch)
+            compose.onNode(directorySearch).performTextClearance()
+            compose.onNode(directorySearch).performImeAction()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             compose.onNode(hasText("此刻")).performClick()
             awaitNode(hasText("写一条"))
@@ -494,7 +506,7 @@ class ConverterJourneyTest {
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
             compose.onNode(axis("core")).performClick()
-            awaitNode(hasText("查看能力与授权"))
+            awaitNode(hasText("星核 · Daddy Home"))
             capture("core")
             compose.onNode(axis("chat")).performClick()
             compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")

@@ -280,7 +280,7 @@ class AtomicMemoryRepository(
 
     suspend fun syncMarkdownFile(memoryId: String, file: MemoryFile, importedAt: Long = clock()): Int {
         val existing = dao.getAtomsBySource(memoryId, MARKDOWN_SOURCE, file.path).associateBy { it.id }
-        val atoms = MarkdownMemoryImporter.extract(file).map { statement ->
+        val incoming = MarkdownMemoryImporter.extract(file).map { statement ->
             val id = stableMarkdownId(memoryId, file.path, statement)
             val old = existing[id]
             MemoryAtomEntity(
@@ -305,8 +305,8 @@ class AtomicMemoryRepository(
                 updatedAt = if (old?.statement == statement) old.updatedAt else importedAt,
             )
         }
-        val incomingIds = atoms.mapTo(hashSetOf()) { it.id }
-        if (atoms.isNotEmpty()) dao.upsertAtoms(atoms)
+        val atoms = dao.syncMarkdownAtoms(memoryId, incoming)
+        val incomingIds = incoming.mapTo(hashSetOf()) { it.id }
         atoms.forEach { atom ->
             upsertSourceEdge(
                 memoryId = memoryId,
@@ -415,20 +415,7 @@ class AtomicMemoryRepository(
         val now = clock()
         refreshDormancy(memoryId, now)
         val traceId = traceKey?.let { stableTraceId(memoryId, mode, it) } ?: Uuid.random().toString()
-        dao.getTrace(traceId)?.let { trace ->
-            return MemoryRecallResult(
-                traceId = trace.id,
-                memoryId = trace.memoryId,
-                query = trace.query,
-                createdAt = trace.createdAt,
-                tokenBudget = trace.tokenBudget,
-                injectedContent = trace.injectedContent,
-                injectedTokens = trace.injectedTokens,
-                destination = trace.destination,
-                candidates = emptyList(),
-                mode = trace.mode.toMemoryAccessMode(),
-            )
-        }
+        dao.getTrace(traceId)?.let { return it.toRecallResult() }
         val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
         val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
         val atoms = buildList {
@@ -450,19 +437,7 @@ class AtomicMemoryRepository(
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
         )
-        val result = MemoryRecallResult(
-            traceId = traceId,
-            memoryId = memoryId,
-            query = query,
-            createdAt = now,
-            tokenBudget = tokenBudget,
-            injectedContent = selection.content,
-            injectedTokens = selection.tokens,
-            destination = destination,
-            candidates = selection.candidates,
-            mode = mode,
-        )
-        dao.recordAccess(
+        val (stored, retainedIds) = dao.recordAndReadAccess(
             trace = MemoryRecallTraceEntity(
                 id = traceId,
                 memoryId = memoryId,
@@ -493,8 +468,23 @@ class AtomicMemoryRepository(
             },
             injectedAtomIds = selection.candidates.filter { it.injected }.map { it.atom.id },
         )
-        return result
+        // A concurrent writer may have deleted a selected atom or committed this trace key first.
+        return stored.toRecallResult().copy(candidates = selection.candidates.filter { it.atom.id in retainedIds })
     }
+
+    private fun MemoryRecallTraceEntity.toRecallResult(): MemoryRecallResult =
+        MemoryRecallResult(
+            traceId = this.id,
+            memoryId = this.memoryId,
+            query = this.query,
+            createdAt = this.createdAt,
+            tokenBudget = this.tokenBudget,
+            injectedContent = this.injectedContent,
+            injectedTokens = this.injectedTokens,
+            destination = this.destination,
+            candidates = emptyList(),
+            mode = this.mode.toMemoryAccessMode(),
+        )
 
     /**
      * Dormancy is derived from the last real interaction time, so repeated checks are idempotent and
@@ -515,7 +505,9 @@ class AtomicMemoryRepository(
             }
             if (next != atom.state) {
                 // Preserve updatedAt: dormancy is derived state, not a semantic edit.
-                dao.upsertAtom(atom.copy(state = next).toEntity())
+                dao.updateDormancy(
+                    atom.id, atom.state.name, next.name, atom.updatedAt, atom.lastRecalledAt, atom.lastSurfacedAt,
+                )
             }
         }
     }

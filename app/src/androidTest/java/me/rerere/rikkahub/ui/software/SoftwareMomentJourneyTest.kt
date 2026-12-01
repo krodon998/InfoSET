@@ -108,7 +108,7 @@ class SoftwareMomentJourneyTest {
         val stack = androidx.compose.runtime.mutableStateListOf<androidx.navigation3.runtime.NavKey>(
             me.rerere.rikkahub.Screen.SoftwareHome, me.rerere.rikkahub.Screen.Mailbox)
         val nav = me.rerere.rikkahub.ui.context.Navigator(stack)
-        compose.setContent {
+        compose.setJourneyContent {
             CompositionLocalProvider(me.rerere.rikkahub.ui.context.LocalNavController provides nav) {
                 val route = stack.last()
                 if (route is me.rerere.rikkahub.Screen.MailboxLetter) {
@@ -160,7 +160,7 @@ class SoftwareMomentJourneyTest {
         )
         val detail = MomentDetailVM(post.id, posts, SavedStateHandle())
         try {
-            compose.setContent {
+            compose.setJourneyContent {
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
                 val id = selected
                 if (id == null) {
@@ -206,7 +206,7 @@ class SoftwareMomentJourneyTest {
         val image = runBlocking { files.saveManagedFromBytes(FileFolders.MOMENT_IMAGES, bytes, "合成色块.png", "image/png") }
         var detail: MomentDetailVM? = null
         try {
-            compose.setContent {
+            compose.setJourneyContent {
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
                 CompositionLocalProvider(LocalMomentFiles provides files) {
                     val id = selected
@@ -279,7 +279,7 @@ class SoftwareMomentJourneyTest {
                 }
                 posts.addComment("p5", "assistant:aire", "Aire", "第一条", id = "c5")
             }
-            compose.setContent {
+            compose.setJourneyContent {
                 val holder = rememberSaveableStateHolder()
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
                 if (selected == null) {

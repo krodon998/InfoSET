@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
 import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.APP_DATABASE_VERSION
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
@@ -37,7 +38,7 @@ class Migration_43_44_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(50, cursor.getInt(0))
+                assertEquals(APP_DATABASE_VERSION, cursor.getInt(0))
             }
             room.openHelper.writableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='navigation_origin'"

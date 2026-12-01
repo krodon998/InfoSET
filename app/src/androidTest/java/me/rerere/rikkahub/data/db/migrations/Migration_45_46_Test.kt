@@ -4,6 +4,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
+import me.rerere.rikkahub.data.db.APP_DATABASE_VERSION
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import org.junit.Assert.assertEquals
@@ -32,7 +33,7 @@ class Migration_45_46_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(50, cursor.getInt(0))
+                assertEquals(APP_DATABASE_VERSION, cursor.getInt(0))
             }
             room.openHelper.writableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduler_dependency'"
