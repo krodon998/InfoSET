@@ -44,6 +44,8 @@ import me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice
 import me.rerere.ai.ui.infoSetQuestionnaireNotice
 import me.rerere.ai.ui.infoSetTapNotice
 import me.rerere.ai.ui.isEmptyInputMessage
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
@@ -68,6 +70,8 @@ import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.editMessage
+import me.rerere.rikkahub.data.model.hideMessage
+import me.rerere.rikkahub.data.model.restoreHiddenMessage
 import me.rerere.rikkahub.data.model.fillModelSnapshots
 import me.rerere.rikkahub.data.model.fillPartIds
 import me.rerere.rikkahub.data.model.fork
@@ -75,6 +79,7 @@ import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
 import me.rerere.rikkahub.data.model.insertContextCheckpoint
+import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
@@ -138,15 +143,17 @@ class ChatService(
 
     private fun replyTargetOf(conversation: Conversation, regenerateNodeId: Uuid?): ReplyTarget {
         val nodes = conversation.messageNodes
-        val history = if (regenerateNodeId != null) {
+        val selectedNodes = if (regenerateNodeId != null) {
             val index = nodes.indexOfFirst { it.id == regenerateNodeId }
             check(index != -1) { "Message node $regenerateNodeId not found" }
-            conversation.currentMessages.take(index)
+            nodes.take(index)
         } else {
-            conversation.currentMessages
+            nodes
         }
+        val liveNodes = selectedNodes.filterNot { it.currentMessage.isPermanentlyDeleted }
+        val history = liveNodes.map { it.currentMessage }
         val nodeId = when {
-            history.lastOrNull()?.role == MessageRole.ASSISTANT -> nodes[history.lastIndex].id
+            history.lastOrNull()?.role == MessageRole.ASSISTANT -> liveNodes.last().id
             regenerateNodeId != null -> regenerateNodeId
             else -> Uuid.random()
         }
@@ -1248,7 +1255,7 @@ class ChatService(
         val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
         val summary = requestFactory.generateCompressionSummary(
             turn = turn,
-            messages = conversation.currentMessages.take(endIndex),
+            messages = conversation.currentMessages.take(endIndex).withoutPermanentlyDeleted(),
             compressPrompt = buildCompressPrompt(
                 additionalPrompt = additionalPrompt,
                 locale = Locale.getDefault().displayName,
@@ -1639,6 +1646,24 @@ class ChatService(
         }
     }
 
+    suspend fun hideMessage(
+        conversationId: Uuid,
+        messageId: Uuid,
+    ) {
+        mutate(conversationId) { conversation ->
+            conversation.hideMessage(messageId) ?: throw NotFoundException("Message not found")
+        }
+    }
+
+    suspend fun restoreHiddenMessage(
+        conversationId: Uuid,
+        messageId: Uuid,
+    ) {
+        mutate(conversationId) { conversation ->
+            conversation.restoreHiddenMessage(messageId) ?: throw NotFoundException("Message not found")
+        }
+    }
+
     suspend fun deleteMessage(
         conversationId: Uuid,
         messageId: Uuid,
@@ -1648,6 +1673,21 @@ class ChatService(
             conversation.deleteMessage(messageId)
                 ?: if (failIfMissing) throw NotFoundException("Message not found") else conversation
         }
+        val hotSessions = sessionManager.snapshot().filter { it.isInitialized }
+        val hotIds = hotSessions.mapTo(linkedSetOf()) { it.id } + conversationId
+        conversationRepo.invalidateReplySnapshots(
+            targetMessageId = messageId,
+            exceptConversationIds = hotIds,
+        )
+        hotSessions
+            .filter { it.id != conversationId }
+            .forEach { session ->
+                val changed = session.tryUpdate { current ->
+                    val updated = current.invalidateReplySnapshots(messageId)
+                    updated.takeIf { it !== current }
+                }
+                if (changed != null) session.flush()
+            }
     }
 
     suspend fun deleteMessage(

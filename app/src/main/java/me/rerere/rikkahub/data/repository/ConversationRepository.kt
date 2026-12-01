@@ -29,6 +29,7 @@ import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
@@ -343,6 +344,28 @@ class ConversationRepository(
             saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
             messageFtsManager.indexConversation(conversation)
         }
+    }
+
+    /**
+     * Permanent deletion invalidates persisted reply snapshots in every other conversation/fork.
+     * This rare operation deliberately favors privacy over write cost.
+     */
+    suspend fun invalidateReplySnapshots(
+        targetMessageId: Uuid,
+        exceptConversationIds: Set<Uuid> = emptySet(),
+    ): Int {
+        var changed = 0
+        for (rawId in conversationDAO.getAllIds()) {
+            val id = runCatching { Uuid.parse(rawId) }.getOrNull() ?: continue
+            if (id in exceptConversationIds) continue
+            val conversation = getConversationById(id) ?: continue
+            val updated = conversation.invalidateReplySnapshots(targetMessageId)
+            if (updated !== conversation) {
+                updateConversation(updated)
+                changed++
+            }
+        }
+        return changed
     }
 
     suspend fun deleteConversation(conversation: Conversation) {

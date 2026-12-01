@@ -24,6 +24,12 @@ sealed class UIMessageAnnotation {
      * target is outside the current branch, omitted from an import, or deleted later.
      */
     @Serializable
+    @SerialName("message_lifecycle")
+    data class MessageLifecycle(
+        val state: MessageLifecycleState,
+    ) : UIMessageAnnotation()
+
+    @Serializable
     @SerialName("reply_reference")
     data class ReplyReference(
         @SerialName("message_id")
@@ -56,4 +62,14 @@ enum class ReplyScope {
 
     @SerialName("selection")
     SELECTION,
+}
+
+
+@Serializable
+enum class MessageLifecycleState {
+    @SerialName("hidden")
+    HIDDEN,
+
+    @SerialName("deleted")
+    DELETED,
 }

@@ -5,6 +5,8 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.withStablePartIds
 import org.junit.Assert.assertEquals
@@ -30,25 +32,33 @@ class ConversationMessagesTest {
     }
 
     @Test
-    fun `deleting the only message of a node removes the node`() {
+    fun `permanent delete keeps stable message tombstone instead of removing node`() {
         val user = UIMessage.user("hi")
         val reply = UIMessage.assistant("hello")
         val conversation = conversationOf(user.toMessageNode(), reply.toMessageNode())
 
         val updated = conversation.deleteMessage(reply.id)!!
+        val tombstone = updated.currentMessages.last()
 
-        assertEquals(listOf(user.id), updated.currentMessages.map { it.id })
+        assertEquals(listOf(user.id, reply.id), updated.currentMessages.map { it.id })
+        assertTrue(tombstone.isPermanentlyDeleted)
+        assertTrue(tombstone.parts.isEmpty())
+        assertEquals(MessageRole.ASSISTANT, tombstone.role)
     }
 
     @Test
-    fun `deleting the selected last branch selects the previous one`() {
+    fun `permanent delete keeps branch identity and selected index`() {
         val first = UIMessage.assistant("first")
         val second = UIMessage.assistant("second")
         val conversation = conversationOf(MessageNode(messages = listOf(first, second), selectIndex = 1))
 
         val updated = conversation.deleteMessage(second.id)!!
+        val node = updated.messageNodes.single()
 
-        assertEquals(listOf(first.id), updated.currentMessages.map { it.id })
+        assertEquals(1, node.selectIndex)
+        assertEquals(listOf(first.id, second.id), node.messages.map { it.id })
+        assertEquals("first", node.messages[0].toText())
+        assertTrue(node.messages[1].isPermanentlyDeleted)
     }
 
     @Test
@@ -84,7 +94,51 @@ class ConversationMessagesTest {
 
         assertFalse(toggled.messageNodes.single().reactions.any { it.actorId == "user:self" && it.emoji == "💙" })
         assertEquals(2, toggled.messageNodes.single().reactions.size)
-        assertTrue(toggled.deleteMessage(message.id)!!.messageNodes.isEmpty())
+        val deleted = toggled.deleteMessage(message.id)!!
+        assertTrue(deleted.messageNodes.single().currentMessage.isPermanentlyDeleted)
+        assertTrue(deleted.messageNodes.single().reactions.isEmpty())
+    }
+
+    @Test
+    fun `hidden message preserves content and can be restored`() {
+        val message = UIMessage.user("keep this in archive")
+        val conversation = conversationOf(message.toMessageNode())
+
+        val hidden = conversation.hideMessage(message.id)!!
+        assertTrue(hidden.currentMessages.single().isHiddenFromTimeline)
+        assertEquals("keep this in archive", hidden.currentMessages.single().toText())
+
+        val restored = hidden.restoreHiddenMessage(message.id)!!
+        assertFalse(restored.currentMessages.single().isHiddenFromTimeline)
+        assertEquals("keep this in archive", restored.currentMessages.single().toText())
+    }
+
+    @Test
+    fun `permanent delete invalidates reply snapshot and downstream checkpoint`() {
+        val target = UIMessage.user("secret source")
+        val reference = UIMessageAnnotation.ReplyReference(
+            targetMessageId = target.id,
+            targetRole = MessageRole.USER,
+            speakerSnapshot = "隐",
+            previewSnapshot = "secret source",
+        )
+        val reply = UIMessage.assistant("reply").copy(annotations = listOf(reference))
+        val checkpoint = UIMessage.user("summary containing secret source").copy(isContextCheckpoint = true)
+        val conversation = conversationOf(
+            target.toMessageNode(),
+            reply.toMessageNode(),
+            checkpoint.toMessageNode(),
+        ).copy(chatSuggestions = listOf("secret suggestion"))
+
+        val deleted = conversation.deleteMessage(target.id)!!
+        val updatedReference = deleted.messageNodes[1].currentMessage.annotations
+            .filterIsInstance<UIMessageAnnotation.ReplyReference>()
+            .single()
+
+        assertEquals(DELETED_REPLY_PREVIEW, updatedReference.previewSnapshot)
+        assertTrue(deleted.messageNodes[2].currentMessage.isPermanentlyDeleted)
+        assertTrue(deleted.chatSuggestions.isEmpty())
+        assertNull(deleted.locateReplyTarget(updatedReference))
     }
 
     @Test
