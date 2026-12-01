@@ -545,19 +545,57 @@ class RouteActivity : ComponentActivity() {
                                         onOpenMailbox = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
                                         },
+                                        onOpenMoments = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SetMoments)
+                                        },
                                         onOpenMoment = { id ->
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
                                         },
                                         onOpenMomentFrom = { id, source ->
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id, source))
                                         },
+                                        onOpenConversation = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                val chatStack = stacks.getValue(SetAxis.CHAT)
+                                                while (chatStack.size > 1) chatStack.removeLastOrNull()
+                                                chatStack.add(Screen.Chat(id))
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CHAT
+                                            }
+                                        },
+                                        onOpenLetter = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.MailboxLetter(id))
+                                        },
+                                        onOpenActivity = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.ActivityDetail(id))
+                                        },
+                                        onOpenPending = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.CrossAppOperations)
+                                        },
+                                        onOpenRuntime = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CORE
+                                            }
+                                        },
+                                        onOpenArmillary = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.ARMILLARY
+                                            }
+                                        },
+                                        onOpenSettings = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Setting)
+                                        },
                                         onOpenChat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
                                                 axis = SetAxis.CHAT
                                             }
                                         },
                                         onOpenMemory = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
                                                 axis = SetAxis.MEMORY
                                             }
                                         },
