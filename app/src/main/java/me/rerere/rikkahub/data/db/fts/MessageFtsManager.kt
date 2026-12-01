@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
@@ -237,8 +238,8 @@ private fun nearQuery(text: String): String {
 private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
 private fun UIMessage.extractFtsText(): String {
-    // Legacy TOOL-role text has no reliable provenance.
-    if (role == MessageRole.TOOL) return ""
+    // Deleted tombstones and legacy TOOL-role text must never enter ordinary search.
+    if (isPermanentlyDeleted || role == MessageRole.TOOL) return ""
     return forOrdinaryChat().parts.filterIsInstance<UIMessagePart.Text>()
         .joinToString("\n") { it.text }
         .take(10_000)
