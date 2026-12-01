@@ -88,6 +88,38 @@ class ConversationMessagesTest {
     }
 
     @Test
+    fun `hiding is reversible and keeps archive content and reactions`() {
+        val message = UIMessage.assistant("keep me")
+        val node = message.toMessageNode()
+        val reacted = conversationOf(node).toggleMessageReaction(
+            node.id, message.id, null, "user:self", "隐", "💙",
+        )
+
+        val hidden = reacted.setMessageHidden(node.id, message.id, true)
+
+        assertEquals(message.id, hidden.currentMessages.single().id)
+        assertTrue(message.id in hidden.messageNodes.single().hiddenMessageIds)
+        assertEquals(listOf("💙"), hidden.messageNodes.single().reactions.map { it.emoji })
+
+        val restored = hidden.setMessageHidden(node.id, message.id, false)
+        assertFalse(message.id in restored.messageNodes.single().hiddenMessageIds)
+        assertEquals("keep me", restored.currentMessages.single().toText())
+    }
+
+    @Test
+    fun `deleting a hidden message clears its visibility marker`() {
+        val first = UIMessage.assistant("first")
+        val second = UIMessage.assistant("second")
+        val node = MessageNode(messages = listOf(first, second), selectIndex = 1)
+        val hidden = conversationOf(node).setMessageHidden(node.id, second.id, true)
+
+        val deleted = hidden.deleteMessage(second.id)!!
+
+        assertTrue(deleted.messageNodes.single().hiddenMessageIds.isEmpty())
+        assertEquals(first.id, deleted.currentMessages.single().id)
+    }
+
+    @Test
     fun `editing a message adds a branch that keeps its model`() {
         val modelId = Uuid.random()
         val reply = UIMessage.assistant("old").copy(modelId = modelId)
