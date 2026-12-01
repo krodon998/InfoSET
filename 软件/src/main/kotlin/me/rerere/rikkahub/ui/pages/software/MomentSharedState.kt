@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.software
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
@@ -40,6 +43,7 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
     var loading by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
 
     suspend fun reload() {
         val snapshot = repo.snapshot(INFOSET_USER_ACTOR_ID)
@@ -71,6 +75,15 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
     }
 
     if (!open) return
+
+    if (historyOpen) {
+        SharedStateHistoryDialog(
+            repo = repo,
+            actorId = INFOSET_USER_ACTOR_ID,
+            onDismiss = { historyOpen = false },
+        )
+        return
+    }
 
     fun end(kind: String) {
         if (saving) return
@@ -117,6 +130,7 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
                 if (originalMoment != null) {
                     QuietAction("结束当前此刻", { end(SharedStateKinds.MOMENT) }, enabled = !loading && !saving)
                 }
+                QuietAction("查看状态历史", { historyOpen = true }, enabled = !loading && !saving)
                 IText("持续时间", Infoset.type.bodySmall)
                 listOf(
                     listOf(30L * 60_000L to "30 分钟", 60L * 60_000L to "1 小时"),
@@ -168,3 +182,54 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
         dismissButton = { QuietAction("取消", { open = false }, enabled = !saving) },
     )
 }
+
+
+@Composable
+private fun SharedStateHistoryDialog(
+    repo: SharedStateRepository,
+    actorId: String,
+    onDismiss: () -> Unit,
+) {
+    val rows by remember(repo, actorId) {
+        repo.observeHistory(actorId, limit = 100)
+    }.collectAsStateWithLifecycle(initialValue = null)
+
+    AlertDialog(
+        containerColor = Infoset.palette.paper,
+        onDismissRequest = onDismiss,
+        title = { IText("我的状态历史", Infoset.type.title) },
+        text = {
+            when {
+                rows == null -> IText("正在读取…", Infoset.type.bodySmall)
+                rows.isNullOrEmpty() -> IText("还没有状态历史。", Infoset.type.bodySmall)
+                else -> LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    items(rows.orEmpty(), key = { it.id }) { row ->
+                        SharedStateHistoryRow(row)
+                    }
+                }
+            }
+        },
+        confirmButton = { QuietAction("返回", onDismiss) },
+    )
+}
+
+@Composable
+private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
+    val ended = row.endedAt ?: row.expectedEndAt
+    Column(Modifier.fillMaxWidth()) {
+        IText(
+            when (row.kind) {
+                SharedStateKinds.MOOD -> listOfNotNull(row.emoji, "Mood", row.value).joinToString(" · ")
+                else -> "Moment · " + row.value
+            },
+            Infoset.type.body,
+        )
+        IText(
+            sharedStateHistoryTime(row.startedAt) + " → " + sharedStateHistoryTime(ended),
+            Infoset.type.bodySmall,
+        )
+    }
+}
+
+private fun sharedStateHistoryTime(value: Long): String =
+    java.text.SimpleDateFormat("MM.dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(value))
