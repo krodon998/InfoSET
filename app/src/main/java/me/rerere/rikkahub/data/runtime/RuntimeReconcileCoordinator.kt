@@ -12,6 +12,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.data.ai.mcp.mcpRuntimeToolKey
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
 /**
  * Watches only safe Provider/auth state. It never runs a business step; it asks Runtime to mark
@@ -22,6 +23,7 @@ class RuntimeReconcileCoordinator(
     private val settingsStore: SettingsStore,
     private val accounts: ProviderAccountManager,
     private val mcpManager: McpManager,
+    private val daddyHome: DaddyHomeRepository,
     private val engine: ModelRoutingEngine,
 ) {
     @Volatile private var started = false
@@ -64,6 +66,14 @@ class RuntimeReconcileCoordinator(
                     .drop(1)
                     .collect {
                         engine.reconcile(RuntimeReconcileTrigger.PROVIDER_CHANGED)
+                    }
+            }
+            scope.launch(Dispatchers.IO) {
+                daddyHome.observeGrants()
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect {
+                        engine.reconcile(RuntimeReconcileTrigger.PERMISSION_CHANGED)
                     }
             }
             scope.launch(Dispatchers.IO) {

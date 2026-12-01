@@ -183,7 +183,9 @@ private fun ModelPoolSheet(
                             leadingContent = {
                                 Checkbox(
                                     checked = checked,
-                                    enabled = runtimeStatus.ready,
+                                    // An unavailable candidate cannot be newly authorized here, while
+                                    // an already-selected one remains removable from the frozen policy.
+                                    enabled = checked || runtimeStatus.ready,
                                     onCheckedChange = { value ->
                                         selected = if (value) selected + ref else selected - ref
                                     },

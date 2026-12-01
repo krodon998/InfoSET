@@ -581,12 +581,22 @@ class ModelRoutingEngine(
             val hasReady = hasLiveCandidate(task)
             if (!hasReady) continue
             val changed = task.waitingFingerprint != fingerprint
-            val mayRetry = when (task.waitingReason) {
-                "all_candidates_exhausted" -> trigger in setOf(
-                    RuntimeReconcileTrigger.PROVIDER_CHANGED,
-                    RuntimeReconcileTrigger.LOGIN_CHANGED,
-                    RuntimeReconcileTrigger.MANUAL,
-                ) && changed
+            val mayRetry = when {
+                task.status == RuntimeExecutionStatus.WAITING_PERMISSION ->
+                    trigger in setOf(
+                        RuntimeReconcileTrigger.PERMISSION_CHANGED,
+                        RuntimeReconcileTrigger.MANUAL,
+                        RuntimeReconcileTrigger.PROCESS_START,
+                        RuntimeReconcileTrigger.APP_START,
+                    )
+
+                task.waitingReason == "all_candidates_exhausted" ->
+                    trigger in setOf(
+                        RuntimeReconcileTrigger.PROVIDER_CHANGED,
+                        RuntimeReconcileTrigger.LOGIN_CHANGED,
+                        RuntimeReconcileTrigger.MANUAL,
+                    ) && changed
+
                 else -> changed || trigger == RuntimeReconcileTrigger.MANUAL ||
                     trigger == RuntimeReconcileTrigger.PROCESS_START
             }

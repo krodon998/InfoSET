@@ -353,6 +353,7 @@ val dataSourceModule = module {
             settingsStore = get(),
             accounts = get(),
             mcpManager = get(),
+            daddyHome = get(),
             engine = get(),
         )
     }
