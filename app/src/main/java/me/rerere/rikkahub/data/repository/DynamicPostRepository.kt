@@ -14,6 +14,16 @@ import kotlin.uuid.Uuid
 
 const val DYNAMIC_POST_SOURCE_NATIVE = "NATIVE"
 
+enum class DynamicPostNotificationKind {
+    NEW_POST,
+    COMMENT,
+    REACTION,
+}
+
+fun interface DynamicPostNotifier {
+    fun notify(kind: DynamicPostNotificationKind, actorLabel: String): Boolean
+}
+
 data class DynamicPostObjectDraft(
     val kind: String,
     val ref: String,
@@ -24,6 +34,7 @@ data class DynamicPostObjectDraft(
 class DynamicPostRepository(
     private val dao: DynamicPostDAO,
     private val recoveryScheduler: RecoverySchedulerRepository? = null,
+    private val notifier: DynamicPostNotifier = DynamicPostNotifier { _, _ -> true },
 ) {
     fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit, INFOSET_USER_ACTOR_ID)
 
@@ -198,13 +209,25 @@ class DynamicPostRepository(
             "Only your draft or scheduled post can be published"
         }
         recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
-        return requireNotNull(dao.getPost(postId))
+        return requireNotNull(dao.getPost(postId)).also { post ->
+            if (post.authorId != INFOSET_USER_ACTOR_ID) {
+                notifier.notify(DynamicPostNotificationKind.NEW_POST, post.authorLabel)
+            }
+        }
     }
 
     suspend fun publishScheduledIfDue(
         postId: String,
         now: Long = Clock.System.now().toEpochMilliseconds(),
-    ): Boolean = dao.publishDue(postId, now, now) == 1
+    ): Boolean {
+        val published = dao.publishDue(postId, now, now) == 1
+        if (published) {
+            dao.getPost(postId)?.takeIf { it.authorId != INFOSET_USER_ACTOR_ID }?.let {
+                notifier.notify(DynamicPostNotificationKind.NEW_POST, it.authorLabel)
+            }
+        }
+        return published
+    }
 
     suspend fun editPublishedBody(
         postId: String,
@@ -271,7 +294,7 @@ class DynamicPostRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
         toggleIfCurrent: Boolean = false,
     ) {
-        requireInteractivePost(postId)
+        val post = requireInteractivePost(postId)
         require(actorId.isNotBlank()) { "actorId must not be blank" }
         require(actorLabel.isNotBlank()) { "actorLabel must not be blank" }
         val normalized = reaction.normalized()?.uppercase()
@@ -296,6 +319,13 @@ class DynamicPostRepository(
             actorId = actorId,
             type = DynamicPostInteractionTypes.REACTION,
         )
+        if (
+            actorId != INFOSET_USER_ACTOR_ID &&
+            post.authorId == INFOSET_USER_ACTOR_ID &&
+            dao.getReaction(postId, actorId) != null
+        ) {
+            notifier.notify(DynamicPostNotificationKind.REACTION, actorLabel)
+        }
     }
 
     suspend fun setFavorite(
@@ -436,6 +466,9 @@ class DynamicPostRepository(
             updatedAt = now,
         )
         dao.insertPostWithObjects(post, objects.toRows(id, now))
+        if (status == DynamicPostStatuses.PUBLISHED && authorId != INFOSET_USER_ACTOR_ID) {
+            notifier.notify(DynamicPostNotificationKind.NEW_POST, authorLabel)
+        }
         return post
     }
 
@@ -470,6 +503,13 @@ class DynamicPostRepository(
             updatedAt = now,
         )
         dao.insertPublishedComment(row)
+        if (actorId != INFOSET_USER_ACTOR_ID) {
+            val post = dao.getPost(postId)
+            val parentActor = parentInteractionId?.let { dao.getInteraction(it)?.actorId }
+            if (post?.authorId == INFOSET_USER_ACTOR_ID || parentActor == INFOSET_USER_ACTOR_ID) {
+                notifier.notify(DynamicPostNotificationKind.COMMENT, actorLabel)
+            }
+        }
         return row
     }
 
