@@ -27,9 +27,11 @@ import me.rerere.rikkahub.data.ai.prompts.MemoryConsolidationConversation
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.createMemoryConversationTools
 import me.rerere.rikkahub.data.ai.tools.dialogueMessages
+import me.rerere.rikkahub.data.ai.tools.memoryAtomWriteId
 import me.rerere.rikkahub.data.ai.tools.memoryWritePath
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -42,6 +44,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -75,6 +78,7 @@ class MemoryConsolidator(
     private val providerManager: ProviderManager,
     private val usageRecorder: UsageRecorder,
     private val memoryRepository: MemoryRepository,
+    private val atomicMemoryRepository: AtomicMemoryRepository,
     private val conversationRepo: ConversationRepository,
     private val consolidationDao: MemoryConsolidationDAO,
     private val settingsStore: SettingsStore,
@@ -179,9 +183,26 @@ class MemoryConsolidator(
         )
             ?: error("No model available")
         val providerSetting = model.findProvider(settings.providers) ?: error("Provider not found")
-        // 自动整理只增改；删文件只在用户手动要求清理整个记忆库时才允许
-        val tools = buildMemoryTools(memoryRepository, memoryId)
-            .filter { fullReview || it.name != MemoryToolNames.DELETE } +
+        val chatSourcesByMessageId = batches
+            .flatMap { batch ->
+                batch.pending.turns.flatMap { turn ->
+                    turn.messages.map { indexed ->
+                        indexed.value.id.toString() to AtomicMemoryRepository.chatSourceRef(
+                            batch.conversation.id.toString(),
+                            indexed.value.id.toString(),
+                        )
+                    }
+                }
+            }
+            .toMap()
+        // MemoryAtom is canonical. Markdown remains a compatibility/manual-review adapter.
+        val tools = buildMemoryConsolidationAtomTools(
+            repository = atomicMemoryRepository,
+            memoryId = memoryId,
+            chatSourcesByMessageId = chatSourcesByMessageId,
+        ) +
+            buildMemoryTools(memoryRepository, memoryId)
+                .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
             createMemoryConversationTools(conversationRepo, assistantIds)
         val systemPrompt = buildMemoryConsolidationPrompt(fullReview)
         // 整次整理的每一步用同一个会话 ID，服务端才能命中前面几步的缓存
@@ -230,6 +251,7 @@ class MemoryConsolidator(
         val touched = steps.mapNotNull { it.memoryWritePath() }
             .map { MemoryFile.normalizePath(it) ?: it }
             .distinct()
+        val changedAtomIds = steps.mapNotNull { it.memoryAtomWriteId() }.distinct()
         val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
         return MemoryConsolidationRun(
             memoryId = memoryId,
@@ -238,6 +260,7 @@ class MemoryConsolidator(
             changedPaths = touched.filter { it in remaining },
             deletedPaths = touched.filterNot { it in remaining },
             titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
+            changedAtomIds = changedAtomIds,
             advancedConversations = advanced.map { it.conversation.id }.toSet(),
         )
     }
@@ -451,14 +474,14 @@ internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(userLength: Int, a
         val notices = message.parts.asSequence().flatMap { it.structuredNotices() }.toList()
         val lifeEvents = notices
             .mapNotNull { it.infoSetMemoryCandidateText() }
-            .map { "[${message.role.name} #$position life_event]: $it" }
+            .map { "[${message.role.name} #$position message_id=${message.id} life_event]: $it" }
         val questionnaireAnswers = notices
             .mapNotNull { it.infoSetQuestionnaireMemoryCandidateText() }
-            .map { "[${message.role.name} #$position questionnaire_answer]: $it" }
+            .map { "[${message.role.name} #$position message_id=${message.id} questionnaire_answer]: $it" }
         val memoryWrites = message.getTools().mapNotNull { tool ->
             tool.memoryWritePath()?.let { "[assistant updated memory: ${tool.toolName} $it]" }
         }
-        listOfNotNull("[${message.role.name} #$position]: $text".takeIf { text.isNotEmpty() }) +
+        listOfNotNull("[${message.role.name} #$position message_id=${message.id}]: $text".takeIf { text.isNotEmpty() }) +
             lifeEvents +
             questionnaireAnswers +
             memoryWrites

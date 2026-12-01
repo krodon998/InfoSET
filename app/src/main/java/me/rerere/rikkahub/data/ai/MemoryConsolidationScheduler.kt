@@ -43,13 +43,16 @@ data class MemoryConsolidationRun(
     val deletedPaths: List<String> = emptyList(),
     /** [changedPaths] 里各个文件在界面上显示的标题 */
     val titles: Map<String, String> = emptyMap(),
+    /** 这次直接写入或更新的 canonical MemoryAtom。 */
+    val changedAtomIds: List<String> = emptyList(),
     /** 整理进度推进了的对话；为空说明这次没有推进任何对话 */
     val advancedConversations: Set<Uuid> = emptySet(),
     /** 这次整理花了多久，由调度器填 */
     val duration: Duration = Duration.ZERO,
     val error: String? = null,
 ) {
-    val hasChanges: Boolean get() = changedPaths.isNotEmpty() || deletedPaths.isNotEmpty()
+    val hasChanges: Boolean
+        get() = changedAtomIds.isNotEmpty() || changedPaths.isNotEmpty() || deletedPaths.isNotEmpty()
 }
 
 /** 手动整理分了几批时合成一次结果：后一批的改动覆盖前一批，失败时保留失败信息 */
@@ -60,6 +63,7 @@ internal operator fun MemoryConsolidationRun.plus(next: MemoryConsolidationRun):
         changedPaths = (changedPaths + next.changedPaths).distinct() - next.deletedPaths.toSet(),
         deletedPaths = deleted,
         titles = (titles + next.titles) - deleted.toSet(),
+        changedAtomIds = (changedAtomIds + next.changedAtomIds).distinct(),
         advancedConversations = advancedConversations + next.advancedConversations,
         duration = duration + next.duration,
     )

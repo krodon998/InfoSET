@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,7 +12,9 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 
 fun buildAtomicMemoryTools(
@@ -162,6 +165,141 @@ fun buildAtomicMemoryTools(
         },
     ),
 )
+
+
+/**
+ * Background consolidation writes directly to the canonical atomic store. source_message_id must
+ * come from the exact batch handed to the organizer, so provenance cannot point at arbitrary history.
+ */
+fun buildMemoryConsolidationAtomTools(
+    repository: AtomicMemoryRepository,
+    memoryId: String,
+    chatSourcesByMessageId: Map<String, String>,
+): List<Tool> = listOf(
+    Tool(
+        name = "memory_atom_find",
+        description = "Find existing canonical MemoryAtoms before writing, so consolidation does not create duplicates.",
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("query", stringSchema("Short statement, person, topic, or phrase to match."))
+                },
+                required = listOf("query"),
+            )
+        },
+        execute = { args ->
+            val query = args.jsonObject.requiredString("query").trim()
+            require(query.isNotEmpty()) { "query must not be blank" }
+            val selection = AtomicMemoryRecallEngine.recall(
+                atoms = repository.getAtoms(memoryId).filter { it.state != MemoryAtomState.TOMBSTONED },
+                query = query,
+                tokenBudget = 2_500,
+            )
+            atomToolOutput {
+                put("atoms", buildJsonArray {
+                    selection.candidates
+                        .asSequence()
+                        .filter { it.filteredReason == null }
+                        .take(8)
+                        .forEach { candidate ->
+                            add(buildJsonObject {
+                                put("atom_id", candidate.atom.id)
+                                put("statement", candidate.atom.statement)
+                                candidate.atom.topic?.let { put("topic", it) }
+                                candidate.atom.sourceRef?.let { put("source_ref", it) }
+                                put("score", candidate.totalScore)
+                            })
+                        }
+                })
+            }
+        },
+    ),
+    Tool(
+        name = "memory_atom_consolidate",
+        description = """
+            Create or update one canonical durable MemoryAtom extracted from the supplied new turns.
+            source_message_id is required and must be one of the exact messages in this consolidation batch.
+            Call memory_atom_find first. Update a known atom when later user evidence changes the same fact;
+            otherwise create once. Do not copy whole passages.
+        """.trimIndent().replace("\n", " "),
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("atom_id", stringSchema("Existing stable atom id to update; omit to create."))
+                    put("source_message_id", stringSchema("Exact message_id shown in <new_turns> that states this fact."))
+                    put("statement", stringSchema("Concise durable statement in the user's wording."))
+                    put("topic", stringSchema("Optional short topic."))
+                    put("occurred_at_ms", buildJsonObject {
+                        put("type", "integer")
+                        put("description", "Optional occurrence time in epoch milliseconds when explicitly known.")
+                    })
+                    put("people", stringArraySchema("Optional people/entities explicitly involved."))
+                    put("place", stringSchema("Optional place explicitly stated."))
+                    put("tags", stringArraySchema("Optional short organization tags."))
+                    put("importance", buildJsonObject {
+                        put("type", "number")
+                        put("minimum", 0)
+                        put("maximum", 1)
+                    })
+                },
+                required = listOf("source_message_id", "statement"),
+            )
+        },
+        execute = { args ->
+            val obj = args.jsonObject
+            val sourceMessageId = obj.requiredString("source_message_id")
+            val sourceRef = chatSourcesByMessageId[sourceMessageId]
+                ?: error("source_message_id is not part of this consolidation batch")
+            val statement = obj.requiredString("statement").trim()
+            require(statement.isNotEmpty()) { "statement must not be blank" }
+            guardAtomContent(obj, statement)
+            val importance = obj.optionalDouble("importance")?.also(::requireImportance)
+            val atomId = obj.optionalString("atom_id")
+            val atom = if (atomId == null) {
+                repository.create(
+                    memoryId = memoryId,
+                    statement = statement,
+                    occurredAt = obj.optionalLong("occurred_at_ms"),
+                    people = obj.stringList("people"),
+                    place = obj.optionalString("place"),
+                    topic = obj.optionalString("topic"),
+                    sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                    sourceRef = sourceRef,
+                    importance = importance,
+                    tags = obj.stringList("tags"),
+                )
+            } else {
+                val current = repository.getAtom(memoryId, atomId) ?: error("memory atom not found")
+                check(current.state != MemoryAtomState.TOMBSTONED) { "tombstoned atoms cannot be reused" }
+                check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
+                    "Markdown-projected atoms remain owned by their compatibility source file"
+                }
+                current.copy(
+                    statement = statement,
+                    occurredAt = if ("occurred_at_ms" in obj) obj.optionalLong("occurred_at_ms") else current.occurredAt,
+                    people = if ("people" in obj) obj.stringList("people") else current.people,
+                    place = if ("place" in obj) obj.optionalString("place") else current.place,
+                    topic = if ("topic" in obj) obj.optionalString("topic") else current.topic,
+                    sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                    sourceRef = sourceRef,
+                    importance = if ("importance" in obj) importance else current.importance,
+                    tags = if ("tags" in obj) obj.stringList("tags") else current.tags,
+                    updatedAt = System.currentTimeMillis(),
+                ).also { repository.upsert(it) }
+            }
+            atomOutput(atom)
+        },
+    ),
+)
+
+fun UIMessagePart.Tool.memoryAtomWriteId(): String? {
+    if (toolName != "memory_atom_consolidate" || !isExecuted) return null
+    val result = runCatching {
+        Json.parseToJsonElement(output.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text })
+    }.getOrNull() as? JsonObject ?: return null
+    if ((result["status"] as? JsonPrimitive)?.contentOrNull != "ok") return null
+    return (result["atom_id"] as? JsonPrimitive)?.contentOrNull
+}
 
 private fun atomOutput(atom: MemoryAtom): List<UIMessagePart> = atomToolOutput {
     put("status", "ok")
