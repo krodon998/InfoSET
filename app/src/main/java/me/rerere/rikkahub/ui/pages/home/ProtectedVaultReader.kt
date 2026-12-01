@@ -21,6 +21,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.HABITAT_COLLECTION_ROOM
+import me.rerere.rikkahub.data.repository.HabitatRoomRepository
+import me.rerere.rikkahub.data.repository.InfoSetObjectTypes
 import me.rerere.rikkahub.data.vault.*
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
@@ -30,7 +33,10 @@ import org.koin.compose.koinInject
  * Activity Journal entries; the vault door opens the same protected reader as before.
  */
 @Composable
-fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
+fun HabitatPage(
+    home: DaddyHomeRepository = koinInject(),
+    room: HabitatRoomRepository = koinInject(),
+) {
     var open by remember { mutableStateOf(false) }
     val nav = me.rerere.rikkahub.ui.context.LocalNavController.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -79,6 +85,21 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
             topCategory = summary.categories.firstOrNull()?.category?.label,
         )
     }
+    val roomRows by remember(room) { room.observeObjects() }.collectAsState(initial = emptyList())
+    val roomObjects = roomRows.mapNotNull { row ->
+        val placement = row.placement ?: return@mapNotNull null
+        if (!placement.visible || placement.roomKey != HABITAT_COLLECTION_ROOM) return@mapNotNull null
+        me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi(
+            id = row.objectRow.id,
+            label = row.objectRow.label,
+            kind = row.objectRow.kind,
+            slot = placement.slotIndex,
+            sourceAppId = row.objectRow.sourceAppId,
+            sourceObjectType = row.objectRow.sourceObjectType,
+            sourceObjectId = row.objectRow.sourceObjectId,
+        )
+    }
+
     val orderedActivities = activities.sortedByDescending { it.startedAt }
     val traces = orderedActivities.take(8).map { a ->
         me.rerere.rikkahub.ui.pages.software.visual.TraceUi(
@@ -101,6 +122,20 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
         me.rerere.rikkahub.ui.pages.software.visual.HabitatScreen(
             traces = traces,
             activitySummaries = activitySummaries,
+            roomObjects = roomObjects,
+            onOpenObject = { item ->
+                val sourceId = item.sourceObjectId
+                if (sourceId != null) {
+                    when (item.sourceAppId to item.sourceObjectType) {
+                        InfoSetObjectTypes.NOW_APP to InfoSetObjectTypes.NOW_POST ->
+                            nav.navigate(me.rerere.rikkahub.Screen.SoftwareMoment(sourceId))
+                        InfoSetObjectTypes.MAILBOX_APP to InfoSetObjectTypes.MAILBOX_LETTER ->
+                            nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(sourceId))
+                        InfoSetObjectTypes.TODO_APP to InfoSetObjectTypes.TASK ->
+                            nav.navigate(me.rerere.rikkahub.Screen.Todo)
+                    }
+                }
+            },
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
