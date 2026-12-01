@@ -203,7 +203,14 @@ class ConverterJourneyTest {
             compose.onNode(hasText("创建待办")).performClick()
             awaitNode(hasText(title))
             val id = runBlocking { tasks.observeOwned(actor).first().single { it.title == title }.id }
+            compose.onNode(hasTestTag("todo.edit." + id)).performClick()
+            compose.onNode(hasText("计划日期 YYYY-MM-DD")).performTextInput("2026-12-02")
+            compose.onNode(hasText("截止 YYYY-MM-DD HH:mm")).performTextInput("2026-12-01 00:00")
+            compose.onNode(hasText("保存")).performClick()
+            compose.onNode(hasTestTag("todo.list.PLANNED")).performClick()
+            awaitNode(hasText(title))
             compose.onNode(hasTestTag("todo.complete." + id)).performClick()
+            compose.onNode(hasTestTag("todo.list.COMPLETED")).performClick()
             awaitNode(hasTestTag("todo.done." + id))
             fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             back()

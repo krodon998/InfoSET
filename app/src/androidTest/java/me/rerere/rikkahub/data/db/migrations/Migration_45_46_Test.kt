@@ -32,7 +32,7 @@ class Migration_45_46_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(48, cursor.getInt(0))
+                assertEquals(49, cursor.getInt(0))
             }
             room.openHelper.writableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduler_dependency'"

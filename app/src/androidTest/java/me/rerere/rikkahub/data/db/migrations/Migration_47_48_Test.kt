@@ -19,6 +19,37 @@ class Migration_47_48_Test {
     @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(),
         AppDatabase::class.java, emptyList(), RequerySQLiteOpenHelperFactory())
 
+    @Test fun legacyTaskKeepsIdentityAndCompletionWhenDatesAreEdited() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "legacy-dated-task-" + UUID.randomUUID()
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val scheduled = java.time.LocalDate.parse("2026-12-02")
+        val due = scheduled.atTime(0, 0)
+        try {
+            helper.createDatabase(name, 48).use { old ->
+                old.execSQL("INSERT INTO todo_task VALUES ('existing','fixture','Old title',1,2,'fixture')")
+            }
+            val db = AppDatabaseFactory.create(context, name)
+            try {
+                val repo = TaskRepository(db.taskDao())
+                assertTrue(runCatching { repo.edit("other", "existing", "Hidden", scheduled, due, zone) }.isFailure)
+                repo.edit("fixture", "existing", "Edited", scheduled, due, zone)
+                repo.edit("fixture", "existing", "Edited again", scheduled, due, java.time.ZoneId.of("UTC"))
+            } finally { db.close() }
+            val reopened = AppDatabaseFactory.create(context, name)
+            try {
+                val task = TaskRepository(reopened.taskDao()).observeOwned("fixture").first().single()
+                assertEquals("existing", task.id)
+                assertEquals("Edited again", task.title)
+                assertEquals("fixture", task.completedBy)
+                assertEquals(2L, task.completedAt)
+                assertEquals(zone.id, task.creationZone)
+                assertEquals(scheduled.toString(), task.scheduledFor)
+                assertEquals(due.atZone(zone).toInstant().toEpochMilli(), task.dueAt)
+            } finally { reopened.close() }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun completedTaskSurvivesUpgradeReopenAndSnapshot() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "task-fixture-" + UUID.randomUUID()

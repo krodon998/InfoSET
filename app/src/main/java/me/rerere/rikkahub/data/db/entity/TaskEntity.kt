@@ -12,4 +12,7 @@ data class TaskEntity(
     val createdAt: Long,
     val completedAt: Long? = null,
     val completedBy: String? = null,
+    val creationZone: String? = null,
+    val scheduledFor: String? = null,
+    val dueAt: Long? = null,
 )
