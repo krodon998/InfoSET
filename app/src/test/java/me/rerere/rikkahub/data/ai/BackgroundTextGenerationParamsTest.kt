@@ -24,7 +24,7 @@ class BackgroundTextGenerationParamsTest {
         val params = backgroundTextGenerationParams(model, conversationId)
 
         assertEquals(model, params.model)
-        assertEquals(ReasoningLevel.AUTO, params.reasoningLevel)
+        assertEquals(ReasoningLevel.OFF, params.reasoningLevel)
         assertEquals(headers, params.customHeaders)
         assertEquals(bodies, params.customBody)
         assertEquals(conversationId.toString(), params.sessionId)

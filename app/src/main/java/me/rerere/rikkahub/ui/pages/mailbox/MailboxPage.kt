@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -229,13 +230,13 @@ fun MailboxPage(
                 )
             },
             importing = isImporting,
-            sentPane = outgoingRecipientId?.let { recipient -> { SentLetters(dao, recipient) } },
+            sentPane = outgoingRecipientId?.let { recipient -> { key(recipient) { SentLetters(dao, recipient) } } },
             statusInset = statusInset,
             bottomInset = navInset,
             onSearch = { searchOpen = true },
             internalNotice = internalReadyNotice,
         )
-        if (searchOpen) {
+        if (searchOpen) key(outgoingRecipientId) {
             MailboxSearchDialog(
                 dao = dao,
                 sentRecipientId = outgoingRecipientId,
@@ -287,7 +288,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
     var original by remember(readingId) { mutableStateOf<MailboxLetterEntity?>(null) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(readingId) { original = readingId?.let { dao.getSentByUser(it) } }
+    LaunchedEffect(readingId) { original = readingId?.let { dao.getSentByUser(it, recipientId) } }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { QuietAction("写未来信", { writing = true; failed = false }) }
         if (sent.isEmpty()) item { IText("还没有寄出的信。", Infoset.type.bodySmall) }

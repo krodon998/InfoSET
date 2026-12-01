@@ -187,6 +187,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         },
 
         // InfoOS 系统设置
+        json(HABITAT_SETTING, Settings::habitatSetting) { copy(habitatSetting = it) },
         json(INFO_OS_SETTINGS, Settings::infoOsSettings) { copy(infoOsSettings = it) },
 
         // 赞助提醒

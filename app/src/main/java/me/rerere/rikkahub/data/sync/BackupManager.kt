@@ -161,7 +161,7 @@ class BackupManager(
                             appIds = requested.appIds.filter { it in available.appIds },
                         ).validated()
                         val selectiveDatabase = BackupCategory.APP_DATA in effective.categories &&
-                            !effective.isAllApps
+                            !(manifest?.restoresWholeDatabase(requested) ?: effective.isAllApps)
                         val selectedDatabase = if (selectiveDatabase) {
                             stagedSelectiveDatabase
                         } else {

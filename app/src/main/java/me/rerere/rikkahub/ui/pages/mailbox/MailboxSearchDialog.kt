@@ -64,7 +64,7 @@ internal fun MailboxSearchDialog(
             dao.getOpened(row.id, now)?.let { SearchableLetter(it, sent = false) }
         }
         val sentRows = sent.mapNotNull { row ->
-            dao.getSentByUser(row.id)?.let { SearchableLetter(it, sent = true) }
+            dao.getSentByUser(row.id, sentRecipientId)?.let { SearchableLetter(it, sent = true) }
         }
         rows = (receivedRows + sentRows).sortedByDescending { it.letter.writtenAt }
     }

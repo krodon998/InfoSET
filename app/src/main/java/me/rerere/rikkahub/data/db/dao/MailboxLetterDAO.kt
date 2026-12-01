@@ -110,8 +110,9 @@ interface MailboxLetterDAO {
     )
     fun observeSentByUserTo(recipientId: String): Flow<List<UpcomingLetterProjection>>
 
-    @Query("SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id")
-    suspend fun getSentByUser(id: String): MailboxLetterEntity?
+    @Query("SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id " +
+        "AND (:recipientId IS NULL OR source_ref = :recipientId)")
+    suspend fun getSentByUser(id: String, recipientId: String? = null): MailboxLetterEntity?
 
     suspend fun sendFromUser(body: String, unlockAt: Long, recipientId: String, now: Long = System.currentTimeMillis()) {
         require(body.isNotBlank() && unlockAt > now && recipientId.isNotBlank() && recipientId != "user:self")

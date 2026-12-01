@@ -34,7 +34,7 @@ class ChatMessageDetailSnapshotTest {
         assertEquals("OpenAI · personal", snapshot.provider)
         assertEquals("gpt-test", snapshot.model)
         assertEquals(2, snapshot.stepCount)
-        assertEquals(2_000, snapshot.durationMillis)
+        assertEquals(2_000L, snapshot.durationMillis)
         assertEquals(50, snapshot.lastUsage?.cachedTokens)
         assertEquals(4, snapshot.lastUsage?.reasoningTokens)
         assertEquals("segment-7", snapshot.contextSegmentId)

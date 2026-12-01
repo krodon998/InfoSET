@@ -143,7 +143,7 @@ class MemoryConsolidatorTest {
 
         assertEquals(listOf(2), result.turns.map { it.position })
         assertEquals(
-            "[USER #2 life_event]: type=tap; sender=隐; target=Aire; style=轻轻; occurred_at=${occurredAt}",
+            "[USER #2 message_id=${tap.id} life_event]: type=tap; sender=隐; target=Aire; style=轻轻; occurred_at=${occurredAt}",
             result.turns.single().messages.toMemoryTranscript(userLength = 100, assistantLength = 100)
                 .substringBefore("\n\n[ASSISTANT"),
         )
@@ -191,7 +191,7 @@ class MemoryConsolidatorTest {
 
         assertEquals(listOf(2), result.turns.map { it.position })
         val transcript = result.turns.single().messages.toMemoryTranscript(userLength = 100, assistantLength = 100)
-        assertTrue(transcript.contains("[ASSISTANT #3 questionnaire_answer]: questionnaire_id=q-memory"))
+        assertTrue(transcript.contains("[ASSISTANT #3 message_id=${reply.id} questionnaire_answer]: questionnaire_id=q-memory"))
         assertTrue(transcript.contains("question=今晚先做什么？"))
         assertTrue(transcript.contains("answer=写代码"))
     }
@@ -289,9 +289,9 @@ class MemoryConsolidatorTest {
 
         assertEquals(
             """
-                [USER #0]: I no longer eat peanuts, remember that
+                [USER #0 message_id=${messages[0].id}]: I no longer eat peanuts, remember that
 
-                [ASSISTANT #1]: Noted, and...
+                [ASSISTANT #1 message_id=${messages[1].id}]: Noted, and...
 
                 [assistant updated memory: memory_str_replace /topics/food.md]
             """.trimIndent(),

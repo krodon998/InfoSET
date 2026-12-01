@@ -193,7 +193,7 @@ val dataSourceModule = module {
     single { RuntimeFactStore(database = get(), usageDao = get()) }
 
     single {
-        UsageRecorder(dao = get(), scope = get<AppScope>(), runtimeFacts = get())
+        UsageRecorder(dao = get(), scope = get<AppScope>(), runtimeFacts = get<me.rerere.rikkahub.data.runtime.RuntimeFactStore>())
     }
 
     single {

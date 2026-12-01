@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.db.dao.UsageBucket
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.dao.UsageTotals
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
+import me.rerere.rikkahub.data.db.dao.RuntimeModelMetric
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,7 +35,10 @@ class UsageRecorderTest {
     private val params = TextGenerationParams(model = model)
     private val tag = UsageTag(UsageSource.CHAT, assistantId = Uuid.random(), conversationId = Uuid.random())
 
-    private fun TestScope.recorder() = UsageRecorder(dao, this)
+    private val linkedUsage = mutableListOf<Pair<String, Long>>()
+    private fun TestScope.recorder() = UsageRecorder(dao, this) { attempt, record, _, _ ->
+        linkedUsage += attempt to record
+    }
 
     @Test
     fun `generateText records the usage with its tag`() = runTest {
@@ -48,10 +52,11 @@ class UsageRecorderTest {
             )
         )
 
-        recorder().wrap(provider, tag).generateText(setting, emptyList(), params)
+        recorder().wrap(provider, tag.copy(runtimeAttemptId = "attempt")).generateText(setting, emptyList(), params)
         testScheduler.advanceUntilIdle()
 
         val record = dao.records.single()
+        assertEquals(listOf("attempt" to record.id), linkedUsage)
         assertEquals(UsageSource.CHAT.name, record.source)
         assertEquals(setting.id.toString(), record.providerId)
         assertEquals(model.id.toString(), record.modelId)
@@ -113,9 +118,15 @@ class UsageRecorderTest {
 private class FakeUsageRecordDAO : UsageRecordDAO {
     val records = mutableListOf<UsageRecordEntity>()
 
-    override suspend fun insert(record: UsageRecordEntity) {
-        records += record
+    override suspend fun insert(record: UsageRecordEntity): Long {
+        val id = records.size.toLong() + 1
+        records += record.copy(id = id)
+        return id
     }
+
+    override suspend fun getByIds(ids: List<Long>) = records.filter { it.id in ids }
+
+    override suspend fun getRuntimeModelMetrics(since: Long) = emptyList<RuntimeModelMetric>()
 
     override suspend fun getTotals(since: Long) = UsageTotals()
 
