@@ -45,6 +45,7 @@ import me.rerere.rikkahub.data.remote.SettingsProxySelector
 import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
 import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator

@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.runtime
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
@@ -162,7 +164,7 @@ class RuntimeFactStore(
             operation = rows.first().operation,
             conversationId = rows.first().conversationId,
             attempts = attempts,
-            totalUsage = attempts.fold<TokenUsage?, TokenUsage?>(null) { total, a -> total.sum(a.usage?.usage) },
+            totalUsage = attempts.fold(null as TokenUsage?) { total, a -> total.sum(a.usage?.usage) },
             estimatedCostMicros = if (usageBearing.isNotEmpty() && !unknownCost) {
                 usageBearing.sumOf { it.estimatedCostMicros ?: 0L }
             } else null,
