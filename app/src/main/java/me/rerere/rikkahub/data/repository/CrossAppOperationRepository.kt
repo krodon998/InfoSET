@@ -154,6 +154,8 @@ class CrossAppOperationRepository(
 
     fun observeIncidents(): Flow<List<HomeMaintenanceIncidentEntity>> = dao.observeIncidents()
 
+    fun observeWaitingForHumanCount(): Flow<Int> = dao.observeWaitingForHumanCount()
+
     fun observeConfirmations(): Flow<List<CrossAppConfirmationEntity>> = dao.observeConfirmations()
 
     suspend fun listActorOperations(actorId: String): List<CrossAppOperationEntity> =

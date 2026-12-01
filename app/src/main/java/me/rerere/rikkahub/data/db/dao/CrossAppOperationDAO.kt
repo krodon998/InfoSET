@@ -87,6 +87,13 @@ interface CrossAppOperationDAO {
     )
     suspend fun getConfirmations(operationId: String): List<CrossAppConfirmationEntity>
 
+    @Query("""
+        SELECT COUNT(DISTINCT c.operation_id) FROM cross_app_confirmation c
+        JOIN cross_app_operation o ON o.id = c.operation_id
+        WHERE c.status = 'PENDING' AND o.status = 'WAITING_CONFIRMATION'
+    """)
+    fun observeWaitingForHumanCount(): Flow<Int>
+
     @Query("SELECT * FROM cross_app_confirmation ORDER BY requested_at DESC, operation_id, step_key")
     fun observeConfirmations(): Flow<List<CrossAppConfirmationEntity>>
 

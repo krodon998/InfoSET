@@ -367,6 +367,11 @@ class RouteActivity : ComponentActivity() {
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf(SetAxis.HOME) }
+        var axisOrigin by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf<SetAxis?>(null) }
+        fun returnFromAxis() {
+            axis = axisOrigin ?: SetAxis.HOME
+            axisOrigin = null
+        }
         val stacks = buildMap {
             put(SetAxis.HOME, shellStack)
             if (inSet) androidx.compose.runtime.key(settings.assistantId.toString()) {
@@ -386,7 +391,7 @@ class RouteActivity : ComponentActivity() {
                     SetAxis.ARMILLARY -> Screen.SetArmillary
                     SetAxis.HOME -> return@LaunchedEffect
                 })
-                axis = SetAxis.HOME
+                returnFromAxis()
             }
         }
         LaunchedEffect(backStack.lastOrNull()) {
@@ -600,7 +605,10 @@ class RouteActivity : ComponentActivity() {
                                 SetDirectoryPage(SetAxis.CORE, { backStack.add(it) }, { axis = it })
                             }
                             entry<Screen.SetArmillary> {
-                                SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, { axis = it })
+                                SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, {
+                                    axisOrigin = SetAxis.ARMILLARY
+                                    axis = it
+                                })
                             }
                             entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
 
@@ -940,14 +948,14 @@ class RouteActivity : ComponentActivity() {
                         SetAxis.CORE -> backStack.lastOrNull() == Screen.SetCore
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
-                    SetAxisFrame(axis, primaryVisible, { axis = it }) {
+                    SetAxisFrame(axis, primaryVisible, { axisOrigin = null; axis = it }) {
                         NavDisplay(
                             entries = visibleEntries,
                             modifier = Modifier.fillMaxSize(),
                             // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
                             onBack = {
                                 if (axis != SetAxis.HOME && backStack.size == 2) {
-                                    axis = SetAxis.HOME
+                                    returnFromAxis()
                                 } else if (backStack.size > 1) {
                                     if (backStack.lastOrNull().isPresentationRoot()) {
                                         shellUnlocked = false

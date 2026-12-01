@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.Screen
@@ -126,6 +129,7 @@ private fun AxisItem(tab: SetAxis, selected: SetAxis, select: (SetAxis) -> Unit,
 internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (SetAxis) -> Unit) {
     SoftwareVisualHost {
         Column(Modifier.fillMaxSize().background(Infoset.palette.base).statusBarsPadding()
+            .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             IText(tab.label, Infoset.type.heading)
             if (tab == SetAxis.CORE) {
@@ -135,6 +139,12 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText(records?.let { if (it.isEmpty()) "暂无授权记录" else "授权记录 · ${it.size}" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看能力与授权") { open(Screen.DaddyHome) }
                 DirectoryAction("查看活动账本") { open(Screen.ActivityJournal) }
+                val operations = koinInject<CrossAppOperationRepository>()
+                val pending by remember(operations) { operations.observeWaitingForHumanCount() }
+                    .collectAsStateWithLifecycle(initialValue = null)
+                IText("任务审阅", Infoset.type.section)
+                IText(pending?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "读取中…", Infoset.type.bodySmall)
+                DirectoryAction("查看跨应用操作") { open(Screen.CrossAppOperations) }
             } else {
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 ArmillaryInstrument(expanded, { expanded = it }, open, switch)
