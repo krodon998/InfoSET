@@ -826,7 +826,7 @@ fun InfoOsSettingsPage(
                                         CardGroupValue("${folder.expandedGrid.columns} × ${folder.expandedGrid.rows}")
                                     },
                                 )
-                                listOf("chat", "memory", "mailbox", "habitat", "settings").forEach { appId ->
+                                listOf("chat", "memory", "mailbox", "now", "habitat", "settings").forEach { appId ->
                                     switchItem(
                                         checked = appId in folder.appIds,
                                         onCheckedChange = { checked ->
@@ -1011,6 +1011,24 @@ fun InfoOsSettingsPage(
                             onCheckedChange = { value -> updatePreference { it.copy(showDetails = value) } },
                             headlineContent = { Text(stringResource(R.string.infoos_settings_show_details)) },
                         )
+                        if (detail == "now") {
+                            listOf(
+                                "new_post" to "新动态",
+                                "comment" to "评论与回复",
+                                "reaction" to "Reaction",
+                            ).forEach { (key, label) ->
+                                switchItem(
+                                    checked = preference.categoryEnabled(key),
+                                    enabled = preference.enabled,
+                                    onCheckedChange = { value ->
+                                        updatePreference {
+                                            it.copy(categories = it.categories + (key to value))
+                                        }
+                                    },
+                                    headlineContent = { Text(label) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1390,6 +1408,7 @@ private fun InfoOsSettingSection.titleRes(detail: String): Int = when (this) {
 
 private fun String.notificationTitleRes(): Int = when (this) {
     "memory" -> R.string.infoset_desktop_memory
+    "now" -> R.string.infoset_desktop_moment
     "habitat" -> R.string.infoset_desktop_habitat
     "mailbox" -> R.string.infoos_settings_mailbox
     "settings" -> R.string.infoos_settings_settings_app
