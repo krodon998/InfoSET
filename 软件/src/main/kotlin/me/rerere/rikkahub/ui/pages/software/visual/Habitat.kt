@@ -63,6 +63,16 @@ import java.util.Locale
 
 data class TraceUi(val id: String, val title: String, val category: String, val at: Long, val running: Boolean)
 
+data class HabitatObjectUi(
+    val id: String,
+    val label: String,
+    val kind: String,
+    val slot: Int,
+    val sourceAppId: String? = null,
+    val sourceObjectType: String? = null,
+    val sourceObjectId: String? = null,
+)
+
 data class HabitatActivitySummaryUi(
     val label: String,
     val activityCount: Int,
@@ -85,6 +95,8 @@ private val hm = SimpleDateFormat("HH:mm", Locale.getDefault())
 fun HabitatScreen(
     traces: List<TraceUi>,
     activitySummaries: List<HabitatActivitySummaryUi> = emptyList(),
+    roomObjects: List<HabitatObjectUi> = emptyList(),
+    onOpenObject: (HabitatObjectUi) -> Unit = {},
     onOpenTrace: (String) -> Unit,
     onOpenJournal: () -> Unit,
     onOpenDaddyHome: () -> Unit,
@@ -127,7 +139,7 @@ fun HabitatScreen(
             }
             item(key = "atelier") { AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) }
             item(key = "stair1") { Stair(day, flip = false) }
-            item(key = "collection") { CollectionFloor() }
+            item(key = "collection") { CollectionFloor(roomObjects, onOpenObject) }
             item(key = "stair2") {
                 Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base)))) { Stair(day, flip = true) }
             }
@@ -345,12 +357,21 @@ private fun Stair(p: InfosetPalette, flip: Boolean) {
 }
 
 @Composable
-private fun CollectionFloor() {
+private fun CollectionFloor(
+    objects: List<HabitatObjectUi>,
+    onOpen: (HabitatObjectUi) -> Unit,
+) {
     val p = Infoset.palette
     val t = Infoset.type
+    val bySlot = remember(objects) { objects.associateBy { it.slot } }
     Column(Modifier.fillMaxWidth()) {
         FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西")
-        Box(Modifier.fillMaxWidth().height(190.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .testTag("software.habitat.collection"),
+        ) {
             Ornament(Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -358,25 +379,75 @@ private fun CollectionFloor() {
                 hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
                 hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
                 hatch(Rect(0f, h - slab, w, h), p.line)
-                // display cabinet: 3 shelves × 4 cells, glass fronts by edges only
                 val cab = Rect(w * .12f, 16.dp.toPx(), w * .88f, h - slab - 10.dp.toPx())
                 drawRect(p.paper, cab.topLeft, cab.size)
                 for (r in 1..2) drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(cab.right, cab.top + cab.height * r / 3), 1.dp.toPx())
                 for (c in 1..3) drawLine(p.line, Offset(cab.left + cab.width * c / 4, cab.top), Offset(cab.left + cab.width * c / 4, cab.bottom), .75.dp.toPx())
                 drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
-                // empty cells: dotted plinths waiting for objects
                 for (r in 0..2) for (c in 0..3) {
+                    val slot = r * 4 + c
+                    if (bySlot[slot] != null) continue
                     val cx = cab.left + cab.width * (c + .5f) / 4
                     val by = cab.top + cab.height * (r + 1) / 3 - 4.dp.toPx()
                     drawLine(p.line2.copy(alpha = .5f), Offset(cx - 12.dp.toPx(), by), Offset(cx + 12.dp.toPx(), by), .8.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx())))
                 }
-                // glass reflection streak
-                drawLine(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = .7f), Color.Transparent), cab.topLeft, cab.bottomRight),
-                    Offset(cab.left + cab.width * .1f, cab.bottom), Offset(cab.left + cab.width * .35f, cab.top), 6.dp.toPx())
+                drawLine(
+                    Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = .7f), Color.Transparent), cab.topLeft, cab.bottomRight),
+                    Offset(cab.left + cab.width * .1f, cab.bottom),
+                    Offset(cab.left + cab.width * .35f, cab.top),
+                    6.dp.toPx(),
+                )
+            }
+
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(.76f)
+                    .padding(top = 16.dp),
+            ) {
+                repeat(3) { row ->
+                    Row(Modifier.fillMaxWidth().height(50.dp)) {
+                        repeat(4) { column ->
+                            val slot = row * 4 + column
+                            val item = bySlot[slot]
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .then(
+                                        if (item?.sourceObjectId != null) {
+                                            Modifier.clickable(role = Role.Button) { onOpen(item) }
+                                        } else Modifier
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (item != null) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Mono(item.kind.take(10), micro = true, color = p.accent)
+                                        IText(
+                                            item.label,
+                                            t.micro.copy(color = p.ink),
+                                            maxLines = 2,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        IText("陈列格还空着。Aire 从聊天、游戏和外出带回来的东西会放在这里，由 Aire 决定摆什么。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+        IText(
+            if (objects.isEmpty()) {
+                "陈列格还空着。Aire 从聊天、游戏和外出带回来的东西会放在这里，由 Aire 决定摆什么。"
+            } else {
+                "这里摆着 Aire 自己留下的 ${objects.size} 件东西。带来源标记的物件可以直接回到原来的 App。"
+            },
+            t.bodySmall,
+            Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+        )
     }
 }
 
