@@ -173,6 +173,66 @@ class ConverterJourneyTest {
     }
 
     @Test
+    fun wanxiangNodesReturnToTheSameOrbitOnPhoneAndRail() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(30_000) {
+                var focused = false
+                activity.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
+            swipeVisibleEdge(activity)
+            awaitNode(hasTestTag("software.timeline"))
+            val instrument = compose.onNode(hasTestTag("software.armillary.instrument"))
+            fun capture(name: String) {
+                shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Axis-$name.png")
+            }
+            fun mailboxReturn(state: String) {
+                compose.onNode(hasText("信箱")).performClick()
+                awaitNode(hasText("收信"))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(androidx.compose.ui.test.hasStateDescription(state))
+            }
+            capture("home")
+            val original = shell("settings get global animator_duration_scale")
+            try {
+                shell("settings put global animator_duration_scale 1")
+                recordEntry("Axis") {
+                    compose.onNode(hasTestTag("software.axis.armillary")).performClick()
+                    awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+                }
+                capture("wanxiang-concentric")
+                mailboxReturn("同心圆")
+                recordEntry("Wanxiang") {
+                    instrument.performTouchInput { swipeUp() }
+                    awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                    compose.waitForIdle()
+                    capture("wanxiang-separated")
+                    instrument.performTouchInput { swipeDown() }
+                    awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+                }
+                instrument.performTouchInput { swipeUp() }
+                mailboxReturn("分离圆环")
+                shell("wm size 2000x1560")
+                awaitNode(hasTestTag("software.axis.rail"))
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                capture("wide-wanxiang-separated")
+                instrument.performTouchInput { swipeDown() }
+                awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+                compose.waitForIdle()
+                capture("wide-wanxiang-concentric")
+            } finally {
+                shell("settings put global animator_duration_scale $original")
+                shell("wm size 720x1560")
+            }
+        }
+    }
+
+    @Test
     fun setAxisRetainsChatDraftAndHidesForKeyboardAndDetail() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
