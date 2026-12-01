@@ -518,6 +518,27 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `routing fallback after a partial step replaces the preview under one message id`() = runTest {
+        provider.stream {
+            text("incomplete draft")
+            throw IOException("provider unavailable")
+        }
+        provider.stream {
+            text("completed reply")
+            finish()
+        }
+        var fallbacks = 0
+        val routingHooks = object : AgentHooks by hooks {
+            override suspend fun onStepRequestFailed(error: Throwable): Boolean = ++fallbacks == 1
+        }
+        val events = runToEnd(hooks = routingHooks)
+        assertEquals(1, fallbacks)
+        assertEquals(2, provider.requests.size)
+        assertEquals(listOf("completed reply"), events.finished().message.texts())
+        assertEquals(setOf(events.finished().message.id), events.messageIds())
+    }
+
+    @Test
     fun `failures in the collector are not retried as network errors`() = runTest {
         provider.stream {
             text("hello")

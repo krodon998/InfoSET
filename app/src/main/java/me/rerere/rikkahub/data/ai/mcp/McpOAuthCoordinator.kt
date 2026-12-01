@@ -55,7 +55,7 @@ internal class McpOAuthCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "OAuth authorization failed for ${config.commonOptions.name}", e)
+                Log.e(TAG, "OAuth authorization failed for ${config.id} (${e.javaClass.simpleName})")
                 updateStatus(config.id, McpStatus.Error.from(e, fallbackMessage = "OAuth authorization failed"))
             }
         }
@@ -116,7 +116,7 @@ internal class McpOAuthCoordinator(
                 persistOAuthState(config.id, updated)
                 config.clone(commonOptions = config.commonOptions.copy(oauth = updated))
             }.getOrElse {
-                Log.w(TAG, "Token refresh failed for ${config.commonOptions.name}: ${it.message}")
+                Log.w(TAG, "Token refresh failed for ${config.id} (${it.javaClass.simpleName})")
                 config
             }
         }
@@ -129,7 +129,7 @@ internal class McpOAuthCoordinator(
         if (looksUnauthorized(error)) return true
         return runCatching { discoveryClient.discoverProtectedResource(config.serverUrl) }
             .onFailure {
-                Log.i(TAG, "OAuth probe failed for ${config.commonOptions.name}: ${it.message}")
+                Log.i(TAG, "OAuth probe failed for ${config.id} (${it.javaClass.simpleName})")
             }
             .isSuccess
     }
@@ -140,7 +140,7 @@ internal class McpOAuthCoordinator(
 
         // 部分服务器（如 Zomato）不提供 RFC 9728 元数据，按旧版规范退回到服务器 origin 作为授权服务器
         val protectedResource = runCatching { discoveryClient.discoverProtectedResource(serverUrl) }
-            .onFailure { Log.i(TAG, "Protected resource discovery failed, fallback to server origin: ${it.message}") }
+            .onFailure { Log.i(TAG, "Protected resource discovery failed, fallback to server origin (${it.javaClass.simpleName})") }
             .getOrNull()
         val issuer = protectedResource?.authorizationServers?.firstOrNull()
             ?: McpOAuthDiscoveryClient.serverOrigin(serverUrl)
@@ -220,7 +220,7 @@ internal class McpOAuthCoordinator(
 
             val callback = callbackSession.awaitCallback(OAUTH_CALLBACK_TIMEOUT)
                 ?: error("OAuth 授权超时")
-            callback.error?.let { error(buildAuthorizationError(it, callback.errorDescription)) }
+            if (callback.error != null) error("授权服务器拒绝了本次授权。")
             val code = callback.code ?: error("授权失败: 未返回授权码")
 
             val token = oauthClient.exchangeAuthorizationCode(
@@ -256,9 +256,6 @@ internal class McpOAuthCoordinator(
             }
         }
     }
-
-    private fun buildAuthorizationError(error: String, description: String?): String =
-        if (description.isNullOrBlank()) "授权失败: $error" else "授权失败: $error ($description)"
 
     private suspend fun persistOAuthState(configId: Uuid, oauth: McpOAuthState?) {
         settingsStore.update { old ->

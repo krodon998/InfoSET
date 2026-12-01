@@ -109,10 +109,10 @@ class ProviderAccountManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Login failed for ${provider.name}", e)
+                Log.e(TAG, "Login failed for $providerId (${e.javaClass.simpleName})")
                 setStatus(
                     providerId,
-                    AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName)
+                    AccountLoginStatus.Failed((e as? OAuthHttpClient.HttpStatusException)?.message ?: "Sign-in failed. Please reconnect.")
                 )
             }
         }
@@ -295,7 +295,7 @@ class ProviderAccountManager(
             if (!response.isSuccessful) return@use null
             JsonInstant.parseToJsonElement(response.body.string()).jsonObject.claimString("email")
         }
-    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo", it) }.getOrNull()
+    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo (${it.javaClass.simpleName})") }.getOrNull()
 
     private suspend fun persistCredential(
         providerId: Uuid,

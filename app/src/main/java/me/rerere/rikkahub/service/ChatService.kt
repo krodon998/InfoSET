@@ -751,7 +751,7 @@ class ChatService(
                 if (queued.reply == null) _generationDoneFlow.emit(conversationId)
             } catch (e: Exception) {
                 queued.reply?.completeExceptionally(e)
-                e.printStackTrace()
+                Log.w(TAG, "Chat operation failed (${e.javaClass.simpleName})")
                 reportFailure(session, e, R.string.error_title_send_message)
             }
         }
@@ -1115,7 +1115,7 @@ class ChatService(
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
-            e.printStackTrace()
+            Log.w(TAG, "Chat operation failed (${e.javaClass.simpleName})")
             addError(e, conversationId, title = context.getString(R.string.error_title_generation))
             Logging.log(TAG, "runTurn: $e")
             Logging.log(TAG, e.stackTraceToString())
@@ -1158,8 +1158,7 @@ class ChatService(
     private fun logRetry(attempt: RetryAttempt) {
         Log.w(
             TAG,
-            "Provider connection failed, retrying in ${attempt.delay} (${attempt.retry}/${attempt.maxRetries})",
-            attempt.cause,
+            "Provider connection failed, retrying in ${attempt.delay} (${attempt.retry}/${attempt.maxRetries}, ${attempt.cause.javaClass.simpleName})",
         )
     }
 
@@ -1207,7 +1206,7 @@ class ChatService(
                     )
                 }
             }.onFailure {
-                it.printStackTrace()
+                Log.w(TAG, "Chat operation failed (${it.javaClass.simpleName})")
                 addError(
                     error = it,
                     conversationId = conversationId,
@@ -1237,7 +1236,7 @@ class ChatService(
                     )
                 }
             }.onFailure {
-                it.printStackTrace()
+                Log.w(TAG, "Chat operation failed (${it.javaClass.simpleName})")
             }
         }
     }
@@ -1307,7 +1306,7 @@ class ChatService(
                 clearSuggestions = false,
             ) { result ->
                 result.onFailure { e ->
-                    Log.w(TAG, "Auto compression failed", e)
+                    Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
                     // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
                     addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
                 }
@@ -1389,7 +1388,7 @@ class ChatService(
             true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.w(TAG, "Mid-turn compression failed", e)
+            Log.w(TAG, "Mid-turn compression failed (${e.javaClass.simpleName})")
             addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
             false
         } finally {
