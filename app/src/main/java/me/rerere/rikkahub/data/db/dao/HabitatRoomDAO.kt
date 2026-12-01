@@ -41,6 +41,9 @@ interface HabitatRoomDAO {
     )
     suspend fun findPlacement(roomKey: String, slotIndex: Int): HabitatRoomPlacementEntity?
 
+    @Query("SELECT * FROM habitat_room_placement WHERE room_key = :roomKey ORDER BY slot_index")
+    suspend fun getPlacements(roomKey: String): List<HabitatRoomPlacementEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertObject(row: HabitatRoomObjectEntity)
 
@@ -49,4 +52,55 @@ interface HabitatRoomDAO {
 
     @Query("DELETE FROM habitat_room_object WHERE id = :id AND owner_actor_id = :actorId")
     suspend fun deleteObject(id: String, actorId: String): Int
+
+    @Transaction
+    suspend fun addObject(
+        row: HabitatRoomObjectEntity,
+        placement: HabitatRoomPlacementEntity,
+    ) {
+        check(findPlacement(placement.roomKey, placement.slotIndex) == null) {
+            "room slot is occupied"
+        }
+        upsertObject(row)
+        upsertPlacement(placement)
+    }
+
+    @Transaction
+    suspend fun moveObject(
+        objectId: String,
+        actorId: String,
+        roomKey: String,
+        slotIndex: Int,
+        updatedAt: Long,
+    ) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        val occupied = findPlacement(roomKey, slotIndex)
+        check(occupied == null || occupied.objectId == objectId) { "room slot is occupied" }
+        val current = getPlacement(objectId)
+        upsertPlacement(
+            HabitatRoomPlacementEntity(
+                objectId = objectId,
+                roomKey = roomKey,
+                slotIndex = slotIndex,
+                visible = current?.visible ?: true,
+                updatedAt = updatedAt,
+            )
+        )
+        upsertObject(row.copy(updatedAt = updatedAt))
+    }
+
+    @Transaction
+    suspend fun setObjectVisible(
+        objectId: String,
+        actorId: String,
+        visible: Boolean,
+        updatedAt: Long,
+    ) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        val current = requireNotNull(getPlacement(objectId)) { "room object has no placement" }
+        upsertPlacement(current.copy(visible = visible, updatedAt = updatedAt))
+        upsertObject(row.copy(updatedAt = updatedAt))
+    }
 }
