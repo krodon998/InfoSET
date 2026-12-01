@@ -6,6 +6,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.model.Conversation
@@ -37,7 +38,7 @@ fun Conversation.projectArchive(
 ): List<ArchiveBrowseResult> = buildList {
     messageNodes.forEach { node ->
         node.messages.forEach messageLoop@ { raw ->
-            if (raw.role == MessageRole.TOOL) return@messageLoop
+            if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL) return@messageLoop
             val message = raw.forOrdinaryChat()
             if (date != null && message.createdAt.date != date) return@messageLoop
             when (kind) {
