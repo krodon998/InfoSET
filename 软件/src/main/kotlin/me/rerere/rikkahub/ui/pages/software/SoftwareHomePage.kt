@@ -22,10 +22,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.dao.MomentNotificationSummary
 import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.ActivityRange
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -106,9 +109,45 @@ fun SoftwareHomePage(
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val settings = LocalSettings.current
     val mailboxNotification = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
+    val momentNotification = settings.infoOsSettings.notifications["now"] ?: InfoOsNotificationPreference()
+    val koin = remember { GlobalContext.getOrNull() }
+    val dynamicPosts = remember { koin?.getOrNull<DynamicPostRepository>() }
+    val settingsStore = remember { koin?.getOrNull<SettingsStore>() }
+    val rawMomentNotifications by remember(dynamicPosts, momentNotification.lastSeenAt) {
+        dynamicPosts?.observeNotificationSummary(since = momentNotification.lastSeenAt)
+            ?: flowOf(MomentNotificationSummary(0, 0, 0))
+    }.collectAsState(MomentNotificationSummary(0, 0, 0))
+    val visibleMomentNotifications = MomentNotificationSummary(
+        newPosts = if (momentNotification.categoryEnabled("new_post")) rawMomentNotifications.newPosts else 0,
+        comments = if (momentNotification.categoryEnabled("comment")) rawMomentNotifications.comments else 0,
+        reactions = if (momentNotification.categoryEnabled("reaction")) rawMomentNotifications.reactions else 0,
+    )
+    val momentUnread = if (momentNotification.enabled) visibleMomentNotifications.total else 0
+    val momentBadge = if (momentNotification.enabled && momentNotification.badge) momentUnread else 0
+    LaunchedEffect(momentsOnly) {
+        if (!momentsOnly) return@LaunchedEffect
+        val seenAt = System.currentTimeMillis()
+        settingsStore?.update { current ->
+            val currentPreference = current.infoOsSettings.notifications["now"] ?: InfoOsNotificationPreference()
+            current.copy(
+                infoOsSettings = current.infoOsSettings.copy(
+                    notifications = current.infoOsSettings.notifications +
+                        ("now" to currentPreference.copy(lastSeenAt = maxOf(currentPreference.lastSeenAt, seenAt)))
+                )
+            )
+        }
+    }
     val signals = if (momentsOnly) Signals() else rememberHomeSignals()
-    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenChat, onOpenMemory, onOpenDaddyHome) {
-        homeNodes(onOpenMailbox, onOpenHabitat, { composing = true }, onOpenChat, onOpenMemory, onOpenDaddyHome)
+    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenChat, onOpenMemory, onOpenDaddyHome, momentBadge) {
+        homeNodes(
+            mailbox = onOpenMailbox,
+            habitat = onOpenHabitat,
+            moment = { composing = true },
+            chat = onOpenChat,
+            memory = onOpenMemory,
+            daddy = onOpenDaddyHome,
+            momentBadge = momentBadge,
+        )
     }
     val today = moments.orEmpty().filter { isToday(it.publishedAt) }
     val annotations = listOf(
@@ -119,7 +158,24 @@ fun SoftwareHomePage(
             else -> "收信与寄信"
         }, signals.next?.let { "开启 · " + dayFmt.format(Date(it)) }),
         Triple(nodes[1], "Aire 的生活痕迹", if (signals.activities > 0) "今天 ${signals.activities} 项活动" else "陈列 · 工作台 · 门"),
-        Triple(nodes[2], if (today.isEmpty()) "今天还没有动态" else "今天 ${today.size} 条", moments?.firstOrNull()?.let { "最近 · ${it.author} · ${timeLabel(it.publishedAt)}" }),
+        Triple(
+            nodes[2],
+            when {
+                momentNotification.enabled && momentNotification.floating && momentUnread > 0 ->
+                    "有 ${momentUnread} 条新的此刻提醒"
+                today.isEmpty() -> "今天还没有动态"
+                else -> "今天 ${today.size} 条"
+            },
+            if (momentNotification.enabled && momentNotification.floating && momentUnread > 0) {
+                buildList {
+                    if (visibleMomentNotifications.newPosts > 0) add("新动态 ${visibleMomentNotifications.newPosts}")
+                    if (visibleMomentNotifications.comments > 0) add("评论/回复 ${visibleMomentNotifications.comments}")
+                    if (visibleMomentNotifications.reactions > 0) add("Reaction ${visibleMomentNotifications.reactions}")
+                }.joinToString(" · ")
+            } else {
+                moments?.firstOrNull()?.let { "最近 · ${it.author} · ${timeLabel(it.publishedAt)}" }
+            },
+        ),
         Triple(nodes[3], "主线时间河", "继续与 Aire 的对话"),
         Triple(nodes[4], "星系与原子记忆", "进入观察面"),
         Triple(nodes[5], "身份 · 能力 · 执行", "授权与运行记录"),
@@ -194,10 +250,11 @@ internal fun homeNodes(
     chat: () -> Unit,
     memory: () -> Unit,
     daddy: () -> Unit,
+    momentBadge: Int = 0,
 ) = listOf(
     HomeNode("01", "信箱", 4, -140f, Glyph.Envelope, onClick = mailbox),
     HomeNode("02", "栖所", 4, -40f, Glyph.Door, onClick = habitat),
-    HomeNode("03", "此刻", 4, 150f, Glyph.Moment, onClick = moment),
+    HomeNode("03", "此刻", 4, 150f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
     HomeNode("04", "叙说", 4, 30f, Glyph.River, onClick = chat),
     HomeNode("05", "记忆之宇", 5, 128f, Glyph.Spiral, chip = ChipSide.Below, onClick = memory),
     HomeNode("06", "Daddy Home", 5, 52f, Glyph.Core, gold = true, chip = ChipSide.Below, onClick = daddy),
