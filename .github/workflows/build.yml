@@ -317,15 +317,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for media and timeline UI journeys
-        if: matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply'
+        if: matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
+          display_pid=$!
           for attempt in {1..30}; do
-            if DISPLAY=:97 xdpyinfo >/dev/null 2>&1; then break; fi
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/journey-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
             sleep 1
           done
-          DISPLAY=:97 xdpyinfo >/dev/null
+          test -S /tmp/.X11-unix/X97
           echo "DISPLAY=:97" >> "$GITHUB_ENV"
           echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
           echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
