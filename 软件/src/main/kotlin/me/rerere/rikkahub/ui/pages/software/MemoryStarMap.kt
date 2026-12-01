@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -31,7 +32,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -47,12 +50,21 @@ import kotlin.math.sqrt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import org.koin.compose.koinInject
 
 private data class ProjectedMemoryStar(
     val atom: MemoryAtom,
     val center: Offset,
     val radius: Float,
     val depth: Float,
+    val galaxyId: String? = null,
+    val colorKey: String? = null,
+)
+
+private data class GalaxyWorldPoint(
+    val x: Float,
+    val y: Float,
+    val z: Float,
 )
 
 @Composable
@@ -67,6 +79,10 @@ internal fun MemoryStarMap(
         ObservationSurface {
         val p = Infoset.palette
         val t = Infoset.type
+        val galaxyRepository = koinInject<MemoryGalaxyRepository>()
+        val galaxies by remember(galaxyRepository, memoryId) {
+            galaxyRepository.observe(memoryId)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(0.18f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -80,10 +96,10 @@ internal fun MemoryStarMap(
         val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
 
-        val projected = remember(atoms, widthPx, heightPx, yaw, pitch, zoom) {
+        val projected = remember(atoms, galaxies, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
-            } else {
+            } else if (galaxies.isEmpty()) {
                 val ordered = atoms.sortedWith(
                     compareBy<MemoryAtom> { memoryVisualTime(it) }
                         .thenBy { it.id }
@@ -99,12 +115,75 @@ internal fun MemoryStarMap(
                         firstTime = firstTime,
                         lastTime = lastTime,
                         coreId = coreId,
+                        origin = GalaxyWorldPoint(0f, 0f, 0f),
+                        localScale = 1f,
+                        galaxyId = null,
+                        colorKey = null,
                         width = widthPx.toFloat(),
                         height = heightPx.toFloat(),
                         yaw = yaw,
                         pitch = pitch,
                         zoom = zoom,
                     )
+                }.sortedBy { it.depth }
+            } else {
+                val atomsById = atoms.associateBy { it.id }
+                val stableGalaxies = galaxies.sortedWith(
+                    compareBy<me.rerere.rikkahub.data.repository.MemoryGalaxy> { it.createdAt }
+                        .thenBy { it.id }
+                )
+                val assignedIds = stableGalaxies.flatMapTo(hashSetOf()) { it.atomIds }
+                buildList {
+                    stableGalaxies.forEachIndexed { galaxyIndex, galaxy ->
+                        val members = galaxy.atomIds
+                            .mapNotNull(atomsById::get)
+                            .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
+                        if (members.isEmpty()) return@forEachIndexed
+
+                        val firstTime = memoryVisualTime(members.first())
+                        val lastTime = memoryVisualTime(members.last())
+                        val origin = galaxyWorldCenter(galaxy.id, galaxyIndex, stableGalaxies.size)
+                        val localScale = galaxyLocalScale(stableGalaxies.size)
+                        members.forEachIndexed { index, atom ->
+                            add(
+                                projectMemoryAtom(
+                                    atom = atom,
+                                    index = index,
+                                    count = members.size,
+                                    firstTime = firstTime,
+                                    lastTime = lastTime,
+                                    coreId = members.first().id,
+                                    origin = origin,
+                                    localScale = localScale,
+                                    galaxyId = galaxy.id,
+                                    colorKey = galaxy.colorKey,
+                                    width = widthPx.toFloat(),
+                                    height = heightPx.toFloat(),
+                                    yaw = yaw,
+                                    pitch = pitch,
+                                    zoom = zoom,
+                                )
+                            )
+                        }
+                    }
+
+                    atoms
+                        .filter { it.id !in assignedIds }
+                        .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
+                        .forEachIndexed { index, atom ->
+                            add(
+                                projectUnassignedAtom(
+                                    atom = atom,
+                                    index = index,
+                                    count = atoms.count { it.id !in assignedIds },
+                                    width = widthPx.toFloat(),
+                                    height = heightPx.toFloat(),
+                                    yaw = yaw,
+                                    pitch = pitch,
+                                    zoom = zoom,
+                                )
+                            )
+                        }
                 }.sortedBy { it.depth }
             }
         }
@@ -194,7 +273,11 @@ internal fun MemoryStarMap(
                 Mono(if (atoms.isEmpty()) "NO MEMORY ATOMS" else "${atoms.size} REAL ATOMS · DRAG ROTATE · PINCH ZOOM", micro = true)
                 IText(
                     if (atoms.isEmpty()) "这里还没有真实原子记忆。"
-                    else "真实记忆沿时间从核心向外生长；大小与亮度只读取 importance、activation、浮现和主动召回记录。",
+                    else if (galaxies.isEmpty()) {
+                        "还没有建立星系：真实记忆暂时沿一条时间银河展开。建立 Galaxy 后，同一原子可在多个星系拥有视觉投影，未归类的继续作为游离星。"
+                    } else {
+                        "全局星图按真实 Galaxy 分组；每个星系内部仍按时间从核心向外生长，多归属不复制 MemoryAtom，游离星也不会被强行分类。"
+                    },
                     t.bodySmall,
                 )
             }
