@@ -143,6 +143,7 @@ import me.rerere.rikkahub.ui.pages.imggen.ImageGenPage
 import me.rerere.rikkahub.ui.pages.log.LogPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxPage
+import me.rerere.rikkahub.ui.pages.mailbox.MailboxSettingsPage
 import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
@@ -693,6 +694,10 @@ class RouteActivity : ComponentActivity() {
                                 MailboxLetterPage(id = key.id)
                             }
 
+                            entry<Screen.MailboxSettings> { key ->
+                                MailboxSettingsPage(section = key.section)
+                            }
+
                             entry<Screen.Chat>(
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
@@ -1161,6 +1166,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class MailboxLetter(val id: String) : Screen
+
+    @Serializable
+    data class MailboxSettings(val section: String = "") : Screen
 
     @Serializable
     data class Chat(
