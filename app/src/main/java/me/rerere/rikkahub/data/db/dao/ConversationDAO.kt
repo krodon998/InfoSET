@@ -85,6 +85,9 @@ interface ConversationDAO {
     @Query("SELECT EXISTS(SELECT 1 FROM conversationentity WHERE id = :id)")
     suspend fun existsById(id: String): Boolean
 
+    @Query("SELECT EXISTS(SELECT 1 FROM conversationentity WHERE id = :id AND assistant_id = :assistantId)")
+    suspend fun belongsToAssistant(id: String, assistantId: String): Boolean
+
     @Insert
     suspend fun insert(conversation: ConversationEntity)
 

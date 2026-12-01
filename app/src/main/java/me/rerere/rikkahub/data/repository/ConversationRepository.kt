@@ -316,6 +316,24 @@ class ConversationRepository(
         return conversationDAO.existsById(uuid.toString())
     }
 
+    suspend fun belongsToAssistant(id: Uuid, assistantId: Uuid): Boolean =
+        conversationDAO.belongsToAssistant(id.toString(), assistantId.toString())
+
+    /** A display page cannot be passed to the whole-conversation write methods. */
+    suspend fun readTimelinePage(id: Uuid, before: Uuid? = null): ChatTimelinePage = database.withTransaction {
+        val conversationId = id.toString()
+        val rows = if (before == null) {
+            messageNodeDAO.getLatestTimelineNodes(conversationId)
+        } else {
+            messageNodeDAO.getOlderTimelineNodes(conversationId, before.toString())
+        }
+        if (rows.isEmpty()) return@withTransaction ChatTimelinePage(emptyList(), null)
+        val keys = rows.map { NodeFavoriteAdapter.buildRefKey(conversationId, it.id) }
+        val favorites = favoriteDAO.getExistingRefKeys(keys).toSet()
+        val nodes = rows.indices.reversed().map { index -> rows[index].toMessageNode(keys[index] in favorites) }
+        ChatTimelinePage(nodes.filter { it.messages.isNotEmpty() }, Uuid.parse(rows.last().id))
+    }
+
     suspend fun countConversations(): Int {
         return conversationDAO.countAll()
     }
@@ -620,18 +638,7 @@ class ConversationRepository(
                 }
                 if (page.isEmpty()) break
                 page.forEach { entity ->
-                    val payload = decodeMessageNodePayload(entity.messages)
-                    val messages = payload.messages.map { it.sealPrivateVaultParts() }
-                    val nodeId = Uuid.parse(entity.id)
-                    nodes.add(
-                        MessageNode(
-                            id = nodeId,
-                            messages = messages,
-                            selectIndex = entity.selectIndex,
-                            reactions = payload.reactions,
-                            isFavorite = favoriteNodeIds.contains(nodeId)
-                        )
-                    )
+                    nodes.add(entity.toMessageNode(Uuid.parse(entity.id) in favoriteNodeIds))
                 }
                 offset += page.size
             }
@@ -661,6 +668,19 @@ internal data class PersistedMessageNodePayload(
     val messages: List<UIMessage>,
     val reactions: List<MessageReaction> = emptyList(),
 )
+
+data class ChatTimelinePage(val nodes: List<MessageNode>, val oldestNodeId: Uuid?)
+
+private fun MessageNodeEntity.toMessageNode(isFavorite: Boolean): MessageNode {
+    val payload = decodeMessageNodePayload(messages)
+    return MessageNode(
+        id = Uuid.parse(id),
+        messages = payload.messages.map { it.sealPrivateVaultParts() },
+        selectIndex = selectIndex,
+        reactions = payload.reactions,
+        isFavorite = isFavorite,
+    )
+}
 
 internal fun encodeMessageNodePayload(
     messages: List<UIMessage>,

@@ -662,7 +662,7 @@ class RouteActivity : ComponentActivity() {
                                     val candidates = listOfNotNull(saved, initialChatScreen.id).distinct()
                                     val existing = candidates.firstOrNull { candidate ->
                                         val id = runCatching { Uuid.parse(candidate) }.getOrNull()
-                                        id != null && conversations.getConversationById(id)?.assistantId == owner
+                                        id != null && conversations.belongsToAssistant(id, owner)
                                     }
                                     val id = existing ?: conversations.getConversationsOfAssistantPage(owner, 0, 1)
                                         .items.firstOrNull()?.id?.toString() ?: Uuid.random().toString()

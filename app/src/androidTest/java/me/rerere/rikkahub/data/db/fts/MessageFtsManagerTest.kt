@@ -69,6 +69,24 @@ class MessageFtsManagerTest {
     }
 
     @Test(timeout = 90_000)
+    fun openingTimelinePagePreservesAllStoredNodes() = runBlocking {
+        val original = conversation("paging", *(0 until 131).map { UIMessage.user("message $it") }.toTypedArray())
+        repository.insertConversation(original)
+        val id = original.id
+        val dao = database.messageNodeDao()
+        val stored = dao.getNodesOfConversation(id.toString())
+        assertTrue(repository.belongsToAssistant(id, assistantId))
+        assertFalse(repository.belongsToAssistant(id, Uuid.random()))
+
+        val latest = repository.readTimelinePage(id)
+        assertEquals(original.messageNodes.takeLast(64).map { it.id }, latest.nodes.map { it.id })
+        assertEquals(latest.nodes.first().id, latest.oldestNodeId)
+        val older = repository.readTimelinePage(id, checkNotNull(latest.oldestNodeId))
+        assertEquals(original.messageNodes.drop(3).take(64).map { it.id }, older.nodes.map { it.id })
+        assertEquals(stored, dao.getNodesOfConversation(id.toString()))
+    }
+
+    @Test(timeout = 90_000)
     fun savingOnlyRewritesChangedMessages() = runBlocking {
         val apple = UIMessage.user("apple pie")
         val banana = UIMessage.assistant("banana split")
