@@ -2141,6 +2141,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_settings_badge">软件角标</string>
   <string name="infoos_settings_show_details">显示通知详情</string>
   <string name="infoos_settings_chat">聊天</string>
+  <string name="infoos_settings_now">此刻</string>
   <string name="infoos_settings_mailbox">信箱</string>
   <string name="infoos_settings_settings_app">设置</string>
   <string name="infoos_notification_hidden_content">新消息</string>
