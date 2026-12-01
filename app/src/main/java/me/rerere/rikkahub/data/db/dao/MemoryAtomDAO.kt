@@ -79,6 +79,15 @@ interface MemoryAtomDAO {
     ): List<String>
 
     @Query(
+        "SELECT DISTINCT atom_id FROM memory_atom_source " +
+            "WHERE source_kind = :sourceKind AND source_ref IN (:sourceRefs) ORDER BY atom_id"
+    )
+    suspend fun getAtomIdsBySourcesAcrossMemories(
+        sourceKind: String,
+        sourceRefs: List<String>,
+    ): List<String>
+
+    @Query(
         "DELETE FROM memory_atom_source WHERE atom_id = :atomId " +
             "AND source_kind = :sourceKind AND source_ref IN (:sourceRefs)"
     )

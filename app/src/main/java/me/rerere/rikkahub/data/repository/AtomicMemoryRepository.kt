@@ -131,11 +131,9 @@ class AtomicMemoryRepository(
         val edgeIds = if (memoryId != null) {
             dao.getAtomIdsBySources(memoryId, sourceKind, cleanRefs)
         } else {
-            cleanRefs.flatMap { ref ->
-                // Chat deletion is global across memory libraries because a conversation can be copied
-                // between private/global scopes while retaining the same stable message provenance.
-                dao.getAtomsBySourceAcrossMemories(sourceKind, ref).map { it.id }
-            }
+            // Chat deletion is global across memory libraries because a conversation can be copied
+            // between private/global scopes while retaining the same stable message provenance.
+            dao.getAtomIdsBySourcesAcrossMemories(sourceKind, cleanRefs)
         }
         val primary = if (memoryId != null) {
             cleanRefs.flatMap { ref -> dao.getAtomsBySource(memoryId, sourceKind, ref) }
