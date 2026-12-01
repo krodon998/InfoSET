@@ -73,12 +73,17 @@ internal fun MomentOwnerActions(
 @Composable
 internal fun MomentArchive(vm: SoftwareHomeVM) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     QuietAction("我的归档", { open = true })
     if (!open) return
     val posts by vm.archived.collectAsStateWithLifecycle(initialValue = null)
+    posts?.firstOrNull { it.id == selectedId }?.let { selected ->
+        ArchivedMomentPreview(selected) { selectedId = null }
+        return
+    }
     AlertDialog(
         containerColor = Infoset.palette.paper,
-        onDismissRequest = { open = false },
+        onDismissRequest = { open = false; selectedId = null },
         title = { IText("我的归档", Infoset.type.title) },
         text = { Column {
             if (posts == null) IText("正在读取…", Infoset.type.body)
@@ -86,11 +91,12 @@ internal fun MomentArchive(vm: SoftwareHomeVM) {
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 items(posts.orEmpty(), key = { it.id }) { post ->
                     IText(post.body ?: "附件动态", Infoset.type.body, maxLines = 3)
+                    QuietAction("查看原帖", { selectedId = post.id })
                     QuietAction("恢复到时间线", { vm.restore(post.id) }, enabled = !vm.restoring)
                 }
             }
             if (vm.restoreFailed) IText("恢复失败，请重试。", Infoset.type.bodySmall)
         } },
-        confirmButton = { QuietAction("关闭", { open = false }) },
+        confirmButton = { QuietAction("关闭", { open = false; selectedId = null }) },
     )
 }
