@@ -60,6 +60,7 @@ data class HomeSignals(
 /** Where an object was picked up; it decides which thumbnail the photo flies back to. */
 object ObjectSource {
     const val TIMELINE = "timeline"
+    const val MOMENT = "moment"
     const val ORBIT = "orbit"
     const val CHAT = "chat"
 }

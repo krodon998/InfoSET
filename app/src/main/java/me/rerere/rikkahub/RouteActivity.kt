@@ -117,6 +117,7 @@ import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
 import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
 import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
+import me.rerere.rikkahub.ui.pages.software.MomentPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
 import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
@@ -615,10 +616,9 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SetMoments> {
                                 NavObjectContinuity {
-                                    SoftwareHomePage(
+                                    MomentPage(
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
-                                        momentsOnly = true,
-                                        onOpenMoment = { id -> backStack.add(Screen.SoftwareMoment(id)) },
+                                        onOpenMoment = { id, source -> backStack.add(Screen.SoftwareMoment(id, source)) },
                                         onOpenChat = { axisOrigin = axis; axis = SetAxis.CHAT },
                                         onOpenHabitat = { backStack.add(Screen.Habitat) },
                                         onOpenMailbox = { backStack.add(Screen.Mailbox) },
@@ -644,7 +644,11 @@ class RouteActivity : ComponentActivity() {
                                         onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
                                         onOpenTask = { id -> backStack.add(Screen.TaskSource(key.postId, id)) },
                                         source = key.source,
-                                        backLabel = if (key.source == "chat") "聊天" else "此间",
+                                        backLabel = when (key.source) {
+                                            "chat" -> "聊天"
+                                            "moment" -> "此刻"
+                                            else -> "此间"
+                                        },
                                     )
                                 }
                             }
