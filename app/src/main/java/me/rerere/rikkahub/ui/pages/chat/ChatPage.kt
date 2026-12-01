@@ -53,6 +53,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
@@ -327,11 +328,23 @@ private fun ChatPageContent(
             .mapNotNull { it.infoSetQuestionnaireAnswerOrNull() }
             .associateBy { it.questionnaireId }
     }
-    val questionnaireHandler = remember(vm, questionnaireAnswers) {
+    val questionnairePrompts = remember(conversation.currentMessages) {
+        conversation.currentMessages
+            .asSequence()
+            .flatMap { it.parts.asSequence() }
+            .filterIsInstance<UIMessagePart.Notice>()
+            .mapNotNull { it.infoSetQuestionnaireOrNull() }
+            .associateBy { it.id }
+    }
+    val questionnaireHandler = remember(vm, questionnaireAnswers, questionnairePrompts) {
         ChatQuestionnaireHandler(
             answerFor = questionnaireAnswers::get,
+            promptFor = questionnairePrompts::get,
             onSubmit = { questionnaire, answer ->
                 vm.handleQuestionnaireAnswer(questionnaire, answer)
+            },
+            onCommitDraft = { questionnaire ->
+                vm.handleQuestionnaire(questionnaire, requestResponse = false)
             },
         )
     }

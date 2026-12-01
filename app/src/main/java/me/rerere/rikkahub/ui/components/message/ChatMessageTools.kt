@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.data.ai.tools.NowToolNames
+import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
 import me.rerere.ai.core.isPrivateVaultTool
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.infoSetQuestionnaireDraftOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
@@ -149,6 +151,19 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     if (tool.toolName == ASK_USER_TOOL_NAME) {
         AskUserToolStep(tool = tool, loading = loading, onToolAnswer = onToolAnswer)
         return
+    }
+
+    if (tool.toolName == QuestionnaireToolNames.PRESENT && tool.isExecuted) {
+        val draft = remember(tool) {
+            tool.output
+                .filterIsInstance<UIMessagePart.Notice>()
+                .mapNotNull { it.infoSetQuestionnaireDraftOrNull() }
+                .firstOrNull()
+        }
+        if (draft != null) {
+            ChatQuestionnaireDraftCard(questionnaire = draft)
+            return
+        }
     }
 
     val renderer = remember(tool.toolName) { ToolUIRegistry.resolve(tool.toolName) }
