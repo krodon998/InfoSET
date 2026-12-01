@@ -15,6 +15,12 @@ class BackupScopeTest {
     }
 
     @Test
+    fun memoryBackupCarriesGalaxyClassification() {
+        assertTrue(InfoSetBackupApp.MEMORY.tables.contains("memory_galaxy"))
+        assertTrue(InfoSetBackupApp.MEMORY.tables.contains("memory_galaxy_membership"))
+    }
+
+    @Test
     fun singleAppSelectionKeepsStableIdentity() {
         val selection = BackupSelection(
             categories = listOf(BackupCategory.APP_DATA),
