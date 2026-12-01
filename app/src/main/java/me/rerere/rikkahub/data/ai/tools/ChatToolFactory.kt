@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
@@ -52,6 +53,7 @@ class ChatToolFactory(
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
+    private val habitatRoomRepository: HabitatRoomRepository,
     private val objectReferenceRepository: ObjectReferenceRepository,
     private val crossAppOperationRepository: CrossAppOperationRepository,
     private val navigationOriginRepository: NavigationOriginRepository,
@@ -96,6 +98,7 @@ class ChatToolFactory(
             )
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
+            addAll(buildHabitatRoomTools(habitatRoomRepository))
             addAll(buildObjectReferenceTools(assistant = assistant, repository = objectReferenceRepository))
             addAll(buildCrossAppOperationTools(assistant = assistant, repository = crossAppOperationRepository))
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
