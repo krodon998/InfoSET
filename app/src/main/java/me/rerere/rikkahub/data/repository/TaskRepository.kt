@@ -6,11 +6,11 @@ import me.rerere.rikkahub.data.db.entity.TaskEntity
 class TaskRepository(private val dao: TaskDAO) {
     fun observeOwned(actor: String) = dao.observeOwned(actor)
 
-    suspend fun create(actor: String, id: String, title: String) {
+    suspend fun create(actor: String, id: String, title: String, parentId: String? = null) {
         val text = title.trim()
         require(actor.isNotBlank() && id.isNotBlank() && text.isNotEmpty())
-        val task = TaskEntity(id, actor, text, System.currentTimeMillis(), creationZone = java.time.ZoneId.systemDefault().id)
-        if (dao.insert(task) == -1L) check(dao.owned(actor, id)?.title == text)
+        val task = TaskEntity(id, actor, text, System.currentTimeMillis(), creationZone = java.time.ZoneId.systemDefault().id, parentTaskId = parentId)
+        dao.createTask(task)
     }
 
     suspend fun edit(actor: String, id: String, title: String, scheduled: java.time.LocalDate?, due: java.time.LocalDateTime?, zone: java.time.ZoneId) {
@@ -26,9 +26,9 @@ class TaskRepository(private val dao: TaskDAO) {
         check(dao.edit(actor, id, text, scheduled?.toString(), instant, effectiveZone.id) == 1)
     }
 
-    suspend fun complete(actor: String, id: String) {
-        if (dao.complete(actor, id, System.currentTimeMillis()) == 0) {
-            check(dao.owned(actor, id)?.completedAt != null)
-        }
-    }
+    suspend fun complete(actor: String, id: String) = dao.setCompleted(actor, id, true, System.currentTimeMillis())
+
+    suspend fun reopen(actor: String, id: String) = dao.setCompleted(actor, id, false, System.currentTimeMillis())
+
+    suspend fun retire(actor: String, id: String, delete: Boolean) = dao.retire(actor, id, delete, System.currentTimeMillis())
 }

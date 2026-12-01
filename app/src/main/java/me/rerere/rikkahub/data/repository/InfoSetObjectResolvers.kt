@@ -61,3 +61,18 @@ class MailboxLetterObjectResolver(
         )
     }
 }
+
+class TaskObjectResolver(private val dao: me.rerere.rikkahub.data.db.dao.TaskDAO) : ObjectSourceResolver {
+    override val sourceAppId = "infoset.todo"
+    override val objectType = "task"
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val task = dao.owned(requestingActorId, ref.objectId) ?: return null
+        return when {
+            task.deletedAt != null -> ObjectResolution(ref, ObjectAvailability.DELETED, "已删除")
+            task.archivedAt != null -> ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
+            else -> ObjectResolution(ref, ObjectAvailability.AVAILABLE, task.title,
+                if (task.completedAt == null) "未完成" else "已完成")
+        }
+    }
+}

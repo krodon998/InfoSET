@@ -99,6 +99,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         ActivityJournalEntity::class,
         SharedStateEventEntity::class,
         TaskEntity::class,
+        me.rerere.rikkahub.data.db.entity.TaskTransition::class,
         DynamicPostEntity::class,
         DynamicPostObjectEntity::class,
         DynamicPostInteractionEntity::class,
@@ -115,7 +116,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
     ],
-    version = 49,
+    version = 50,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -153,6 +154,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 46, to = 47),
         AutoMigration(from = 47, to = 48),
         AutoMigration(from = 48, to = 49),
+        AutoMigration(from = 49, to = 50),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)

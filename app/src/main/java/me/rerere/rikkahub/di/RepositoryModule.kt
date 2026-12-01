@@ -110,6 +110,7 @@ val repositoryModule = module {
             listOf(
                 DynamicPostObjectResolver(get()),
                 MailboxLetterObjectResolver(get()),
+                me.rerere.rikkahub.data.repository.TaskObjectResolver(get<AppDatabase>().taskDao()),
             )
         )
     }

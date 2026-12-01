@@ -203,6 +203,18 @@ class ConverterJourneyTest {
             compose.onNode(hasText("创建待办")).performClick()
             awaitNode(hasText(title))
             val id = runBlocking { tasks.observeOwned(actor).first().single { it.title == title }.id }
+            suspend fun idOf(label: String) = tasks.observeOwned(actor).first { rows ->
+                rows.any { it.title == label }
+            }.single { it.title == label }.id
+            fun addChild(parent: String, label: String): String {
+                compose.onNode(hasTestTag("todo.actions." + parent)).performScrollTo().performClick()
+                compose.onNode(hasText("添加子项")).performClick()
+                compose.onNode(hasText("子项名称")).performTextInput(label)
+                compose.onNode(hasText("创建", substring = false)).performClick()
+                return runBlocking { kotlinx.coroutines.withTimeout(10_000) { idOf(label) } }
+            }
+            val branchId = addChild(id, title + " branch")
+            val leafId = addChild(branchId, title + " leaf")
             compose.onNode(hasTestTag("todo.edit." + id)).performClick()
             compose.onNode(hasText("计划日期 YYYY-MM-DD")).performTextInput("2026-12-02")
             compose.onNode(hasText("截止 YYYY-MM-DD HH:mm")).performTextInput("2026-12-01 00:00")
@@ -212,6 +224,8 @@ class ConverterJourneyTest {
             compose.onNode(hasTestTag("todo.complete." + id)).performClick()
             compose.onNode(hasTestTag("todo.list.COMPLETED")).performClick()
             awaitNode(hasTestTag("todo.done." + id))
+            val completeTree = runBlocking { tasks.observeOwned(actor).first() }.associateBy { it.id }
+            org.junit.Assert.assertTrue(listOf(id, branchId, leafId).all { completeTree[it]?.completedAt != null })
             fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             back()
             awaitNode(expanded)

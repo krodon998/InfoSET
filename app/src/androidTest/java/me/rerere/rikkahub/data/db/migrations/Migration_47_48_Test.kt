@@ -19,6 +19,44 @@ class Migration_47_48_Test {
     @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(),
         AppDatabase::class.java, emptyList(), RequerySQLiteOpenHelperFactory())
 
+    @Test fun v49TaskTreeRollsBackAndSurvivesReopen() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "tree-v49-" + UUID.randomUUID()
+        try {
+            helper.createDatabase(name, 49).use { old ->
+                old.execSQL("""INSERT INTO todo_task(id, ownerId, title, createdAt, creationZone, scheduledFor, dueAt)
+                    VALUES ('root', 'fixture', 'Synthetic root', 1, 'UTC', '2026-12-01', 42)""")
+            }
+            val db = AppDatabaseFactory.create(context, name)
+            try {
+                val repo = TaskRepository(db.taskDao())
+                repo.create("fixture", "branch", "Synthetic branch", "root")
+                repo.create("fixture", "leaf", "Synthetic leaf", "branch")
+                val sql = db.openHelper.writableDatabase
+                sql.execSQL("""CREATE TRIGGER interrupt_tree BEFORE INSERT ON todo_transition WHEN NEW.taskId = 'leaf'
+                    BEGIN SELECT RAISE(ABORT, 'synthetic interruption'); END""")
+                assertTrue(runCatching { repo.complete("fixture", "root") }.isFailure)
+                assertTrue(repo.observeOwned("fixture").first().all { it.completedAt == null })
+                sql.query("SELECT COUNT(*) FROM todo_transition").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(0, it.getInt(0))
+                }
+                sql.execSQL("DROP TRIGGER interrupt_tree")
+                repo.complete("fixture", "root")
+                repo.reopen("fixture", "leaf")
+            } finally { db.close() }
+            val reopened = AppDatabaseFactory.create(context, name)
+            try {
+                val tasks = reopened.taskDao().observeOwned("fixture").first().associateBy { it.id }
+                assertTrue(tasks.values.all { it.completedAt == null })
+                assertEquals("branch", tasks.getValue("leaf").parentTaskId)
+                assertEquals("root", tasks.getValue("branch").parentTaskId)
+                assertEquals(42L, tasks.getValue("root").dueAt)
+                assertEquals("2026-12-01", tasks.getValue("root").scheduledFor)
+            } finally { reopened.close() }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun legacyTaskKeepsIdentityAndCompletionWhenDatesAreEdited() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "legacy-dated-task-" + UUID.randomUUID()

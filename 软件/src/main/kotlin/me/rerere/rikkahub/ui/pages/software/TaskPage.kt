@@ -46,7 +46,26 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
             delay(1000)
         }
     }
-    val visible = tasks.orEmpty().filter { selected.includes(it, now) }
+    var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val matching = tasks.orEmpty().filter { selected.includes(it, now) }
+    val matchingIds = matching.mapTo(mutableSetOf()) { it.id }
+    val byParent = matching.groupBy { it.parentTaskId }
+    val depths = mutableMapOf<String, Int>()
+    val visible = buildList {
+        val stack = ArrayDeque<Pair<me.rerere.rikkahub.data.db.entity.TaskEntity, Int>>()
+        matching.filter { it.parentTaskId !in matchingIds }.asReversed().forEach { stack.addLast(it to 0) }
+        while (stack.isNotEmpty()) {
+            val (task, depth) = stack.removeLast()
+            add(task)
+            depths[task.id] = depth
+            if (task.id !in collapsed) byParent[task.id].orEmpty().asReversed().forEach { stack.addLast(it to depth + 1) }
+        }
+    }
+    var childParent by rememberSaveable { mutableStateOf<String?>(null) }
+    var childTitle by rememberSaveable { mutableStateOf("") }
+    var childId by rememberSaveable { mutableStateOf("") }
+    var retireId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun submit(action: suspend () -> Unit) {
         if (busy) return
@@ -63,6 +82,23 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
                 busy = false
             }
         }
+    }
+    childParent?.let { parent ->
+        AlertDialog(onDismissRequest = { if (!busy) childParent = null }, title = { Text("添加子项") },
+            text = { OutlinedTextField(childTitle, { childTitle = it }, singleLine = true, label = { Text("子项名称") }) },
+            confirmButton = { TextButton(enabled = !busy && childTitle.isNotBlank(), onClick = { submit {
+                repository.create(actor, childId, childTitle, parent)
+                collapsed = ArrayList(collapsed - parent)
+                childParent = null
+            } }) { Text("创建") } }, dismissButton = { TextButton(onClick = { childParent = null }) { Text("取消") } })
+    }
+    retireId?.let { id ->
+        val action = if (deleting) "删除" else "归档"
+        AlertDialog(onDismissRequest = { if (!busy) retireId = null }, title = { Text("确认" + action + "这项待办？") },
+            confirmButton = { TextButton(enabled = !busy, onClick = { submit {
+                repository.retire(actor, id, deleting)
+                retireId = null
+            } }) { Text(action) } }, dismissButton = { TextButton(onClick = { retireId = null }) { Text("取消") } })
     }
     editing?.let { id ->
         AlertDialog(onDismissRequest = { if (!busy) editing = null }, title = { Text("编辑待办") },
@@ -103,27 +139,52 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
         }
         if (visible.isEmpty()) item { Text(if (tasks == null) "读取中…" else "暂无待办") }
         items(visible, key = { it.id }) { task ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val overdue = task.isOverdue(now)
-                Column(Modifier.weight(1f)) {
-                    Text(task.title, color = if (overdue && selected == TaskList.PLANNED) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                    task.scheduledFor?.let { Text("计划 " + it) }
-                    task.dueAt?.let {
-                        val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone))
-                        Text((if (overdue) "已逾期 " else "截止 ") + time.toLocalDateTime().toString().replace('T', ' '))
+            Column(Modifier.padding(start = (depths.getValue(task.id).coerceAtMost(4) * 10).dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val overdue = task.isOverdue(now)
+                    Column(Modifier.weight(1f)) {
+                        Text(task.title, color = if (overdue && selected == TaskList.PLANNED) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                        task.scheduledFor?.let { Text("计划 " + it) }
+                        task.dueAt?.let {
+                            val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone))
+                            Text((if (overdue) "已逾期 " else "截止 ") + time.toLocalDateTime().toString().replace('T', ' '))
+                        }
+                    }
+                    TextButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
+                        failed = false
+                        editTitle = task.title
+                        scheduled = task.scheduledFor.orEmpty()
+                        zoneName = task.creationZone ?: ZoneId.systemDefault().id
+                        deadline = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.of(zoneName)).toLocalDateTime().toString().replace('T', ' ') }.orEmpty()
+                        editing = task.id
+                    }) { Text("编辑") }
+                    if (task.completedAt != null) Text("已完成", Modifier.testTag("todo.done." + task.id))
+                    else TextButton(modifier = Modifier.testTag("todo.complete." + task.id), enabled = !busy, onClick = { submit { repository.complete(actor, task.id) } }) {
+                        Text("完成")
                     }
                 }
-                TextButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
-                    failed = false
-                    editTitle = task.title
-                    scheduled = task.scheduledFor.orEmpty()
-                    zoneName = task.creationZone ?: ZoneId.systemDefault().id
-                    deadline = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.of(zoneName)).toLocalDateTime().toString().replace('T', ' ') }.orEmpty()
-                    editing = task.id
-                }) { Text("编辑") }
-                if (task.completedAt != null) Text("已完成", Modifier.testTag("todo.done." + task.id))
-                else TextButton(modifier = Modifier.testTag("todo.complete." + task.id), enabled = !busy, onClick = { submit { repository.complete(actor, task.id) } }) {
-                    Text("完成")
+                var expanded by remember { mutableStateOf(false) }
+                Row {
+                    if (!byParent[task.id].isNullOrEmpty()) TextButton(onClick = {
+                        collapsed = ArrayList(if (task.id in collapsed) collapsed - task.id else collapsed + task.id)
+                    }) { Text(if (task.id in collapsed) "展开子项" else "折叠子项") }
+                    Box {
+                        TextButton(modifier = Modifier.testTag("todo.actions." + task.id), onClick = { expanded = true }) { Text("任务操作") }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            DropdownMenuItem(text = { Text("添加子项") }, onClick = {
+                                expanded = false; childTitle = ""; childId = UUID.randomUUID().toString(); childParent = task.id
+                            })
+                            if (task.completedAt != null) DropdownMenuItem(text = { Text("重新打开") }, onClick = {
+                                expanded = false; submit { repository.reopen(actor, task.id) }
+                            })
+                            val leaf = tasks.orEmpty().none { it.parentTaskId == task.id }
+                            listOf(false, true).forEach { delete ->
+                                DropdownMenuItem(text = { Text(if (delete) "删除" else "归档") }, enabled = leaf, onClick = {
+                                    expanded = false; deleting = delete; retireId = task.id
+                                })
+                            }
+                        }
+                    }
                 }
             }
         }

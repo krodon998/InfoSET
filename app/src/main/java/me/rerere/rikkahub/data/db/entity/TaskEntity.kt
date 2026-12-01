@@ -15,4 +15,17 @@ data class TaskEntity(
     val creationZone: String? = null,
     val scheduledFor: String? = null,
     val dueAt: Long? = null,
+    val parentTaskId: String? = null,
+    val archivedAt: Long? = null,
+    val deletedAt: Long? = null,
+)
+
+@Entity(tableName = "todo_transition", indices = [Index("taskId")])
+data class TaskTransition(
+    @PrimaryKey(autoGenerate = true) val sequence: Long = 0,
+    val taskId: String,
+    val actor: String,
+    val timestamp: Long,
+    val action: String,
+    val source: String,
 )
