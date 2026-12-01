@@ -672,8 +672,9 @@ class RouteActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            // Legacy SetCore route now lands on the real 星核 / Daddy Home surface.
                             entry<Screen.SetCore> {
-                                SetDirectoryPage(SetAxis.CORE, { backStack.add(it) }, { axis = it })
+                                me.rerere.rikkahub.ui.pages.home.DaddyHomePage()
                             }
                             entry<Screen.SetArmillary> {
                                 SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, {
