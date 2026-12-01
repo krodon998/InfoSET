@@ -424,8 +424,14 @@ class ChatVM(
     }
 
     fun updateTitle(title: String) {
+        updateTitle(_conversationId, title)
+    }
+
+    fun updateTitle(conversationId: Uuid, title: String) {
+        val normalized = title.trim()
+        if (normalized.isEmpty()) return
         viewModelScope.launch {
-            chatService.updateTitle(_conversationId, title)
+            chatService.updateTitle(conversationId, normalized)
         }
     }
 
