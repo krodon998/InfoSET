@@ -72,6 +72,11 @@ class ArchiveBrowserTest {
 
         assertEquals(setOf(matching.id.toString(), branch.id.toString()), results.map { it.messageId }.toSet())
         assertTrue(results.all { it.partId != null })
+        assertTrue(results.all { it.branchCount == 2 })
+        assertEquals(0, results.single { it.messageId == matching.id.toString() }.branchIndex)
+        assertTrue(results.single { it.messageId == matching.id.toString() }.selectedBranch)
+        assertEquals(1, results.single { it.messageId == branch.id.toString() }.branchIndex)
+        assertTrue(!results.single { it.messageId == branch.id.toString() }.selectedBranch)
         assertEquals(branch.id.toString(), results.first().messageId)
     }
 }
