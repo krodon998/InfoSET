@@ -158,7 +158,9 @@ class ModelRoutingEngine(
         val quotaByProvider = mutableMapOf<kotlin.uuid.Uuid, ProviderRuntimeQuotaStatus>()
         for (ref in initial.routingSnapshot.candidates) {
             val provider = settings.providers.firstOrNull { it.id == ref.providerId } ?: continue
-            if (provider.id !in quotaByProvider) quotaByProvider[provider.id] = quota.status(provider)
+            if (provider.id !in quotaByProvider && availability.status(provider).ready) {
+                quotaByProvider[provider.id] = quota.status(provider)
+            }
         }
         val ready = initial.routingSnapshot.candidates.mapNotNull { ref ->
             val provider = settings.providers.firstOrNull { it.id == ref.providerId }

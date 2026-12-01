@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.runtime
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderQuota
@@ -41,9 +42,13 @@ class ProviderRuntimeQuotaRepository(
             ?.let { return it.status }
 
         val status = withTimeoutOrNull(QUERY_TIMEOUT_MS) {
-            runCatching {
-                providerManager.getProviderByType(provider).getQuota(provider)
-            }.getOrNull()?.toRuntimeStatus()
+            try {
+                providerManager.getProviderByType(provider).getQuota(provider)?.toRuntimeStatus()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
         } ?: UNKNOWN
 
         cache[provider.id] = CacheEntry(fingerprint, now, status)

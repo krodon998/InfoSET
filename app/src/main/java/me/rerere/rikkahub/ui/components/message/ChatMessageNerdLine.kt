@@ -235,7 +235,7 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
         if (usage.reasoningTokens > 0) UsageDetailRow("Reasoning tokens", usage.reasoningTokens.exact())
     }
     UsageDetailRow("Billing source", attempt.billingSource.displayName())
-    UsageDetailRow("费用", attempt.estimatedCostMicros?.asUsd() ?: "未知")
+    UsageDetailRow("计费", attempt.billingSource.costLabel(attempt.estimatedCostMicros))
 }
 
 private data class UsageSegment(val label: String, val tokens: Int, val color: Color)
@@ -459,6 +459,17 @@ private fun UIMessage.nerdStats(
 }
 
 private fun Int.exact(): String = NumberFormat.getIntegerInstance().format(this)
+
+private fun RuntimeBillingSource.costLabel(estimatedCostMicros: Long?): String = when (this) {
+    RuntimeBillingSource.SUBSCRIPTION ->
+        estimatedCostMicros?.let { "订阅覆盖 · 标价估算 ${it.asUsd()}" } ?: "订阅覆盖"
+    RuntimeBillingSource.API_ESTIMATE ->
+        estimatedCostMicros?.let { "API 标价估算 ${it.asUsd()}" } ?: "API 估算未知"
+    RuntimeBillingSource.API_CREDIT ->
+        estimatedCostMicros?.let { "API 赠金 · 标价估算 ${it.asUsd()}" } ?: "API 赠金"
+    RuntimeBillingSource.LOCAL -> "本地运行"
+    RuntimeBillingSource.UNKNOWN -> "未知"
+}
 
 private fun RuntimeBillingSource.displayName(): String = when (this) {
     RuntimeBillingSource.SUBSCRIPTION -> "subscription"

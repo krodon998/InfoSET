@@ -78,7 +78,7 @@ fun RuntimeTaskCostPage(taskId: String) {
                 }
                 item {
                     TaskFactCard(
-                        "费用",
+                        "标价估算合计",
                         value.estimatedCostMicros?.let(::taskUsd)
                             ?: if (value.hasUnknownCost) "未知（含无法可靠定价的调用）" else "\$0",
                     )
@@ -118,7 +118,10 @@ private fun AttemptCostCard(index: Int, attempt: RuntimeModelAttemptDetail) {
                 Text("Latency · ${usage.durationMs} ms", style = MaterialTheme.typography.bodySmall)
             }
             Text("Billing · ${attempt.billingSource.taskLabel()}", style = MaterialTheme.typography.bodySmall)
-            Text("费用 · ${attempt.estimatedCostMicros?.let(::taskUsd) ?: "未知"}", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "计费 · ${attempt.billingSource.costLabel(attempt.estimatedCostMicros)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text("开始 · ${Instant.ofEpochMilli(attempt.startedAt)}", style = MaterialTheme.typography.bodySmall)
             attempt.finishedAt?.let {
                 Text("结束 · ${Instant.ofEpochMilli(it)}", style = MaterialTheme.typography.bodySmall)
@@ -147,6 +150,17 @@ private fun RuntimeBillingSource.taskLabel(): String = when (this) {
     RuntimeBillingSource.API_CREDIT -> "API credit"
     RuntimeBillingSource.LOCAL -> "local"
     RuntimeBillingSource.UNKNOWN -> "unknown"
+}
+
+private fun RuntimeBillingSource.costLabel(estimatedCostMicros: Long?): String = when (this) {
+    RuntimeBillingSource.SUBSCRIPTION ->
+        estimatedCostMicros?.let { "订阅覆盖 · 标价估算 ${taskUsd(it)}" } ?: "订阅覆盖"
+    RuntimeBillingSource.API_ESTIMATE ->
+        estimatedCostMicros?.let { "API 标价估算 ${taskUsd(it)}" } ?: "API 估算未知"
+    RuntimeBillingSource.API_CREDIT ->
+        estimatedCostMicros?.let { "API 赠金 · 标价估算 ${taskUsd(it)}" } ?: "API 赠金"
+    RuntimeBillingSource.LOCAL -> "本地运行"
+    RuntimeBillingSource.UNKNOWN -> "未知"
 }
 
 private fun taskUsd(micros: Long): String =
