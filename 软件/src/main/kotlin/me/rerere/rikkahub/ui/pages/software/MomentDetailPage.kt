@@ -22,9 +22,12 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.pages.software.visual.CommentUi
 import me.rerere.rikkahub.ui.pages.software.visual.DetailComposerState
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.MomentDetailScreen
 import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
 import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -77,6 +80,7 @@ fun MomentDetailPage(
             line.row.id to d
         }
     }
+    var deleteTarget by remember { mutableStateOf<CommentUi?>(null) }
     val comments = lines.map { line ->
         CommentUi(
             id = line.row.id,
@@ -112,6 +116,21 @@ fun MomentDetailPage(
         }
     }
     SoftwareVisualHost {
+        deleteTarget?.let { target ->
+            androidx.compose.material3.AlertDialog(
+                containerColor = Infoset.palette.paper,
+                onDismissRequest = { if (!vm.changing) deleteTarget = null },
+                title = { IText("删除这条评论？", Infoset.type.title) },
+                text = { IText("正文会变成删除占位，原 commentId 和回复关系会保留。", Infoset.type.body) },
+                confirmButton = {
+                    QuietAction("删除", {
+                        vm.deleteComment(target.id)
+                        deleteTarget = null
+                    }, enabled = !vm.changing)
+                },
+                dismissButton = { QuietAction("取消", { deleteTarget = null }, enabled = !vm.changing) },
+            )
+        }
         MomentDetailScreen(
             moment = moment,
             loading = state == MomentState.Loading,
@@ -123,6 +142,7 @@ fun MomentDetailPage(
                 vm.choose(c.id)
                 scope.launch { runCatching { editor.requestFocus() } }
             },
+            onDeleteComment = if (vm.changing) null else ({ c -> deleteTarget = c }),
             list = list,
             composer = DetailComposerState(
                 text = text,

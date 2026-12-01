@@ -54,6 +54,9 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.repository.ActivityCategory
 import me.rerere.rikkahub.data.repository.ActivityPeriod
+import me.rerere.rikkahub.data.repository.ActivityRange
+import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -63,6 +66,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import java.time.Instant
 import java.time.ZoneId
@@ -80,6 +84,17 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
     val previewTitle by vm.previewTitle.collectAsStateWithLifecycle()
     val previewText by vm.previewText.collectAsStateWithLifecycle()
+    val crossAppOperations = koinInject<CrossAppOperationRepository>()
+    val pendingOperations by remember(crossAppOperations) {
+        crossAppOperations.observeWaitingForHumanCount()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val home = koinInject<DaddyHomeRepository>()
+    val runtimeNow = remember { System.currentTimeMillis() }
+    val runtimeActivities by remember(home, runtimeNow) {
+        home.observeActivities(ActivityRange(runtimeNow - 86_400_000L * 2, runtimeNow + 86_400_000L))
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val runningActivities = runtimeActivities.filter { it.result == "RUNNING" }.sortedByDescending { it.startedAt }
+    val latestFailure = runtimeActivities.filter { it.result == "FAILED" }.maxByOrNull { it.endedAt ?: it.startedAt }
     val githubMcpEnabled by vm.githubMcpEnabled.collectAsStateWithLifecycle()
     val chatGPTProvider by vm.chatGPTProvider.collectAsStateWithLifecycle()
     val providerLoginStatus by vm.providerLoginStatus.collectAsStateWithLifecycle()
@@ -122,6 +137,86 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                         identity = accountTitle(status),
                         auditCount = audit.size,
                     )
+                }
+            }
+
+            item("pending-operations") {
+                SectionTitle("待处理")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                pendingOperations?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "正在读取…",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                "跨应用写入、移动等需要本人决定的操作都在这里审阅。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(onClick = { navController.navigate(Screen.CrossAppOperations) }) {
+                            Text("审阅")
+                        }
+                    }
+                }
+            }
+
+            item("runtime-status") {
+                SectionTitle("运行状态")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (runningActivities.isEmpty()) "当前没有运行中的任务"
+                            else "正在运行 · ${runningActivities.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        runningActivities.take(3).forEach { activity ->
+                            Text(
+                                activity.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        val failed = latestFailure
+                        if (failed != null) {
+                            Text(
+                                "最近故障 · " + failed.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            failed.failureReason?.takeIf { it.isNotBlank() }?.let {
+                                Text(
+                                    it.take(220),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { navController.navigate(Screen.ActivityDetail(failed.id)) }) {
+                                Text("查看故障详情")
+                            }
+                        } else {
+                            Text(
+                                "最近两天没有失败活动",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(onClick = { navController.navigate(Screen.ActivityJournal) }) {
+                            Text("全部活动账本")
+                        }
+                    }
                 }
             }
 

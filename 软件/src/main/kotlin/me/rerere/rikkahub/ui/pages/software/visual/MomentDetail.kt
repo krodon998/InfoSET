@@ -80,6 +80,7 @@ fun MomentDetailScreen(
     onBack: () -> Unit,
     comments: List<CommentUi>,
     onReply: (CommentUi) -> Unit,
+    onDeleteComment: ((CommentUi) -> Unit)? = null,
     list: LazyListState,
     composer: DetailComposerState,
     arrivedId: String?,
@@ -166,7 +167,13 @@ fun MomentDetailScreen(
                 }
                 itemsIndexed(comments, key = { _, it -> "comment:" + it.id }) { i, c ->
                     with(continuity) {
-                        CommentRow(c, arrived = c.id == arrivedId, onReply = { onReply(c) }, modifier = Modifier.animateItem().afterArrival(3 + i))
+                        CommentRow(
+                            c,
+                            arrived = c.id == arrivedId,
+                            onReply = { onReply(c) },
+                            onDelete = if (!c.aire && !c.deleted && onDeleteComment != null) ({ onDeleteComment(c) }) else null,
+                            modifier = Modifier.animateItem().afterArrival(3 + i),
+                        )
                     }
                 }
             }
@@ -224,7 +231,13 @@ private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, on
 }
 
 @Composable
-private fun CommentRow(c: CommentUi, arrived: Boolean, onReply: () -> Unit, modifier: Modifier) {
+private fun CommentRow(
+    c: CommentUi,
+    arrived: Boolean,
+    onReply: () -> Unit,
+    onDelete: (() -> Unit)?,
+    modifier: Modifier,
+) {
     val p = Infoset.palette
     val t = Infoset.type
     val env = Infoset.env
@@ -275,7 +288,12 @@ private fun CommentRow(c: CommentUi, arrived: Boolean, onReply: () -> Unit, modi
             }
             IText(if (c.deleted) "这条评论已删除" else c.text.orEmpty(), if (c.deleted) t.bodySmall.copy(color = p.ink3) else t.body)
         }
-        if (!c.deleted) QuietAction("回复", onReply)
+        if (!c.deleted) {
+            Column(horizontalAlignment = Alignment.End) {
+                QuietAction("回复", onReply)
+                if (onDelete != null) QuietAction("删除", onDelete, color = p.ink3)
+            }
+        }
     }
 }
 

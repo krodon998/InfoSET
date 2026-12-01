@@ -75,6 +75,13 @@ interface MailboxLetterDAO {
     @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id AND source != 'user_sent' LIMIT 1")
     suspend fun getReferenceAvailability(id: String): LetterReferenceAvailability?
 
+    /** Safe projection for a future letter addressed to one assistant. No body crosses this query. */
+    @Query(
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE id = :id AND source = 'user_sent' AND source_ref = :recipientId LIMIT 1"
+    )
+    suspend fun getRecipientAvailability(id: String, recipientId: String): LetterReferenceAvailability?
+
     @Query(
         "UPDATE mailbox_letters SET opened_at = :openedAt " +
             "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at IS NULL AND unlock_at <= :openedAt"

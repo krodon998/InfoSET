@@ -8,8 +8,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+import me.rerere.rikkahub.data.repository.DynamicPostObjectDraft
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 
@@ -20,6 +23,9 @@ class SoftwareHomeVM(
 ) : ViewModel() {
     val timeline = posts.observePublishedRows()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val drafts = posts.observeDrafts(INFOSET_USER_ACTOR_ID)
+    val scheduled = posts.observeScheduled(INFOSET_USER_ACTOR_ID)
+    val editingDraftId = state.getStateFlow<String?>("editingDraftId", null)
     val taskId = state.getStateFlow<String?>("taskId", null)
 
     fun selectTask(id: String?) {
@@ -62,6 +68,250 @@ class SoftwareHomeVM(
     }
 
     val archived = posts.observeArchived(INFOSET_USER_ACTOR_ID)
+
+    var draftBusy by mutableStateOf(false)
+        private set
+    var draftFailed by mutableStateOf(false)
+        private set
+
+    fun saveDraft(authorLabel: String, files: me.rerere.rikkahub.data.files.FilesManager? = null) {
+        if (publishing || importingVideo || draftBusy) return
+        draftBusy = true
+        draftFailed = false
+        viewModelScope.launch {
+            try {
+                val objects = composerObjects(files)
+                val text = draft.value.trim()
+                require(text.isNotEmpty() || objects.isNotEmpty())
+                val id = editingDraftId.value
+                if (id == null) {
+                    posts.createDraft(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects)
+                } else {
+                    posts.updatePending(
+                        postId = id,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        body = text,
+                        objects = objects,
+                        scheduledAt = null,
+                    )
+                }
+                clearComposer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                draftFailed = true
+            } finally {
+                draftBusy = false
+            }
+        }
+    }
+
+    fun loadDraft(id: String) {
+        if (publishing || importingVideo || draftBusy) return
+        draftBusy = true
+        draftFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.DRAFT && post.deletedAt == null)
+                val objects = posts.observeObjects(id).first()
+                state["draft"] = post.body.orEmpty()
+                state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
+                state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
+                state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                state["editingDraftId"] = id
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                draftFailed = true
+            } finally {
+                draftBusy = false
+            }
+        }
+    }
+
+    fun publishDraft(id: String) {
+        if (publishing || draftBusy) return
+        draftBusy = true
+        draftFailed = false
+        viewModelScope.launch {
+            try {
+                posts.publishPending(id, INFOSET_USER_ACTOR_ID)
+                if (editingDraftId.value == id) clearComposer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                draftFailed = true
+            } finally {
+                draftBusy = false
+            }
+        }
+    }
+
+    fun deleteDraft(id: String) {
+        if (publishing || draftBusy) return
+        draftBusy = true
+        draftFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.DRAFT)
+                posts.deletePost(id, INFOSET_USER_ACTOR_ID)
+                if (editingDraftId.value == id) clearComposer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                draftFailed = true
+            } finally {
+                draftBusy = false
+            }
+        }
+    }
+
+    var scheduleBusy by mutableStateOf(false)
+        private set
+    var scheduleFailed by mutableStateOf(false)
+        private set
+
+    fun scheduleCurrent(
+        authorLabel: String,
+        scheduledAt: Long,
+        files: me.rerere.rikkahub.data.files.FilesManager? = null,
+    ) {
+        if (publishing || importingVideo || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val objects = composerObjects(files)
+                val text = draft.value.trim()
+                require(text.isNotEmpty() || objects.isNotEmpty())
+                val editing = editingDraftId.value
+                if (editing == null) {
+                    posts.schedule(
+                        authorId = INFOSET_USER_ACTOR_ID,
+                        authorLabel = authorLabel,
+                        scheduledAt = scheduledAt,
+                        body = text,
+                        objects = objects,
+                    )
+                } else {
+                    posts.updatePending(
+                        postId = editing,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        body = text,
+                        objects = objects,
+                        scheduledAt = scheduledAt,
+                    )
+                }
+                clearComposer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun reschedule(id: String, scheduledAt: Long) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                posts.updatePending(
+                    postId = id,
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    body = post.body,
+                    objects = null,
+                    scheduledAt = scheduledAt,
+                    timeZoneId = post.originalTimeZoneId,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun cancelScheduleToDraft(id: String, continueEditing: Boolean) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                val objects = if (continueEditing) posts.observeObjects(id).first() else emptyList()
+                posts.updatePending(
+                    postId = id,
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    body = post.body,
+                    objects = null,
+                    scheduledAt = null,
+                )
+                if (continueEditing) {
+                    state["draft"] = post.body.orEmpty()
+                    state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
+                    state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
+                    state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                    state["editingDraftId"] = id
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun publishScheduledNow(id: String) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                posts.publishPending(id, INFOSET_USER_ACTOR_ID)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun deleteScheduled(id: String) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED)
+                posts.deletePost(id, INFOSET_USER_ACTOR_ID)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
     var restoring by mutableStateOf(false)
         private set
     var restoreFailed by mutableStateOf(false)
@@ -98,32 +348,27 @@ class SoftwareHomeVM(
 
     fun publish(authorLabel: String, files: me.rerere.rikkahub.data.files.FilesManager? = null) {
         val text = draft.value.trim()
-        val selectedTask = taskId.value
-        val path = photo.value
-        val videoPath = video.value
-        if (publishing || importingVideo || (text.isEmpty() && path == null && videoPath == null && selectedTask == null)) return
+        if (publishing || importingVideo || draftBusy) return
         publishing = true
         publishFailed = false
         viewModelScope.launch {
             try {
-                val objects = path?.let {
-                    val source = requireNotNull(files?.getByRelativePath(it))
-                    require(source.isMomentPhoto())
-                    val readable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        requireNotNull(files).readableMomentImage(source) != null
-                    }
-                    check(readable)
-                    listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("PHOTO", source.relativePath))
-                }.orEmpty()
-                val videos = videoPath?.let {
-                    check(files?.storedMomentVideo(it) != null)
-                    listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("VIDEO", it))
-                }.orEmpty()
-                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects + videos + listOfNotNull(selectedTask?.let { requireNotNull(taskReferences).member(it) }))
-                state.set<String?>("taskId", null)
-                state.set<String?>("video", null)
-                state.set<String?>("photo", null)
-                state["draft"] = ""
+                val objects = composerObjects(files)
+                require(text.isNotEmpty() || objects.isNotEmpty())
+                val editing = editingDraftId.value
+                if (editing == null) {
+                    posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects)
+                } else {
+                    posts.updatePending(
+                        postId = editing,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        body = text,
+                        objects = objects,
+                        scheduledAt = null,
+                    )
+                    posts.publishPending(editing, INFOSET_USER_ACTOR_ID)
+                }
+                clearComposer()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -132,5 +377,36 @@ class SoftwareHomeVM(
                 publishing = false
             }
         }
+    }
+
+    private suspend fun composerObjects(
+        files: me.rerere.rikkahub.data.files.FilesManager?,
+    ): List<DynamicPostObjectDraft> {
+        val selectedTask = taskId.value
+        val path = photo.value
+        val videoPath = video.value
+        val photos = path?.let {
+            val source = requireNotNull(files?.getByRelativePath(it))
+            require(source.isMomentPhoto())
+            val readable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                requireNotNull(files).readableMomentImage(source) != null
+            }
+            check(readable)
+            listOf(DynamicPostObjectDraft("PHOTO", source.relativePath))
+        }.orEmpty()
+        val videos = videoPath?.let {
+            check(files?.storedMomentVideo(it) != null)
+            listOf(DynamicPostObjectDraft("VIDEO", it))
+        }.orEmpty()
+        val tasks = listOfNotNull(selectedTask?.let { requireNotNull(taskReferences).member(it) })
+        return photos + videos + tasks
+    }
+
+    private fun clearComposer() {
+        state.set<String?>("editingDraftId", null)
+        state.set<String?>("taskId", null)
+        state.set<String?>("video", null)
+        state.set<String?>("photo", null)
+        state["draft"] = ""
     }
 }
