@@ -3,7 +3,10 @@ package me.rerere.rikkahub.data.runtime
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
@@ -63,18 +66,30 @@ class ModelRoutingEngine(
     private val runtimeStore: RuntimeExecutionStore,
     private val daddyHome: DaddyHomeRepository,
 ) {
+    val state: StateFlow<RuntimePersistedState> get() = runtimeStore.state
+
+    fun activeTask(operation: ModelOperation, checkpointRef: String): RuntimeTaskExecution? =
+        runtimeStore.state.value.tasks.asSequence()
+            .filter { it.operation == operation && it.checkpointRef == checkpointRef && it.status !in TERMINAL_STATUSES }
+            .maxByOrNull { it.updatedAt }
+
     suspend fun startTask(
         taskId: String,
         operation: ModelOperation,
         stepKey: String,
         checkpointRef: String? = null,
         requiredCapability: DaddyCapability? = null,
+        conversationId: kotlin.uuid.Uuid? = null,
+        preferredCandidate: ModelCandidateRef? = null,
+        requiredAbilities: Set<ModelAbility> = emptySet(),
+        requiredInputModalities: Set<Modality> = emptySet(),
     ): RuntimeTaskExecution {
         runtimeStore.task(taskId)?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
         settingsStore.awaitLoaded()
         val settings = settingsStore.settingsFlow.value
         val explicitPool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
         val now = System.currentTimeMillis()
+        val candidates = settings.resolveModelCandidates(operation).map { it.ref }.distinct()
         val task = RuntimeTaskExecution(
             taskId = taskId,
             operation = operation,
@@ -84,13 +99,17 @@ class ModelRoutingEngine(
                 operation = operation,
                 policyVersion = settings.modelRoutingPolicy.version,
                 candidatePoolVersion = explicitPool?.version ?: 0L,
-                candidates = settings.resolveModelCandidates(operation).map { it.ref }.distinct(),
+                candidates = candidates,
                 createdAt = now,
+                preferredCandidate = preferredCandidate?.takeIf { it in candidates },
+                requiredAbilities = requiredAbilities.toList(),
+                requiredInputModalities = requiredInputModalities.toList(),
             ),
             checkpointRef = checkpointRef,
             requiredCapability = requiredCapability?.name,
             createdAt = now,
             updatedAt = now,
+            conversationId = conversationId,
         )
         runtimeStore.upsertTask(task)
         daddyHome.recordAudit(
@@ -144,7 +163,10 @@ class ModelRoutingEngine(
                 skipped += SkippedModelCandidate(ref, "model_removed")
                 return@mapNotNull null
             }
-            if (!model.supportsOperation(initial.operation)) {
+            if (!model.supportsOperation(initial.operation) ||
+                initial.routingSnapshot.requiredAbilities.any { it !in model.abilities } ||
+                initial.routingSnapshot.requiredInputModalities.any { it !in model.inputModalities }
+            ) {
                 skipped += SkippedModelCandidate(ref, "capability_mismatch")
                 return@mapNotNull null
             }
@@ -167,8 +189,11 @@ class ModelRoutingEngine(
         }
 
         val metrics = usageMetrics()
+        val preferred = initial.routingSnapshot.preferredCandidate
         val ranked = ready.sortedWith(
             compareBy<Triple<ModelCandidateRef, me.rerere.ai.provider.ProviderSetting, Model>> {
+                if (it.first == preferred) 0 else 1
+            }.thenBy {
                 metrics[it.first.providerId.toString() to it.first.modelId.toString()]
                     ?.averageEstimatedCostMicros ?: Double.POSITIVE_INFINITY
             }.thenBy {
@@ -292,6 +317,28 @@ class ModelRoutingEngine(
                     waitingFingerprint = null,
                     resumeClaimId = null,
                     attemptEpoch = if (nextStepKey == null) task.attemptEpoch else 0,
+                    completedStepKeys = if (task.currentStepKey in task.completedStepKeys) {
+                        task.completedStepKeys
+                    } else {
+                        task.completedStepKeys + task.currentStepKey
+                    },
+                    updatedAt = now,
+                )
+            })
+        }
+        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+    }
+
+    suspend fun finishTask(taskId: String): RuntimeTaskExecution {
+        val now = System.currentTimeMillis()
+        val state = runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.taskId != taskId) task else task.copy(
+                    status = RuntimeExecutionStatus.COMPLETED,
+                    currentAttemptId = null,
+                    waitingReason = null,
+                    waitingFingerprint = null,
+                    resumeClaimId = null,
                     updatedAt = now,
                 )
             })
@@ -383,7 +430,12 @@ class ModelRoutingEngine(
         return task.routingSnapshot.candidates.any { ref ->
             val provider = settings.providers.firstOrNull { it.id == ref.providerId } ?: return@any false
             if (!availability.status(provider).ready) return@any false
-            provider.models.any { it.id == ref.modelId && it.supportsOperation(task.operation) }
+            provider.models.any { model ->
+                model.id == ref.modelId &&
+                    model.supportsOperation(task.operation) &&
+                    task.routingSnapshot.requiredAbilities.all { it in model.abilities } &&
+                    task.routingSnapshot.requiredInputModalities.all { it in model.inputModalities }
+            }
         }
     }
 

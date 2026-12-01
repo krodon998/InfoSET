@@ -16,6 +16,8 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
@@ -47,6 +49,7 @@ import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transformThinkTags
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -63,6 +66,7 @@ import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -193,6 +197,7 @@ class ChatRequestFactory(
         pauseAfterTools: (UIMessage) -> Boolean = { false },
         runtimeTaskId: String? = null,
         runtimeCheckpointRef: String? = null,
+        onRuntimeModelSelected: (RuntimePreparedModelStep) -> Unit = {},
     ): Pair<AgentRequest, AgentHooks> {
         val request = AgentRequest(
             provider = usageRecorder.wrap(
@@ -223,9 +228,20 @@ class ChatRequestFactory(
                     stepKey = "model:$routedStepIndex",
                     checkpointRef = runtimeCheckpointRef,
                     usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+                    preferredCandidate = ModelCandidateRef(turn.providerSetting.id, turn.model.id),
+                    requiredAbilities = if (turn.tools.isEmpty()) emptySet() else setOf(ModelAbility.TOOL),
+                    requiredInputModalities = if (messages.any { message ->
+                            message.parts.any { it is UIMessagePart.Image }
+                        }
+                    ) setOf(Modality.IMAGE) else emptySet(),
                 )
+                routedStepIndex = prepared.execution.currentStepKey
+                    .substringAfter("model:", missingDelimiterValue = "")
+                    .toIntOrNull()
+                    ?: routedStepIndex
                 routedAttemptId = prepared.attempt.id
                 activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
                 return buildStep(activeTurn, messages, processingStatus).copy(
                     provider = prepared.provider,

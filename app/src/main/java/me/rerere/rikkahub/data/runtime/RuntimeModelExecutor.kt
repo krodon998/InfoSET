@@ -1,12 +1,16 @@
 package me.rerere.rikkahub.data.runtime
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 
 data class RuntimePreparedModelStep(
@@ -30,18 +34,33 @@ class RuntimeModelExecutor(
     private val usageRecorder: UsageRecorder,
     private val routingEngine: ModelRoutingEngine,
 ) {
+    val state: StateFlow<RuntimePersistedState> get() = routingEngine.state
+
+    fun activeTask(operation: ModelOperation, checkpointRef: String): RuntimeTaskExecution? =
+        routingEngine.activeTask(operation, checkpointRef)
+
+    suspend fun claimResume(taskId: String): RuntimeTaskExecution? =
+        routingEngine.claimResume(taskId)
+
     suspend fun prepareStep(
         taskId: String,
         operation: ModelOperation,
         stepKey: String,
         checkpointRef: String?,
         usageTag: UsageTag,
+        preferredCandidate: ModelCandidateRef? = null,
+        requiredAbilities: Set<ModelAbility> = emptySet(),
+        requiredInputModalities: Set<Modality> = emptySet(),
     ): RuntimePreparedModelStep {
         routingEngine.startTask(
             taskId = taskId,
             operation = operation,
             stepKey = stepKey,
             checkpointRef = checkpointRef,
+            conversationId = usageTag.conversationId,
+            preferredCandidate = preferredCandidate,
+            requiredAbilities = requiredAbilities,
+            requiredInputModalities = requiredInputModalities,
         )
         val selection = routingEngine.selectNext(taskId)
         val attempt = selection.attempt ?: throw RuntimeExecutionWaitingException(selection.task)
@@ -93,7 +112,7 @@ class RuntimeModelExecutor(
     }
 
     suspend fun completeTask(taskId: String) {
-        routingEngine.completeStep(taskId = taskId)
+        routingEngine.finishTask(taskId)
     }
 
     private fun classifyFailure(error: Throwable): ModelFailureKind {

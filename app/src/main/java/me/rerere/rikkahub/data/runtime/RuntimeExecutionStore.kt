@@ -11,6 +11,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.utils.JsonInstant
@@ -38,6 +40,9 @@ data class ModelRoutingSnapshot(
     /** Set semantics: order is deliberately not a user priority list. */
     val candidates: List<ModelCandidateRef>,
     val createdAt: Long,
+    val preferredCandidate: ModelCandidateRef? = null,
+    val requiredAbilities: List<ModelAbility> = emptyList(),
+    val requiredInputModalities: List<Modality> = emptyList(),
 )
 
 @Serializable
@@ -59,6 +64,8 @@ data class RuntimeTaskExecution(
     val resumeClaimId: String? = null,
     val createdAt: Long,
     val updatedAt: Long,
+    val conversationId: kotlin.uuid.Uuid? = null,
+    val completedStepKeys: List<String> = emptyList(),
 )
 
 @Serializable
