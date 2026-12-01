@@ -11,7 +11,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main]
+    branches: [main, set/software-integration]
   workflow_dispatch:
     inputs:
       tests_only:
@@ -135,16 +135,16 @@ jobs:
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
         with:
-          name: room-schema-v50
-          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/50.json
+          name: room-schema-v52
+          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[12].json
           if-no-files-found: error
           retention-days: 3
 
       - name: Verify Room schema
         run: |
-          schema=app/schemas/me.rerere.rikkahub.data.db.AppDatabase/50.json
-          test -f "$schema"
-          test -z "$(git status --porcelain -- "$schema")"
+          schemas=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
+          git ls-files --error-unmatch "$schemas/51.json" "$schemas/52.json"
+          test -z "$(git status --porcelain -- "$schemas")"
 
 
       - name: Build APK
@@ -284,7 +284,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 77, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 85, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
