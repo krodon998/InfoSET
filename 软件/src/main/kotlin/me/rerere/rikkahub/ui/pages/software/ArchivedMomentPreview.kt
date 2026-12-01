@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -41,6 +43,9 @@ internal fun ArchivedMomentPreview(
     val posts = koinInject<DynamicPostRepository>()
     val objects by remember(posts, post.id) {
         posts.observeObjects(post.id)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val interactions by remember(posts, post.id) {
+        posts.observeInteractions(post.id)
     }.collectAsStateWithLifecycle(initialValue = null)
 
     AlertDialog(
@@ -78,6 +83,34 @@ internal fun ArchivedMomentPreview(
                         ArchivedMomentMember(member)
                     }
                 }
+                item(key = "interaction-head") {
+                    Spacer(Modifier.height(14.dp))
+                    IText("原互动", Infoset.type.title)
+                    val rows = interactions
+                    IText(
+                        if (rows == null) {
+                            "正在读取评论与互动…"
+                        } else {
+                            val comments = rows.count {
+                                it.type == DynamicPostInteractionTypes.COMMENT ||
+                                    it.type == DynamicPostInteractionTypes.REPLY
+                            }
+                            val reactions = rows.count { it.type == DynamicPostInteractionTypes.REACTION }
+                            val favorites = rows.count { it.type == DynamicPostInteractionTypes.FAVORITE }
+                            "评论 / 回复 $comments · Reaction $reactions · 收藏 $favorites"
+                        },
+                        Infoset.type.bodySmall,
+                    )
+                }
+                if (!interactions.isNullOrEmpty()) {
+                    items(interactions.orEmpty(), key = { "interaction:" + it.id }) { interaction ->
+                        ArchivedMomentInteraction(interaction, interactions.orEmpty())
+                    }
+                } else if (interactions != null) {
+                    item(key = "interaction-empty") {
+                        IText("这条动态还没有互动。", Infoset.type.bodySmall)
+                    }
+                }
             }
         },
         confirmButton = { QuietAction("返回归档", onDismiss) },
@@ -110,6 +143,48 @@ private fun ArchivedMomentMember(member: DynamicPostObjectEntity) {
             if (photo != null) {
                 Spacer(Modifier.height(6.dp))
                 painter.Paint(photo, Modifier.fillMaxWidth().height(170.dp))
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ArchivedMomentInteraction(
+    interaction: DynamicPostInteractionEntity,
+    all: List<DynamicPostInteractionEntity>,
+) {
+    val parent = interaction.parentInteractionId?.let { id -> all.firstOrNull { it.id == id } }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .testTag("moment.archive.interaction:${interaction.id}"),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        when (interaction.type) {
+            DynamicPostInteractionTypes.REACTION -> {
+                IText(
+                    "${interaction.actorLabel} · Reaction · ${interaction.value ?: "已取消"}",
+                    Infoset.type.bodySmall,
+                )
+            }
+            DynamicPostInteractionTypes.FAVORITE -> {
+                IText("${interaction.actorLabel} · 已收藏", Infoset.type.bodySmall)
+            }
+            DynamicPostInteractionTypes.COMMENT,
+            DynamicPostInteractionTypes.REPLY -> {
+                val kind = if (interaction.type == DynamicPostInteractionTypes.REPLY) "回复" else "评论"
+                IText(
+                    buildString {
+                        append(interaction.actorLabel).append(" · ").append(kind)
+                        parent?.let { append(" → ").append(it.actorLabel) }
+                    },
+                    Infoset.type.bodySmall,
+                )
+                IText(
+                    interaction.value?.takeIf { interaction.deletedAt == null } ?: "该评论已删除",
+                    Infoset.type.body,
+                )
             }
         }
     }
