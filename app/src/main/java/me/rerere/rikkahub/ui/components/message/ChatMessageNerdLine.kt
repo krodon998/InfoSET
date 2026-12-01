@@ -27,6 +27,8 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -51,12 +53,18 @@ import me.rerere.hugeicons.stroke.Repeat
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.runtime.RuntimeBillingSource
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeModelAttemptDetail
+import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.utils.toFixed
 import java.text.NumberFormat
 import java.time.Duration
+import java.time.Instant
 import java.util.Locale
+import org.koin.compose.koinInject
 
 /**
  * 显示消息的技术统计信息（如 token 使用量），点击查看详情
@@ -71,13 +79,24 @@ fun ChatMessageNerdLine(
     color: Color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
 ) {
     val settings = LocalSettings.current
-    val usage = message.usage
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val runtimeDetail by produceState<RuntimeTaskDetail?>(
+        initialValue = null,
+        key1 = message.runtimeTaskId,
+        key2 = message.usage,
+        key3 = message.finishedAt,
+    ) {
+        value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
+    }
+    val usage = runtimeDetail?.totalUsage ?: message.usage
     if (!settings.displaySetting.showTokenUsage || usage == null) return
 
     val model = remember(settings.providers, message.modelId) {
         settings.findModelById(message.modelId) ?: message.snapshotModel()
     }
-    val stats = remember(message, model) { message.nerdStats(usage, model?.displayName ?: model?.modelId) }
+    val stats = remember(message, model, runtimeDetail) {
+        message.nerdStats(usage, model?.displayName ?: model?.modelId, runtimeDetail)
+    }
     // 消息里的模型快照不带上下文窗口，只能从设置里按 ID 找；模型被删了就不显示窗口大小
     val contextLength = remember(settings.providers, message.modelId) {
         settings.findModelById(message.modelId)?.contextLength?.takeIf { it > 0 }
@@ -149,6 +168,7 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
             modifier = Modifier.padding(bottom = 8.dp),
         )
         UsageDetailRow("消息 ID", stats.messageId)
+        stats.runtimeTaskId?.let { UsageDetailRow("Task ID", it) }
         UsageDetailRow("消息创建", stats.createdAt)
         stats.finishedAt?.let { UsageDetailRow("生成完成", it) }
         stats.providerName?.let { UsageDetailRow("Provider", it) }
@@ -185,7 +205,37 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         if (stats.tps != null) UsageDetailRow(stringResource(R.string.chat_message_usage_speed), "${stats.tps.toFixed(1)} tok/s")
         if (stats.durationMillis != null) UsageDetailRow(stringResource(R.string.chat_message_usage_duration), "${(stats.durationMillis / 1000f).toFixed(1)}s")
         stats.estimatedCostMicros?.let { UsageDetailRow("估算费用", it.asUsd()) }
+        if (stats.hasUnknownCost) UsageDetailRow("费用完整性", "含未知费用字段")
+        stats.attempts.forEachIndexed { index, attempt ->
+            AttemptDetails(index + 1, attempt)
+        }
     }
+}
+
+@Composable
+private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
+    val model = attempt.modelDisplayName ?: attempt.modelName
+    UsageDetailRow(
+        "调用 #$index",
+        listOfNotNull(attempt.providerName, model, attempt.status).joinToString(" · "),
+    )
+    UsageDetailRow("Step", attempt.stepKey)
+    attempt.fallbackReason?.let { UsageDetailRow("Fallback", it) }
+    attempt.failureReason?.let { UsageDetailRow("失败原因", it) }
+    UsageDetailRow("开始", Instant.ofEpochMilli(attempt.startedAt).toString())
+    attempt.finishedAt?.let { UsageDetailRow("结束", Instant.ofEpochMilli(it).toString()) }
+    val latency = attempt.usage?.durationMs
+        ?: attempt.finishedAt?.let { (it - attempt.startedAt).coerceAtLeast(0) }
+    latency?.let { UsageDetailRow("Latency", "${it}ms") }
+    attempt.reasoningLevel?.let { UsageDetailRow("Reasoning effort", it) }
+    attempt.usage?.usage?.let { usage ->
+        UsageDetailRow("输入 / 输出", "${usage.promptTokens.exact()} / ${usage.completionTokens.exact()}")
+        if (usage.cachedTokens > 0) UsageDetailRow("Cache read", usage.cachedTokens.exact())
+        if (usage.cacheWriteTokens > 0) UsageDetailRow("Cache write", usage.cacheWriteTokens.exact())
+        if (usage.reasoningTokens > 0) UsageDetailRow("Reasoning tokens", usage.reasoningTokens.exact())
+    }
+    UsageDetailRow("Billing source", attempt.billingSource.displayName())
+    UsageDetailRow("费用", attempt.estimatedCostMicros?.asUsd() ?: "未知")
 }
 
 private data class UsageSegment(val label: String, val tokens: Int, val color: Color)
@@ -352,10 +402,19 @@ private data class NerdStats(
     val contextSegmentId: String?,
     val estimatedCostMicros: Long?,
     val contextBlocks: List<me.rerere.ai.ui.ContextBlockSnapshot>,
+    val runtimeTaskId: String?,
+    val attempts: List<RuntimeModelAttemptDetail>,
+    val hasUnknownCost: Boolean,
 )
 
-private fun UIMessage.nerdStats(usage: TokenUsage, modelName: String?): NerdStats {
-    val last = lastRequestUsage() ?: usage
+private fun UIMessage.nerdStats(
+    usage: TokenUsage,
+    modelName: String?,
+    runtime: RuntimeTaskDetail?,
+): NerdStats {
+    val selectedAttempt = runtime?.attempts?.lastOrNull { it.status == "SUCCEEDED" }
+        ?: runtime?.attempts?.lastOrNull()
+    val last = selectedAttempt?.usage?.usage ?: lastRequestUsage() ?: usage
     // 旧消息没有记录生成耗时，退回用创建到完成的总时长估算
     val durationMillis = finishedAt?.let { finishedAt ->
         generationTimeMs ?: Duration.between(
@@ -363,26 +422,51 @@ private fun UIMessage.nerdStats(usage: TokenUsage, modelName: String?): NerdStat
             finishedAt.toJavaLocalDateTime()
         ).toMillis()
     }?.takeIf { it > 0 }
+    val runtimeDuration = runtime?.attempts?.sumOf { attempt ->
+        attempt.usage?.durationMs
+            ?: attempt.finishedAt?.let { (it - attempt.startedAt).coerceAtLeast(0) }
+            ?: 0L
+    }?.takeIf { it > 0 }
+    val succeededSteps = runtime?.attempts
+        ?.filter { it.status == "SUCCEEDED" }
+        ?.map { it.stepKey }
+        ?.distinct()
+        ?.size
+        ?.takeIf { it > 0 }
+    val actualDuration = runtimeDuration ?: durationMillis
     return NerdStats(
         messageId = id.toString(),
         createdAt = createdAt.toString(),
         finishedAt = finishedAt?.toString(),
-        total = usage,
+        total = runtime?.totalUsage ?: usage,
         lastUsage = last,
-        steps = stepCount ?: 1,
+        steps = succeededSteps ?: stepCount ?: 1,
         contextTokens = last.promptTokens + last.completionTokens,
-        durationMillis = durationMillis,
-        tps = durationMillis?.let { usage.completionTokens.toFloat() / it * 1000 },
-        providerName = providerSnapshot ?: providerId?.toString(),
-        modelName = modelName,
-        reasoningLevel = reasoningLevel?.name,
-        contextSegmentId = contextSegmentId,
-        estimatedCostMicros = estimatedCostMicros,
-        contextBlocks = contextBlocks,
+        durationMillis = actualDuration,
+        tps = actualDuration?.takeIf { it > 0 }?.let {
+            (runtime?.totalUsage ?: usage).completionTokens.toFloat() / it * 1000
+        },
+        providerName = selectedAttempt?.providerName ?: providerSnapshot ?: providerId?.toString(),
+        modelName = selectedAttempt?.modelDisplayName ?: selectedAttempt?.modelName ?: modelName,
+        reasoningLevel = selectedAttempt?.reasoningLevel ?: reasoningLevel?.name,
+        contextSegmentId = selectedAttempt?.contextSegmentId ?: contextSegmentId,
+        estimatedCostMicros = if (runtime != null) runtime.estimatedCostMicros else estimatedCostMicros,
+        contextBlocks = if (runtime != null) selectedAttempt?.contextBlocks.orEmpty() else contextBlocks,
+        runtimeTaskId = runtimeTaskId,
+        attempts = runtime?.attempts.orEmpty(),
+        hasUnknownCost = runtime?.hasUnknownCost == true,
     )
 }
 
 private fun Int.exact(): String = NumberFormat.getIntegerInstance().format(this)
+
+private fun RuntimeBillingSource.displayName(): String = when (this) {
+    RuntimeBillingSource.SUBSCRIPTION -> "subscription"
+    RuntimeBillingSource.API_ESTIMATE -> "API estimate"
+    RuntimeBillingSource.API_CREDIT -> "API credit"
+    RuntimeBillingSource.LOCAL -> "local"
+    RuntimeBillingSource.UNKNOWN -> "unknown"
+}
 
 private fun Long.asUsd(): String = if (this <= 0L) {
     "\$0"

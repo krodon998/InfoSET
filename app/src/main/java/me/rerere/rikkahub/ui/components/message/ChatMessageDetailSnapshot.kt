@@ -5,6 +5,8 @@ import kotlinx.serialization.encodeToString
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.runtime.RuntimeModelAttemptDetail
+import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Duration
 
@@ -25,9 +27,17 @@ internal data class ChatMessageDetailSnapshot(
     val lastUsage: TokenUsage?,
     val contextBlocks: List<ContextBlockSnapshot>,
     val rawJson: String,
+    val runtimeTaskId: String? = null,
+    val attempts: List<RuntimeModelAttemptDetail> = emptyList(),
+    val hasUnknownCost: Boolean = false,
 )
 
-internal fun UIMessage.toChatMessageDetailSnapshot(modelName: String?): ChatMessageDetailSnapshot {
+internal fun UIMessage.toChatMessageDetailSnapshot(
+    modelName: String?,
+    runtime: RuntimeTaskDetail? = null,
+): ChatMessageDetailSnapshot {
+    val selectedAttempt = runtime?.attempts?.lastOrNull { it.status == "SUCCEEDED" }
+        ?: runtime?.attempts?.lastOrNull()
     val duration = finishedAt?.let { end ->
         generationTimeMs ?: Duration.between(createdAt.toJavaLocalDateTime(), end.toJavaLocalDateTime()).toMillis()
     }?.takeIf { it >= 0 }
@@ -36,16 +46,21 @@ internal fun UIMessage.toChatMessageDetailSnapshot(modelName: String?): ChatMess
         role = role.name,
         createdAt = createdAt.toString(),
         finishedAt = finishedAt?.toString(),
-        provider = providerSnapshot ?: providerId?.toString(),
-        model = modelName ?: modelSnapshot?.displayName ?: modelSnapshot?.modelId ?: modelId?.toString(),
-        reasoningLevel = reasoningLevel?.name,
-        contextSegmentId = contextSegmentId,
-        stepCount = stepCount ?: 1,
-        durationMillis = duration,
-        estimatedCostMicros = estimatedCostMicros,
-        totalUsage = usage,
-        lastUsage = lastRequestUsage(),
-        contextBlocks = contextBlocks,
+        provider = selectedAttempt?.providerName ?: providerSnapshot ?: providerId?.toString(),
+        model = selectedAttempt?.modelDisplayName ?: selectedAttempt?.modelName
+            ?: modelName ?: modelSnapshot?.displayName ?: modelSnapshot?.modelId ?: modelId?.toString(),
+        reasoningLevel = selectedAttempt?.reasoningLevel ?: reasoningLevel?.name,
+        contextSegmentId = selectedAttempt?.contextSegmentId ?: contextSegmentId,
+        stepCount = runtime?.attempts?.filter { it.status == "SUCCEEDED" }?.map { it.stepKey }?.distinct()?.size
+            ?.takeIf { it > 0 } ?: stepCount ?: 1,
+        durationMillis = runtime?.attempts?.sumOf { it.usage?.durationMs ?: 0L }?.takeIf { it > 0 } ?: duration,
+        estimatedCostMicros = if (runtime != null) runtime.estimatedCostMicros else estimatedCostMicros,
+        totalUsage = runtime?.totalUsage ?: usage,
+        lastUsage = selectedAttempt?.usage?.usage ?: lastRequestUsage(),
+        contextBlocks = if (runtime != null) selectedAttempt?.contextBlocks.orEmpty() else contextBlocks,
         rawJson = JsonInstant.encodeToString(this),
+        runtimeTaskId = runtimeTaskId,
+        attempts = runtime?.attempts.orEmpty(),
+        hasUnknownCost = runtime?.hasUnknownCost == true,
     )
 }
