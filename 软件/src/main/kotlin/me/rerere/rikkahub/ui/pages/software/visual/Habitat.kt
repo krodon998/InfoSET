@@ -88,7 +88,6 @@ fun HabitatScreen(
     onOpenTrace: (String) -> Unit,
     onOpenJournal: () -> Unit,
     onOpenDaddyHome: () -> Unit,
-    onOpenAutonomousActivity: (() -> Unit)? = null,
     onOpenVault: () -> Unit,
     vaultLabel: String,
     onBack: () -> Unit,
@@ -96,6 +95,7 @@ fun HabitatScreen(
     bottomInset: Dp,
     runtime: HabitatRuntimeUi = HabitatRuntimeUi(),
     onOpenRuntimeFailure: (String) -> Unit = {},
+    onOpenAutonomousActivity: (() -> Unit)? = null,
 ) {
     val day = Infoset.palette
     val t = Infoset.type
