@@ -309,7 +309,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video]
+        journey: [converter, mailbox, video, video-ui]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -324,7 +324,7 @@ jobs:
       - uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: ${{ startsWith(matrix.journey, 'video') && 'default' || 'google_apis' }}
           arch: x86_64
           profile: pixel_6
           cores: 2

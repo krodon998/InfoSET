@@ -3,13 +3,14 @@ set -euo pipefail
 case "$1" in
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
+  video-ui) class=ManagedMomentVideoUiTest; method=pickerCancelPublishAndOpenPlayer ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
   *) exit 2 ;;
 esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I MailJourney:I TestRunner:I AndroidRuntime:E WindowManager:W > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I MailJourney:I VideoJourney:I TestRunner:I AndroidRuntime:E WindowManager:W > journey-results/device.log &
 log_pid=$!
 trap 'kill "$log_pid" 2>/dev/null || true' EXIT
 adb shell input keyevent KEYCODE_WAKEUP
