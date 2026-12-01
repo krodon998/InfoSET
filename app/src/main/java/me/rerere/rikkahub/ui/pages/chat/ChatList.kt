@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +59,8 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -97,6 +101,7 @@ fun ChatList(
     onEdit: (UIMessage) -> Unit = {},
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
+    onRestoreHidden: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit = {},
     onUpdateMessage: (MessageNode) -> Unit = {},
@@ -128,6 +133,7 @@ fun ChatList(
         onEdit = onEdit,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
+        onRestoreHidden = onRestoreHidden,
         onReply = onReply,
         onOpenReplyReference = onOpenReplyReference,
         onUpdateMessage = onUpdateMessage,
@@ -182,6 +188,7 @@ private fun ChatListNormal(
     onEdit: (UIMessage) -> Unit,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onRestoreHidden: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onUpdateMessage: (MessageNode) -> Unit,
@@ -307,95 +314,157 @@ private fun ChatListNormal(
             ) {
             itemsIndexed(
                 items = conversation.messageNodes,
-                key = { index, item -> item.id },
+                key = { _, item -> item.id },
             ) { index, node ->
-                Column {
-                    val previousTime = conversation.messageNodes
-                        .getOrNull(index - 1)
-                        ?.currentMessage
-                        ?.createdAt
-                    if (shouldShowChatTimeSeparator(previousTime, node.currentMessage.createdAt)) {
-                        Text(
-                            text = formatChatTimelineTime(node.currentMessage.createdAt),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
-                        )
-                    }
-                    ListSelectableItem(
-                        key = node.id,
-                        onSelectChange = {
-                            if (!selectedItems.contains(node.id)) {
-                                selectedItems.add(node.id)
-                            } else {
-                                selectedItems.remove(node.id)
-                            }
-                        },
-                        selectedKeys = selectedItems,
-                        enabled = selectionState.selecting,
-                    ) {
-                        val isFocusedTarget = node.currentMessage.id == focusMessageId &&
-                            (focusPartId == null || node.currentMessage.partIndexOf(focusPartId) != null)
-                        ChatMessage(
-                            node = node,
-                            modifier = if (isFocusedTarget) {
-                                Modifier
-                                    .border(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                val current = node.currentMessage
+                val focused = current.id == focusMessageId &&
+                    (focusPartId == null || current.partIndexOf(focusPartId) != null)
+                val hidden = current.isHiddenFromTimeline
+                val deleted = current.isPermanentlyDeleted
+
+                if (!hidden || focused) {
+                    Column {
+                        val previousTime = conversation.messageNodes
+                            .take(index)
+                            .asReversed()
+                            .map { it.currentMessage }
+                            .firstOrNull { !it.isHiddenFromTimeline }
+                            ?.createdAt
+                        if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                            Text(
+                                text = formatChatTimelineTime(current.createdAt),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                            )
+                        }
+                        ListSelectableItem(
+                            key = node.id,
+                            onSelectChange = {
+                                if (!selectedItems.contains(node.id)) {
+                                    selectedItems.add(node.id)
+                                } else {
+                                    selectedItems.remove(node.id)
+                                }
+                            },
+                            selectedKeys = selectedItems,
+                            enabled = selectionState.selecting && !deleted,
+                        ) {
+                            when {
+                                deleted -> {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                                         shape = MaterialTheme.shapes.large,
-                                    )
-                                    .padding(4.dp)
-                            } else {
-                                Modifier
-                            },
-                            model = node.currentMessage.modelId?.let(modelById::get)
-                                ?: node.currentMessage.snapshotModel(),
-                            assistant = assistant,
-                            loading = loading && !compressing && index == lastMessageIndex,
-                            onRegenerate = {
-                                onRegenerate(node.currentMessage)
-                            },
-                            onEdit = {
-                                onEdit(node.currentMessage.forOrdinaryChat())
-                            },
-                            onFork = { partId ->
-                                onForkMessage(node.currentMessage, partId)
-                            },
-                            onDelete = {
-                                onDelete(node.currentMessage)
-                            },
-                            onReply = { partIndex, segmentIndex ->
-                                onReply(node.currentMessage.forOrdinaryChat(), partIndex, segmentIndex)
-                            },
-                            onOpenReplyReference = onOpenReplyReference,
-                            onShare = {
-                                // 默认选中从第一条到这一条
-                                selectionState.start(
-                                    conversation.messageNodes.map { it.id }
-                                        .subList(0, conversation.messageNodes.indexOf(node) + 1)
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                    ) {
+                                        Text(
+                                            "此消息已永久删除",
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                hidden && focused -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                            shape = MaterialTheme.shapes.large,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    "已隐藏 · Archive",
+                                                    modifier = Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                                TextButton(onClick = { onRestoreHidden(current) }) {
+                                                    Text("恢复到时间线")
+                                                }
+                                            }
+                                        }
+                                        ChatMessage(
+                                            node = node,
+                                            model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                            assistant = assistant,
+                                            loading = false,
+                                            onRegenerate = { onRegenerate(current) },
+                                            onEdit = { onEdit(current.forOrdinaryChat()) },
+                                            onFork = { partId -> onForkMessage(current, partId) },
+                                            onDelete = { onDelete(current) },
+                                            onReply = { partIndex, segmentIndex ->
+                                                onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                            },
+                                            onOpenReplyReference = onOpenReplyReference,
+                                            onShare = {},
+                                            onUpdate = onUpdateMessage,
+                                            isFavorite = node.isFavorite,
+                                            onToggleFavorite = { onToggleFavorite?.invoke(node) },
+                                            onToggleReaction = { partId, emoji ->
+                                                onToggleReaction?.invoke(node, partId, emoji)
+                                            },
+                                            onTapAssistant = onTapAssistant,
+                                            onTranslate = onTranslate,
+                                            onClearTranslation = onClearTranslation,
+                                            onToolApproval = onToolApproval,
+                                            onToolAnswer = onToolAnswer,
+                                            lastMessage = false,
+                                        )
+                                    }
+                                }
+
+                                else -> ChatMessage(
+                                    node = node,
+                                    modifier = if (focused) {
+                                        Modifier
+                                            .border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                                shape = MaterialTheme.shapes.large,
+                                            )
+                                            .padding(4.dp)
+                                    } else {
+                                        Modifier
+                                    },
+                                    model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                    assistant = assistant,
+                                    loading = loading && !compressing && index == lastMessageIndex,
+                                    onRegenerate = { onRegenerate(current) },
+                                    onEdit = { onEdit(current.forOrdinaryChat()) },
+                                    onFork = { partId -> onForkMessage(current, partId) },
+                                    onDelete = { onDelete(current) },
+                                    onReply = { partIndex, segmentIndex ->
+                                        onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                    },
+                                    onOpenReplyReference = onOpenReplyReference,
+                                    onShare = {
+                                        selectionState.start(
+                                            conversation.messageNodes.map { it.id }
+                                                .subList(0, conversation.messageNodes.indexOf(node) + 1)
+                                        )
+                                    },
+                                    onUpdate = onUpdateMessage,
+                                    isFavorite = node.isFavorite,
+                                    onToggleFavorite = { onToggleFavorite?.invoke(node) },
+                                    onToggleReaction = { partId, emoji ->
+                                        onToggleReaction?.invoke(node, partId, emoji)
+                                    },
+                                    onTapAssistant = onTapAssistant,
+                                    onTranslate = onTranslate,
+                                    onClearTranslation = onClearTranslation,
+                                    onToolApproval = onToolApproval,
+                                    onToolAnswer = onToolAnswer,
+                                    lastMessage = index == lastMessageIndex,
                                 )
-                            },
-                            onUpdate = {
-                                onUpdateMessage(it)
-                            },
-                            isFavorite = node.isFavorite,
-                            onToggleFavorite = {
-                                onToggleFavorite?.invoke(node)
-                            },
-                            onToggleReaction = { partId, emoji ->
-                                onToggleReaction?.invoke(node, partId, emoji)
-                            },
-                            onTapAssistant = onTapAssistant,
-                            onTranslate = onTranslate,
-                            onClearTranslation = onClearTranslation,
-                            onToolApproval = onToolApproval,
-                            onToolAnswer = onToolAnswer,
-                            lastMessage = index == lastMessageIndex,
-                        )
+                            }
+                        }
                     }
                 }
             }
