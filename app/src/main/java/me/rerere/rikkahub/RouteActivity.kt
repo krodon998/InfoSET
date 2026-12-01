@@ -561,6 +561,11 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.TaskSource> { key ->
+                                me.rerere.rikkahub.ui.pages.software.MomentTaskSource(key.postId, key.taskId) {
+                                    if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
+                                }
+                            }
                             entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage() }
 
                             entry<Screen.SetMoments> {
@@ -592,6 +597,7 @@ class RouteActivity : ComponentActivity() {
                                         postId = key.postId,
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                        onOpenTask = { id -> backStack.add(Screen.TaskSource(key.postId, id)) },
                                         source = key.source,
                                         backLabel = if (key.source == "chat") "聊天" else "此间",
                                     )
@@ -1071,6 +1077,7 @@ sealed interface Screen : NavKey {
     data object SoftwareHome : Screen
 
     @Serializable data object SetChatStart : Screen
+    @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
     @Serializable data object Todo : Screen
     @Serializable data object SetMoments : Screen
     @Serializable data object SetCore : Screen

@@ -258,11 +258,19 @@ class ConverterJourneyTest {
             compose.onNode(ring).performTouchInput { swipeUp() }
             val expanded = androidx.compose.ui.test.hasStateDescription("分离圆环")
             awaitNode(expanded)
+            val taskId = java.util.UUID.randomUUID().toString()
+            val taskTitle = "Source " + taskId
+            val tasks = GlobalContext.get().get<me.rerere.rikkahub.data.repository.TaskRepository>()
+            val user = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+            runBlocking { tasks.create(user, taskId, taskTitle) }
             val moment = hasContentDescription("此刻节点")
             compose.onNode(moment).performClick()
             awaitNode(hasText("写一条"))
             compose.onNode(hasText("写一条")).performClick()
             compose.onNode(hasSetTextAction()).performTextInput(body)
+            compose.onNode(hasText("引用待办")).performScrollTo().performClick()
+            awaitNode(hasText(taskTitle))
+            compose.onNode(hasText(taskTitle)).performClick()
             compose.onNode(hasText("发布")).performScrollTo().performClick()
             val repo = GlobalContext.get().get<me.rerere.rikkahub.data.repository.DynamicPostRepository>()
             var id: String? = null
@@ -277,6 +285,15 @@ class ConverterJourneyTest {
             compose.onNode(hasTestTag("software.timeline")).performScrollToKey("post:" + id)
             compose.onNode(hasTestTag("moment:" + id)).performClick()
             awaitNode(hasText(body))
+            val card = hasText("待办 · " + taskTitle + " · 未完成")
+            awaitNode(card)
+            compose.onNode(card).performScrollTo().performClick()
+            awaitNode(hasText(taskTitle))
+            runBlocking { tasks.retire(user, taskId, delete = false) }
+            awaitNode(hasText("暂不可访问"))
+            compose.onNode(hasText("返回此刻")).performClick()
+            awaitNode(hasText(body))
+            awaitNode(hasText("待办 · 暂不可访问"))
             back()
             awaitNode(hasTestTag("software.timeline"))
             back()

@@ -92,6 +92,7 @@ fun SoftwareHomePage(
         anchor = null
     }
     val files = LocalMomentFiles.current
+    val taskId by vm.taskId.collectAsStateWithLifecycle()
     val photo by vm.photo.collectAsStateWithLifecycle()
     val video by vm.video.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
@@ -142,9 +143,10 @@ fun SoftwareHomePage(
                 publishing = vm.publishing || vm.importingVideo,
                 failed = vm.publishFailed,
                 onPublish = { vm.publish(authorLabel, files) },
-                hasPhoto = photo != null || video != null,
+                hasPhoto = photo != null || video != null || taskId != null,
                 archive = { MomentArchive(vm) },
                 attachmentPicker = {
+                    MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
                     if (files != null) {
                         MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
                         if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)

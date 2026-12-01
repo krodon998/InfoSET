@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
-import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.data.sync.DatabaseBackup
 import org.junit.Assert.*
 import org.junit.Rule
@@ -18,6 +18,46 @@ import org.junit.Test
 class Migration_47_48_Test {
     @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(),
         AppDatabase::class.java, emptyList(), RequerySQLiteOpenHelperFactory())
+
+    @Test fun publishedMemberResolvesOnlyCurrentOwnedTaskAndReturnsSafePlaceholders() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "task-ref-" + UUID.randomUUID()
+        val db = AppDatabaseFactory.create(context, name)
+        try {
+            val tasks = TaskRepository(db.taskDao())
+            val posts = DynamicPostRepository(db.dynamicPostDao())
+            val objects = ObjectReferenceRepository(db.objectReferenceDao(),
+                ObjectSourceResolverRegistry(listOf(TaskObjectResolver(db.taskDao()))))
+            val reader = MomentTaskReferences(db, objects, posts)
+            val actor = INFOSET_USER_ACTOR_ID
+            tasks.create(actor, "mine", "Synthetic source")
+            tasks.create("other", "foreign", "Foreign title")
+            assertEquals(listOf("mine"), reader.choices().first().map { it.id })
+            assertTrue(runCatching { reader.member("foreign") }.isFailure)
+            val member = reader.member("mine")
+            assertNull(member.label)
+            val post = posts.publishNow(actor, "Fixture", objects = listOf(member))
+            val source = reader.observe(post.id, "mine")
+            assertEquals("Synthetic source", source.first().title)
+            tasks.edit(actor, "mine", "Renamed", null, null, java.time.ZoneId.of("UTC"))
+            tasks.complete(actor, "mine")
+            assertEquals("Renamed", source.first().title)
+            assertEquals("已完成", source.first().summary)
+            val ref = ObjectRef("infoset.todo", "task", "mine")
+            objects.markUnrestored(ref)
+            assertEquals(ObjectAvailability.UNRESTORED, source.first().availability)
+            assertTrue(reader.choices().first().isEmpty())
+            objects.markAvailable(ref)
+            tasks.retire(actor, "mine", delete = true)
+            assertEquals(ObjectAvailability.DELETED, source.first().availability)
+            assertNull(source.first().summary)
+            posts.archive(post.id, actor)
+            assertEquals(ObjectAvailability.RESTRICTED, source.first().availability)
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
 
     @Test fun v49TaskTreeRollsBackAndSurvivesReopen() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

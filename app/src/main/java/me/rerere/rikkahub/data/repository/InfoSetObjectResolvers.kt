@@ -5,6 +5,8 @@ import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 
 object InfoSetObjectTypes {
+    const val TODO_APP = "infoset.todo"
+    const val TASK = "task"
     const val NOW_APP = "infoset.now"
     const val NOW_POST = "post"
     const val MAILBOX_APP = "infoset.mailbox"
@@ -63,8 +65,8 @@ class MailboxLetterObjectResolver(
 }
 
 class TaskObjectResolver(private val dao: me.rerere.rikkahub.data.db.dao.TaskDAO) : ObjectSourceResolver {
-    override val sourceAppId = "infoset.todo"
-    override val objectType = "task"
+    override val sourceAppId = InfoSetObjectTypes.TODO_APP
+    override val objectType = InfoSetObjectTypes.TASK
 
     override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
         val task = dao.owned(requestingActorId, ref.objectId) ?: return null

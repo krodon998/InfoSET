@@ -21,6 +21,13 @@ abstract class TaskDAO {
     @Query("SELECT * FROM todo_task WHERE ownerId = :actor AND id = :id")
     abstract suspend fun owned(actor: String, id: String): TaskEntity?
 
+    @Query("""SELECT t.id, t.title FROM todo_task t WHERE t.ownerId = :actor
+        AND t.archivedAt IS NULL AND t.deletedAt IS NULL AND NOT EXISTS (
+            SELECT 1 FROM object_source_state s WHERE s.source_app_id = 'infoset.todo'
+            AND s.source_object_type = 'task' AND s.source_object_id = t.id)
+        ORDER BY t.createdAt DESC, t.id""")
+    abstract fun referenceChoices(actor: String): Flow<List<TaskReferenceChoice>>
+
     @Update
     protected abstract suspend fun update(task: TaskEntity)
 
@@ -89,3 +96,5 @@ abstract class TaskDAO {
             action = if (delete) "delete" else "archive", source = "manual"))
     }
 }
+
+data class TaskReferenceChoice(val id: String, val title: String)

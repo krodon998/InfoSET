@@ -39,6 +39,7 @@ fun MomentDetailPage(
     authorLabel: String,
     onBack: () -> Unit,
     vm: MomentDetailVM = koinViewModel(key = postId) { parametersOf(postId) },
+    onOpenTask: (String) -> Unit = {},
     source: String = ObjectSource.TIMELINE,
     backLabel: String = "此间",
 ) {
@@ -140,6 +141,11 @@ fun MomentDetailPage(
             onReaction = if (vm.changing) null else ({ vm.react(authorLabel, it) }),
             onFavorite = if (vm.changing) null else ({ vm.favorite(authorLabel) }),
             videoAttachments = {
+                open?.objects?.filter { it.kind == "TASK" }?.forEach { member ->
+                    androidx.compose.runtime.key(member.id) {
+                        MomentTaskCard(postId, member.ref, onOpenTask)
+                    }
+                }
                 val files = LocalMomentFiles.current
                 if (open != null && files != null) {
                     open.objects.filter { it.kind == "VIDEO" }.forEach { member ->

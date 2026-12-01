@@ -12,6 +12,7 @@ class TaskLifecycleTest {
     private class Rows : TaskDAO() {
         val tasks = linkedMapOf<String, TaskEntity>()
         val history = mutableListOf<TaskTransition>()
+        override fun referenceChoices(actor: String) = error("unused")
         override fun observeOwned(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor })
         override suspend fun edit(actor: String, id: String, title: String, scheduled: String?, due: Long?, zone: String) = error("unused")
         override suspend fun owned(actor: String, id: String) = tasks[id]?.takeIf { it.ownerId == actor }

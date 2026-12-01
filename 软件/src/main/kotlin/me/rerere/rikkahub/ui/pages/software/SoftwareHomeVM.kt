@@ -16,9 +16,16 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 class SoftwareHomeVM(
     private val posts: DynamicPostRepository,
     private val state: SavedStateHandle,
+    private val taskReferences: me.rerere.rikkahub.data.repository.MomentTaskReferences? = null,
 ) : ViewModel() {
     val timeline = posts.observePublishedRows()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val taskId = state.getStateFlow<String?>("taskId", null)
+
+    fun selectTask(id: String?) {
+        if (!publishing) state["taskId"] = id
+    }
+
     val photo = state.getStateFlow<String?>("photo", null)
 
     val video = state.getStateFlow<String?>("video", null)
@@ -91,9 +98,10 @@ class SoftwareHomeVM(
 
     fun publish(authorLabel: String, files: me.rerere.rikkahub.data.files.FilesManager? = null) {
         val text = draft.value.trim()
+        val selectedTask = taskId.value
         val path = photo.value
         val videoPath = video.value
-        if (publishing || importingVideo || (text.isEmpty() && path == null && videoPath == null)) return
+        if (publishing || importingVideo || (text.isEmpty() && path == null && videoPath == null && selectedTask == null)) return
         publishing = true
         publishFailed = false
         viewModelScope.launch {
@@ -111,7 +119,8 @@ class SoftwareHomeVM(
                     check(files?.storedMomentVideo(it) != null)
                     listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("VIDEO", it))
                 }.orEmpty()
-                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects + videos)
+                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects + videos + listOfNotNull(selectedTask?.let { requireNotNull(taskReferences).member(it) }))
+                state.set<String?>("taskId", null)
                 state.set<String?>("video", null)
                 state.set<String?>("photo", null)
                 state["draft"] = ""
