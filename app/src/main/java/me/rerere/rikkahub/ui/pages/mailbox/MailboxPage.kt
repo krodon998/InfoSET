@@ -238,6 +238,7 @@ fun MailboxPage(
         if (searchOpen) {
             MailboxSearchDialog(
                 dao = dao,
+                sentRecipientId = outgoingRecipientId,
                 onOpenReceived = { id ->
                     searchOpen = false
                     onOpenLetter(id)
@@ -271,7 +272,8 @@ fun MailboxPage(
 
 @Composable
 private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
-    val sent by remember(dao) { dao.observeSentByUser() }.collectAsStateWithLifecycle(emptyList())
+    val sent by remember(dao, recipientId) { dao.observeSentByUserTo(recipientId) }
+        .collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val settings = LocalSettings.current
