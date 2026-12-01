@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +61,14 @@ private data class ProjectedMemoryStar(
     val center: Offset,
     val radius: Float,
     val depth: Float,
+    val galaxyId: String? = null,
+    val colorIndex: Int? = null,
+)
+
+private data class GalaxyWorldPoint(
+    val x: Float,
+    val y: Float,
+    val z: Float,
 )
 
 @Composable
@@ -99,10 +108,10 @@ internal fun MemoryStarMap(
         val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
 
-        val projected = remember(atoms, widthPx, heightPx, yaw, pitch, zoom) {
+        val projected = remember(atoms, galaxySnapshot, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
-            } else {
+            } else if (galaxySnapshot.galaxies.isEmpty()) {
                 val ordered = atoms.sortedWith(
                     compareBy<MemoryAtom> { memoryVisualTime(it) }
                         .thenBy { it.id }
@@ -118,12 +127,86 @@ internal fun MemoryStarMap(
                         firstTime = firstTime,
                         lastTime = lastTime,
                         coreId = coreId,
+                        origin = GalaxyWorldPoint(0f, 0f, 0f),
+                        localScale = 1f,
+                        galaxyId = null,
+                        colorIndex = null,
                         width = widthPx.toFloat(),
                         height = heightPx.toFloat(),
                         yaw = yaw,
                         pitch = pitch,
                         zoom = zoom,
                     )
+                }.sortedBy { it.depth }
+            } else {
+                val atomsById = atoms.associateBy { it.id }
+                val stableGalaxies = galaxySnapshot.galaxies.sortedWith(
+                    compareBy<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity> { it.createdAt }
+                        .thenBy { it.id }
+                )
+                val assignedIds = galaxySnapshot.memberships.mapTo(hashSetOf()) { it.atomId }
+                buildList {
+                    stableGalaxies.forEachIndexed { galaxyIndex, galaxy ->
+                        val members = galaxySnapshot.memberships
+                            .asSequence()
+                            .filter { it.galaxyId == galaxy.id }
+                            .mapNotNull { atomsById[it.atomId] }
+                            .distinctBy { it.id }
+                            .sortedWith(
+                                compareBy<MemoryAtom> { memoryVisualTime(it) }
+                                    .thenBy { it.id }
+                            )
+                            .toList()
+                        if (members.isEmpty()) return@forEachIndexed
+
+                        val firstTime = memoryVisualTime(members.first())
+                        val lastTime = memoryVisualTime(members.last())
+                        val origin = galaxyWorldCenter(
+                            galaxyId = galaxy.id,
+                            index = galaxyIndex,
+                            count = stableGalaxies.size,
+                        )
+                        val localScale = galaxyLocalScale(stableGalaxies.size)
+                        members.forEachIndexed { index, atom ->
+                            add(
+                                projectMemoryAtom(
+                                    atom = atom,
+                                    index = index,
+                                    count = members.size,
+                                    firstTime = firstTime,
+                                    lastTime = lastTime,
+                                    coreId = members.first().id,
+                                    origin = origin,
+                                    localScale = localScale,
+                                    galaxyId = galaxy.id,
+                                    colorIndex = galaxy.colorIndex,
+                                    width = widthPx.toFloat(),
+                                    height = heightPx.toFloat(),
+                                    yaw = yaw,
+                                    pitch = pitch,
+                                    zoom = zoom,
+                                )
+                            )
+                        }
+                    }
+
+                    val unassigned = atoms
+                        .filter { it.id !in assignedIds }
+                        .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
+                    unassigned.forEachIndexed { index, atom ->
+                        add(
+                            projectUnassignedAtom(
+                                atom = atom,
+                                index = index,
+                                count = unassigned.size,
+                                width = widthPx.toFloat(),
+                                height = heightPx.toFloat(),
+                                yaw = yaw,
+                                pitch = pitch,
+                                zoom = zoom,
+                            )
+                        )
+                    }
                 }.sortedBy { it.depth }
             }
         }
@@ -329,7 +412,11 @@ internal fun MemoryStarMap(
                 QuietAction("管理星系 · ${galaxySnapshot.galaxies.size}", { galaxyManagerOpen = true })
                 IText(
                     if (atoms.isEmpty()) "这里还没有真实原子记忆。"
-                    else "真实记忆沿时间从核心向外生长；大小与亮度只读取 importance、activation、浮现和主动召回记录。",
+                    else if (galaxySnapshot.galaxies.isEmpty()) {
+                        "还没有建立星系：真实记忆暂时沿一条时间银河展开。建立星系后，同一个原子可以同时出现在多个星系；未归类的仍保留为游离星。"
+                    } else {
+                        "星系只组织同一批真实 MemoryAtom；多归属会产生多个视觉投影，游离星不被强行分类。大小与亮度仍只读取真实 importance、activation 与召回记录。"
+                    },
                     t.bodySmall,
                 )
             }
