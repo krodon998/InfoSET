@@ -35,6 +35,7 @@ import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
 import me.rerere.ai.ui.InfoSetQuestionnaireType
 import me.rerere.ai.ui.createInfoSetQuestionnaireAnswer
+import me.rerere.ai.ui.reviseInfoSetQuestionnaire
 import me.rerere.rikkahub.R
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -51,6 +52,8 @@ class ChatQuestionnaireHandler(
         questionnaire: InfoSetQuestionnaire,
         answer: InfoSetQuestionnaireAnswer,
     ) -> Unit,
+    val promptFor: (questionnaireId: String) -> InfoSetQuestionnaire? = { null },
+    val onCommitDraft: ((InfoSetQuestionnaire) -> Unit)? = null,
 )
 
 val LocalChatQuestionnaireHandler = staticCompositionLocalOf<ChatQuestionnaireHandler?> { null }
@@ -95,6 +98,103 @@ internal fun InfoSetQuestionnaireAnswer.displaySummary(): String {
         submittedSliderValue != null -> submittedSliderValue.formatQuestionnaireNumber()
         !freeText.isNullOrBlank() -> freeText.orEmpty()
         else -> "—"
+    }
+}
+
+@Composable
+fun ChatQuestionnaireDraftCard(
+    questionnaire: InfoSetQuestionnaire,
+    modifier: Modifier = Modifier,
+) {
+    val handler = LocalChatQuestionnaireHandler.current
+    val alreadyCommitted = handler?.promptFor?.invoke(questionnaire.id) != null
+    var commitRequested by remember(questionnaire.id) { mutableStateOf(false) }
+    val locked = alreadyCommitted || commitRequested
+    var question by rememberSaveable(questionnaire.id) { mutableStateOf(questionnaire.question) }
+    var optionLabels by rememberSaveable(questionnaire.id) {
+        mutableStateOf(questionnaire.options.map { it.label })
+    }
+    val revised = remember(questionnaire, question, optionLabels) {
+        runCatching {
+            reviseInfoSetQuestionnaire(
+                questionnaire = questionnaire,
+                question = question,
+                optionLabels = optionLabels,
+            )
+        }.getOrNull()
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = questionnaire.issuerLabel + " · 问卷草稿",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f),
+            )
+            OutlinedTextField(
+                value = question,
+                onValueChange = { question = it },
+                enabled = !locked,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("题目") },
+                minLines = 2,
+            )
+            if (
+                questionnaire.type == InfoSetQuestionnaireType.SINGLE ||
+                questionnaire.type == InfoSetQuestionnaireType.MULTI ||
+                questionnaire.type == InfoSetQuestionnaireType.RANKING
+            ) {
+                optionLabels.forEachIndexed { index, label ->
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { next ->
+                            optionLabels = optionLabels.toMutableList().also { it[index] = next }
+                        },
+                        enabled = !locked,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("选项 " + (index + 1)) },
+                        singleLine = true,
+                    )
+                }
+            } else if (questionnaire.type == InfoSetQuestionnaireType.SLIDER) {
+                Text(
+                    "滑杆 · " + questionnaire.sliderMin + "–" + questionnaire.sliderMax +
+                        " · 步长 " + questionnaire.sliderStep,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text("自由填写", style = MaterialTheme.typography.bodySmall)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (locked) {
+                    Text("已正式发送", style = MaterialTheme.typography.labelMedium)
+                } else {
+                    Button(
+                        enabled = handler?.onCommitDraft != null && revised != null,
+                        onClick = {
+                            val value = revised ?: return@Button
+                            commitRequested = true
+                            handler?.onCommitDraft?.invoke(value)
+                        },
+                    ) {
+                        Text("正式发送")
+                    }
+                }
+            }
+        }
     }
 }
 
