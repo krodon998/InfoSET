@@ -54,6 +54,9 @@ class MomentDetailVM(
     private val posts: DynamicPostRepository,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
+    suspend fun videoFile(memberId: String, files: me.rerere.rikkahub.data.files.FilesManager) =
+        posts.publishedVideo(postId, memberId, files)
+
     val detail = posts.observePublishedDiscussion(postId).map { record ->
         if (record == null) return@map MomentState.Unavailable
         val reactions = record.interactions.filter { it.type == DynamicPostInteractionTypes.REACTION }

@@ -89,6 +89,7 @@ fun MomentDetailScreen(
     onFavorite: (() -> Unit)? = null,
     onReaction: ((String) -> Unit)? = null,
     interactionFailed: Boolean = false,
+    videoAttachments: @Composable () -> Unit = {},
     ownerActions: @Composable () -> Unit = {},
     editorModifier: Modifier = Modifier,
 ) {
@@ -146,6 +147,7 @@ fun MomentDetailScreen(
                                     PhotoCaption(photo, Modifier.align(Alignment.BottomStart))
                                 }
                             }
+                            videoAttachments()
                             IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.bodyDetail, Modifier.afterArrival(0))
                             Box(Modifier.afterArrival(1)) { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction) }
                             ownerActions()

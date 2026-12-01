@@ -146,3 +146,21 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 [软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md) · [权威功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)。#288 开屏与信箱各 1/1，常规未完；设备报告见上节。
 
 视频另备独立仪器用例 ManagedMomentVideoTest。已装同 SHA 的 debug 与 tests APK 后，用 adb shell am instrument -w -e class me.rerere.rikkahub.ui.software.ManagedMomentVideoTest com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner，核对合成 MP4 经 content URI 导入、读回、伪视频拒绝后无新增记录、缺件安全降级。该夹具仅在 androidTest 源集中。设备执行和播放器、备份端到端仍待验。
+
+## R2 全局导航与 e9bde3c 真机烟测 · 2026-12-01
+
+隐反馈自己实际试过的操作均 OK；未列出具体操作或机型，记为真机用户烟测。#288 两个专项设备通过与常规 77 项未跑完的证据继续分别保留。
+
+只读原件 infoset-r2-complete.zip SHA-256 为 cbb6aa62166f8678a669bd2125e0f930246125b7b73cfa5170f0f310bc236223。DESIGN.md「信息架构」、index.html 的 nav.axis、js/app.js 定义全局五轴，宽屏在左、手机在底，切换与历史返回关联。R2.md 说明 R2 在 R1 上重点展开此刻。原生 [Claude 交接](CLAUDE-VISUAL-HANDOFF.md)「此间」记载的是球面地平线和六条首页轨道；[Atlas A1](claude-visual-brief/07-visual-design-atlas-a1.md) 分列星核、Daddy 和浑仪。[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md) 指向原生首页与共用对象。当前 RouteActivity 与 SoftwareHomePage 没有 R2 全局五轴。
+
+| R2 槽位（顺序） | 原件路由与语义 | 原生代码及差额 |
+| --- | --- | --- |
+| 此间 | home.js，今日总览与地平线输入 | SoftwareHome 已有六节点总览；属于首页内容，未提供全局切换。 |
+| 叙说 | chat.js，唯一对话时间线及对象引用 | Screen.Chat 可复用真实会话与消息锚点；未做常驻轴内切换及独立位置恢复。 |
+| 记忆之宇 | memory.js，同一记忆的档案／星图与深度切换 | AssistantMemory 已传真实助手 ID 并有档案/召回入口；完整 R2 星图与轴内切换未验。 |
+| 星核 | core.js，Aire 核心、多执行脑、任务与审阅、权限和受保护私库 | DaddyHome 是授权/能力域，栖所有受保护入口；这些可复用但不是星核正页。 |
+| 浑仪 | armillary.js，全部应用四环合拢/展开并进入各 App | 此间展示当下和部分目的地；没有正式软件模式的四环总目录。 |
+
+范围待裁决项：是否将 R2 全局轴设为当前原生壳的常驻层，以及聊天输入、详情、系统返回时何时收起。若确认并存，可保留 SoftwareHome 作为首页，在 SET 顶层独立装载轴；前三项复用真实 Route/返回状态，星核与浑仪分别映射业务表并验收，保留既有详情、权限及入口。此批未动导航、未提交原包。五轴缺口未计入 A/I，21 项原口径不变，待裁决后列明分母差异。
+
+日记 DIARY-001、共读 READ-001 明文规定独立桌面 App；R2 DESIGN.md 将两者列入浑仪同轨环，R2.md 明示共读仍为占位。软件 README 列名但没有给出本阶段工作量或独立 SET 一级入口，保留待定。

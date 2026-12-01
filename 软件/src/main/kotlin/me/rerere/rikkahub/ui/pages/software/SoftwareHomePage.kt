@@ -69,6 +69,7 @@ fun SoftwareHomePage(
     onOpenMemory: () -> Unit = onOpenChat,
     onOpenDaddyHome: () -> Unit = onOpenHabitat,
     onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
+    videoPublishingEnabled: Boolean = false,
 ) {
     val posts by vm.timeline.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
@@ -91,8 +92,9 @@ fun SoftwareHomePage(
     }
     val files = LocalMomentFiles.current
     val photo by vm.photo.collectAsStateWithLifecycle()
+    val video by vm.video.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
-    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null) }
+    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null || video != null) }
     val density = LocalDensity.current
     val showHorizon = !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -135,13 +137,16 @@ fun SoftwareHomePage(
                 onToggle = { composing = !composing },
                 draft = draft,
                 onDraft = vm::edit,
-                publishing = vm.publishing,
+                publishing = vm.publishing || vm.importingVideo,
                 failed = vm.publishFailed,
                 onPublish = { vm.publish(authorLabel, files) },
-                hasPhoto = photo != null,
+                hasPhoto = photo != null || video != null,
                 archive = { MomentArchive(vm) },
                 attachmentPicker = {
-                    if (files != null) MomentPhotoPicker(files, photo, !vm.publishing, vm::selectPhoto)
+                    if (files != null) {
+                        MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
+                        if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)
+                    }
                 },
             ),
             onOpenMoment = { m, _ -> openFrom(m.id) },

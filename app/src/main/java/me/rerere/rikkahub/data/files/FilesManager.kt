@@ -61,9 +61,13 @@ class FilesManager(
                     try {
                         extractor.setDataSource(temporary.absolutePath)
                         require((0 until extractor.trackCount).any { track ->
-                            extractor.getTrackFormat(track).getString(android.media.MediaFormat.KEY_MIME)
-                                ?.startsWith("video/") == true
-                        }) { "Missing video track" }
+                            val format = extractor.getTrackFormat(track)
+                            val transfer = android.media.MediaFormat.KEY_COLOR_TRANSFER
+                            format.getString(android.media.MediaFormat.KEY_MIME) == "video/avc" &&
+                                (!format.containsKey(transfer) || format.getInteger(transfer) !in setOf(
+                                    android.media.MediaFormat.COLOR_TRANSFER_ST2084, android.media.MediaFormat.COLOR_TRANSFER_HLG,
+                                ))
+                        }) { "Expected an SDR H.264 video track" }
                     } finally {
                         extractor.release()
                     }

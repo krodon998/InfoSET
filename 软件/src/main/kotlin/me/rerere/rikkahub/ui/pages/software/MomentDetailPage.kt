@@ -139,6 +139,14 @@ fun MomentDetailPage(
             onLike = if (vm.changing) null else ({ vm.react(authorLabel, "LIKE") }),
             onReaction = if (vm.changing) null else ({ vm.react(authorLabel, it) }),
             onFavorite = if (vm.changing) null else ({ vm.favorite(authorLabel) }),
+            videoAttachments = {
+                val files = LocalMomentFiles.current
+                if (open != null && files != null) {
+                    open.objects.filter { it.kind == "VIDEO" }.forEach { member ->
+                        androidx.compose.runtime.key(member.id) { MomentVideoMember(member, vm, files) }
+                    }
+                }
+            },
             ownerActions = {
                 if (open != null && open.post.authorId == INFOSET_USER_ACTOR_ID) {
                     MomentOwnerActions(!vm.changing, open.post.body, open.objects.isNotEmpty(), vm::editPublishedBody, vm::removePublished)

@@ -21,6 +21,35 @@ class SoftwareHomeVM(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val photo = state.getStateFlow<String?>("photo", null)
 
+    val video = state.getStateFlow<String?>("video", null)
+
+    var importingVideo by mutableStateOf(false)
+        private set
+    var videoImportFailed by mutableStateOf(false)
+        private set
+
+    fun importVideo(uri: android.net.Uri?, files: me.rerere.rikkahub.data.files.FilesManager) {
+        if (uri == null || publishing || importingVideo) return
+        importingVideo = true
+        videoImportFailed = false
+        viewModelScope.launch {
+            try {
+                val row = files.saveManagedFromUri(me.rerere.rikkahub.data.files.FileFolders.MOMENT_VIDEOS, uri)
+                state["video"] = row.relativePath
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                videoImportFailed = true
+            } finally {
+                importingVideo = false
+            }
+        }
+    }
+
+    fun selectVideo(path: String?) {
+        if (!publishing) state["video"] = path
+    }
+
     fun selectPhoto(path: String?) {
         if (!publishing) state["photo"] = path
     }
@@ -63,7 +92,8 @@ class SoftwareHomeVM(
     fun publish(authorLabel: String, files: me.rerere.rikkahub.data.files.FilesManager? = null) {
         val text = draft.value.trim()
         val path = photo.value
-        if (publishing || (text.isEmpty() && path == null)) return
+        val videoPath = video.value
+        if (publishing || importingVideo || (text.isEmpty() && path == null && videoPath == null)) return
         publishing = true
         publishFailed = false
         viewModelScope.launch {
@@ -77,7 +107,12 @@ class SoftwareHomeVM(
                     check(readable)
                     listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("PHOTO", source.relativePath))
                 }.orEmpty()
-                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects)
+                val videos = videoPath?.let {
+                    check(files?.storedMomentVideo(it) != null)
+                    listOf(me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("VIDEO", it))
+                }.orEmpty()
+                posts.publishNow(INFOSET_USER_ACTOR_ID, authorLabel, body = text, objects = objects + videos)
+                state.set<String?>("video", null)
                 state.set<String?>("photo", null)
                 state["draft"] = ""
             } catch (cancelled: CancellationException) {

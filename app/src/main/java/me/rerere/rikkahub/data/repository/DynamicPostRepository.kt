@@ -34,6 +34,14 @@ class DynamicPostRepository(
 
     fun observeChatMoment(postId: String) = dao.observeChatMoment(postId)
 
+    /** Only the local user's native, currently visible post can expose a managed video member. */
+    suspend fun publishedVideo(postId: String, memberId: String, files: me.rerere.rikkahub.data.files.FilesManager): java.io.File? {
+        val visible = observePublishedDiscussion(postId).first() ?: return null
+        if (visible.post.authorId != INFOSET_USER_ACTOR_ID || visible.post.sourceKind != DYNAMIC_POST_SOURCE_NATIVE) return null
+        val member = visible.objects.singleOrNull { it.id == memberId && it.kind == "VIDEO" } ?: return null
+        return files.storedMomentVideo(member.ref)
+    }
+
     fun observeDrafts(authorId: String, limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeDrafts(authorId, limit)
 
