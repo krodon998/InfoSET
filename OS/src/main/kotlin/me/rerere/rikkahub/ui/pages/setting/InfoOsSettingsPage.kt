@@ -559,6 +559,12 @@ fun InfoOsSettingsPage(
                             supportingContent = { Text("数据管理、生命周期与通知") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
+                        item(
+                            onClick = { navController.navigate(Screen.HabitatSettings) },
+                            headlineContent = { Text("栖所") },
+                            supportingContent = { Text("通知、数据管理、房间与 Activity Journal 显示偏好") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
                     }
                 }
 

@@ -90,6 +90,7 @@ data class Settings(
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val autonomousActivityPolicy: AutonomousActivityPolicy = AutonomousActivityPolicy(),
+    val habitatSetting: HabitatSetting = HabitatSetting(),
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
@@ -121,6 +122,14 @@ data class AutonomousActivityPolicy(
     /** Completed autonomous activities. Choosing to rest does not consume this budget. */
     val maxActivitiesPerDay: Int = 4,
     val allowedKinds: Set<AutonomousActivityKind> = AutonomousActivityKind.entries.toSet(),
+)
+
+@Serializable
+data class HabitatSetting(
+    val compactObjectLabels: Boolean = false,
+    val showObjectSourceStatus: Boolean = true,
+    val journalShowSummaries: Boolean = true,
+    val journalShowPeriodComparison: Boolean = true,
 )
 
 @Serializable
@@ -272,6 +281,7 @@ private fun defaultInfoOsNotifications() = mapOf(
     "memory" to InfoOsNotificationPreference(),
     "mailbox" to InfoOsNotificationPreference(),
     "now" to InfoOsNotificationPreference(),
+    "habitat" to InfoOsNotificationPreference(),
     "settings" to InfoOsNotificationPreference(),
 )
 
