@@ -30,6 +30,7 @@ data class MomentUi(
     val comments: Int,
     val likes: Int = 0,
     val liked: Boolean = false,
+    val reaction: String? = null,
     val favorite: Boolean = false,
     val photos: List<PhotoUi> = emptyList(),
     val demo: Boolean = false,
