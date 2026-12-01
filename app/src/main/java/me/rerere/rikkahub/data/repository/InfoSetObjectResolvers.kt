@@ -22,7 +22,7 @@ class DynamicPostObjectResolver(
     override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
         val post = dao.getPost(ref.objectId) ?: return null
         if (post.deletedAt != null || post.status == DynamicPostStatuses.DELETED) {
-            return ObjectResolution(ref, ObjectAvailability.DELETED, "已删除", updatedAt = post.updatedAt)
+            return ObjectResolution(ref, ObjectAvailability.DELETED, "动态已删除", summary = null, updatedAt = post.updatedAt)
         }
         if (
             requestingActorId != INFOSET_USER_ACTOR_ID &&
