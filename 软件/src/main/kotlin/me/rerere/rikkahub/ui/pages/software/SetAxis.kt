@@ -395,21 +395,27 @@ private fun ArmillaryInstrument(
             val ring = node.ring
             val x = cx + radius(ring) * kotlin.math.cos(node.angle)
             val y = centerY(ring) + radiusY(ring) * kotlin.math.sin(node.angle)
-            val left = node.left
+            // In the concentric ring, 此刻 and 栖所 sit next to each other. Put
+            // their labels on opposite sides of their dots so each stays tappable.
+            val nearLeft = node.left || node.key == "moment"
             val cardWidth = minOf(112.dp, width * .34f)
-            val nearX = if (left) x - cardWidth else x
+            val nearX = if (nearLeft) x - cardWidth else x
             // Keep each expanded label reachable. Only the two right-hand life nodes share a column.
-            val separatedLeft = left || node.key == "core"
+            val separatedLeft = node.left || node.key == "core"
             val sideX = if (separatedLeft) 0.dp else width - cardWidth
             val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
-            val nearY = y + (if (node.angle < 0) (-23).dp else 2.dp)
+            val nearY = y + when {
+                node.key == "moment" -> (-48).dp // Above the chat target on the same side.
+                node.angle < 0 -> (-23).dp
+                else -> 2.dp
+            }
             val rowOffset = when (node.key) {
                 "moment" -> (-32).dp
                 "mailbox" -> 32.dp
                 else -> 0.dp
             }
             val labelY = interpolate(nearY, centerY(ring) - 24.dp + rowOffset).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
-            val alignEnd = if (progress < .5f) left else separatedLeft
+            val alignEnd = if (progress < .5f) nearLeft else separatedLeft
             val endX = if (alignEnd) labelX + cardWidth else labelX
             Canvas(Modifier.fillMaxSize()) {
                 drawLine(ink, Offset(x.toPx(), y.toPx()), Offset(endX.toPx(), (labelY + 24.dp).toPx()))

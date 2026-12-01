@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -499,7 +500,14 @@ class ConverterJourneyTest {
             compose.onNode(directorySearch).performTextClearance()
             compose.onNode(directorySearch).performImeAction()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
-            compose.onNode(hasText("此刻")).performClick()
+            val momentLabel = compose.onNode(hasText("此刻"))
+            val momentBounds = momentLabel.fetchSemanticsNode().boundsInRoot
+            val habitatBounds = compose.onNode(hasText("栖所")).fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertFalse(
+                "此刻 $momentBounds overlaps 栖所 $habitatBounds",
+                momentBounds.overlaps(habitatBounds),
+            )
+            momentLabel.performTouchInput { click() }
             awaitNode(hasText("写一条"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
