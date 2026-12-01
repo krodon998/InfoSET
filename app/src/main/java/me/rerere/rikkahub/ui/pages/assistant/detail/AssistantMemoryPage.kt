@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -53,6 +54,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
+import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
@@ -67,6 +69,7 @@ import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -79,6 +82,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -454,6 +458,111 @@ private fun MemorySettingsTab(
                 supportingContent = { Text(stringResource(R.string.assistant_page_recent_chats_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_recent_chats)) },
             )
+        }
+
+        CardGroup {
+            switchItem(
+                checked = settings.enableAutoCompress,
+                onCheckedChange = {
+                    onUpdateSettings(settings.copy(enableAutoCompress = it))
+                },
+                supportingContent = { Text("长聊达到预算阈值时生成派生检查点，Archive 原文保持不动") },
+                headlineContent = { Text("自动压缩与续接") },
+            )
+            if (settings.enableAutoCompress) {
+                formItem(
+                    headlineContent = { Text("上下文占用阈值") },
+                    supportingContent = { Text("达到模型上下文窗口的此比例时建立检查点") },
+                    trailingContent = {
+                        CardGroupValue("${(settings.autoCompressThreshold * 100).roundToInt()}%")
+                    },
+                ) {
+                    Slider(
+                        value = settings.autoCompressThreshold,
+                        onValueChange = {
+                            val value = (it * 20).roundToInt() / 20f
+                            onUpdateSettings(settings.copy(autoCompressThreshold = value))
+                        },
+                        valueRange = AUTO_COMPRESS_THRESHOLD_RANGE,
+                        steps = 8,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                formItem(
+                    headlineContent = { Text("经济压缩阈值") },
+                    supportingContent = { Text("超大上下文模型也会在热历史到达此 token 数时建立检查点") },
+                    trailingContent = {
+                        CardGroupValue("${settings.autoCompressTokenThreshold / 1_000}K")
+                    },
+                ) {
+                    Slider(
+                        value = settings.autoCompressTokenThreshold.toFloat(),
+                        onValueChange = {
+                            val value = (it / 5_000).roundToInt() * 5_000
+                            onUpdateSettings(settings.copy(autoCompressTokenThreshold = value))
+                        },
+                        valueRange = 20_000f..120_000f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        CardGroup {
+            val budgetOptions = listOf<Int?>(null, 32_000, 48_000, 64_000)
+            item(
+                headlineContent = { Text("请求上下文总预算") },
+                supportingContent = {
+                    Text("当前消息、最近原文、被动浮现、主动召回工具结果与必要系统上下文共同受此预算约束")
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = {
+                            val current = assistant.contextTokenBudgetOverride
+                            val next = budgetOptions[(budgetOptions.indexOf(current).takeIf { it >= 0 } ?: 0).let {
+                                (it + 1) % budgetOptions.size
+                            }]
+                            onUpdateAssistant(assistant.copy(contextTokenBudgetOverride = next))
+                        },
+                    ) {
+                        Text(assistant.contextTokenBudgetOverride?.let { "${it / 1_000}K" } ?: "Auto")
+                    }
+                },
+            )
+            formItem(
+                headlineContent = { Text("被动浮现预算") },
+                supportingContent = { Text("只控制每轮自动浮现的少量原子记忆；主动召回按工具结果进入统一总预算") },
+                trailingContent = { CardGroupValue("${assistant.contextRecallTokenBudget / 1_000.0}K") },
+            ) {
+                Slider(
+                    value = assistant.contextRecallTokenBudget.toFloat(),
+                    onValueChange = {
+                        val value = (it / 500).roundToInt() * 500
+                        onUpdateAssistant(assistant.copy(contextRecallTokenBudget = value))
+                    },
+                    valueRange = 1_000f..8_000f,
+                    steps = 13,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            formItem(
+                headlineContent = { Text("至少保留最近轮次") },
+                supportingContent = { Text("预算回落时仍完整保留的最近用户轮次") },
+                trailingContent = { CardGroupValue("${assistant.contextMinimumRecentTurns}") },
+            ) {
+                Slider(
+                    value = assistant.contextMinimumRecentTurns.toFloat(),
+                    onValueChange = {
+                        onUpdateAssistant(
+                            assistant.copy(contextMinimumRecentTurns = it.roundToInt().coerceIn(2, 12))
+                        )
+                    },
+                    valueRange = 2f..12f,
+                    steps = 9,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         CardGroup {
