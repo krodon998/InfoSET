@@ -172,6 +172,7 @@ class ChatToolFactory(
                         description = tool.description ?: "",
                         parameters = { tool.inputSchema },
                         needsApproval = { tool.needsApproval },
+                        safeToRetryAfterUnavailable = tool.safeToRetryAfterUnavailable,
                         execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
                     )
                 )

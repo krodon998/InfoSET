@@ -2178,4 +2178,6 @@
   <string name="runtime_status_fallback_model">Switched to fallback model: %1$s</string>
   <string name="runtime_status_recovering">Resuming…</string>
   <string name="runtime_status_resumed">Resumed</string>
+  <string name="setting_mcp_page_safe_retry">Safe outage retry</string>
+  <string name="setting_mcp_page_safe_retry_desc">Auto-resume only when repeating this tool is idempotent and safe.</string>
 </resources>

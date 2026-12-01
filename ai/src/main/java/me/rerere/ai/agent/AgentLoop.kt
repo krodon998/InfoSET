@@ -11,6 +11,7 @@ import me.rerere.ai.core.VAULT_UNAVAILABLE
 import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -229,7 +230,20 @@ internal class AgentLoop(
             // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
-            val output = execute(tool)
+            val output = try {
+                execute(tool)
+            } catch (e: ToolUnavailableException) {
+                if (!e.autoRetryAllowed) {
+                    updateTool(tool.toolCallId) {
+                        it.copy(
+                            approvalState = ToolApprovalState.Pending,
+                            startedAt = null,
+                            finishedAt = null,
+                        )
+                    }
+                }
+                throw e
+            }
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
@@ -269,8 +283,16 @@ internal class AgentLoop(
             .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
     } catch (e: CancellationException) {
-        // 取消必须向上传播，否则停止生成会被误报为工具执行错误
         throw e
+    } catch (e: ToolUnavailableException) {
+        val definition = findTool(tool.toolName)
+        val requiresFreshApproval = definition?.needsApproval?.invoke(tool.inputAsJson()) == true ||
+            definition?.safeToRetryAfterUnavailable != true
+        throw ToolUnavailableException(
+            toolKey = e.toolKey.ifBlank { tool.toolName },
+            safeReason = e.safeReason,
+            autoRetryAllowed = !requiresFreshApproval,
+        )
     } catch (e: Throwable) {
         if (isPrivateVaultTool(tool.toolName)) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
         else errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")

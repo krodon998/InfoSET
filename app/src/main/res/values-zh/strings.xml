@@ -2179,4 +2179,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="runtime_status_fallback_model">已切换备用模型：%1$s</string>
   <string name="runtime_status_recovering">正在恢复…</string>
   <string name="runtime_status_resumed">已恢复</string>
+  <string name="setting_mcp_page_safe_retry">断线后安全重试</string>
+  <string name="setting_mcp_page_safe_retry_desc">仅在重复执行幂等且安全时自动续办。</string>
 </resources>
