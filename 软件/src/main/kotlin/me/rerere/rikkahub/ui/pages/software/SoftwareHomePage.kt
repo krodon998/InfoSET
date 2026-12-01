@@ -69,7 +69,7 @@ fun SoftwareHomePage(
     onOpenMemory: () -> Unit = onOpenChat,
     onOpenDaddyHome: () -> Unit = onOpenHabitat,
     onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
-    videoPublishingEnabled: Boolean = false,
+    videoPublishingEnabled: Boolean = true,
     momentsOnly: Boolean = false,
 ) {
     val posts by vm.timeline.collectAsStateWithLifecycle()
