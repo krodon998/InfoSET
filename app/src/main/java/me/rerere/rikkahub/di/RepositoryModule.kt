@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
+import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
@@ -42,6 +43,7 @@ import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.ssh.SshConnectionPool
+import me.rerere.rikkahub.service.AndroidMailboxLetterNotifier
 import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
 import me.rerere.rikkahub.service.AndroidReminderNotifier
 import me.rerere.rikkahub.service.AndroidRuntimePermissionGate
@@ -89,6 +91,8 @@ val repositoryModule = module {
 
     single<ReminderNotifier> { AndroidReminderNotifier(get()) }
 
+    single<MailboxLetterNotifier> { AndroidMailboxLetterNotifier(get()) }
+
     single<RuntimePermissionGate> { AndroidRuntimePermissionGate(get()) }
 
     single {
@@ -96,8 +100,10 @@ val repositoryModule = module {
             database = get(),
             dao = get(),
             dynamicPostDao = get(),
+            mailboxLetterDao = get(),
             alarmScheduler = get(),
             notifier = get(),
+            mailboxNotifier = get(),
             permissionGate = get(),
         )
     }

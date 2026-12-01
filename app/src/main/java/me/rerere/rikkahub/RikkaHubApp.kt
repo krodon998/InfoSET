@@ -62,6 +62,7 @@ const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
 const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 const val REMINDER_NOTIFICATION_CHANNEL_ID = "infoset_reminders"
+const val MAILBOX_NOTIFICATION_CHANNEL_ID = "infoset_mailbox"
 
 class RikkaHubApp : Application() {
     override fun onCreate() {
@@ -356,6 +357,13 @@ class RikkaHubApp : Application() {
             .setVibrationEnabled(true)
             .build()
         notificationManager.createNotificationChannel(reminderChannel)
+
+        val mailboxChannel = NotificationChannelCompat
+            .Builder(MAILBOX_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName("InfoSET 信箱")
+            .setVibrationEnabled(true)
+            .build()
+        notificationManager.createNotificationChannel(mailboxChannel)
     }
 
     override fun onTerminate() {
