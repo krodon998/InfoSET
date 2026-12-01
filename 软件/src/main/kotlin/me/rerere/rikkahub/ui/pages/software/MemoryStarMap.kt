@@ -468,6 +468,10 @@ private fun projectMemoryAtom(
     firstTime: Long,
     lastTime: Long,
     coreId: String?,
+    origin: GalaxyWorldPoint,
+    localScale: Float,
+    galaxyId: String?,
+    colorKey: String?,
     width: Float,
     height: Float,
     yaw: Float,
@@ -476,9 +480,9 @@ private fun projectMemoryAtom(
 ): ProjectedMemoryStar {
     if (atom.id == coreId) {
         val (center, depthScale) = projectGalaxyPoint(
-            x = 0f,
-            y = 0f,
-            z = 0f,
+            x = origin.x,
+            y = origin.y,
+            z = origin.z,
             width = width,
             height = height,
             yaw = yaw,
@@ -488,8 +492,10 @@ private fun projectMemoryAtom(
         return ProjectedMemoryStar(
             atom = atom,
             center = center,
-            radius = memoryStarRadius(atom, depthScale, core = true),
-            depth = 0f,
+            radius = memoryStarRadius(atom, depthScale, core = true) * starLocalRadiusScale(localScale),
+            depth = rotatedDepth(origin.x, origin.y, origin.z, yaw, pitch),
+            galaxyId = galaxyId,
+            colorKey = colorKey,
         )
     }
 
@@ -500,18 +506,20 @@ private fun projectMemoryAtom(
         if (count <= 1) 0f else index.toFloat() / (count - 1).toFloat()
     }
 
-    // Single-galaxy reference: two diffuse spiral arms, time grows from the core outward,
-    // with a thin vertical disk and deterministic scatter so reopening never reshuffles stars.
     val radial = .08f + timeProgress.toDouble().pow(.85).toFloat() * .90f
     val branch = (index and 1) * PI.toFloat()
     val spin = radial * 5.35f
-    val angleJitter = hashSigned(atom.id, 0x13C6EF37) * .24f
-    val radialJitter = hashSigned(atom.id, 0x4A39B70D) * (.025f + radial * .07f)
+    val jitterKey = galaxyId?.let { "$it\u001f${atom.id}" } ?: atom.id
+    val angleJitter = hashSigned(jitterKey, 0x13C6EF37) * .24f
+    val radialJitter = hashSigned(jitterKey, 0x4A39B70D) * (.025f + radial * .07f)
     val r = (radial + radialJitter).coerceIn(.04f, 1f)
     val angle = branch + spin + angleJitter
-    val x = cos(angle) * r
-    val z = sin(angle) * r
-    val y = hashSigned(atom.id, 0x5F356495) * (.018f + r * .045f)
+    val localX = cos(angle) * r
+    val localZ = sin(angle) * r
+    val localY = hashSigned(jitterKey, 0x5F356495) * (.018f + r * .045f)
+    val x = origin.x + localX * localScale
+    val y = origin.y + localY * localScale
+    val z = origin.z + localZ * localScale
 
     val (center, depthScale) = projectGalaxyPoint(
         x = x,
@@ -526,9 +534,94 @@ private fun projectMemoryAtom(
     return ProjectedMemoryStar(
         atom = atom,
         center = center,
-        radius = memoryStarRadius(atom, depthScale, core = false),
+        radius = memoryStarRadius(atom, depthScale, core = false) * starLocalRadiusScale(localScale),
         depth = rotatedDepth(x, y, z, yaw, pitch),
+        galaxyId = galaxyId,
+        colorKey = colorKey,
     )
+}
+
+private fun projectUnassignedAtom(
+    atom: MemoryAtom,
+    index: Int,
+    count: Int,
+    width: Float,
+    height: Float,
+    yaw: Float,
+    pitch: Float,
+    zoom: Float,
+): ProjectedMemoryStar {
+    val base = if (count <= 1) 0f else index.toFloat() / count.toFloat()
+    val angle = base * PI.toFloat() * 2f + hashSigned(atom.id, 0x24A9B55D) * .20f
+    val r = .94f + hashSigned(atom.id, 0x6D5A56A9) * .07f
+    val x = cos(angle) * r
+    val z = sin(angle) * r
+    val y = hashSigned(atom.id, 0x37F4A7C1) * .16f
+    val (center, depthScale) = projectGalaxyPoint(
+        x = x,
+        y = y,
+        z = z,
+        width = width,
+        height = height,
+        yaw = yaw,
+        pitch = pitch,
+        zoom = zoom,
+    )
+    return ProjectedMemoryStar(
+        atom = atom,
+        center = center,
+        radius = memoryStarRadius(atom, depthScale, core = false) * .82f,
+        depth = rotatedDepth(x, y, z, yaw, pitch),
+        galaxyId = null,
+        colorKey = null,
+    )
+}
+
+private fun galaxyWorldCenter(galaxyId: String, index: Int, count: Int): GalaxyWorldPoint {
+    if (count <= 1) return GalaxyWorldPoint(0f, 0f, 0f)
+    val angle = index.toFloat() / count.toFloat() * PI.toFloat() * 2f - PI.toFloat() / 2f
+    val ring = when {
+        count <= 3 -> .48f
+        count <= 5 -> .57f
+        else -> .63f
+    }
+    return GalaxyWorldPoint(
+        x = cos(angle) * ring,
+        y = hashSigned(galaxyId, 0x66A4C217) * .08f,
+        z = sin(angle) * ring,
+    )
+}
+
+private fun galaxyLocalScale(count: Int): Float = when {
+    count <= 1 -> .82f
+    count == 2 -> .47f
+    count <= 4 -> .34f
+    else -> .27f
+}
+
+private fun starLocalRadiusScale(localScale: Float): Float =
+    (.76f + localScale * .28f).coerceIn(.78f, 1f)
+
+private fun galaxyColor(colorKey: String?, fallbackKey: String): Color {
+    val named = colorKey?.trim()?.lowercase()
+    return when (named) {
+        "gold", "amber", "金" -> Color(0xFFC8AE6A)
+        "ice", "cyan", "冰" -> Color(0xFF75B6D7)
+        "violet", "purple", "紫" -> Color(0xFFB0A7D5)
+        "silver", "银" -> Color(0xFFA5B8E8)
+        "blue", "cobalt", "蓝" -> Color(0xFF6F9CFF)
+        else -> {
+            val palette = listOf(
+                Color(0xFF6F9CFF),
+                Color(0xFF75B6D7),
+                Color(0xFFA5B8E8),
+                Color(0xFFC8AE6A),
+                Color(0xFF7FA4C4),
+                Color(0xFFB0A7D5),
+            )
+            palette[(colorKey ?: fallbackKey).hashCode().ushr(1) % palette.size]
+        }
+    }
 }
 
 private fun projectGalaxyPoint(
