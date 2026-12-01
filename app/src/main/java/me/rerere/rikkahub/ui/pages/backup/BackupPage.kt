@@ -81,6 +81,7 @@ fun BackupPage(vm: BackupVM = koinViewModel()) {
                 .padding(contentPadding)
                 .consumeWindowInsets(contentPadding)
         ) {
+            me.rerere.rikkahub.ui.pages.backup.components.BackupRecoveryControl()
             PagerTabs(
                 pagerState = pagerState,
                 tabs = BackupTab.entries,

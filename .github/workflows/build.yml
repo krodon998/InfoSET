@@ -67,6 +67,8 @@ jobs:
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
             --tests me.rerere.rikkahub.data.files.MomentVideoStorageTest \
+            --tests me.rerere.rikkahub.data.sync.ProtectedBackupArchiveTest \
+            --tests me.rerere.rikkahub.data.sync.BackupSettingsProjectionTest \
             --tests me.rerere.rikkahub.data.sync.BackupScopeTest \
             --tests me.rerere.rikkahub.ui.context.NavigatorTest \
             --tests me.rerere.rikkahub.ui.context.CrossAppNavigationTest \
@@ -284,7 +286,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 85, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 86, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

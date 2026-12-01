@@ -64,6 +64,7 @@ diffutils = "4.18"
 snakeyaml = "2.7"
 
 [libraries]
+zip4j = { module = "net.lingala.zip4j:zip4j", version = "2.11.6" }
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-compose-gradle-plugin = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }

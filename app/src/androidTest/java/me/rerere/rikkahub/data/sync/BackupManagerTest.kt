@@ -55,6 +55,7 @@ import me.rerere.rikkahub.web.dto.toDto
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -86,6 +87,7 @@ class BackupManagerTest {
             override fun getDatabasePath(name: String): File = if (File(name).isAbsolute) File(name)
                 else File(directory, "databases/$name").also { it.parentFile!!.mkdirs() }
         }
+        BackupRecoveryKeyStore(context).save(BackupRecoveryCode.generate())
         liveDatabase = AppDatabaseFactory.create(context)
         liveDatabase.openHelper.writableDatabase.execSQL("CREATE TABLE backup_probe (text TEXT)")
         liveDatabase.openHelper.writableDatabase.execSQL("INSERT INTO backup_probe VALUES ('live')")
@@ -124,12 +126,12 @@ class BackupManagerTest {
         BackupManager.applyPendingRestore(context, JsonInstant)
         liveDatabase = AppDatabaseFactory.create(context)
         assertEquals("archived", probe(liveDatabase))
-        ZipFile(archive).use { assertTrue(it.getEntry(DatabaseBackup.SHM) != null) }
+        readBackup(archive) { assertTrue(it.getEntry(DatabaseBackup.SHM) != null) }
     }
 
     @Test fun newArchiveContainsStandaloneDatabaseAndNoWalOrShm() = runBlocking {
         val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
-        ZipFile(archive).use { zip ->
+        readBackup(archive) { zip ->
             assertTrue(zip.getEntry("settings.json") != null)
             assertTrue(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE) != null)
             assertEquals(null, zip.getEntry(DatabaseBackup.WAL))
@@ -161,7 +163,7 @@ class BackupManagerTest {
             }
             val selection = BackupSelection(categories = listOf(BackupCategory.SETTINGS))
             val archive = manager.createBackup(selection)
-            ZipFile(archive).use { zip ->
+            readBackup(archive) { zip ->
                 val restored = JsonInstant.decodeFromString<Settings>(
                     zip.getInputStream(zip.getEntry("settings.json")).readBytes().decodeToString()
                 )
@@ -237,7 +239,7 @@ class BackupManagerTest {
                 appIds = listOf(InfoSetBackupApp.MAILBOX.appId),
             )
         )
-        ZipFile(archive).use { zip ->
+        readBackup(archive) { zip ->
             assertEquals(null, zip.getEntry("settings.json"))
             val manifest = JsonInstant.decodeFromString<InfoSetBackupManifest>(
                 zip.getInputStream(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
@@ -300,7 +302,7 @@ class BackupManagerTest {
             arrayOf(secret, conversationId))
         val selection = BackupSelection(listOf(BackupCategory.APP_DATA), listOf(InfoSetBackupApp.CHAT.appId))
         val archive = manager.createBackup(selection)
-        ZipFile(archive).use { zip ->
+        readBackup(archive) { zip ->
             val snapshot = File(directory, "chat-export.db")
             for (entry in zip.entries().asSequence()) {
                 val bytes = zip.getInputStream(entry).use { it.readBytes() }
@@ -376,6 +378,14 @@ class BackupManagerTest {
     }
 
     @Test(timeout = 120_000) fun repeatedWholeRestoreKeepsPublishedOccurrenceLedger() = runBlocking {
+        assertRepeatedRestoreKeepsOccurrence(InfoSetBackupApp.allIds)
+    }
+
+    @Test(timeout = 120_000) fun repeatedSelectiveRestoreKeepsPublishedOccurrenceLedger() = runBlocking {
+        assertRepeatedRestoreKeepsOccurrence(listOf(InfoSetBackupApp.ACTIVITY.appId, InfoSetBackupApp.NOW.appId))
+    }
+
+    private suspend fun assertRepeatedRestoreKeepsOccurrence(appIds: List<String>) {
         liveDatabase.dynamicPostDao().insertPost(
             DynamicPostEntity(
                 id = "repeat-restore-post",
@@ -392,7 +402,7 @@ class BackupManagerTest {
         )
         val selection = BackupSelection(
             categories = listOf(BackupCategory.APP_DATA),
-            appIds = InfoSetBackupApp.allIds,
+            appIds = appIds,
         )
         val archive = manager.createBackup(selection)
 
@@ -429,7 +439,7 @@ class BackupManagerTest {
 
     @Test fun launchCountStaysInSettingsJsonThroughBackupAndStaging() = runBlocking {
         val archive = manager.createBackup(includeDatabase = false, includeFiles = false)
-        val archived = ZipFile(archive).use { zip ->
+        val archived = readBackup(archive) { zip ->
             launchCountOf(zip.getInputStream(zip.getEntry("settings.json")).readBytes().decodeToString())
         }
         assertTrue(archived != null)
@@ -463,6 +473,16 @@ class BackupManagerTest {
         assertEquals(null, dao.getOpened(letter.id, unlockAt - 1))
 
         val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        val keys = BackupRecoveryKeyStore(context)
+        val savedCode = keys.read()
+        keys.save(BackupRecoveryCode.generate())
+        assertTrue(runCatching {
+            manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
+        }.isFailure)
+        assertFalse(File(context.noBackupFilesDir, "backup-restore/pending").exists())
+        assertNull(dao.getOpened(letter.id, unlockAt - 1))
+        assertEquals(letter.id, dao.observeUpcoming(unlockAt - 1).first().single().id)
+        keys.save(savedCode)
         manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
         liveDatabase.close()
         assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
@@ -929,7 +949,7 @@ class BackupManagerTest {
 
         val archive = manager.createBackup(includeDatabase = true, includeFiles = true)
 
-        ZipFile(archive).use { zip ->
+        readBackup(archive) { zip ->
             val names = zip.entries().asSequence().map { it.name }.toList()
             assertFalse(names.any { it.contains("github-account") || it.endsWith("credential.enc") })
             assertFalse(names.filterNot { zip.getEntry(it).isDirectory }.any { name ->
@@ -942,7 +962,7 @@ class BackupManagerTest {
 
     @Test fun archiveWithoutLaunchCountRestoresItAsZero() = runBlocking {
         val current = manager.createBackup(includeDatabase = false, includeFiles = false)
-        val settingsJson = ZipFile(current).use { zip ->
+        val settingsJson = readBackup(current) { zip ->
             zip.getInputStream(zip.getEntry("settings.json")).readBytes().decodeToString()
         }
         val archive = File(directory, "no-launch-count.zip")
@@ -956,6 +976,9 @@ class BackupManagerTest {
         assertEquals(0, launchCountOf(staged))
     }
 
+    private inline fun <T> readBackup(archive: File, block: (ZipFile) -> T): T =
+        ProtectedBackupArchive.read(archive, directory, BackupRecoveryKeyStore(context)::read, block)
+
     private fun launchCountOf(settingsJson: String): Int? =
         JsonInstant.parseToJsonElement(settingsJson).jsonObject["launchCount"]?.jsonPrimitive?.int
 
@@ -967,7 +990,7 @@ class BackupManagerTest {
         File(session, "record/out_1.mp4.part").writeText("half a video")
         File(session, "draft/asset.jpg").writeText("asset")
         val archive = manager.createBackup(includeDatabase = false, includeFiles = true)
-        ZipFile(archive).use { zip ->
+        readBackup(archive) { zip ->
             assertTrue(zip.getEntry("media_creation/session/record/out_0.png") != null)
             assertTrue(zip.getEntry("media_creation/session/draft/asset.jpg") != null)
             assertEquals(null, zip.getEntry("media_creation/session/record/out_1.mp4.part"))

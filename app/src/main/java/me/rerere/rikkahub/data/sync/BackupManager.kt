@@ -41,19 +41,21 @@ class BackupManager(
     private val json: Json,
 ) {
     private val restoreMutex = Mutex()
+    private val backupKeys = BackupRecoveryKeyStore(context)
 
     suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File =
         createBackup(BackupSelection.legacy(includeDatabase, includeFiles))
 
     suspend fun createBackup(selection: BackupSelection): File = withContext(Dispatchers.IO) {
         val safeSelection = selection.validated()
+        val recoveryCode = backupKeys.read()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
         val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
         try {
             val settings = settingsStore.awaitLoaded()
             var schemaVersion: Int? = null
-            ZipOutputStream(FileOutputStream(archive)).use { zip ->
+            ZipOutputStream(ProtectedBackupArchive.output(archive, recoveryCode)).use { zip ->
                 if (BackupCategory.SETTINGS in safeSelection.categories) {
                     zip.putNextEntry(ZipEntry("settings.json"))
                     val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
@@ -139,7 +141,7 @@ class BackupManager(
                     )
                     val seen = mutableSetOf<String>()
                     var restoredEntries = 0
-                    ZipFile(archive).use { zip ->
+                    ProtectedBackupArchive.read(archive, staging, backupKeys::read) { zip ->
                         val manifest = zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH)?.let { entry ->
                             zip.getInputStream(entry).bufferedReader().use { reader ->
                                 json.decodeFromString<InfoSetBackupManifest>(reader.readText())
@@ -314,7 +316,7 @@ class BackupManager(
         private const val LAUNCH_COUNT_KEY = "launchCount"
 
         private fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
-            val fields = encodeToJsonElement(settings).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
+            val fields = BackupSettingsProjection.export(encodeToJsonElement(settings).jsonObject) + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
             return encodeToString(JsonObject(fields))
         }
 

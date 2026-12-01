@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.ui.pages.home.ProtectedVaultReader
 import org.junit.After
 import org.junit.Before
@@ -24,10 +25,12 @@ class ProtectedReaderSurfaceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var database: AppDatabase
     private lateinit var home: DaddyHomeRepository
+    private lateinit var room: HabitatRoomRepository
 
     @Before fun prepare() {
         database = Room.inMemoryDatabaseBuilder(compose.activity, AppDatabase::class.java).build()
         home = DaddyHomeRepository(database.daddyHomeDao())
+        room = HabitatRoomRepository(database.habitatRoomDao())
     }
 
     @After fun close() = database.close()
@@ -49,7 +52,7 @@ class ProtectedReaderSurfaceTest {
             home.grant(DaddyCapability.PRIVATE_VAULT_READ)
         }
         compose.setContent {
-            if (visible.value) ProtectedVaultReader(entrance.value, home, grants) { visible.value = false }
+            if (visible.value) ProtectedVaultReader(entrance.value, home, room = room, grants = grants) { visible.value = false }
         }
         fun read(version: Int) {
             compose.waitUntil(5000) { compose.onAllNodesWithText("阅读获准的记录").fetchSemanticsNodes().isNotEmpty() }
