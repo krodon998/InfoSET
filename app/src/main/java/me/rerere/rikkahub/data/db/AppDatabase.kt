@@ -49,7 +49,6 @@ import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
-import me.rerere.rikkahub.data.db.entity.MemoryAtomSourceEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
@@ -95,7 +94,6 @@ import me.rerere.rikkahub.utils.JsonInstant
         UsageRecordEntity::class,
         MailboxLetterEntity::class,
         MemoryAtomEntity::class,
-        MemoryAtomSourceEntity::class,
         MemoryGalaxyEntity::class,
         MemoryGalaxyMembershipEntity::class,
         MemoryRecallTraceEntity::class,
@@ -123,7 +121,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
     ],
-    version = 52,
+    version = 51,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -163,7 +161,6 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 48, to = 49),
         AutoMigration(from = 49, to = 50),
         AutoMigration(from = 50, to = 51),
-        AutoMigration(from = 51, to = 52),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)

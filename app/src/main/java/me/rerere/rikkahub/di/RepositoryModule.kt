@@ -77,7 +77,7 @@ val repositoryModule = module {
     }
 
     single {
-        AtomicMemoryRepository(get())
+        AtomicMemoryRepository(get(), get())
     }
 
     single {
