@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
@@ -51,6 +52,7 @@ class ChatToolFactory(
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
+    private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
     private val habitatRoomRepository: HabitatRoomRepository,
@@ -85,6 +87,14 @@ class ChatToolFactory(
                         memoryId = assistant.memoryId,
                         assistantId = assistant.id,
                         currentConversationId = conversationId,
+                    )
+                )
+                addAll(
+                    buildMemoryGalaxyTools(
+                        memoryId = assistant.memoryId,
+                        actorId = assistant.id.toString(),
+                        galaxies = memoryGalaxyRepository,
+                        atoms = atomicMemoryRepository,
                     )
                 )
             }
