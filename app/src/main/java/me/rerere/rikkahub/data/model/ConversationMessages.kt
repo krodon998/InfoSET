@@ -41,6 +41,7 @@ private fun Conversation.locateMessage(messageId: Uuid): ReplyTargetLocation? {
         val branchIndex = node.messages.indexOfFirst { it.id == messageId }
         if (branchIndex == -1) return@forEachIndexed
         val message = node.messages[branchIndex]
+        if (message.isPermanentlyDeleted) return null
         return ReplyTargetLocation(
             nodeIndex = nodeIndex,
             nodeId = node.id,
@@ -85,20 +86,26 @@ internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
  * Reply snapshots in the same Conversation are invalidated immediately so cached excerpts cannot reveal deleted text.
  */
 internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
-    if (messageNodes.none { node -> node.messages.any { it.id == messageId } }) return null
+    val targetNodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
+    if (targetNodeIndex == -1) return null
 
-    val nodes = messageNodes.map { node ->
+    val nodes = messageNodes.mapIndexed { nodeIndex, node ->
         node.copy(
             messages = node.messages.map { message ->
                 when {
                     message.id == messageId -> message.asPermanentDeleteTombstone()
+                    nodeIndex > targetNodeIndex && message.isContextCheckpoint ->
+                        message.asPermanentDeleteTombstone()
                     else -> message.invalidateReplySnapshot(messageId)
                 }
             },
             reactions = node.reactions.filterNot { it.messageId == messageId },
         )
     }
-    return copy(messageNodes = nodes)
+    return copy(
+        messageNodes = nodes,
+        chatSuggestions = emptyList(),
+    )
 }
 
 /** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
