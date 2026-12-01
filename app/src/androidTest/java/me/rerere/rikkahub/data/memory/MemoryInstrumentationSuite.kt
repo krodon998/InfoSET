@@ -47,6 +47,8 @@ import org.junit.runners.Suite
     Migration_45_46_Test::class,
     Migration_46_47_Test::class,
     me.rerere.rikkahub.data.db.migrations.Migration_47_48_Test::class,
+    me.rerere.rikkahub.data.db.migrations.Migration_50_51_Test::class,
+    me.rerere.rikkahub.data.db.migrations.Migration_51_52_Test::class,
     BackupManagerTest::class,
 )
 class MemoryInstrumentationSuite

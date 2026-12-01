@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.db.dao
 
 import androidx.room.Dao
 import androidx.room.Embedded
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Relation
 import androidx.room.Transaction
@@ -31,8 +33,8 @@ interface HabitatRoomDAO {
     @Query("SELECT * FROM habitat_room_layout WHERE owner_actor_id = :actorId ORDER BY updated_at DESC")
     fun observeLayouts(actorId: String): Flow<List<HabitatRoomLayoutEntity>>
 
-    @Upsert
-    suspend fun upsertLayout(layout: HabitatRoomLayoutEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLayoutIfAbsent(layout: HabitatRoomLayoutEntity)
 
     @Transaction
     @Query(
@@ -68,6 +70,19 @@ interface HabitatRoomDAO {
 
     @Query("DELETE FROM habitat_room_object WHERE id = :id AND owner_actor_id = :actorId")
     suspend fun deleteObject(id: String, actorId: String): Int
+
+    @Transaction
+    suspend fun ensureFixedObject(row: HabitatRoomObjectEntity, placement: HabitatRoomPlacementEntity) {
+        if (getObject(row.id) == null) addObject(row, placement, null)
+    }
+
+    @Transaction
+    suspend fun savePrimaryLink(link: HabitatRoomObjectLinkEntity): HabitatRoomObjectLinkEntity {
+        val existing = getLinks(link.objectId).firstOrNull { it.linkKind == link.linkKind }
+        val saved = existing?.let { link.copy(id = it.id, createdAt = it.createdAt) } ?: link
+        upsertLink(saved)
+        return saved
+    }
 
     @Transaction
     suspend fun addObject(
