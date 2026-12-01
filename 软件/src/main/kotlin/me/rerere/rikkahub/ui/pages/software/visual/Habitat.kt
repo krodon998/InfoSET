@@ -63,6 +63,14 @@ import java.util.Locale
 
 data class TraceUi(val id: String, val title: String, val category: String, val at: Long, val running: Boolean)
 
+data class HabitatRuntimeUi(
+    val runningCount: Int = 0,
+    val latestFailureId: String? = null,
+    val latestFailureTitle: String? = null,
+    val latestFailureReason: String? = null,
+    val latestFailureAt: Long? = null,
+)
+
 private val hm = SimpleDateFormat("HH:mm", Locale.getDefault())
 
 @Composable
@@ -76,6 +84,8 @@ fun HabitatScreen(
     onBack: () -> Unit,
     statusInset: Dp,
     bottomInset: Dp,
+    runtime: HabitatRuntimeUi = HabitatRuntimeUi(),
+    onOpenRuntimeFailure: (String) -> Unit = {},
 ) {
     val day = Infoset.palette
     val t = Infoset.type
@@ -112,7 +122,15 @@ fun HabitatScreen(
             item(key = "stair2") {
                 Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base)))) { Stair(day, flip = true) }
             }
-            item(key = "machine") { ObservationSurface { MachineFloor(onOpenDaddyHome) } }
+            item(key = "machine") {
+                ObservationSurface {
+                    MachineFloor(
+                        runtime = runtime,
+                        onOpenFailure = onOpenRuntimeFailure,
+                        onOpen = onOpenDaddyHome,
+                    )
+                }
+            }
             item(key = "vault") { ObservationSurface { VaultOutline(vaultLabel, onOpenVault) } }
         }
     }
@@ -292,7 +310,11 @@ private fun CollectionFloor() {
 }
 
 @Composable
-private fun MachineFloor(onOpen: () -> Unit) {
+private fun MachineFloor(
+    runtime: HabitatRuntimeUi,
+    onOpenFailure: (String) -> Unit,
+    onOpen: () -> Unit,
+) {
     val p = Infoset.palette
     val t = Infoset.type
     val clock by rememberAmbientSeconds(0f)
@@ -355,7 +377,36 @@ private fun MachineFloor(onOpen: () -> Unit) {
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) { IText("推开门 · Daddy Home", t.action) }
         }
-        IText("身份、授权与运行记录都在这扇门后面。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 8.dp)
+                .testTag("software.habitat.runtime"),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Mono(
+                if (runtime.runningCount > 0) "RUNTIME · ${runtime.runningCount} 项进行中" else "RUNTIME · 当前空闲",
+                micro = true,
+                color = if (runtime.runningCount > 0) p.accent else p.ink3,
+            )
+            val failureId = runtime.latestFailureId
+            if (failureId != null) {
+                QuietAction(
+                    "最近故障 · " + runtime.latestFailureTitle.orEmpty(),
+                    { onOpenFailure(failureId) },
+                    color = p.signal,
+                )
+                runtime.latestFailureReason?.takeIf { it.isNotBlank() }?.let {
+                    IText(it.take(180), t.bodySmall.copy(color = p.ink2), maxLines = 3)
+                }
+                runtime.latestFailureAt?.let {
+                    Mono("FAILED · " + hm.format(Date(it)), micro = true, color = p.signal)
+                }
+            } else {
+                IText("最近两天没有失败活动。", t.bodySmall.copy(color = p.ink2))
+            }
+            IText("身份、授权与运行记录都在这扇门后面。", t.bodySmall)
+        }
     }
 }
 
