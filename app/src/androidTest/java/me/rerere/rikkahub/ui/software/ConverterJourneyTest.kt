@@ -6,6 +6,7 @@ import android.view.InputDevice
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -144,13 +145,13 @@ class ConverterJourneyTest {
     }
 
     /** Keep a device recording only for the opt-in preview CI invocation. */
-    private fun recordEntry(block: () -> Unit) {
+    private fun recordEntry(name: String = "Entry", block: () -> Unit) {
         val folder = "/sdcard/Download/InfoSET-native-preview"
         shell("mkdir -p $folder")
         fun recorderPids() = shell("pidof screenrecord").split(" ").mapNotNull(String::toIntOrNull).toSet()
         val existing = recorderPids()
         val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
-            "screenrecord --size 540x1200 --bit-rate 4000000 --time-limit 25 $folder/InfoSET-Entry.mp4"
+            "screenrecord --size 540x1200 --bit-rate 4000000 --time-limit 25 $folder/InfoSET-$name.mp4"
         )
         android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { reader ->
             var pid: Int? = null
@@ -200,19 +201,25 @@ class ConverterJourneyTest {
             val instrument = compose.onNode(hasTestTag("software.armillary.instrument"))
             awaitNode(hasTestTag("software.armillary.instrument"))
             capture("wanxiang-concentric")
+            compose.onNode(hasText("栖所")).performClick()
+            awaitNode(hasText("Atelier"))
+            back()
+            awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             instrument.performTouchInput { swipeLeft() }
-            compose.onNode(hasText("衡准")).assertDoesNotExist()
-            instrument.performTouchInput { swipeUp() }
-            awaitNode(hasText("衡准"))
-            capture("wanxiang-separated")
-            instrument.performTouchInput { swipeDown() }
-            compose.onNode(hasText("衡准")).assertDoesNotExist()
-            instrument.performTouchInput { swipeUp() }
+            instrument.assert(androidx.compose.ui.test.hasStateDescription("同心圆"))
+            recordEntry("Wanxiang") {
+                instrument.performTouchInput { swipeUp() }
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                capture("wanxiang-separated")
+                instrument.performTouchInput { swipeDown() }
+                instrument.assert(androidx.compose.ui.test.hasStateDescription("同心圆"))
+                instrument.performTouchInput { swipeUp() }
+            }
             compose.onNode(hasText("信箱")).performClick()
             awaitNode(hasText("收信"))
             compose.onNode(axis("home")).assertDoesNotExist()
             back()
-            awaitNode(hasText("衡准"))
+            awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
             compose.onNode(axis("core")).performClick()
             awaitNode(hasText("查看能力与授权"))
             capture("core")
@@ -232,6 +239,12 @@ class ConverterJourneyTest {
                 shell("wm size 2000x1560")
                 awaitNode(hasTestTag("software.axis.rail"))
                 capture("wide-home")
+                compose.onNode(axis("armillary")).performClick()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                capture("wide-wanxiang-separated")
+                instrument.performTouchInput { swipeDown() }
+                awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+                capture("wide-wanxiang-concentric")
             } finally {
                 shell("wm size 720x1560")
             }
@@ -318,7 +331,7 @@ class ConverterJourneyTest {
                     awaitNode(hasText("对 Aire 说…"))
                     Unit
                 }
-                if (capture) recordEntry(enterHome) else enterHome()
+                if (capture) recordEntry(block = enterHome) else enterHome()
             } finally {
                 shell("settings put global animator_duration_scale $scale")
             }

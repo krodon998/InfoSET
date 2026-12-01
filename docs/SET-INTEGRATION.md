@@ -195,3 +195,7 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 界面提交 [8adfb2d](https://github.com/krodon998/InfoSET/commit/8adfb2d8ff24ee3eac5e95d0b936fa068497d351)。[导航专项 1/1、八张原始截图](https://github.com/krodon998/InfoSET/actions/runs/46548732618/artifacts/15440078815)，Android API 35 x86_64 模拟器，合成草稿。窄屏首页、五项位置与六轨道同框；聊天输入时系统软键盘占底，收起后保留草稿；切到记忆再回来仍为同一草稿。万象绘图区横滑保持同心，上划分离，下划合拢，再展开后进信箱并返回仍为分离态。星核拍到无授权记录与两个真实入口。宽屏拍到侧栏。两态文件为 InfoSET-Axis-wanxiang-concentric.png、InfoSET-Axis-wanxiang-separated.png。未留视频，深色、大字体、读屏器实际操作、跨助手与日用真机仍待验。
 
 [#293 视频数据与恢复 1/1](https://github.com/krodon998/InfoSET/actions/runs/46548732618/artifacts/15441141178)，[独立视频页面](https://github.com/krodon998/InfoSET/actions/runs/46548732618/artifacts/15441011611) 仅启动后掉线。[完整开屏专项](https://github.com/krodon998/InfoSET/actions/runs/46548732618/artifacts/15440717214) 未收到最终用例结论；轴专项从开屏实际沿棱进入此间。不将该段替代整条旅程。信箱专项通过。原 5/21 与 18/21、新 5/25 与 20/25 同口径，当前截图提交点点视觉验收。
+
+### 万象节点与真实目的地
+
+此次将两态的应用名、触点和引线绑定到同一环面坐标。星核环的栖所、Daddy Home 各自沿现有受保护入口进入；叙说环的聊天使用当前助手的会话栈；同轨的信箱进入收信／寄信。衡准没有已接入的独立路由，显示空环。节点未增加任何授权。参考 R2 js/armillary.js 的环心分离、投影、点与引线，使用原生手势及无障碍动作。叙说的未配置模型卡仍为共享聊天原有视觉，R2 叙说视觉另待验收。

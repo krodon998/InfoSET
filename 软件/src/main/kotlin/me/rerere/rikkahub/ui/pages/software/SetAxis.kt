@@ -14,10 +14,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -90,30 +88,28 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 DirectoryAction("查看活动账本") { open(Screen.ActivityJournal) }
             } else {
                 var expanded by rememberSaveable { mutableStateOf(false) }
-                ArmillaryInstrument(expanded) { expanded = it }
-                if (expanded) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    IText("星核", Infoset.type.section)
-                    DirectoryAction("栖所") { open(Screen.Habitat) }
-                    DirectoryAction("Daddy Home") { open(Screen.DaddyHome) }
-                    IText("叙说", Infoset.type.section)
-                    DirectoryAction("聊天") { switch(SetAxis.CHAT) }
-                    IText("同轨", Infoset.type.section)
-                    DirectoryAction("信箱") { open(Screen.Mailbox) }
-                    IText("衡准", Infoset.type.section)
-                    IText("暂无已接入应用", Infoset.type.bodySmall)
-                }
+                ArmillaryInstrument(expanded, { expanded = it }, open, switch)
+
             }
         }
     }
 }
 
+private data class OrbitNode(
+    val name: String,
+    val domain: String,
+    val ring: Int,
+    val angle: Float,
+    val left: Boolean,
+    val activate: (() -> Unit)?,
+)
+
 @Composable
-private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Unit) {
+private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Unit, open: (Screen) -> Unit, switch: (SetAxis) -> Unit) {
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion
     val progress by animateFloatAsState(if (expanded) 1f else 0f, tween(if (reduced) 0 else 320), label = "万象四环")
-    Canvas(Modifier.fillMaxWidth().height(200.dp).testTag("software.armillary.instrument")
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("software.armillary.instrument")
         .semantics {
             contentDescription = "万象四环"
             stateDescription = if (expanded) "分离圆环" else "同心圆"
@@ -125,10 +121,10 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
             val threshold = 42.dp.toPx()
             val edge = 24.dp.toPx()
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = true)
+                val down = awaitFirstDown(requireUnconsumed = false)
                 if (down.position.x < edge || down.position.x > size.width - edge) return@awaitEachGesture
                 do {
-                    val event = awaitPointerEvent()
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     val point = event.changes.singleOrNull() ?: break
                     if (point.id != down.id || point.isConsumed) break
                     val delta = point.position - down.position
@@ -143,12 +139,65 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
                 } while (point.pressed)
             }
         }) {
-        for (index in 0..3) {
-            val radius = size.minDimension * (.17f + index * .085f)
-            val height = radius * (1f - .7f * progress)
-            val targetY = size.height * (.14f + index * .23f)
-            val y = center.y + (targetY - center.y) * progress
-            drawOval(ink, Offset(center.x - radius, y - height), Size(radius * 2, height * 2), style = Stroke(1.dp.toPx()))
+        // The four surfaces share one coordinate system. Each label and its leader
+        // follow the same point while the orbital planes tilt and separate.
+        val width = maxWidth
+        val height = maxHeight
+        val cx = width * .5f
+        val cy = height * .5f
+        val span = minOf(width, height)
+        fun interpolate(start: androidx.compose.ui.unit.Dp, end: androidx.compose.ui.unit.Dp) =
+            start + (end - start) * progress
+        fun radius(ring: Int) = interpolate(span * (.14f + ring * .08f), span * (.17f + ring * .014f))
+        fun centerY(ring: Int) = interpolate(cy, height * (.15f + ring * .23f))
+        fun radiusY(ring: Int) = radius(ring) * (1f - .68f * progress)
+        val accent = Infoset.palette.accent
+        val faint = Infoset.palette.lineFaint
+        Canvas(Modifier.fillMaxSize()) {
+            drawLine(faint, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+            for (ring in 0..3) {
+                val rx = radius(ring).toPx()
+                val ry = radiusY(ring).toPx()
+                val y = centerY(ring).toPx()
+                drawOval(ink, Offset(center.x - rx, y - ry), Size(rx * 2, ry * 2), style = Stroke(1.dp.toPx()))
+            }
+            drawCircle(accent, 3.dp.toPx(), Offset(center.x, interpolate(cy, height * .04f).toPx()))
+        }
+        val nodes = listOf(
+            OrbitNode("栖所", "星核", 0, -.72f, false) { open(Screen.Habitat) },
+            OrbitNode("Daddy Home", "星核", 0, 2.49f, true) { open(Screen.DaddyHome) },
+            OrbitNode("聊天", "叙说", 1, -2.18f, true) { switch(SetAxis.CHAT) },
+            OrbitNode("信箱", "同轨", 2, .65f, false) { open(Screen.Mailbox) },
+            OrbitNode("衡准", "暂无已接入应用", 3, 1.65f, true, null),
+        )
+        for (node in nodes) {
+            val ring = node.ring
+            val x = cx + radius(ring) * kotlin.math.cos(node.angle)
+            val y = centerY(ring) + radiusY(ring) * kotlin.math.sin(node.angle)
+            val left = node.left
+            val cardWidth = minOf(112.dp, width * .34f)
+            val nearX = if (left) x - cardWidth else x
+            val sideX = if (left) 0.dp else width - cardWidth
+            val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
+            val nearY = y + (if (node.angle < 0) (-23).dp else 2.dp)
+            val labelY = interpolate(nearY, centerY(ring) - 24.dp).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
+            val endX = if (left) labelX + cardWidth else labelX
+            Canvas(Modifier.fillMaxSize()) {
+                drawLine(ink, Offset(x.toPx(), y.toPx()), Offset(endX.toPx(), (labelY + 24.dp).toPx()))
+                drawCircle(if (node.activate == null) ink else accent, 3.dp.toPx(), Offset(x.toPx(), y.toPx()))
+            }
+            val activate = node.activate
+            if (activate != null) Box(Modifier.offset(x - 24.dp, y - 24.dp).size(48.dp)
+                .clickable(role = Role.Button, onClickLabel = node.name, onClick = activate)
+                .semantics { contentDescription = node.name + "节点" })
+            Column(Modifier.offset(labelX, labelY).width(cardWidth).heightIn(min = 48.dp)
+                .then(if (activate != null) Modifier.clickable(role = Role.Button, onClick = activate) else Modifier)
+                .padding(horizontal = 3.dp), horizontalAlignment = if (left) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.Center) {
+                IText(node.domain, Infoset.type.mono, Modifier.background(Infoset.palette.base), color = Infoset.palette.ink2)
+                IText(node.name, Infoset.type.label, Modifier.background(Infoset.palette.base),
+                    color = if (node.activate == null) Infoset.palette.ink2 else accent)
+            }
         }
     }
 }
