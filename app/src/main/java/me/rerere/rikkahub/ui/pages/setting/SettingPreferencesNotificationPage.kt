@@ -210,6 +210,43 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+            item {
+                CardGroup(title = { Text("此刻外部通知") }) {
+                    switchItem(
+                        checked = displaySetting.enableNowPostNotification,
+                        onCheckedChange = {
+                            if (it && !permissionState.allPermissionsGranted) {
+                                permissionState.requestPermissions()
+                            }
+                            updateDisplaySetting(displaySetting.copy(enableNowPostNotification = it))
+                        },
+                        headlineContent = { Text("新动态") },
+                        supportingContent = { Text("Aire 发布新的此刻动态时发送 Android 系统通知") },
+                    )
+                    switchItem(
+                        checked = displaySetting.enableNowCommentNotification,
+                        onCheckedChange = {
+                            if (it && !permissionState.allPermissionsGranted) {
+                                permissionState.requestPermissions()
+                            }
+                            updateDisplaySetting(displaySetting.copy(enableNowCommentNotification = it))
+                        },
+                        headlineContent = { Text("评论与回复") },
+                        supportingContent = { Text("你的动态收到评论，或你的评论收到回复时通知") },
+                    )
+                    switchItem(
+                        checked = displaySetting.enableNowReactionNotification,
+                        onCheckedChange = {
+                            if (it && !permissionState.allPermissionsGranted) {
+                                permissionState.requestPermissions()
+                            }
+                            updateDisplaySetting(displaySetting.copy(enableNowReactionNotification = it))
+                        },
+                        headlineContent = { Text("Reaction") },
+                        supportingContent = { Text("你的动态收到新的回应时通知") },
+                    )
+                }
+            }
         }
     }
 
