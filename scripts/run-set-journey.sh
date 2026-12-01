@@ -40,7 +40,9 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell wm size 720x1560
 adb shell wm density 280
-if [[ "$1" == axis || "$1" == wanxiang ]]; then adb shell settings put secure show_ime_with_hard_keyboard 1; fi
+case "$1" in
+    axis|wanxiang|branch-set|branch-os) adb shell settings put secure show_ime_with_hard_keyboard 1 ;;
+esac
 adb shell settings put system screen_off_timeout 1800000
 adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk

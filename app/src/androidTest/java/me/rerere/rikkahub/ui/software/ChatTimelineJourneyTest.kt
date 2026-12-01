@@ -1,9 +1,11 @@
 package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -221,6 +225,30 @@ class ChatTimelineJourneyTest {
     @Test
     fun osForkRoundTrip() = checkForkRoundTrip(software = false)
 
+    private fun awaitInputWithOpenKeyboard(scenario: ActivityScenario<RouteActivity>): Rect {
+        val input = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
+        var lastBounds: Rect? = null
+        var lastImeHeight = 0
+        var stableSince = 0L
+        // The Android keyboard animates on the system clock, independently of Compose's test clock.
+        compose.waitUntil(timeoutMillis = 15_000) {
+            var imeHeight = 0
+            scenario.onActivity { activity ->
+                val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                val ime = WindowInsetsCompat.Type.ime()
+                if (insets != null && insets.isVisible(ime)) imeHeight = insets.getInsets(ime).bottom
+            }
+            val bounds = input.fetchSemanticsNode().boundsInRoot
+            val now = SystemClock.uptimeMillis()
+            if (imeHeight == 0 || imeHeight != lastImeHeight || bounds != lastBounds) stableSince = now
+            lastImeHeight = imeHeight
+            lastBounds = bounds
+            imeHeight > 0 && bounds.height > 0f && now - stableSince >= 350
+        }
+        Log.i("ChatHistory", "Keyboard settled at ${lastImeHeight}px; composer at $lastBounds")
+        return requireNotNull(lastBounds)
+    }
+
     private fun checkForkRoundTrip(software: Boolean) {
         val koin = GlobalContext.get()
         val repo = koin.get<ConversationRepository>()
@@ -229,7 +257,7 @@ class ChatTimelineJourneyTest {
         val anchor = UIMessage.user("在这里分叉")
         val source = Conversation.ofId(Uuid.random(), assistantId = owner).copy(title = "原路线")
             .updateCurrentMessages(listOf(anchor, UIMessage.assistant("原路的后续")))
-        withPrimaryChat(source, software) {
+        withPrimaryChat(source, software) { scenario ->
             val fork = runBlocking { service.forkConversationAtMessage(source.id, anchor.id) }
             try {
                 val destination = fork.updateCurrentMessages(fork.currentMessages + UIMessage.assistant("支路的后续"))
@@ -239,8 +267,8 @@ class ChatTimelineJourneyTest {
                 val back = hasTestTag("chat.branch.switch.${fork.messageNodes.first().id}")
                 val title = hasTestTag("chat.branch.title")
                 awaitNode(start)
-                compose.onNode(input, useUnmergedTree = true).performTextReplacement("原路草稿")
-                val inputBounds = compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                compose.onNode(input, useUnmergedTree = true).performClick().performTextReplacement("原路草稿")
+                val inputBounds = awaitInputWithOpenKeyboard(scenario)
                 val bar = compose.onNode(hasTestTag("chat.topbar"), useUnmergedTree = true)
                 val barBounds = bar.fetchSemanticsNode().boundsInRoot
                 compose.onNode(title and hasText(source.title)).assertIsDisplayed()
@@ -303,7 +331,7 @@ class ChatTimelineJourneyTest {
         }
     }
 
-    private fun withPrimaryChat(chat: Conversation, software: Boolean = true, checkChat: () -> Unit) {
+    private fun withPrimaryChat(chat: Conversation, software: Boolean = true, checkChat: (ActivityScenario<RouteActivity>) -> Unit) {
         val koin = GlobalContext.get()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preference = "infoset.primaryConversationId.${chat.assistantId}"
@@ -315,14 +343,14 @@ class ChatTimelineJourneyTest {
             val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (!software) intent.putExtra("conversationId", chat.id.toString())
-            ActivityScenario.launch<RouteActivity>(intent).use {
+            ActivityScenario.launch<RouteActivity>(intent).use { scenario ->
                 val entries = if (software) listOf(hasText("打开 Infoset 软件"), hasTestTag("software.axis.chat"))
                     else listOf(hasContentDescription(context.getString(me.rerere.rikkahub.R.string.infoset_lock_swipe_up)))
                 for (entry in entries) {
                     awaitNode(entry)
                     compose.onNode(entry).performClick()
                 }
-                checkChat()
+                checkChat(scenario)
             }
         } finally {
             context.writeStringPreference(preference, previous)
