@@ -234,6 +234,8 @@ private fun guardAtomContent(obj: JsonObject, content: String) {
         append(content)
         obj.optionalString("topic")?.let { append('\n').append(it) }
         obj.optionalString("place")?.let { append('\n').append(it) }
+        obj.stringList("people").forEach { append('\n').append(it) }
+        obj.stringList("tags").forEach { append('\n').append(it) }
     }
     findForbiddenMemoryContent(combined)?.let { forbidden ->
         error("Refused: the memory atom looks like it contains $forbidden")
