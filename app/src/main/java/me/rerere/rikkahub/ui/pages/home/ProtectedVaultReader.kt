@@ -124,14 +124,16 @@ fun HabitatPage(
             activitySummaries = activitySummaries,
             roomObjects = roomObjects,
             onOpenObject = { item ->
-                val sourceId = item.sourceObjectId ?: return@HabitatScreen
-                when (item.sourceAppId to item.sourceObjectType) {
-                    InfoSetObjectTypes.NOW_APP to InfoSetObjectTypes.NOW_POST ->
-                        nav.navigate(me.rerere.rikkahub.Screen.SoftwareMoment(sourceId))
-                    InfoSetObjectTypes.MAILBOX_APP to InfoSetObjectTypes.MAILBOX_LETTER ->
-                        nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(sourceId))
-                    InfoSetObjectTypes.TODO_APP to InfoSetObjectTypes.TASK ->
-                        nav.navigate(me.rerere.rikkahub.Screen.Todo)
+                val sourceId = item.sourceObjectId
+                if (sourceId != null) {
+                    when (item.sourceAppId to item.sourceObjectType) {
+                        InfoSetObjectTypes.NOW_APP to InfoSetObjectTypes.NOW_POST ->
+                            nav.navigate(me.rerere.rikkahub.Screen.SoftwareMoment(sourceId))
+                        InfoSetObjectTypes.MAILBOX_APP to InfoSetObjectTypes.MAILBOX_LETTER ->
+                            nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(sourceId))
+                        InfoSetObjectTypes.TODO_APP to InfoSetObjectTypes.TASK ->
+                            nav.navigate(me.rerere.rikkahub.Screen.Todo)
+                    }
                 }
             },
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
