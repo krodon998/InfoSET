@@ -34,6 +34,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -73,6 +74,7 @@ internal fun MemoryStarMap(
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
     onOpenMarkdownSource: (String) -> Unit = {},
+    onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
 ) {
     SoftwareVisualHost {
@@ -490,11 +492,24 @@ internal fun MemoryStarMap(
                         ?.let { sourcePath ->
                             QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
                         }
-                    MemoryGalaxyMembershipEditor(
-                        memoryId = memoryId,
-                        atom = atom,
-                    )
-                    if (atom.sourceKind != "MARKDOWN") {
+                    atom.sourceRef
+                        ?.takeIf {
+                            atom.sourceKind == "CHAT" &&
+                                atom.state != MemoryAtomState.TOMBSTONED &&
+                                it.isNotBlank()
+                        }
+                        ?.let { source ->
+                            val conversationId = source.substringBefore('#')
+                            val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
+                            QuietAction("回到来源消息", { onOpenChatSource(conversationId, messageId) })
+                        }
+                    if (atom.state != MemoryAtomState.TOMBSTONED) {
+                        MemoryGalaxyMembershipEditor(
+                            memoryId = memoryId,
+                            atom = atom,
+                        )
+                    }
+                    if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
                         QuietAction(
                             "编辑星星",
                             {

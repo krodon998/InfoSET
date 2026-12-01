@@ -203,6 +203,7 @@ val dataSourceModule = module {
             usageRecorder = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
             conversationRepo = get(),
             consolidationDao = get(),
             settingsStore = get(),

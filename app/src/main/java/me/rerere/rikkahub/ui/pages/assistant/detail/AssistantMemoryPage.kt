@@ -182,6 +182,14 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                         onOpenMarkdownSource = { path ->
                             navController.navigate(Screen.MemoryFile(vm.memoryId, path))
                         },
+                        onOpenChatSource = { conversationId, messageId ->
+                            navController.navigate(
+                                Screen.Chat(
+                                    id = conversationId,
+                                    messageId = messageId,
+                                )
+                            )
+                        },
                         onUpdateAtom = vm::updateMemoryAtom,
                     )
 
@@ -224,6 +232,7 @@ private fun MemoryOverviewTab(
     onOpenSettings: () -> Unit,
     onOrganizeMemory: () -> Unit,
     onOpenMarkdownSource: (String) -> Unit,
+    onOpenChatSource: (conversationId: String, messageId: String?) -> Unit,
     onUpdateAtom: (MemoryAtom) -> Unit,
 ) {
     Column(
@@ -239,6 +248,7 @@ private fun MemoryOverviewTab(
                 atoms = atoms,
                 modifier = Modifier.fillMaxWidth(),
                 onOpenMarkdownSource = onOpenMarkdownSource,
+                onOpenChatSource = onOpenChatSource,
                 onUpdateAtom = onUpdateAtom,
             )
         }

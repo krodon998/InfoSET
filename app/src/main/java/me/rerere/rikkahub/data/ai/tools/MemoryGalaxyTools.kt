@@ -25,18 +25,27 @@ fun buildMemoryGalaxyTools(
     assistant: Assistant,
     repository: MemoryGalaxyRepository,
     atoms: AtomicMemoryRepository,
+    allowStructureChanges: Boolean = true,
 ): List<Tool> = listOf(
     Tool(
         name = MemoryGalaxyToolNames.MANAGE,
-        description = """
-            Manage real InfoSET memory galaxies for your own current memory library.
-            Galaxies classify MemoryAtoms without changing atom text. Actions: list, create, update, delete.
-            Deleting a galaxy only removes its memberships; the MemoryAtoms remain intact.
-        """.trimIndent().replace("\n", " "),
+        description = if (allowStructureChanges) {
+            """
+                Manage real InfoSET memory galaxies for your own current memory library.
+                Galaxies classify MemoryAtoms without changing atom text. Actions: list, create, update, delete.
+                Deleting a galaxy only removes its memberships; the MemoryAtoms remain intact.
+            """.trimIndent().replace("\n", " ")
+        } else {
+            "List existing InfoSET memory galaxies. Background consolidation may inspect structure but cannot create, rename, or delete galaxies."
+        },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("list", "create", "update", "delete"))
+                    put(
+                        "action",
+                        if (allowStructureChanges) enumSchema("list", "create", "update", "delete")
+                        else enumSchema("list")
+                    )
                     put("galaxy_id", stringSchema("Existing galaxy id for update/delete."))
                     put("name", stringSchema("Galaxy display name."))
                     put("description", stringSchema("Optional short galaxy description."))
@@ -73,6 +82,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "create" -> {
+                    check(allowStructureChanges) { "background memory organization cannot create galaxies" }
                     val galaxy = repository.create(
                         memoryId = memoryId,
                         name = obj.string("name"),
@@ -84,6 +94,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "update" -> {
+                    check(allowStructureChanges) { "background memory organization cannot update galaxies" }
                     val galaxyId = obj.string("galaxy_id")
                     val existing = repository.observe(memoryId).first().firstOrNull { it.id == galaxyId }
                         ?: error("galaxy is not in your current memory library")
@@ -97,6 +108,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "delete" -> {
+                    check(allowStructureChanges) { "background memory organization cannot delete galaxies" }
                     val galaxyId = obj.string("galaxy_id")
                     val existing = repository.observe(memoryId).first().firstOrNull { it.id == galaxyId }
                         ?: error("galaxy is not in your current memory library")
