@@ -538,6 +538,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.INFOOS_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.NOTIFICATIONS.name)
         SettingDestination.CHAT_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "chat")
         SettingDestination.MAILBOX_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "mailbox")
+        SettingDestination.MAILBOX_SETTINGS -> Screen.MailboxSettings()
         SettingDestination.SETTINGS_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "settings")
         SettingDestination.PREFERENCES -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
         SettingDestination.THEME -> Screen.SettingPreferencesTheme
