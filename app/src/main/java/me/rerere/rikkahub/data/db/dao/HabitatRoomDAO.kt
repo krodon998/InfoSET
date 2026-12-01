@@ -1,0 +1,113 @@
+package me.rerere.rikkahub.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Embedded
+import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import me.rerere.rikkahub.data.db.entity.HabitatRoomLayoutEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectLinkEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomPlacementEntity
+
+data class HabitatRoomObjectBundle(
+    @Embedded val objectRow: HabitatRoomObjectEntity,
+    @Relation(parentColumn = "id", entityColumn = "object_id")
+    val placements: List<HabitatRoomPlacementEntity>,
+    @Relation(parentColumn = "id", entityColumn = "object_id")
+    val links: List<HabitatRoomObjectLinkEntity>,
+) {
+    val placement: HabitatRoomPlacementEntity?
+        get() = placements.singleOrNull()
+}
+
+@Dao
+interface HabitatRoomDAO {
+    @Query("SELECT * FROM habitat_room_layout WHERE id = :id LIMIT 1")
+    suspend fun getLayout(id: String): HabitatRoomLayoutEntity?
+
+    @Query("SELECT * FROM habitat_room_layout WHERE owner_actor_id = :actorId ORDER BY updated_at DESC")
+    fun observeLayouts(actorId: String): Flow<List<HabitatRoomLayoutEntity>>
+
+    @Upsert
+    suspend fun upsertLayout(layout: HabitatRoomLayoutEntity)
+
+    @Transaction
+    @Query(
+        "SELECT * FROM habitat_room_object WHERE owner_actor_id = :actorId " +
+            "ORDER BY updated_at DESC, id"
+    )
+    fun observeObjects(actorId: String): Flow<List<HabitatRoomObjectBundle>>
+
+    @Query("SELECT * FROM habitat_room_object WHERE id = :id LIMIT 1")
+    suspend fun getObject(id: String): HabitatRoomObjectEntity?
+
+    @Query("SELECT * FROM habitat_room_placement WHERE object_id = :objectId LIMIT 1")
+    suspend fun getPlacementForObject(objectId: String): HabitatRoomPlacementEntity?
+
+    @Query(
+        "SELECT * FROM habitat_room_placement WHERE layout_id = :layoutId " +
+            "AND slot_index = :slotIndex LIMIT 1"
+    )
+    suspend fun findPlacement(layoutId: String, slotIndex: Int): HabitatRoomPlacementEntity?
+
+    @Query("SELECT * FROM habitat_room_placement WHERE layout_id = :layoutId ORDER BY slot_index, layer, id")
+    suspend fun getPlacements(layoutId: String): List<HabitatRoomPlacementEntity>
+
+    @Query("SELECT * FROM habitat_room_object_link WHERE object_id = :objectId ORDER BY created_at, id")
+    suspend fun getLinks(objectId: String): List<HabitatRoomObjectLinkEntity>
+
+    @Upsert suspend fun upsertObject(row: HabitatRoomObjectEntity)
+    @Upsert suspend fun upsertPlacement(row: HabitatRoomPlacementEntity)
+    @Upsert suspend fun upsertLink(row: HabitatRoomObjectLinkEntity)
+
+    @Query("DELETE FROM habitat_room_object_link WHERE id = :id AND object_id = :objectId")
+    suspend fun deleteLink(id: String, objectId: String): Int
+
+    @Query("DELETE FROM habitat_room_object WHERE id = :id AND owner_actor_id = :actorId")
+    suspend fun deleteObject(id: String, actorId: String): Int
+
+    @Transaction
+    suspend fun addObject(
+        row: HabitatRoomObjectEntity,
+        placement: HabitatRoomPlacementEntity,
+        link: HabitatRoomObjectLinkEntity?,
+    ) {
+        check(findPlacement(placement.layoutId, placement.slotIndex) == null) { "room slot is occupied" }
+        upsertObject(row)
+        upsertPlacement(placement)
+        if (link != null) upsertLink(link)
+    }
+
+    @Transaction
+    suspend fun movePlacement(
+        objectId: String,
+        actorId: String,
+        layoutId: String,
+        slotIndex: Int,
+        layer: Int,
+        updatedAt: Long,
+    ) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        val occupied = findPlacement(layoutId, slotIndex)
+        check(occupied == null || occupied.objectId == objectId) { "room slot is occupied" }
+        val current = requireNotNull(getPlacementForObject(objectId)) { "room object has no placement" }
+        upsertPlacement(current.copy(layoutId = layoutId, slotIndex = slotIndex, layer = layer, updatedAt = updatedAt))
+    }
+
+    @Transaction
+    suspend fun setVisible(
+        objectId: String,
+        actorId: String,
+        visible: Boolean,
+        updatedAt: Long,
+    ) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        val current = requireNotNull(getPlacementForObject(objectId)) { "room object has no placement" }
+        upsertPlacement(current.copy(visible = visible, updatedAt = updatedAt))
+    }
+}
