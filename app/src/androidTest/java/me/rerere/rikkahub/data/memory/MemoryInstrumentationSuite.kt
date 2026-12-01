@@ -25,6 +25,7 @@ import org.junit.runners.Suite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest::class,
+    me.rerere.rikkahub.data.db.dao.MessageTimelinePageTest::class,
     MemoryAtomDAOTest::class,
     SharedStateDAOTest::class,
     DynamicPostDAOTest::class,

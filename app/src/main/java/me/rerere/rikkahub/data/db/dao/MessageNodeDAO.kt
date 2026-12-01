@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Update
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 
+private const val TIMELINE_PAGE_SIZE = 64
+
 @Dao
 interface MessageNodeDAO {
     // 使用与 messages 相同的 JSON 编码，保守保留所有分支中出现的 URL。
@@ -25,6 +27,24 @@ interface MessageNodeDAO {
         limit: Int,
         offset: Int
     ): List<MessageNodeEntity>
+
+    @Query("""
+        SELECT * FROM message_node
+        WHERE conversation_id = :conversationId
+        ORDER BY node_index DESC, id DESC LIMIT $TIMELINE_PAGE_SIZE
+    """)
+    suspend fun getLatestTimelineNodes(conversationId: String): List<MessageNodeEntity>
+
+    // Resolve the visible node by ID so an intervening save can renumber the conversation.
+    @Query("""
+        SELECT n.* FROM message_node AS anchor
+        JOIN message_node AS n ON n.conversation_id = anchor.conversation_id
+        WHERE anchor.id = :beforeNodeId AND anchor.conversation_id = :conversationId
+          AND n.node_index <= anchor.node_index
+          AND (n.node_index < anchor.node_index OR n.id < anchor.id)
+        ORDER BY n.node_index DESC, n.id DESC LIMIT $TIMELINE_PAGE_SIZE
+    """)
+    suspend fun getOlderTimelineNodes(conversationId: String, beforeNodeId: String): List<MessageNodeEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(nodes: List<MessageNodeEntity>)
