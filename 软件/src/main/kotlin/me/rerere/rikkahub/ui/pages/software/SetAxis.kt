@@ -4,6 +4,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -45,17 +49,14 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
         val show = primary && !(selected == SetAxis.CHAT && WindowInsets.ime.getBottom(LocalDensity.current) > 0)
         Row(Modifier.fillMaxSize()) {
             if (wide && show) SoftwareVisualHost {
-                Column(Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().background(Infoset.palette.sheet)
-                    .systemBarsPadding().selectableGroup(), verticalArrangement = Arrangement.Center) {
-                    SetAxis.entries.forEach { AxisItem(it, selected, select, Modifier.fillMaxWidth()) }
-                }
+                AxisRail(selected, select, wide = true)
+
             }
             Column(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxWidth().weight(1f)) { content() }
                 if (!wide && show) SoftwareVisualHost {
-                    Row(Modifier.fillMaxWidth().background(Infoset.palette.sheet).navigationBarsPadding().selectableGroup()) {
-                        SetAxis.entries.forEach { AxisItem(it, selected, select, Modifier.weight(1f)) }
-                    }
+                    AxisRail(selected, select, wide = false)
+
                 }
             }
         }
@@ -63,13 +64,61 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
 }
 
 @Composable
-private fun AxisItem(tab: SetAxis, selected: SetAxis, select: (SetAxis) -> Unit, modifier: Modifier) {
+private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean) {
+    val palette = Infoset.palette
+    val at by animateFloatAsState(selected.ordinal.toFloat(),
+        if (Infoset.env.reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
+        label = "SET navigation axis")
+    val frame = if (wide) Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().statusBarsPadding()
+        else Modifier.fillMaxWidth().navigationBarsPadding()
+    BoxWithConstraints(frame.background(Brush.verticalGradient(listOf(
+        palette.base, palette.sheet.copy(alpha = .35f)
+    )))) {
+        val step = if (wide) minOf(76.dp, maxHeight / SetAxis.entries.size) else 68.dp
+        val top = if (wide) minOf(92.dp, (maxHeight - step * SetAxis.entries.size).coerceAtLeast(0.dp)) else 0.dp
+        val rail = Modifier.drawWithContent {
+            drawContent()
+            val center = if (wide) Offset(28.dp.toPx(), top.toPx() + (at + .5f) * step.toPx())
+                else Offset((at + .5f) * size.width / SetAxis.entries.size, 1.dp.toPx())
+            if (wide) {
+                drawLine(palette.line, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+                for (tab in SetAxis.entries) {
+                    val y = top.toPx() + (tab.ordinal + .5f) * step.toPx()
+                    drawLine(palette.line2, Offset(center.x, y), Offset(center.x + 10.dp.toPx(), y))
+                }
+            } else drawLine(palette.line, Offset(0f, center.y), Offset(size.width, center.y), 1.dp.toPx())
+            val halo = 14.dp.toPx()
+            drawCircle(Brush.radialGradient(listOf(palette.accent.copy(alpha = .35f),
+                palette.accent.copy(alpha = 0f)), center, halo), halo, center)
+            drawCircle(palette.accent.copy(alpha = .10f), 8.5.dp.toPx(), center)
+            drawCircle(palette.base, 4.5.dp.toPx(), center)
+            drawCircle(palette.accent, 4.5.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+            drawCircle(palette.accent, 2.dp.toPx(), center)
+        }.selectableGroup()
+        if (wide) Column(rail.fillMaxSize().padding(top = top)) {
+            SetAxis.entries.forEach { AxisItem(it, selected, select, Modifier.fillMaxWidth().height(step), true) }
+        } else Row(rail.fillMaxWidth()) {
+            SetAxis.entries.forEach { AxisItem(it, selected, select, Modifier.weight(1f).height(step), false) }
+        }
+    }
+}
+
+@Composable
+private fun AxisItem(tab: SetAxis, selected: SetAxis, select: (SetAxis) -> Unit, modifier: Modifier, wide: Boolean) {
     val current = tab == selected
-    Column(modifier.heightIn(min = 52.dp).testTag("software.axis." + tab.name.lowercase())
-        .selectable(current, role = Role.Tab) { select(tab) },
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Spacer(Modifier.width(18.dp).height(2.dp).background(if (current) Infoset.palette.accent else Infoset.palette.lineFaint))
-        IText(tab.label, Infoset.type.label, color = if (current) Infoset.palette.accent else Infoset.palette.ink2)
+    Column(modifier.testTag("software.axis." + tab.name.lowercase())
+        .selectable(current, role = Role.Tab) { select(tab) }.padding(start = if (wide) 46.dp else 0.dp),
+        horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        IText(tab.label, Infoset.type.bodySmall, color = if (current) Infoset.palette.ink else Infoset.palette.ink2)
+        val caption = when (tab) {
+            SetAxis.HOME -> "首页"
+            SetAxis.CHAT -> "聊天"
+            SetAxis.MEMORY -> "记忆"
+            SetAxis.CORE -> "AIRE"
+            SetAxis.ARMILLARY -> "全部"
+        }
+        IText(caption, Infoset.type.micro, color = Infoset.palette.ink2)
     }
 }
 
