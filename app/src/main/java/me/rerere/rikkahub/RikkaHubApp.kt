@@ -63,6 +63,9 @@ const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 const val REMINDER_NOTIFICATION_CHANNEL_ID = "infoset_reminders"
 const val MAILBOX_NOTIFICATION_CHANNEL_ID = "infoset_mailbox"
+const val NOW_POST_NOTIFICATION_CHANNEL_ID = "infoset_now_post"
+const val NOW_COMMENT_NOTIFICATION_CHANNEL_ID = "infoset_now_comment"
+const val NOW_REACTION_NOTIFICATION_CHANNEL_ID = "infoset_now_reaction"
 
 class RikkaHubApp : Application() {
     override fun onCreate() {
@@ -364,6 +367,25 @@ class RikkaHubApp : Application() {
             .setVibrationEnabled(true)
             .build()
         notificationManager.createNotificationChannel(mailboxChannel)
+
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(NOW_POST_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("InfoSET 此刻 · 新动态")
+                .build()
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(NOW_COMMENT_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("InfoSET 此刻 · 评论与回复")
+                .build()
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(NOW_REACTION_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("InfoSET 此刻 · Reaction")
+                .build()
+        )
     }
 
     override fun onTerminate() {
