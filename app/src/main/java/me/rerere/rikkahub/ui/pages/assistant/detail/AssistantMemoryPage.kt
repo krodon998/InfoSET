@@ -55,6 +55,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
@@ -73,6 +74,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
+import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -156,6 +158,8 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                 when (MemoryTab.entries[page]) {
                     MemoryTab.OVERVIEW -> MemoryOverviewTab(
                         assistant = assistant,
+                        atoms = memoryAtoms,
+                        showStarMap = libraryKey != null,
                         atomCount = memoryAtoms.size,
                         memoryCount = memories.size,
                         consolidation = consolidation.takeIf { assistant.enableMemory },
@@ -199,6 +203,8 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
 @Composable
 private fun MemoryOverviewTab(
     assistant: Assistant,
+    atoms: List<MemoryAtom>,
+    showStarMap: Boolean,
     atomCount: Int,
     memoryCount: Int,
     consolidation: MemoryConsolidationStatus?,
@@ -215,6 +221,13 @@ private fun MemoryOverviewTab(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (showStarMap) {
+            MemoryStarMap(
+                atoms = atoms,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         CardGroup(
             title = { Text(stringResource(R.string.memory_universe_for_assistant, assistant.name)) },
         ) {
