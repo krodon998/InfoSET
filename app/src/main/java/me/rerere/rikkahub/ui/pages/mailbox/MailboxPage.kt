@@ -72,6 +72,8 @@ import me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
 import me.rerere.rikkahub.data.repository.NavigationSourceState
+import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.WindowInsets
@@ -112,6 +114,7 @@ fun MailboxPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val scheduler = koinInject<RecoverySchedulerRepository>()
     val importer = remember(dao) { MailboxArchiveImporter(dao) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var section by remember { mutableStateOf(MailboxSection.Ready) }
@@ -134,7 +137,9 @@ fun MailboxPage(
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri) ?: error(readError)
-                    input.use { importer.importZip(it) }
+                    val report = input.use { importer.importZip(it) }
+                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+                    report
                 }
             }
             result.onSuccess { report ->
