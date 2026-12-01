@@ -509,6 +509,7 @@ class ConverterJourneyTest {
             )
             momentLabel.performTouchInput { click() }
             awaitNode(hasText("写一条"))
+            android.util.Log.i("ConverterJourney", "axis: Moment composer entry visible after tapping the concentric label")
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             instrument.performTouchInput { swipeLeft() }
@@ -539,6 +540,7 @@ class ConverterJourneyTest {
             awaitNode(hasText(ctx.getString(R.string.memory_universe_documents)))
             compose.onNode(axis("chat")).performClick()
             awaitNode(hasText("Synthetic axis draft"))
+            android.util.Log.i("ConverterJourney", "axis: chat draft restored after switching to memory and back")
             capture("chat-restored")
             back()
             awaitNode(hasTestTag("software.timeline"))
