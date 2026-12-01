@@ -148,6 +148,7 @@ fun SoftwareHomePage(
                     MomentSharedStateEditor(authorLabel)
                     MomentArchive(vm)
                 },
+                sharedState = { MomentSharedStateSummary(authorLabel) },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
                     if (files != null) {

@@ -1,9 +1,11 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -18,13 +20,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.SharedStateRepository
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import org.koin.compose.koinInject
 
@@ -233,3 +241,88 @@ private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
 
 private fun sharedStateHistoryTime(value: Long): String =
     java.text.SimpleDateFormat("MM.dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(value))
+
+
+@Composable
+internal fun MomentSharedStateSummary(
+    userLabel: String,
+) {
+    val repo = koinInject<SharedStateRepository>()
+    val settings = LocalSettings.current
+    val assistantId = settings.assistantId.toString()
+    val assistantLabel = settings.assistants.firstOrNull { it.id == settings.assistantId }?.name?.ifBlank { "Aire" } ?: "Aire"
+    val userRows by remember(repo) {
+        repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = 20)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val assistantRows by remember(repo, assistantId) {
+        repo.observeHistory(assistantId, limit = 20)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    fun active(rows: List<SharedStateEventEntity>, kind: String, partnerView: Boolean): SharedStateEventEntity? =
+        rows.firstOrNull {
+            it.kind == kind &&
+                it.endedAt == null &&
+                it.expectedEndAt > now &&
+                (!partnerView || it.visibleToPartner)
+        }
+
+    val userMood = active(userRows, SharedStateKinds.MOOD, partnerView = false)
+    val userMoment = active(userRows, SharedStateKinds.MOMENT, partnerView = false)
+    val aireMood = active(assistantRows, SharedStateKinds.MOOD, partnerView = true)
+    val aireMoment = active(assistantRows, SharedStateKinds.MOMENT, partnerView = true)
+    val nextExpiry = listOfNotNull(
+        userMood?.expectedEndAt,
+        userMoment?.expectedEndAt,
+        aireMood?.expectedEndAt,
+        aireMoment?.expectedEndAt,
+    ).minOrNull()
+
+    LaunchedEffect(nextExpiry) {
+        val target = nextExpiry ?: return@LaunchedEffect
+        delay((target - System.currentTimeMillis()).coerceAtLeast(1L))
+        now = System.currentTimeMillis()
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        SharedStateSummaryActor(
+            label = userLabel.ifBlank { "我" },
+            mood = userMood,
+            moment = userMoment,
+            modifier = Modifier.weight(1f),
+        )
+        SharedStateSummaryActor(
+            label = assistantLabel,
+            mood = aireMood,
+            moment = aireMoment,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun SharedStateSummaryActor(
+    label: String,
+    mood: SharedStateEventEntity?,
+    moment: SharedStateEventEntity?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Mono(label.uppercase(), micro = true)
+        IText(
+            mood?.let { listOfNotNull(it.emoji, it.value).joinToString(" ") } ?: "Mood · 暂无",
+            Infoset.type.bodySmall,
+            maxLines = 1,
+        )
+        IText(
+            moment?.let { "Moment · " + it.value } ?: "Moment · 暂无",
+            Infoset.type.bodySmall,
+            maxLines = 2,
+        )
+    }
+}
