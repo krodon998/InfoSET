@@ -15,6 +15,8 @@ import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointStatuses
 import me.rerere.rikkahub.data.db.entity.SchedulerDependencyEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerSourceKinds
+import me.rerere.rikkahub.data.event.AppEvent
+import me.rerere.rikkahub.data.event.AppEventBus
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.time.Clock
@@ -65,6 +67,7 @@ class RecoverySchedulerRepository(
     private val notifier: ReminderNotifier = ReminderNotifier { _, _ -> true },
     private val mailboxNotifier: MailboxLetterNotifier = MailboxLetterNotifier { true },
     private val permissionGate: RuntimePermissionGate = RuntimePermissionGate { null },
+    private val eventBus: AppEventBus? = null,
 ) {
     fun observeReminders(actorId: String): Flow<List<ReminderScheduleEntity>> {
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -214,6 +217,7 @@ class RecoverySchedulerRepository(
         var missed = 0
         var delivered = 0
         var published = 0
+        val postEvents = mutableListOf<AppEvent.NowPostPublished>()
         val nextAt = database.withTransaction {
             dao.clearDerivedPending()
 
@@ -245,6 +249,13 @@ class RecoverySchedulerRepository(
                     }
                     scheduledAt <= now -> {
                         if (dynamicPostDao.publishDue(post.id, now, now) == 1) {
+                            if (reason != RecoveryReconcileReason.RESTORE && post.authorId != INFOSET_USER_ACTOR_ID) {
+                                postEvents += AppEvent.NowPostPublished(
+                                    eventId = post.id,
+                                    postId = post.id,
+                                    actorLabel = post.authorLabel,
+                                )
+                            }
                             dao.upsertCheckpoint(
                                 checkpoint(
                                     sourceKind = SchedulerSourceKinds.DYNAMIC_POST,
@@ -311,6 +322,7 @@ class RecoverySchedulerRepository(
             }
             next
         }
+        postEvents.forEach { eventBus?.emit(it) }
         alarmScheduler.replace(nextAt)
         return RecoveryReconcileResult(
             pending,
