@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +63,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.ModelField
@@ -81,10 +84,12 @@ import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 // 总览先把原文档案、工作记忆和请求上下文分开；文件页继续负责直接编辑工作记忆。
 private enum class MemoryTab(
@@ -114,6 +119,8 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val memoryAtoms by vm.memoryAtoms.collectAsStateWithLifecycle()
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
+    val context = LocalContext.current
+    val conversationRepository = koinInject<ConversationRepository>()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState { MemoryTab.entries.size }
     val scope = rememberCoroutineScope()
@@ -183,12 +190,22 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                             navController.navigate(Screen.MemoryFile(vm.memoryId, path))
                         },
                         onOpenChatSource = { conversationId, messageId ->
-                            navController.navigate(
-                                Screen.Chat(
-                                    id = conversationId,
-                                    messageId = messageId,
-                                )
-                            )
+                            scope.launch {
+                                val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
+                                val exists = sourceId?.let {
+                                    conversationRepository.getConversationById(it) != null
+                                } == true
+                                if (exists) {
+                                    navController.navigate(
+                                        Screen.Chat(
+                                            id = conversationId,
+                                            messageId = messageId,
+                                        )
+                                    )
+                                } else {
+                                    Toast.makeText(context, "来源聊天已不可用", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                         onUpdateAtom = vm::updateMemoryAtom,
                     )
