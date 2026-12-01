@@ -11,7 +11,6 @@ import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
-import me.rerere.ai.agent.withRetry
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
@@ -325,11 +324,21 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         compressPrompt: String,
+        runtimeCheckpointRef: String,
+        commit: suspend (String) -> Unit,
     ): String {
         // 组装请求要把全部历史过一遍输入转换器，长对话要算好几秒：不能放在调用方的主线程上，
         // 这段纯计算里也检查不到取消。放进独立的协程，调用方取消时 await 立刻返回、不用等它算完；
-        // 没算完的那份同时被取消，在下一个挂起点停下，最迟在发出请求之前
-        val work = CoroutineScope(Dispatchers.IO).async { requestCompressionSummary(turn, messages, compressPrompt) }
+        // 没算完的那份同时被取消，在下一个挂起点停下，最迟在发出请求之前。
+        val work = CoroutineScope(Dispatchers.IO).async {
+            requestCompressionSummary(
+                turn = turn,
+                messages = messages,
+                compressPrompt = compressPrompt,
+                runtimeCheckpointRef = runtimeCheckpointRef,
+                commit = commit,
+            )
+        }
         return try {
             work.await()
         } finally {
@@ -341,30 +350,38 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         compressPrompt: String,
+        runtimeCheckpointRef: String,
+        commit: suspend (String) -> Unit,
     ): String {
-        val (requestMessages, params) = buildStep(
-            turn = turn,
-            messages = messages,
-            contextTokenBudgetOverride = turn.model.contextLength.takeIf { it > 0 },
+        val preferred = ModelCandidateRef(turn.providerSetting.id, turn.model.id)
+        return runtimeModelExecutor.executeSingleStep(
+            taskId = runtimeCheckpointRef,
+            operation = ModelOperation.COMPRESSION,
+            checkpointRef = runtimeCheckpointRef,
+            usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
+            preferredCandidate = preferred,
+            requiredAbilities = if (turn.tools.isEmpty()) emptySet() else setOf(ModelAbility.TOOL),
+            request = { prepared ->
+                val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                val (requestMessages, params) = buildStep(
+                    turn = activeTurn,
+                    messages = messages,
+                    contextTokenBudgetOverride = prepared.model.contextLength.takeIf { it > 0 },
+                )
+                val requestParams = params.copy(maxTokens = null)
+                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
+                // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法。
+                val result = prepared.provider.generateText(
+                    providerSetting = prepared.providerSetting,
+                    messages = requestMessages + UIMessage.user(compressPrompt),
+                    params = requestParams,
+                )
+                val summary = result.message.compressionSummaryOrNull()
+                    ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
+                summary.ifBlank { error("Failed to generate compressed summary") }
+            },
+            commit = commit,
         )
-        // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法
-        val result = withRetry(
-            policy = turn.settings.retryPolicy(),
-            onRetry = { Log.w(TAG, "Compression request failed, retrying in ${it.delay}", it.cause) },
-        ) {
-            usageRecorder.wrap(
-                providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
-            ).generateText(
-                providerSetting = turn.providerSetting,
-                messages = requestMessages + UIMessage.user(compressPrompt),
-                // 助手的输出上限是给聊天回复定的，结构化摘要写不完会被截断；max_tokens 不属于请求前缀，改了不影响缓存
-                params = params.copy(maxTokens = null),
-            )
-        }
-        val summary = result.message.compressionSummaryOrNull()
-            ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
-        return summary.ifBlank { error("Failed to generate compressed summary") }
     }
 
     /** 一步请求实际发出的消息和参数；正常对话和压缩共用，二者的请求前缀必须一致才能命中提示词缓存 */

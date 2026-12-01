@@ -1433,9 +1433,12 @@ class ChatService(
             node.currentMessage.getTools().any { it.isPending || it.canResumeExecution }
         }) { context.getString(R.string.chat_page_compress_handle_pending_tools) }
 
-        // 必须和对话用同一个模型、同一套请求组装，才能命中提示词缓存
+        // 必须和对话用同一套请求组装；Runtime 会把当前聊天模型当作压缩池里的优先候选。
         val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
-        val summary = requestFactory.generateCompressionSummary(
+        val boundaryNodeId = nodes[endIndex - 1].id
+        val runtimeCheckpointRef =
+            "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}"
+        requestFactory.generateCompressionSummary(
             turn = turn,
             messages = conversation.currentMessages.take(endIndex).withoutPermanentlyDeleted(),
             compressPrompt = buildCompressPrompt(
@@ -1443,20 +1446,22 @@ class ChatService(
                 locale = Locale.getDefault().displayName,
                 midTurn = midTurn,
             ),
+            runtimeCheckpointRef = runtimeCheckpointRef,
+            commit = { summary ->
+                // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。只有写回并 flush 成功，
+                // Runtime 才会提交这一步。
+                session.update { latest ->
+                    val updated = latest.insertContextCheckpoint(
+                        afterNodeId = boundaryNodeId,
+                        summary = summary,
+                    ) ?: throw IllegalStateException(
+                        context.getString(R.string.chat_page_compress_conversation_changed)
+                    )
+                    if (clearSuggestions) updated.copy(chatSuggestions = emptyList()) else updated
+                }
+                session.flush()
+            },
         )
-
-        // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。摘要生成期间对话可能已变化，
-        // 因此按节点定位插入到最新状态。
-        session.update { latest ->
-            val updated = latest.insertContextCheckpoint(
-                afterNodeId = nodes[endIndex - 1].id,
-                summary = summary,
-            ) ?: throw IllegalStateException(
-                context.getString(R.string.chat_page_compress_conversation_changed)
-            )
-            if (clearSuggestions) updated.copy(chatSuggestions = emptyList()) else updated
-        }
-        session.flush()
     }
 
     // ---- 聊天页配置 ----
