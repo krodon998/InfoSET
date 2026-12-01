@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -261,7 +262,7 @@ fun ChatPage(
     }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady) {
         if (momentOrigin != null) return@LaunchedEffect
-        if (branchOffset != null && arrived) return@LaunchedEffect
+        if (branchOffset != null && arrived && vm.chatListInitialized) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
             if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) return@LaunchedEffect
             if (branchOffset == null || conversation.messageNodes.none { it.id == nodeId }) {
@@ -270,7 +271,7 @@ fun ChatPage(
             }
         }
         if (conversation.messageNodes.isEmpty()) {
-            if (branchOffset != null && sessionReady) { slide.snapTo(0f); arrived = true }
+            if (branchOffset != null && vm.showsLiveConversation(conversation)) { slide.snapTo(0f); arrived = true }
             return@LaunchedEffect
         }
         val hasExplicitTarget = messageId != null || nodeId != null
@@ -553,16 +554,16 @@ private fun ChatPageContent(
                         vm.stopGeneration()
                     },
                     onSendClick = {
-                        if (currentChatModel == null) {
-                            toaster.show("请先选择模型", type = ToastType.Error)
-                            return@ChatInput
-                        }
                         if (inputState.isEditing()) {
                             vm.handleMessageEdit(
                                 parts = inputState.getContents(),
                                 messageId = inputState.editingMessage!!,
                             )
                         } else {
+                            if (currentChatModel == null) {
+                                toaster.show("请先选择模型", type = ToastType.Error)
+                                return@ChatInput
+                            }
                             vm.handleMessageSend(
                                 content = inputState.getContents(),
                                 annotations = listOfNotNull(inputState.replyReference),
@@ -880,6 +881,7 @@ private fun TopBar(
         )
     }
     TopAppBar(
+        modifier = Modifier.testTag("chat.topbar"),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
             Column(Modifier.clickable { sharedStateOpen = true }) {

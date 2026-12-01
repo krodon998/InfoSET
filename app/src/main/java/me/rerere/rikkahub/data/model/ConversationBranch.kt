@@ -4,18 +4,18 @@ import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
 @Serializable
-data class ConversationForkOrigin(val parentId: Uuid, val parentNode: Uuid, val childNode: Uuid)
+data class ConversationForkOrigin(val parentId: Uuid, val parentNode: Uuid, val childNode: Uuid, val partId: Uuid? = null)
 
 data class BranchEndpoint(val conversationId: Uuid, val nodeId: Uuid)
-data class BranchSwitch(val currentTitle: String, val nextTitle: String, val next: BranchEndpoint)
+data class BranchSwitch(val currentTitle: String, val nextTitle: String, val next: BranchEndpoint, val partId: Uuid? = null)
 data class BranchMetadata(val id: Uuid, val title: String, val origin: ConversationForkOrigin?)
 
 /** Only persisted fork links join routes. Each fork point cycles through its own connected endpoints. */
 internal fun branchSwitches(current: Uuid, rows: List<BranchMetadata>): Map<Uuid, BranchSwitch> {
-    val titles = rows.associate { it.id to it.title }
+    val metadata = rows.associateBy { it.id }
     val adjacent = mutableMapOf<BranchEndpoint, MutableSet<BranchEndpoint>>()
     for ((id, _, origin) in rows) {
-        if (origin == null || origin.parentId !in titles || origin.parentId == id) continue
+        if (origin == null || origin.parentId !in metadata || origin.parentId == id) continue
         val parent = BranchEndpoint(origin.parentId, origin.parentNode)
         val child = BranchEndpoint(id, origin.childNode)
         adjacent.getOrPut(parent) { mutableSetOf() }.add(child)
@@ -31,6 +31,10 @@ internal fun branchSwitches(current: Uuid, rows: List<BranchMetadata>): Map<Uuid
         }
         val ordered = family.sortedBy { it.conversationId.toString() }
         val next = ordered[(ordered.indexOf(start) + 1) % ordered.size]
-        start.nodeId to BranchSwitch(titles.getValue(current), titles.getValue(next.conversationId), next)
+        val source = metadata.getValue(current)
+        val destination = metadata.getValue(next.conversationId)
+        val cut = destination.origin?.takeIf { it.parentId == current && it.parentNode == start.nodeId }
+            ?: source.origin?.takeIf { it.childNode == start.nodeId }
+        start.nodeId to BranchSwitch(source.title, destination.title, next, cut?.partId)
     }
 }

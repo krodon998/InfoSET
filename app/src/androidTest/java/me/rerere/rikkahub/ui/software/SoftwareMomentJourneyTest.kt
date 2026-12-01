@@ -77,20 +77,6 @@ class SoftwareMomentJourneyTest {
         }
     }
 
-    private fun capturePreview(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
-        }
-        val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-        requireNotNull(resolver.openOutputStream(uri)).use { stream ->
-            check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
-        }
-    }
 
     @Test
     fun futureMailSendReviewAndRecipientUnseal() {
@@ -131,9 +117,9 @@ class SoftwareMomentJourneyTest {
         awaitText("合成的已寄原文")
         android.util.Log.i("MailJourney", "sent original visible")
         compose.onNode(hasText("关闭")).performClick()
-        capturePreview("InfoSET-Mail-sent.png")
+        compose.captureJourneyFrame("InfoSET-Mail-sent.png")
         compose.onNode(hasText("收信")).performClick()
-        capturePreview("InfoSET-Mail-inbox.png")
+        compose.captureJourneyFrame("InfoSET-Mail-inbox.png")
         awaitText("待拆的信")
         compose.onNode(hasText("待拆的信")).performClick()
         awaitText("拆封")
@@ -142,7 +128,7 @@ class SoftwareMomentJourneyTest {
         android.util.Log.i("MailJourney", "due envelope still sealed")
         compose.onNode(hasText("拆封")).performClick()
         awaitText(fixture.body)
-        capturePreview("InfoSET-Mail-open.png")
+        compose.captureJourneyFrame("InfoSET-Mail-open.png")
         android.util.Log.i("MailJourney", "recipient opened original")
         check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) }?.openedAt != null)
         compose.onNodeWithContentDescription("返回信箱").performClick()
@@ -232,7 +218,7 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + row.post.id)
             compose.onNodeWithTag("moment:" + row.post.id).performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
-            capturePreview("InfoSET-Moment-photo.png")
+            compose.captureJourneyFrame("InfoSET-Moment-photo.png")
             compose.onNodeWithText("管理动态").performScrollTo().performClick()
             compose.onNodeWithText("编辑正文").performClick()
             compose.onNodeWithTag("moment.edit.body").performTextInput("修订的合成正文")
@@ -244,7 +230,7 @@ class SoftwareMomentJourneyTest {
             assertEquals(row.objects, edited.objects)
             check(runBlocking { files.removeMomentImage(image) })
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
-            capturePreview("InfoSET-Moment-missing.png")
+            compose.captureJourneyFrame("InfoSET-Moment-missing.png")
             assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })
             compose.onNodeWithText("返回此间").performClick()
         } finally {
@@ -294,7 +280,7 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) { home.timeline.value?.size == 18 }
             if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true") {
                 compose.onNodeWithText("对 Aire 说…").assertExists()
-                capturePreview("InfoSET-Home.png")
+                compose.captureJourneyFrame("InfoSET-Home.png")
             }
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
             val source = compose.onNodeWithTag("moment:p5")
@@ -330,5 +316,20 @@ class SoftwareMomentJourneyTest {
             detail.viewModelScope.cancel()
             db.close()
         }
+    }
+}
+
+internal fun androidx.compose.ui.test.junit4.ComposeTestRule.captureJourneyFrame(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
+    val image = onRoot().captureToImage().asAndroidBitmap()
+    val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
+    }
+    val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+    requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+        check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
     }
 }

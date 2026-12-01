@@ -480,10 +480,12 @@ private fun ChatListNormal(
 
             if (!loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null) {
                 item(key = "ConversationSystemPrompt") {
-                    ConversationSystemPromptButton(
-                        customSystemPrompt = conversation.customSystemPrompt,
-                        onSystemPromptChange = onConversationSystemPromptChange,
-                    )
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        ConversationSystemPromptButton(
+                            customSystemPrompt = conversation.customSystemPrompt,
+                            onSystemPromptChange = onConversationSystemPromptChange,
+                        )
+                    }
                 }
             }
 
@@ -514,7 +516,7 @@ private fun ChatListNormal(
             // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
             if (needsSetup) {
                 item(key = "QuickStartCard") {
-                    QuickStartCard(modifier = Modifier.animateItem())
+                    QuickStartCard(modifier = Modifier.animateItem().padding(horizontal = 16.dp))
                 }
             }
 

@@ -304,7 +304,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, branch-set, branch-os]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, branch-set, branch-os, assistant-edit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -317,7 +317,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || startsWith(matrix.journey, 'branch-')
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &

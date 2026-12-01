@@ -39,6 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.VerticalAlignmentLine
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.window.Dialog
@@ -409,6 +413,10 @@ private fun MessagePartsBlock(
     val hapticFeedback = LocalHapticFeedback.current
     val settings = LocalSettings.current
     val partsState by rememberUpdatedState(parts)
+    val forkAnchor = LocalForkBubble.current
+    val forkPart = remember(parts, forkAnchor) {
+        if (forkAnchor == null) -1 else parts.indexOfLast { it is UIMessagePart.Text && (forkAnchor.partId == null || it.partId == forkAnchor.partId) }
+    }
     val messageSegments = remember(
         message.id,
         parts,
@@ -528,6 +536,7 @@ private fun MessagePartsBlock(
                             if (role == MessageRole.USER) {
                                 ChatMessageBubble(
                                     role = role,
+                                    forkAnchor = block.index == forkPart,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
                                     onLongClick = { onBubbleLongPress(bubbleTarget) },
                                     onDoubleClick = { onBubbleDoubleClick(bubbleTarget) },
@@ -563,6 +572,7 @@ private fun MessagePartsBlock(
                                                 )
                                                 ChatMessageBubble(
                                                     role = role,
+                                                    forkAnchor = block.index == forkPart && segment == segments.last(),
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
                                                     onLongClick = { onBubbleLongPress(segmentTarget) },
                                                     onDoubleClick = { onBubbleDoubleClick(segmentTarget) },
@@ -729,6 +739,22 @@ private fun ChatReplyReferenceBlock(
     }
 }
 
+internal class ForkBubbleAnchor(val partId: kotlin.uuid.Uuid?)
+internal val LocalForkBubble = androidx.compose.runtime.staticCompositionLocalOf<ForkBubbleAnchor?> { null }
+internal val ForkLeft = VerticalAlignmentLine(::minOf)
+internal val ForkRight = VerticalAlignmentLine(::maxOf)
+internal val ForkTop = HorizontalAlignmentLine(::minOf)
+internal val ForkBottom = HorizontalAlignmentLine(::maxOf)
+
+// Alignment lines carry the resting bubble's bounds through its avatars, text and list padding.
+private fun Modifier.markForkBubble() = layout { measurable, constraints ->
+    val bubble = measurable.measure(constraints)
+    val labelSpace = 24.sp.roundToPx()
+    layout(bubble.width, bubble.height + labelSpace, mapOf(
+        ForkLeft to 0, ForkRight to bubble.width, ForkTop to labelSpace, ForkBottom to labelSpace + bubble.height,
+    )) { bubble.place(0, labelSpace) }
+}
+
 private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
@@ -745,6 +771,7 @@ internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit
 @Composable
 private fun ChatMessageBubble(
     role: MessageRole,
+    forkAnchor: Boolean = false,
     color: Color,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
@@ -800,6 +827,7 @@ private fun ChatMessageBubble(
                     Modifier
                 },
             )
+            .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .clipDrawing(shape)
             .background(color)
             .then(

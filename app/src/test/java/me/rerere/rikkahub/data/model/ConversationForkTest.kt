@@ -139,10 +139,11 @@ class ConversationForkTest {
         ).withStablePartIds()
         val alternative = UIMessage.assistant("other branch")
         val node = MessageNode(messages = listOf(first, alternative), selectIndex = 1)
-        val source = Conversation.ofId(Uuid.random(), messages = listOf(node))
+        val source = Conversation.ofId(Uuid.random(), messages = listOf(node)).copy(config = ConversationConfig())
 
         val fork = source.fork(first.id, emptySet(), first.partIdAt(1)) { it }!!
 
+        assertEquals(first.partIdAt(1), fork.config?.forkOrigin?.partId)
         assertEquals(1, fork.messageNodes.single().messages.size)
         assertEquals(0, fork.messageNodes.single().selectIndex)
         assertEquals(listOf("one", "two"), fork.currentMessages.single().parts.map { (it as UIMessagePart.Text).text })
