@@ -19,6 +19,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.coerceReasoningLevel
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withoutPermanentlyDeleted
@@ -346,7 +347,7 @@ class ChatRequestFactory(
             // 旧 Assistant maxTokens 先兼容；新设置从 Provider/Model 高级页覆盖
             maxTokens = assistant.maxTokens ?: turn.model.maxOutputTokens,
             tools = turn.tools,
-            reasoningLevel = assistant.reasoningLevel,
+            reasoningLevel = turn.model.coerceReasoningLevel(assistant.reasoningLevel),
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
                 addAll(turn.model.customHeaders)
@@ -422,7 +423,7 @@ internal fun backgroundTextGenerationParams(
     reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
 ): TextGenerationParams = TextGenerationParams(
     model = model,
-    reasoningLevel = reasoningLevel,
+    reasoningLevel = model.coerceReasoningLevel(reasoningLevel),
     customHeaders = model.customHeaders,
     customBody = model.customBodies,
     sessionId = sessionId.toString(),

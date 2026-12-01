@@ -2,6 +2,7 @@ package me.rerere.ai.provider
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import me.rerere.ai.core.ReasoningLevel
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -16,6 +17,11 @@ data class Model(
     val inputModalities: List<Modality> = listOf(Modality.TEXT),
     val outputModalities: List<Modality> = listOf(Modality.TEXT),
     val abilities: List<ModelAbility> = emptyList(),
+    /**
+     * Explicit effort values verified for this model/provider pair. Empty means the registry only
+     * knows that reasoning exists, so UI/runtime expose OFF/AUTO instead of guessing effort tiers.
+     */
+    val reasoningLevels: List<ReasoningLevel> = emptyList(),
     val tools: Set<BuiltInTools> = emptySet(),
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
@@ -108,4 +114,23 @@ sealed class BuiltInTools {
     @Serializable
     @SerialName("image_generation")
     data object ImageGeneration : BuiltInTools()
+}
+
+
+/** Reasoning choices that are safe to offer for this exact model record. */
+fun Model.supportedReasoningLevels(): List<ReasoningLevel> {
+    if (ModelAbility.REASONING !in abilities) return listOf(ReasoningLevel.OFF)
+    val explicit = reasoningLevels.distinct().filterNot { it == ReasoningLevel.OFF }
+    return (listOf(ReasoningLevel.OFF) + if (explicit.isEmpty()) listOf(ReasoningLevel.AUTO) else explicit).distinct()
+}
+
+/** Apply a persisted/user-selected effort without sending an unsupported effort to a provider. */
+fun Model.coerceReasoningLevel(requested: ReasoningLevel): ReasoningLevel {
+    val supported = supportedReasoningLevels()
+    if (requested in supported) return requested
+    return if (requested != ReasoningLevel.OFF && ReasoningLevel.AUTO in supported) {
+        ReasoningLevel.AUTO
+    } else {
+        ReasoningLevel.OFF
+    }
 }
