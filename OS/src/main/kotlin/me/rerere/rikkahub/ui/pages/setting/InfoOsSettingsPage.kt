@@ -826,7 +826,7 @@ fun InfoOsSettingsPage(
                                         CardGroupValue("${folder.expandedGrid.columns} × ${folder.expandedGrid.rows}")
                                     },
                                 )
-                                listOf("chat", "memory", "mailbox", "habitat", "settings").forEach { appId ->
+                                listOf("chat", "memory", "now", "mailbox", "habitat", "settings").forEach { appId ->
                                     switchItem(
                                         checked = appId in folder.appIds,
                                         onCheckedChange = { checked ->
@@ -1390,6 +1390,7 @@ private fun InfoOsSettingSection.titleRes(detail: String): Int = when (this) {
 
 private fun String.notificationTitleRes(): Int = when (this) {
     "memory" -> R.string.infoset_desktop_memory
+    "now" -> R.string.infoos_settings_now
     "habitat" -> R.string.infoset_desktop_habitat
     "mailbox" -> R.string.infoos_settings_mailbox
     "settings" -> R.string.infoos_settings_settings_app
