@@ -14,6 +14,7 @@ import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.GenMediaRepository
+import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
@@ -85,6 +86,10 @@ val repositoryModule = module {
 
     single {
         SharedStateRepository(get())
+    }
+
+    single {
+        HabitatRoomRepository(get())
     }
 
     single<RecoveryAlarmScheduler> { AndroidRecoveryAlarmScheduler(get()) }
