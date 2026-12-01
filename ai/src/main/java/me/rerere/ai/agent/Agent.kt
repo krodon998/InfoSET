@@ -63,11 +63,27 @@ interface AgentHooks {
      * 这时 [message] 上的工具调用都已经有结果，调用方可以在这里改写历史（比如压缩上下文）再开始下一次运行。
      */
     suspend fun shouldPause(message: UIMessage): Boolean = false
+
+    /**
+     * Called only when the Provider request for the current model step has succeeded.
+     * Input/output transforms run after this point and are not model-retry boundaries.
+     */
+    suspend fun onStepRequestSucceeded() = Unit
+
+    /**
+     * Called when the Provider request for the current model step fails after its local retry policy.
+     * Return true to re-enter [prepareStep] at the same step boundary, allowing the caller to select
+     * another Provider/Model without creating a second assistant turn.
+     */
+    suspend fun onStepRequestFailed(error: Throwable): Boolean = false
 }
 
 data class StepRequest(
     val messages: List<UIMessage>,
     val params: TextGenerationParams,
+    /** Optional per-step override. The AgentRequest defaults remain unchanged for legacy callers. */
+    val provider: Provider<ProviderSetting>? = null,
+    val providerSetting: ProviderSetting? = null,
 )
 
 sealed interface AgentEvent {

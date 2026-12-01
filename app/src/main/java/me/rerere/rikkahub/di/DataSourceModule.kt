@@ -45,6 +45,7 @@ import me.rerere.rikkahub.data.remote.SettingsProxySelector
 import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
 import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator
 import me.rerere.rikkahub.data.remote.SponsorAPI
@@ -346,6 +347,13 @@ val dataSourceModule = module {
             settingsStore = get(),
             accounts = get(),
             engine = get(),
+        )
+    }
+    single {
+        RuntimeModelExecutor(
+            providerManager = get(),
+            usageRecorder = get(),
+            routingEngine = get(),
         )
     }
 

@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
@@ -42,6 +43,7 @@ data class RuntimeModelSelection(
     val task: RuntimeTaskExecution,
     val attempt: ModelAttemptFact?,
     val model: Model?,
+    val providerSetting: ProviderSetting?,
     val skipped: List<SkippedModelCandidate>,
 ) {
     val waiting: Boolean get() = attempt == null
@@ -110,13 +112,15 @@ class ModelRoutingEngine(
                 .firstOrNull { it.id == id && it.status == ModelAttemptStatus.RUNNING }
         }
         if (liveRunning != null) {
-            val model = resolveModel(settingsStore.settingsFlow.value, liveRunning.providerId, liveRunning.modelId)
-            return@withContext RuntimeModelSelection(initial, liveRunning, model, emptyList())
+            val settings = settingsStore.settingsFlow.value
+            val provider = resolveProvider(settings, liveRunning.providerId)
+            val model = provider?.models?.firstOrNull { it.id.toString() == liveRunning.modelId }
+            return@withContext RuntimeModelSelection(initial, liveRunning, model, provider, emptyList())
         }
 
         if (!hasLivePermission(initial)) {
             val waiting = markWaiting(initial, RuntimeExecutionStatus.WAITING_PERMISSION, "permission_revoked")
-            return@withContext RuntimeModelSelection(waiting, null, null, emptyList())
+            return@withContext RuntimeModelSelection(waiting, null, null, null, emptyList())
         }
 
         val settings = settingsStore.settingsFlow.value
@@ -159,7 +163,7 @@ class ModelRoutingEngine(
             }
             val waiting = markWaiting(initial, RuntimeExecutionStatus.WAITING_MODEL, reason)
             auditDecision(waiting, null, skipped, reason)
-            return@withContext RuntimeModelSelection(waiting, null, null, skipped)
+            return@withContext RuntimeModelSelection(waiting, null, null, null, skipped)
         }
 
         val metrics = usageMetrics()
@@ -216,12 +220,15 @@ class ModelRoutingEngine(
             val currentAttempt = current.currentAttemptId?.let { id ->
                 updatedState.attempts.firstOrNull { it.id == id }
             }
-            val model = currentAttempt?.let { resolveModel(settings, it.providerId, it.modelId) }
-            return@withContext RuntimeModelSelection(current, currentAttempt, model, skipped)
+            val provider = currentAttempt?.let { resolveProvider(settings, it.providerId) }
+            val model = currentAttempt?.let { attempt ->
+                provider?.models?.firstOrNull { it.id.toString() == attempt.modelId }
+            }
+            return@withContext RuntimeModelSelection(current, currentAttempt, model, provider, skipped)
         }
         val task = updatedState.tasks.first { it.taskId == taskId }
         auditDecision(task, attempt, skipped, attempt.decisionReason)
-        RuntimeModelSelection(task, attempt, chosen.third, skipped)
+        RuntimeModelSelection(task, attempt, chosen.third, chosen.second, skipped)
     }
 
     suspend fun finishAttempt(
@@ -454,8 +461,11 @@ class ModelRoutingEngine(
         )
     }
 
-    private fun resolveModel(settings: Settings, providerId: String, modelId: String): Model? =
+    private fun resolveProvider(settings: Settings, providerId: String): ProviderSetting? =
         settings.providers.firstOrNull { it.id.toString() == providerId }
+
+    private fun resolveModel(settings: Settings, providerId: String, modelId: String): Model? =
+        resolveProvider(settings, providerId)
             ?.models?.firstOrNull { it.id.toString() == modelId }
 
     companion object {

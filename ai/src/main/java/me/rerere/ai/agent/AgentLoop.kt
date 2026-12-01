@@ -12,6 +12,8 @@ import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.ModelPricing
+import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.ui.StreamChunkHandler
@@ -30,6 +32,7 @@ import kotlin.time.TimeSource
 private const val EMPTY_TOOL_OUTPUT = "(no output)"
 
 private class StreamChunkHandlingException(override val cause: Throwable) : RuntimeException(cause)
+private class ProviderRequestException(override val cause: Throwable) : RuntimeException(cause)
 
 internal class AgentLoop(
     private val request: AgentRequest,
@@ -95,34 +98,43 @@ internal class AgentLoop(
     private suspend fun generateStep() {
         appendPendingParts()
         val current = message
-        val step = hooks.prepareStep(if (current == null) history else history + current)
-        val params = step.params.copy(tools = request.tools)
-        // 只带着追加内容创建的消息还没有模型 id
-        val base = current?.let {
-            it.copy(
-                modelId = it.modelId ?: params.model.id,
-                providerId = it.providerId ?: params.providerId,
-                providerSnapshot = it.providerSnapshot ?: params.providerName,
-                reasoningLevel = it.reasoningLevel ?: params.reasoningLevel,
-                contextSegmentId = it.contextSegmentId ?: params.contextSegmentId,
-                contextBlocks = it.contextBlocks.ifEmpty { params.contextBlocks },
+        // Keep one assistant-message identity while a failed Provider is replaced at the step boundary.
+        val seed = current ?: UIMessage(role = MessageRole.ASSISTANT, parts = emptyList())
+        while (true) {
+            val step = hooks.prepareStep(if (current == null) history else history + current)
+            val params = step.params.copy(tools = request.tools)
+            val provider = step.provider ?: request.provider
+            val providerSetting = step.providerSetting ?: request.providerSetting
+            val base = seed.copy(
+                modelId = params.model.id,
+                providerId = params.providerId,
+                providerSnapshot = params.providerName,
+                reasoningLevel = params.reasoningLevel,
+                contextSegmentId = params.contextSegmentId,
+                contextBlocks = params.contextBlocks,
             )
-        } ?: UIMessage(
-            role = MessageRole.ASSISTANT,
-            parts = emptyList(),
-            modelId = params.model.id,
-            providerId = params.providerId,
-            providerSnapshot = params.providerName,
-            reasoningLevel = params.reasoningLevel,
-            contextSegmentId = params.contextSegmentId,
-            contextBlocks = params.contextBlocks,
-        )
-        val generated = if (request.stream) {
-            stream(step.messages, params, base)
-        } else {
-            generate(step.messages, params, base)
+            val generated = try {
+                if (request.stream) {
+                    stream(step.messages, params, base, provider, providerSetting)
+                } else {
+                    generate(step.messages, params, base, provider, providerSetting)
+                }
+            } catch (e: ProviderRequestException) {
+                // A partial stream belongs to the failed attempt, not the business reply. Project the
+                // pre-attempt state before selecting another candidate or entering waitingModel.
+                events.emit(AgentEvent.MessageUpdated(base.copy(parts = seed.parts)))
+                if (hooks.onStepRequestFailed(e.cause)) continue
+                throw e.cause
+            }
+            hooks.onStepRequestSucceeded()
+            update(
+                hooks.finishStep(
+                    generated.protectVaultToolProtocol(),
+                    newPartsFrom = base.parts.size,
+                ).copy(finishedAt = now())
+            )
+            return
         }
-        update(hooks.finishStep(generated.protectVaultToolProtocol(), newPartsFrom = base.parts.size).copy(finishedAt = now()))
     }
 
     // 续写普通回复时最后一个 part 不是执行完的工具或通知，这时追加会把续写变成新的一轮
@@ -139,6 +151,8 @@ internal class AgentLoop(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         base: UIMessage,
+        provider: Provider<ProviderSetting>,
+        providerSetting: ProviderSetting,
     ): UIMessage {
         // 多轮工具调用共用同一条助手消息，消息上已有的 usage 和耗时来自之前的步骤。
         // 本步从清空的统计开始（merge 只适合同一次请求内的快照），再与之前的步骤累加。
@@ -150,7 +164,7 @@ internal class AgentLoop(
                 val handler = StreamChunkHandler(params.model)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
-                request.provider.streamText(request.providerSetting, messages, params).collect { chunk ->
+                provider.streamText(providerSetting, messages, params).collect { chunk ->
                     try {
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
@@ -169,6 +183,10 @@ internal class AgentLoop(
             }
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw ProviderRequestException(e)
         }
     }
 
@@ -176,12 +194,20 @@ internal class AgentLoop(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         base: UIMessage,
+        provider: Provider<ProviderSetting>,
+        providerSetting: ProviderSetting,
     ): UIMessage {
         // 非流式拿不到首 token 时间，只能统计最后一次尝试的整个请求耗时
         var requestMark = TimeSource.Monotonic.markNow()
-        val result = withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
-            requestMark = TimeSource.Monotonic.markNow()
-            request.provider.generateText(request.providerSetting, messages, params)
+        val result = try {
+            withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
+                requestMark = TimeSource.Monotonic.markNow()
+                provider.generateText(providerSetting, messages, params)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw ProviderRequestException(e)
         }
         val requestTime = requestMark.elapsedNow()
         // 和流式一样只追加 part，不并进之前步骤的文本或推理里，否则 newPartsFrom 之后就不全是这一步的内容了。

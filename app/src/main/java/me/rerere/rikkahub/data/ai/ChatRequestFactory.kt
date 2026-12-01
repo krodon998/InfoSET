@@ -47,6 +47,7 @@ import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transformThinkTags
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
+import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
@@ -61,6 +62,7 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -97,6 +99,7 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val sharedStateRepository: SharedStateRepository,
+    private val runtimeModelExecutor: RuntimeModelExecutor,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
 ) {
@@ -188,6 +191,8 @@ class ChatRequestFactory(
         processingStatus: MutableStateFlow<String?>,
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
+        runtimeTaskId: String? = null,
+        runtimeCheckpointRef: String? = null,
     ): Pair<AgentRequest, AgentHooks> {
         val request = AgentRequest(
             provider = usageRecorder.wrap(
@@ -198,24 +203,68 @@ class ChatRequestFactory(
             messages = messages,
             tools = turn.tools,
             stream = turn.assistant.streamOutput,
-            retry = turn.settings.retryPolicy(),
+            // Runtime fallback treats each exhausted Provider request as one ModelAttempt. Legacy
+            // callers keep the existing network retry policy.
+            retry = if (runtimeTaskId == null) turn.settings.retryPolicy() else RetryPolicy.NONE,
         )
+        var routedAttemptId: String? = null
+        var routedStepIndex = 0
+        var activeTurn = turn
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
-                Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                if (runtimeTaskId == null) {
+                    activeTurn = turn
+                    Log.i(TAG, "prepareStep: ${turn.model.id}")
+                    return buildStep(turn, messages, processingStatus)
+                }
+                val prepared = runtimeModelExecutor.prepareStep(
+                    taskId = runtimeTaskId,
+                    operation = ModelOperation.CHAT,
+                    stepKey = "model:$routedStepIndex",
+                    checkpointRef = runtimeCheckpointRef,
+                    usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+                )
+                routedAttemptId = prepared.attempt.id
+                activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
+                return buildStep(activeTurn, messages, processingStatus).copy(
+                    provider = prepared.provider,
+                    providerSetting = prepared.providerSetting,
+                )
+            }
+
+            override suspend fun onStepRequestSucceeded() {
+                val taskId = runtimeTaskId ?: return
+                val attemptId = routedAttemptId ?: return
+                routedStepIndex += 1
+                runtimeModelExecutor.finishSucceeded(
+                    taskId = taskId,
+                    attemptId = attemptId,
+                    nextStepKey = "model:$routedStepIndex",
+                )
+                routedAttemptId = null
+            }
+
+            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
+                if (runtimeTaskId == null) return false
+                val attemptId = routedAttemptId ?: return false
+                runtimeModelExecutor.finishFailed(attemptId, error)
+                routedAttemptId = null
+                // Re-enter prepareStep at the same boundary. Failed candidates are excluded by
+                // Runtime for the current epoch; exhaustion becomes waitingModel.
+                return true
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
                 message.transformNewParts(newPartsFrom) {
-                    it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.visualTransforms(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
                 }
 
             override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                 message.transformNewParts(newPartsFrom) {
-                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.transforms(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
+                        .visualTransforms(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
+                        .onGenerationFinish(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
                 }
 
             override suspend fun pendingParts() = takePendingParts()
@@ -367,6 +416,22 @@ class ChatRequestFactory(
         return StepRequest(requestMessages, params)
     }
 }
+
+private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting) = ChatTurnContext(
+    settings = settings,
+    assistant = assistant,
+    model = model,
+    providerSetting = providerSetting,
+    conversationId = conversationId,
+    conversationSystemPrompt = conversationSystemPrompt,
+    workspaceCwd = workspaceCwd,
+    memories = memories,
+    atomicMemoryActive = atomicMemoryActive,
+    passiveSurface = passiveSurface,
+    tools = tools,
+    currentSharedState = currentSharedState,
+    contextSegmentId = contextSegmentId,
+)
 
 private const val CONTINUATION_HINT =
     "The conversation history before this point was replaced by the summary above. " +

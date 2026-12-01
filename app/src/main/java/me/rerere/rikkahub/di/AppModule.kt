@@ -146,6 +146,7 @@ val appModule = module {
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             sharedStateRepository = get(),
+            runtimeModelExecutor = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
         )

@@ -1,0 +1,115 @@
+package me.rerere.rikkahub.data.runtime
+
+import kotlinx.coroutines.CancellationException
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.data.ai.UsageRecorder
+import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.datastore.ModelOperation
+
+data class RuntimePreparedModelStep(
+    val execution: RuntimeTaskExecution,
+    val attempt: ModelAttemptFact,
+    val model: Model,
+    val providerSetting: ProviderSetting,
+    val provider: Provider<ProviderSetting>,
+)
+
+class RuntimeExecutionWaitingException(
+    val execution: RuntimeTaskExecution,
+) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}")
+
+/**
+ * The only app-layer bridge that turns a Runtime model decision into a concrete Provider call.
+ * Policy snapshots stay in [ModelRoutingEngine]; Provider authorization is checked live there.
+ */
+class RuntimeModelExecutor(
+    private val providerManager: ProviderManager,
+    private val usageRecorder: UsageRecorder,
+    private val routingEngine: ModelRoutingEngine,
+) {
+    suspend fun prepareStep(
+        taskId: String,
+        operation: ModelOperation,
+        stepKey: String,
+        checkpointRef: String?,
+        usageTag: UsageTag,
+    ): RuntimePreparedModelStep {
+        routingEngine.startTask(
+            taskId = taskId,
+            operation = operation,
+            stepKey = stepKey,
+            checkpointRef = checkpointRef,
+        )
+        val selection = routingEngine.selectNext(taskId)
+        val attempt = selection.attempt ?: throw RuntimeExecutionWaitingException(selection.task)
+        val model = selection.model ?: run {
+            routingEngine.finishAttempt(
+                attemptId = attempt.id,
+                succeeded = false,
+                failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
+            )
+            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+        }
+        val providerSetting = selection.providerSetting ?: run {
+            routingEngine.finishAttempt(
+                attemptId = attempt.id,
+                succeeded = false,
+                failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
+            )
+            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+        }
+        val provider = usageRecorder.wrap(
+            providerManager.getProviderByType(providerSetting),
+            usageTag,
+        )
+        return RuntimePreparedModelStep(
+            execution = selection.task,
+            attempt = attempt,
+            model = model,
+            providerSetting = providerSetting,
+            provider = provider,
+        )
+    }
+
+    suspend fun finishSucceeded(
+        taskId: String,
+        attemptId: String,
+        nextStepKey: String,
+    ) {
+        routingEngine.finishAttempt(attemptId = attemptId, succeeded = true)
+        routingEngine.completeStep(taskId = taskId, nextStepKey = nextStepKey)
+    }
+
+    suspend fun finishFailed(attemptId: String, error: Throwable) {
+        if (error is CancellationException) throw error
+        routingEngine.finishAttempt(
+            attemptId = attemptId,
+            succeeded = false,
+            failureKind = classifyFailure(error),
+        )
+    }
+
+    suspend fun completeTask(taskId: String) {
+        routingEngine.completeStep(taskId = taskId)
+    }
+
+    private fun classifyFailure(error: Throwable): ModelFailureKind {
+        val message = error.message.orEmpty().lowercase()
+        val type = error::class.simpleName.orEmpty().lowercase()
+        return when {
+            "401" in message || "403" in message || "auth" in type || "unauthorized" in message ->
+                ModelFailureKind.AUTH
+            "429" in message || "rate" in type || "rate limit" in message ->
+                ModelFailureKind.RATE_LIMIT
+            "timeout" in type || "network" in type || "connect" in type ||
+                "timeout" in message || "connection" in message ->
+                ModelFailureKind.NETWORK
+            "model" in message && ("unavailable" in message || "not found" in message) ->
+                ModelFailureKind.MODEL_UNAVAILABLE
+            else -> ModelFailureKind.UNKNOWN
+        }
+    }
+}
