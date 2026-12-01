@@ -63,6 +63,14 @@ import java.util.Locale
 
 data class TraceUi(val id: String, val title: String, val category: String, val at: Long, val running: Boolean)
 
+data class HabitatActivitySummaryUi(
+    val label: String,
+    val activityCount: Int,
+    val activeDurationMs: Long,
+    val previousActiveDurationMs: Long,
+    val topCategory: String? = null,
+)
+
 data class HabitatRuntimeUi(
     val runningCount: Int = 0,
     val latestFailureId: String? = null,
@@ -76,6 +84,7 @@ private val hm = SimpleDateFormat("HH:mm", Locale.getDefault())
 @Composable
 fun HabitatScreen(
     traces: List<TraceUi>,
+    activitySummaries: List<HabitatActivitySummaryUi> = emptyList(),
     onOpenTrace: (String) -> Unit,
     onOpenJournal: () -> Unit,
     onOpenDaddyHome: () -> Unit,
@@ -116,7 +125,7 @@ fun HabitatScreen(
                     IText("向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
                 }
             }
-            item(key = "atelier") { AtelierFloor(traces, onOpenTrace, onOpenJournal) }
+            item(key = "atelier") { AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) }
             item(key = "stair1") { Stair(day, flip = false) }
             item(key = "collection") { CollectionFloor() }
             item(key = "stair2") {
@@ -160,7 +169,12 @@ private fun FloorLabel(no: String, name: String, en: String, modifier: Modifier 
 }
 
 @Composable
-private fun AtelierFloor(traces: List<TraceUi>, onOpen: (String) -> Unit, onJournal: () -> Unit) {
+private fun AtelierFloor(
+    traces: List<TraceUi>,
+    activitySummaries: List<HabitatActivitySummaryUi>,
+    onOpen: (String) -> Unit,
+    onJournal: () -> Unit,
+) {
     val p = Infoset.palette
     val t = Infoset.type
     val clock by rememberAmbientSeconds(0f)
@@ -220,8 +234,42 @@ private fun AtelierFloor(traces: List<TraceUi>, onOpen: (String) -> Unit, onJour
                 }
             }
         }
-        // ledger under the floor: the rest of today's traces
-        Column(Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // ledger under the floor: real period summaries + the rest of today's traces
+        Column(
+            Modifier
+                .widthIn(max = 680.dp)
+                .padding(horizontal = 22.dp, vertical = 12.dp)
+                .testTag("software.habitat.activity-summary"),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (activitySummaries.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IText("活动统计", t.bodySmall.copy(color = p.ink2), Modifier.weight(1f))
+                    Mono("ACTIVE TIME · COMPLETED", micro = true)
+                }
+                activitySummaries.forEach { summary ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Mono(summary.label, micro = true, color = p.accent)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            IText(
+                                "${summary.activityCount} 项 · ${formatActivityDuration(summary.activeDurationMs)}",
+                                t.bodySmall.copy(color = p.ink),
+                            )
+                            Mono(
+                                buildString {
+                                    append(activityDeltaLabel(summary.activeDurationMs, summary.previousActiveDurationMs))
+                                    summary.topCategory?.let { append(" · 最多：").append(it) }
+                                },
+                                micro = true,
+                            )
+                        }
+                    }
+                }
+            }
             traces.drop(3).take(5).forEachIndexed { i, tr ->
                 Annotation(String.format("%02d", i + 4), tr.category, tr.title, hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "", onClick = { onOpen(tr.id) })
             }
@@ -251,6 +299,29 @@ private fun DeskPaper(tr: TraceUi, i: Int, modifier: Modifier, onClick: () -> Un
         Mono(tr.category, micro = true, color = if (tr.running) p.accent else p.ink3)
         IText(tr.title, t.bodySmall.copy(color = p.ink, fontSize = t.bodySmall.fontSize * .92f), maxLines = 2)
         Mono(hm.format(Date(tr.at)) + if (tr.running) " ●" else "", micro = true)
+    }
+}
+
+private fun formatActivityDuration(durationMs: Long): String {
+    val safe = durationMs.coerceAtLeast(0)
+    if (safe == 0L) return "0 分钟"
+    if (safe < 60_000L) return "<1 分钟"
+    val totalMinutes = safe / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+        hours == 0L -> "${minutes} 分钟"
+        minutes == 0L -> "${hours} 小时"
+        else -> "${hours} 小时 ${minutes} 分钟"
+    }
+}
+
+private fun activityDeltaLabel(current: Long, previous: Long): String {
+    val delta = current.coerceAtLeast(0) - previous.coerceAtLeast(0)
+    return when {
+        delta > 0 -> "较上期 +${formatActivityDuration(delta)}"
+        delta < 0 -> "较上期 −${formatActivityDuration(-delta)}"
+        else -> "较上期 持平"
     }
 }
 

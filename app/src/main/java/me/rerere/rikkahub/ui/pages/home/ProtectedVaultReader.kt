@@ -40,6 +40,45 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
     val activities by remember(home) {
         home.observeActivities(me.rerere.rikkahub.data.repository.ActivityRange(now - 86_400_000L * 2, now + 86_400_000L))
     }.collectAsState(initial = emptyList())
+    val emptyActivitySummary = remember {
+        me.rerere.rikkahub.data.repository.ActivitySummary(
+            activeDurationMs = 0,
+            previousActiveDurationMs = 0,
+            categories = emptyList(),
+            activityCount = 0,
+        )
+    }
+    val daySummary by remember(home) {
+        home.observeSummary(
+            me.rerere.rikkahub.data.repository.activityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.DAY),
+            me.rerere.rikkahub.data.repository.previousActivityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.DAY),
+        )
+    }.collectAsState(initial = emptyActivitySummary)
+    val weekSummary by remember(home) {
+        home.observeSummary(
+            me.rerere.rikkahub.data.repository.activityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.WEEK),
+            me.rerere.rikkahub.data.repository.previousActivityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.WEEK),
+        )
+    }.collectAsState(initial = emptyActivitySummary)
+    val monthSummary by remember(home) {
+        home.observeSummary(
+            me.rerere.rikkahub.data.repository.activityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.MONTH),
+            me.rerere.rikkahub.data.repository.previousActivityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.MONTH),
+        )
+    }.collectAsState(initial = emptyActivitySummary)
+    val activitySummaries = listOf(
+        "今日" to daySummary,
+        "本周" to weekSummary,
+        "本月" to monthSummary,
+    ).map { (label, summary) ->
+        me.rerere.rikkahub.ui.pages.software.visual.HabitatActivitySummaryUi(
+            label = label,
+            activityCount = summary.activityCount,
+            activeDurationMs = summary.activeDurationMs,
+            previousActiveDurationMs = summary.previousActiveDurationMs,
+            topCategory = summary.categories.firstOrNull()?.category?.label,
+        )
+    }
     val orderedActivities = activities.sortedByDescending { it.startedAt }
     val traces = orderedActivities.take(8).map { a ->
         me.rerere.rikkahub.ui.pages.software.visual.TraceUi(
@@ -61,6 +100,7 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
     me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
         me.rerere.rikkahub.ui.pages.software.visual.HabitatScreen(
             traces = traces,
+            activitySummaries = activitySummaries,
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
