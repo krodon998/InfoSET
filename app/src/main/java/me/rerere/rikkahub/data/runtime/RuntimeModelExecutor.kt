@@ -33,6 +33,7 @@ class RuntimeModelExecutor(
     private val providerManager: ProviderManager,
     private val usageRecorder: UsageRecorder,
     private val routingEngine: ModelRoutingEngine,
+    private val runtimeFacts: RuntimeFactStore,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = routingEngine.state
 
@@ -82,7 +83,7 @@ class RuntimeModelExecutor(
         }
         val provider = usageRecorder.wrap(
             providerManager.getProviderByType(providerSetting),
-            usageTag,
+            usageTag.copy(runtimeAttemptId = attempt.id),
         )
         return RuntimePreparedModelStep(
             execution = selection.task,
@@ -91,6 +92,13 @@ class RuntimeModelExecutor(
             providerSetting = providerSetting,
             provider = provider,
         )
+    }
+
+    suspend fun annotateAttempt(
+        attemptId: String,
+        params: me.rerere.ai.provider.TextGenerationParams,
+    ) {
+        runtimeFacts.annotateAttempt(attemptId, params)
     }
 
     suspend fun finishSucceeded(

@@ -64,6 +64,7 @@ class ModelRoutingEngine(
     private val availability: ProviderAvailabilityRepository,
     private val usageDao: UsageRecordDAO,
     private val runtimeStore: RuntimeExecutionStore,
+    private val runtimeFacts: RuntimeFactStore,
     private val daddyHome: DaddyHomeRepository,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = runtimeStore.state
@@ -204,7 +205,11 @@ class ModelRoutingEngine(
         )
         val chosen = ranked.first()
         val now = System.currentTimeMillis()
-        val sequence = runtimeStore.attempts(taskId, initial.currentStepKey).size + 1
+        val stepAttempts = runtimeStore.attempts(taskId, initial.currentStepKey)
+        val sequence = stepAttempts.size + 1
+        val fallbackReason = stepAttempts
+            .lastOrNull { it.attemptEpoch == initial.attemptEpoch && it.status == ModelAttemptStatus.FAILED }
+            ?.failureReason
         val attempt = ModelAttemptFact(
             id = UUID.randomUUID().toString(),
             taskId = taskId,
@@ -216,6 +221,7 @@ class ModelRoutingEngine(
             modelName = chosen.third.modelId,
             status = ModelAttemptStatus.RUNNING,
             decisionReason = routingReason(metrics[chosen.first.providerId.toString() to chosen.first.modelId.toString()]),
+            fallbackReason = fallbackReason,
             startedAt = now,
         )
         var accepted = false
@@ -254,6 +260,12 @@ class ModelRoutingEngine(
             return@withContext RuntimeModelSelection(current, currentAttempt, model, provider, skipped)
         }
         val task = updatedState.tasks.first { it.taskId == taskId }
+        runtimeFacts.recordAttemptStarted(
+            task = task,
+            attempt = attempt,
+            providerName = chosen.second.name,
+            modelDisplayName = chosen.third.displayName,
+        )
         auditDecision(task, attempt, skipped, attempt.decisionReason)
         RuntimeModelSelection(task, attempt, chosen.third, chosen.second, skipped)
     }
@@ -290,6 +302,12 @@ class ModelRoutingEngine(
                 },
             )
         }
+        runtimeFacts.finishAttempt(
+            attemptId = attemptId,
+            status = if (succeeded) ModelAttemptStatus.SUCCEEDED else ModelAttemptStatus.FAILED,
+            failureReason = failureKind?.name,
+            finishedAt = now,
+        )
         taskId?.let { id ->
             daddyHome.recordAudit(
                 action = if (succeeded) "MODEL_ATTEMPT_SUCCEEDED" else "MODEL_ATTEMPT_FAILED",

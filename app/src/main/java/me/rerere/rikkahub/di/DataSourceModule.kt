@@ -340,6 +340,7 @@ val dataSourceModule = module {
             availability = get(),
             usageDao = get(),
             runtimeStore = get(),
+            runtimeFacts = get(),
             daddyHome = get(),
         )
     }
@@ -357,6 +358,7 @@ val dataSourceModule = module {
             providerManager = get(),
             usageRecorder = get(),
             routingEngine = get(),
+            runtimeFacts = get(),
         )
     }
 
