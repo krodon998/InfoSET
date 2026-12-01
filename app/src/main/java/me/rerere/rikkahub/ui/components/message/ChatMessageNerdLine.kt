@@ -148,6 +148,9 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
             contextLength = contextLength,
             modifier = Modifier.padding(bottom = 8.dp),
         )
+        UsageDetailRow("消息 ID", stats.messageId)
+        UsageDetailRow("消息创建", stats.createdAt)
+        stats.finishedAt?.let { UsageDetailRow("生成完成", it) }
         stats.providerName?.let { UsageDetailRow("Provider", it) }
         stats.modelName?.let { UsageDetailRow("模型", it) }
         stats.reasoningLevel?.let { UsageDetailRow("Reasoning effort", it) }
@@ -158,6 +161,10 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         UsageDetailRow("本次输入", stats.lastUsage.promptTokens.exact())
         if (stats.lastUsage.cachedTokens > 0) {
             UsageDetailRow("本次缓存读取", stats.lastUsage.cachedTokens.exact())
+            val hitRate = if (stats.lastUsage.promptTokens > 0) {
+                stats.lastUsage.cachedTokens.toDouble() / stats.lastUsage.promptTokens * 100.0
+            } else 0.0
+            UsageDetailRow("本次缓存命中率", String.format(Locale.US, "%.1f%%", hitRate))
         }
         if (stats.lastUsage.cacheWriteTokens > 0) {
             UsageDetailRow("本次缓存写入", stats.lastUsage.cacheWriteTokens.exact())
@@ -330,6 +337,9 @@ fun StatsItem(
 }
 
 private data class NerdStats(
+    val messageId: String,
+    val createdAt: String,
+    val finishedAt: String?,
     val total: TokenUsage,
     val lastUsage: TokenUsage,
     val steps: Int,
@@ -354,6 +364,9 @@ private fun UIMessage.nerdStats(usage: TokenUsage, modelName: String?): NerdStat
         ).toMillis()
     }?.takeIf { it > 0 }
     return NerdStats(
+        messageId = id.toString(),
+        createdAt = createdAt.toString(),
+        finishedAt = finishedAt?.toString(),
         total = usage,
         lastUsage = last,
         steps = stepCount ?: 1,
