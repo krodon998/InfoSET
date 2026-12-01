@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -60,14 +62,30 @@ class CrossAppOperationVM(
         emptyList(),
     )
 
+    private val deciding = mutableStateMapOf<String, Boolean>()
+    private val failed = mutableStateMapOf<String, Boolean>()
+
+    fun isDeciding(operationId: String) = deciding.containsKey(operationId)
+    fun decisionFailed(operationId: String) = failed.containsKey(operationId)
+
     fun decide(operationId: String, stepKey: String, approved: Boolean) {
+        if (deciding.put(operationId, true) == true) return
+        failed.remove(operationId)
         viewModelScope.launch {
-            repository.decideConfirmation(
-                operationId = operationId,
-                stepKey = stepKey,
-                approved = approved,
-                requestingActorId = INFOSET_USER_ACTOR_ID,
-            )
+            try {
+                repository.decideConfirmation(
+                    operationId = operationId,
+                    stepKey = stepKey,
+                    approved = approved,
+                    requestingActorId = INFOSET_USER_ACTOR_ID,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed[operationId] = true
+            } finally {
+                deciding.remove(operationId)
+            }
         }
     }
 }
@@ -111,6 +129,8 @@ fun CrossAppOperationPage(vm: CrossAppOperationVM = koinViewModel()) {
                         operation = operation,
                         pendingConfirmations = pendingByOperation[operation.id].orEmpty(),
                         incident = incidentByOperation[operation.id],
+                        deciding = vm.isDeciding(operation.id),
+                        decisionFailed = vm.decisionFailed(operation.id),
                         onDecision = { stepKey, approved -> vm.decide(operation.id, stepKey, approved) },
                     )
                 }
@@ -124,6 +144,8 @@ private fun OperationCard(
     operation: CrossAppOperationEntity,
     pendingConfirmations: List<CrossAppConfirmationEntity>,
     incident: HomeMaintenanceIncidentEntity?,
+    deciding: Boolean,
+    decisionFailed: Boolean,
     onDecision: (String, Boolean) -> Unit,
 ) {
     Surface(
@@ -167,6 +189,8 @@ private fun OperationCard(
                     maxLines = 3,
                 )
             }
+            if (decisionFailed) Text(stringResource(R.string.cross_app_operation_decision_failed),
+                color = MaterialTheme.colorScheme.error)
             pendingConfirmations.forEach { confirmation ->
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -185,10 +209,10 @@ private fun OperationCard(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onDecision(confirmation.stepKey, false) }) {
+                            OutlinedButton(enabled = !deciding, onClick = { onDecision(confirmation.stepKey, false) }) {
                                 Text(stringResource(R.string.cross_app_operation_deny))
                             }
-                            Button(onClick = { onDecision(confirmation.stepKey, true) }) {
+                            Button(enabled = !deciding, onClick = { onDecision(confirmation.stepKey, true) }) {
                                 Text(stringResource(R.string.cross_app_operation_approve))
                             }
                         }

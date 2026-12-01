@@ -34,6 +34,7 @@
   <string name="cross_app_operation_attempts">Attempts: %1$d / %2$d</string>
   <string name="cross_app_operation_in_repair_queue">In Aire repair queue</string>
   <string name="cross_app_operation_confirmation">Confirm %1$s action (%2$s)</string>
+  <string name="cross_app_operation_decision_failed">Could not verify the result. Check the current operation status before trying again.</string>
   <string name="cross_app_operation_deny">Deny</string>
   <string name="cross_app_operation_approve">Approve</string>
   <string name="infoset_desktop_chat">Chat</string>

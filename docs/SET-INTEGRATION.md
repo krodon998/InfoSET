@@ -235,3 +235,7 @@ R2 四环按「星核、叙说、同轨、衡准」从内至外、从上至下�
 本批功能：星核人类操作入口只投影待确认的不同 operationId 个数，不读 payload 或私密正文。打开正式跨应用操作页，批准/拒绝仍由原 Repository 校验真人身份及操作状态。一个操作两个待确认步骤只计一次；否决、完成、失败后不再计数。万象→聊天沿用当前助手已有会话，系统返回恢复原万象；直接点击主栏仍保留原主栏返回策略。无新增权限或新对象表。
 
 本批验证使用本地 JDK 21、githubDebug、合成夹具：Android 仪器用例编译成功；CrossAppOperationPolicyTest 2/2、MemoryRepositoryTest 18/18、VaultMessageBoundaryTest 6/6，共 26/26。用实际 Room v47 建表语句与 DAO 的同一 SELECT 在 SQLite 内存库实测两待确认步骤去重、部分同意、过期终态残留步骤排除、失败归零。已把计数断言加到 CrossAppOperationDAOTest 现有高风险审批与拒绝用例；本批尚无该新断言的 Android 执行结果。万象→叙说的直接返回及星核→人工审批完整设备旅程亦待验。为节约设备配额，此本地功能验证提交不触发整套截图构建。
+
+审阅页对同一操作一次只提交一个人工决定，等待 Repository 返回时禁用批准与拒绝。若另一入口已处置或读取失败，显示核对当前状态的反馈；不自动重试高风险动作、不原样展示异常正文。既有 actor 身份和 DAO 单次决定条件不变。
+
+已在运行的 #296 证据：[AOSP 万象专项](https://github.com/krodon998/InfoSET/actions/runs/46555151556/artifacts/15442838655) 与[独立导航专项](https://github.com/krodon998/InfoSET/actions/runs/46555151556/artifacts/15443607472) 均未拿到完整旅程结论或新版原图。视频文件层再次通过，视频页面仍未证实。功能优先裁决后没有新建截图、录屏、APK 或重跑任务。最新可看的节点中间版来自 #294，不包含此后的光轴改动。
