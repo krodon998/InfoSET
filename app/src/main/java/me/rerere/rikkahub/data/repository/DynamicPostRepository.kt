@@ -32,6 +32,11 @@ class DynamicPostRepository(
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeTimeline(limit)
 
+    fun observeNotificationSummary(
+        viewerId: String = INFOSET_USER_ACTOR_ID,
+        since: Long,
+    ) = dao.observeNotificationSummary(viewerId, since)
+
     fun observeChatMoment(postId: String) = dao.observeChatMoment(postId)
 
     /** Only the local user's native, currently visible post can expose a managed video member. */
