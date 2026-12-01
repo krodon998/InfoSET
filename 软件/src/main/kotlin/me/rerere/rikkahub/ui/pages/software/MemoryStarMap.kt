@@ -231,6 +231,7 @@ internal fun MemoryStarMap(
                                 QuietAction(
                                     "${galaxy.name} · ${count} 颗",
                                     {
+                                        galaxyManagerOpen = false
                                         editingGalaxyId = galaxy.id
                                         galaxyName = galaxy.name
                                         galaxyColorIndex = galaxy.colorIndex
