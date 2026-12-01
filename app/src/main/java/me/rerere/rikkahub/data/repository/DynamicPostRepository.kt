@@ -290,6 +290,7 @@ class DynamicPostRepository(
         require(actorId.isNotBlank()) { "actorId must not be blank" }
         require(actorLabel.isNotBlank()) { "actorLabel must not be blank" }
         val normalized = reaction.normalized()?.uppercase()
+        val previous = dao.getReaction(postId, actorId)?.value
         val row = normalized?.let {
             DynamicPostInteractionEntity(
                 id = Uuid.random().toString(),
@@ -312,7 +313,9 @@ class DynamicPostRepository(
             type = DynamicPostInteractionTypes.REACTION,
         )
         val current = dao.getReaction(postId, actorId)
-        if (current != null && current.value == normalized) emitInteraction(current, post)
+        if (current != null && current.value == normalized && current.value != previous) {
+            emitInteraction(current, post)
+        }
     }
 
     suspend fun setFavorite(
