@@ -237,7 +237,9 @@ data class InfoOsNotificationPreference(
 private fun defaultInfoOsNotifications() = mapOf(
     "chat" to InfoOsNotificationPreference(),
     "memory" to InfoOsNotificationPreference(),
+    "now" to InfoOsNotificationPreference(),
     "mailbox" to InfoOsNotificationPreference(),
+    "habitat" to InfoOsNotificationPreference(),
     "settings" to InfoOsNotificationPreference(),
 )
 
