@@ -36,6 +36,7 @@ import me.rerere.rikkahub.data.db.entity.CrossAppOperationEntity
 import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
 import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.repository.CrossAppConfirmationStatuses
+import me.rerere.rikkahub.data.repository.CrossAppOperationPolicy
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -200,12 +201,22 @@ private fun OperationCard(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val irreversibleStage = when {
+                            confirmation.stepKey.endsWith(CrossAppOperationPolicy.IRREVERSIBLE_CONFIRM_FIRST_SUFFIX) -> "第 1/2 次确认"
+                            confirmation.stepKey.endsWith(CrossAppOperationPolicy.IRREVERSIBLE_CONFIRM_SECOND_SUFFIX) -> "第 2/2 次确认"
+                            else -> null
+                        }
                         Text(
-                            stringResource(
-                                R.string.cross_app_operation_confirmation,
-                                confirmation.targetAppId,
-                                confirmation.riskLevel,
-                            ),
+                            buildString {
+                                append(
+                                    stringResource(
+                                        R.string.cross_app_operation_confirmation,
+                                        confirmation.targetAppId,
+                                        confirmation.riskLevel,
+                                    )
+                                )
+                                irreversibleStage?.let { append(" · $it") }
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

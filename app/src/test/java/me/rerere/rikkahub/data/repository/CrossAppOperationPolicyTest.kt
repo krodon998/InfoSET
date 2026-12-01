@@ -24,7 +24,20 @@ class CrossAppOperationPolicyTest {
         )
 
         assertEquals(1, CrossAppOperationPolicy.maxAttempts(steps))
-        assertEquals(setOf("wallet", "calendar"), CrossAppOperationPolicy.confirmationKeys(steps))
+        assertEquals(
+            setOf(
+                "wallet",
+                "calendar" + CrossAppOperationPolicy.IRREVERSIBLE_CONFIRM_FIRST_SUFFIX,
+                "calendar" + CrossAppOperationPolicy.IRREVERSIBLE_CONFIRM_SECOND_SUFFIX,
+            ),
+            CrossAppOperationPolicy.confirmationKeys(steps),
+        )
+    }
+
+    @Test
+    fun `irreversible step requires two confirmations`() {
+        val step = step("delete", OperationRiskLevel.IRREVERSIBLE)
+        assertEquals(2, CrossAppOperationPolicy.confirmationKeysForStep(step).size)
     }
 
     private fun step(key: String, risk: OperationRiskLevel) = CrossAppOperationStep(
