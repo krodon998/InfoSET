@@ -29,6 +29,18 @@ sealed class UIMessageAnnotation {
         val state: MessageLifecycleState,
     ) : UIMessageAnnotation()
 
+    /**
+     * A direct display correction keeps the original provider-history parts here.
+     * The visible message keeps its stable messageId/createdAt while future model requests can replay what the model actually saw.
+     */
+    @Serializable
+    @SerialName("message_revision")
+    data class MessageRevision(
+        val originalParts: List<UIMessagePart>,
+        val previousDisplayParts: List<List<UIMessagePart>> = emptyList(),
+        val revisedAtEpochMillis: Long,
+    ) : UIMessageAnnotation()
+
     @Serializable
     @SerialName("reply_reference")
     data class ReplyReference(

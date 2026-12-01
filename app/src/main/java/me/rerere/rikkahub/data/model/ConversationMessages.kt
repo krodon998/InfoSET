@@ -8,6 +8,7 @@ import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.asPermanentDeleteTombstone
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.withLifecycleState
+import me.rerere.ai.ui.withDirectCorrection
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.withoutPartIds
@@ -182,24 +183,34 @@ internal fun Conversation.toggleMessageReaction(
 }
 
 /**
- * 用 [parts] 替换消息的内容，作为原节点的新分支；压缩检查点原地改写。消息不存在时原样返回。
+ * Direct correction: keep messageId, original createdAt and model metadata while changing only the visible projection.
+ * The original provider-history parts are retained in MessageRevision and restored by ChatRequestFactory.
  */
 internal fun Conversation.editMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
     val node = getMessageNodeByMessageId(messageId) ?: return this
     val original = node.messages.first { it.id == messageId }
     val edited = if (original.isContextCheckpoint) {
-        // 摘要原地改写：新建分支会丢掉检查点标记，删除摘要时还会露出旧版本。
         original.copy(parts = parts)
     } else {
-        UIMessage(
-            role = node.role,
-            parts = parts.withoutPartIds(),
-            annotations = original.annotations,
-            // 编辑的是原消息的内容，来源仍是生成它的模型
-            modelId = original.modelId,
-            modelSnapshot = original.modelSnapshot,
-        )
+        original.withDirectCorrection(parts)
     }
+    return upsertMessage(node.id, edited)
+}
+
+/**
+ * Branch-style edit retained for “from here” workflows: creates a new response version and leaves the original version intact.
+ */
+internal fun Conversation.editMessageAsBranch(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
+    val node = getMessageNodeByMessageId(messageId) ?: return this
+    val original = node.messages.first { it.id == messageId }
+    if (original.isContextCheckpoint) return upsertMessage(node.id, original.copy(parts = parts))
+    val edited = UIMessage(
+        role = node.role,
+        parts = parts.withoutPartIds(),
+        annotations = original.annotations.filterNot { it is UIMessageAnnotation.MessageRevision },
+        modelId = original.modelId,
+        modelSnapshot = original.modelSnapshot,
+    )
     return upsertMessage(node.id, edited)
 }
 

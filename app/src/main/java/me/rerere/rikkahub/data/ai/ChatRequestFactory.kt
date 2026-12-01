@@ -22,6 +22,7 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withoutPermanentlyDeleted
+import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
@@ -309,10 +310,11 @@ class ChatRequestFactory(
         } else {
             null
         }
+        val modelHistory = messages.map(UIMessage::asModelHistoryVersion)
         val toolPrompt = buildString {
             turn.tools.forEach { tool ->
                 if (isNotEmpty()) appendLine()
-                append(tool.systemPrompt(turn.model, messages))
+                append(tool.systemPrompt(turn.model, modelHistory))
             }
         }.takeIf { it.isNotBlank() }
             ?.let { UIMessage.system(it).copy(isSynthetic = true) }
@@ -321,7 +323,7 @@ class ChatRequestFactory(
             currentSharedState = currentState,
             optionalRecall = optionalRecall,
             toolContract = toolPrompt,
-            recentRaw = messages.withContinuationHint(),
+            recentRaw = modelHistory.withContinuationHint(),
             totalTokenBudget = contextTokenBudgetOverride ?: assistant.effectiveContextTokenBudget(),
             recallTokenBudget = assistant.contextRecallTokenBudget,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,

@@ -164,6 +164,42 @@ data class UIMessage(
     }
 }
 
+val UIMessage.messageRevision: UIMessageAnnotation.MessageRevision?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.MessageRevision>().lastOrNull()
+
+/** Apply a visible correction without changing message identity or pretending the historical model saw the corrected text. */
+fun UIMessage.withDirectCorrection(
+    correctedParts: List<UIMessagePart>,
+    revisedAtEpochMillis: Long = System.currentTimeMillis(),
+): UIMessage {
+    val existing = messageRevision
+    val revision = if (existing == null) {
+        UIMessageAnnotation.MessageRevision(
+            originalParts = parts,
+            revisedAtEpochMillis = revisedAtEpochMillis,
+        )
+    } else {
+        existing.copy(
+            previousDisplayParts = existing.previousDisplayParts + listOf(parts),
+            revisedAtEpochMillis = revisedAtEpochMillis,
+        )
+    }
+    val keptAnnotations = annotations.filterNot { it is UIMessageAnnotation.MessageRevision }
+    return copy(
+        parts = correctedParts,
+        annotations = keptAnnotations + revision,
+    ).withStablePartIds()
+}
+
+/** Provider/context replay uses the pre-correction parts; the correction remains a UI/archive projection only. */
+fun UIMessage.asModelHistoryVersion(): UIMessage {
+    val revision = messageRevision ?: return this
+    return copy(
+        parts = revision.originalParts,
+        annotations = annotations.filterNot { it is UIMessageAnnotation.MessageRevision },
+    )
+}
+
 val UIMessage.lifecycleState: MessageLifecycleState?
     get() = annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()?.state
 

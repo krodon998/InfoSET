@@ -5,6 +5,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
@@ -327,6 +328,22 @@ class ConversationMessagesTest {
 
         assertNull(conversation.cancelInterruptedTools())
         assertNull(Conversation.ofId(Uuid.random()).cancelInterruptedTools())
+    }
+
+    @Test
+    fun `direct correction preserves message identity and original provider history`() {
+        val original = UIMessage.user("teh answer").withStablePartIds()
+        val conversation = conversationOf(original.toMessageNode())
+
+        val corrected = conversation.editMessage(
+            original.id,
+            listOf(UIMessagePart.Text("the answer")),
+        ).currentMessages.single()
+
+        assertEquals(original.id, corrected.id)
+        assertEquals(original.createdAt, corrected.createdAt)
+        assertEquals("the answer", corrected.toText())
+        assertEquals("teh answer", corrected.asModelHistoryVersion().toText())
     }
 
     private fun conversationOf(vararg nodes: MessageNode) =
