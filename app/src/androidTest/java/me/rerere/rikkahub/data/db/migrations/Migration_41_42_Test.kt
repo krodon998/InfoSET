@@ -38,7 +38,7 @@ class Migration_41_42_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(47, cursor.getInt(0))
+                assertEquals(48, cursor.getInt(0))
             }
             for (table in listOf("object_reference_edge", "object_source_state")) {
                 room.openHelper.writableDatabase.query(

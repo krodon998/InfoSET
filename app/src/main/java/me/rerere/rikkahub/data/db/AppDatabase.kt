@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.db
 
+import me.rerere.rikkahub.data.db.dao.TaskDAO
+import me.rerere.rikkahub.data.db.entity.TaskEntity
 import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
@@ -96,6 +98,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         GitHubRepositoryBindingEntity::class,
         ActivityJournalEntity::class,
         SharedStateEventEntity::class,
+        TaskEntity::class,
         DynamicPostEntity::class,
         DynamicPostObjectEntity::class,
         DynamicPostInteractionEntity::class,
@@ -112,7 +115,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
     ],
-    version = 47,
+    version = 48,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -148,6 +151,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 44, to = 45),
         AutoMigration(from = 45, to = 46),
         AutoMigration(from = 46, to = 47),
+        AutoMigration(from = 47, to = 48),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -183,6 +187,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun daddyHomeDao(): DaddyHomeDAO
 
     abstract fun sharedStateDao(): SharedStateDAO
+
+    abstract fun taskDao(): TaskDAO
 
     abstract fun dynamicPostDao(): DynamicPostDAO
 

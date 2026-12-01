@@ -1,0 +1,61 @@
+package me.rerere.rikkahub.data.db.migrations
+
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.platform.app.InstrumentationRegistry
+import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.AppDatabaseFactory
+import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.sync.DatabaseBackup
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class Migration_47_48_Test {
+    @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(),
+        AppDatabase::class.java, emptyList(), RequerySQLiteOpenHelperFactory())
+
+    @Test fun completedTaskSurvivesUpgradeReopenAndSnapshot() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "task-fixture-" + UUID.randomUUID()
+        val copy = File(context.cacheDir, "$name-snapshot.db")
+        try {
+            helper.createDatabase(name, 47).use { old ->
+                old.execSQL("""INSERT INTO dynamic_post(id, author_id, author_label, body, status, source_kind, created_at, updated_at)
+                    VALUES ('legacy', 'fixture-a', 'Fixture', 'Legacy synthetic post', 'DRAFT', 'NATIVE', 1, 1)""")
+            }
+            val live = AppDatabaseFactory.create(context, name)
+            try {
+                val db = live
+                val repo = TaskRepository(db.taskDao())
+                repo.create("fixture-a", "stable", "Synthetic task")
+                repo.create("fixture-a", "stable", "Synthetic task")
+                assertTrue(repo.observeOwned("fixture-b").first().isEmpty())
+                assertTrue(runCatching { repo.complete("fixture-b", "stable") }.isFailure)
+                repo.complete("fixture-a", "stable")
+                val completed = repo.observeOwned("fixture-a").first().single()
+                repo.complete("fixture-a", "stable")
+                assertEquals(completed, repo.observeOwned("fixture-a").first().single())
+                DatabaseBackup.createSnapshot(db.openHelper.writableDatabase, copy)
+            } finally { live.close() }
+            for (source in listOf(name, copy.absolutePath)) {
+                val db = AppDatabaseFactory.create(context, source)
+                try {
+                    assertEquals("Legacy synthetic post", db.dynamicPostDao().getPost("legacy")?.body)
+                    val task = TaskRepository(db.taskDao()).observeOwned("fixture-a").first().single()
+                    assertEquals("stable", task.id)
+                    assertEquals("Synthetic task", task.title)
+                    assertEquals("fixture-a", task.completedBy)
+                    assertNotNull(task.completedAt)
+                } finally { db.close() }
+            }
+        } finally {
+            context.deleteDatabase(name)
+            context.deleteDatabase(copy.absolutePath)
+        }
+    }
+}

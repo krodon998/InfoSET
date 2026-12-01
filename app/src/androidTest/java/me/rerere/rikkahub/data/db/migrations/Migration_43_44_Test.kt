@@ -37,7 +37,7 @@ class Migration_43_44_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(47, cursor.getInt(0))
+                assertEquals(48, cursor.getInt(0))
             }
             room.openHelper.writableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='navigation_origin'"

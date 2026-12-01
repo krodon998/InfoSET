@@ -561,6 +561,8 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage() }
+
                             entry<Screen.SetMoments> {
                                 NavObjectContinuity {
                                     SoftwareHomePage(
@@ -1069,6 +1071,7 @@ sealed interface Screen : NavKey {
     data object SoftwareHome : Screen
 
     @Serializable data object SetChatStart : Screen
+    @Serializable data object Todo : Screen
     @Serializable data object SetMoments : Screen
     @Serializable data object SetCore : Screen
     @Serializable data object SetArmillary : Screen

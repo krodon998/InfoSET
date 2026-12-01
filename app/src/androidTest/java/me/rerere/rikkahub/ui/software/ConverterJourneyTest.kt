@@ -175,6 +175,48 @@ class ConverterJourneyTest {
     }
 
     @Test
+    fun wanxiangTaskReopensCompletedAtTheSameId() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val title = "Synthetic task " + java.util.UUID.randomUUID()
+        val actor = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+        val tasks = GlobalContext.get().get<me.rerere.rikkahub.data.repository.TaskRepository>()
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(30_000) {
+                var focused = false
+                activity.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
+            swipeVisibleEdge(activity)
+            awaitNode(hasTestTag("software.timeline"))
+            compose.onNode(hasTestTag("software.axis.armillary")).performClick()
+            val instrument = hasTestTag("software.armillary.instrument")
+            awaitNode(instrument)
+            compose.onNode(instrument).performTouchInput { swipeUp() }
+            val expanded = androidx.compose.ui.test.hasStateDescription("分离圆环")
+            awaitNode(expanded)
+            val taskNode = hasContentDescription("待办节点")
+            compose.onNode(taskNode).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput(title)
+            compose.onNode(hasText("创建待办")).performClick()
+            awaitNode(hasText(title))
+            val id = runBlocking { tasks.observeOwned(actor).first().single { it.title == title }.id }
+            compose.onNode(hasTestTag("todo.complete." + id)).performClick()
+            awaitNode(hasTestTag("todo.done." + id))
+            fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            back()
+            awaitNode(expanded)
+            compose.onNode(taskNode).performClick()
+            awaitNode(hasTestTag("todo.done." + id))
+            awaitNode(hasText(title))
+            back()
+            awaitNode(expanded)
+        }
+    }
+
+    @Test
     fun wanxiangMomentPublishesAndReopensFromTheSameRing() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)

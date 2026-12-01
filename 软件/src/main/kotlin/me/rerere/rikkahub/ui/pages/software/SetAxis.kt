@@ -228,7 +228,7 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
             OrbitNode("聊天", "叙说", 1, -2.18f, true) { switch(SetAxis.CHAT) },
             OrbitNode("此刻", "同轨", 2, -1.35f, false) { open(Screen.SetMoments) },
             OrbitNode("信箱", "同轨", 2, .65f, false) { open(Screen.Mailbox) },
-            OrbitNode("衡准", "暂无已接入应用", 3, 1.65f, true, null),
+            OrbitNode("待办", "衡准", 3, 1.65f, true) { open(Screen.Todo) },
         )
         for (node in nodes) {
             val ring = node.ring

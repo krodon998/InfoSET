@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.di
 
+import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.db.AppDatabase
 import android.content.Context
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
@@ -48,6 +50,7 @@ import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
+    single { TaskRepository(get<AppDatabase>().taskDao()) }
     single {
         ConversationRepository(get(), get(), get(), get(), get(), get())
     }

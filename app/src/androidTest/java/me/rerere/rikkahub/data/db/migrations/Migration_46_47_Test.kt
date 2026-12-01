@@ -32,7 +32,7 @@ class Migration_46_47_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(47, cursor.getInt(0))
+                assertEquals(48, cursor.getInt(0))
             }
             val attemptColumns = room.openHelper.writableDatabase
                 .query("PRAGMA table_info(cross_app_operation_attempt)")
