@@ -379,10 +379,10 @@ private fun ChatListNormal(
                                             Row(
                                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
                                                 Text(
                                                     "已隐藏 · Archive",
-                                                    modifier = Modifier.weight(1f),
                                                     style = MaterialTheme.typography.labelMedium,
                                                 )
                                                 TextButton(onClick = { onRestoreHidden(current) }) {
