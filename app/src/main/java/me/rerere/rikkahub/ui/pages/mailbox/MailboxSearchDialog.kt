@@ -41,6 +41,7 @@ private data class SearchableLetter(
 @Composable
 internal fun MailboxSearchDialog(
     dao: MailboxLetterDAO,
+    sentRecipientId: String? = null,
     onOpenReceived: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -48,8 +49,9 @@ internal fun MailboxSearchDialog(
     val zone = remember { ZoneId.systemDefault() }
     val opened by remember(dao, now) { dao.observeArchived(now) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val sent by remember(dao) { dao.observeSentByUser() }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val sent by remember(dao, sentRecipientId) {
+        sentRecipientId?.let(dao::observeSentByUserTo) ?: dao.observeSentByUser()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     var rows by remember { mutableStateOf<List<SearchableLetter>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
