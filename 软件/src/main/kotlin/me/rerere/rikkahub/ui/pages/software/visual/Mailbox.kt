@@ -110,6 +110,7 @@ fun MailboxScreen(
     statusInset: Dp,
     bottomInset: Dp,
     sentPane: (@Composable () -> Unit)? = null,
+    onSearch: (() -> Unit)? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -130,6 +131,7 @@ fun MailboxScreen(
                     }
                     Mono("POST · 封存协议 · ${ready.size + upcoming.size + archive.size} 封", micro = true)
                 }
+                onSearch?.let { QuietAction("搜索", it, color = p.ink2) }
                 QuietAction(if (importing) "导入中…" else strings.import, onImport, enabled = !importing, color = p.ink2)
             }
             IText(strings.subtitle, t.bodySmall.copy(color = p.ink2), Modifier.padding(horizontal = 22.dp, vertical = 8.dp))

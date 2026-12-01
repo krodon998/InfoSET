@@ -114,6 +114,7 @@ fun MailboxPage(
     val importer = remember(dao) { MailboxArchiveImporter(dao) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var section by remember { mutableStateOf(MailboxSection.Ready) }
+    var searchOpen by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
     var importDialogTitle by remember { mutableStateOf<String?>(null) }
     var importDialogMessage by remember { mutableStateOf<String?>(null) }
@@ -214,7 +215,18 @@ fun MailboxPage(
             sentPane = outgoingRecipientId?.let { recipient -> { SentLetters(dao, recipient) } },
             statusInset = statusInset,
             bottomInset = navInset,
+            onSearch = { searchOpen = true },
         )
+        if (searchOpen) {
+            MailboxSearchDialog(
+                dao = dao,
+                onOpenReceived = { id ->
+                    searchOpen = false
+                    onOpenLetter(id)
+                },
+                onDismiss = { searchOpen = false },
+            )
+        }
     }
 
     if (importDialogMessage != null) {
