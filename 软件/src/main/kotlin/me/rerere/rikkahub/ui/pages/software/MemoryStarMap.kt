@@ -31,6 +31,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
@@ -50,6 +51,7 @@ private data class ProjectedMemoryStar(
 internal fun MemoryStarMap(
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
+    onOpenMarkdownSource: (String) -> Unit = {},
 ) {
     SoftwareVisualHost {
         val p = Infoset.palette
@@ -190,6 +192,11 @@ internal fun MemoryStarMap(
                     atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
                         IText(excerpt, t.bodySmall, maxLines = 3)
                     }
+                    atom.sourceRef
+                        ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
+                        ?.let { sourcePath ->
+                            QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
+                        }
                 }
             }
         }

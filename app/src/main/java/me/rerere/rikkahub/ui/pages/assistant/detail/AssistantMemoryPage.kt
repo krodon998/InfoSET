@@ -225,6 +225,9 @@ private fun MemoryOverviewTab(
             MemoryStarMap(
                 atoms = atoms,
                 modifier = Modifier.fillMaxWidth(),
+                onOpenMarkdownSource = { path ->
+                    navController.navigate(Screen.MemoryFile(vm.memoryId, path))
+                },
             )
         }
 
