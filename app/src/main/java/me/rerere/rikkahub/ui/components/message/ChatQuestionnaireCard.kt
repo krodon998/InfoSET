@@ -185,9 +185,10 @@ fun ChatQuestionnaireDraftCard(
                     Button(
                         enabled = handler?.onCommitDraft != null && revised != null,
                         onClick = {
-                            val value = revised ?: return@Button
-                            commitRequested = true
-                            handler?.onCommitDraft?.invoke(value)
+                            revised?.let { value ->
+                                commitRequested = true
+                                handler?.onCommitDraft?.invoke(value)
+                            }
                         },
                     ) {
                         Text("正式发送")
