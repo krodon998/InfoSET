@@ -310,7 +310,7 @@ class ChatRequestFactory(
         } else {
             null
         }
-        val modelHistory = messages.map(UIMessage::asModelHistoryVersion)
+        val modelHistory = messages.map { it.asModelHistoryVersion() }
         val toolPrompt = buildString {
             turn.tools.forEach { tool ->
                 if (isNotEmpty()) appendLine()

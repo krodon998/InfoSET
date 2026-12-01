@@ -76,6 +76,7 @@ import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.SessionActivity
@@ -126,6 +127,7 @@ fun ChatPage(
     val conversation by vm.conversation.collectAsStateWithLifecycle()
     val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
+    val activeRequestModel by vm.activeRequestModel.collectAsStateWithLifecycle()
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
@@ -224,6 +226,7 @@ fun ChatPage(
         inputState = inputState,
         loadingJob = loadingJob,
         processingStatus = processingStatus,
+        activeRequestModel = activeRequestModel,
         setting = setting,
         conversation = conversation,
         navController = navController,
@@ -245,6 +248,7 @@ private fun ChatPageContent(
     inputState: ChatInputState,
     loadingJob: Job?,
     processingStatus: String? = null,
+    activeRequestModel: ActiveChatRequestModel? = null,
     setting: Settings,
     conversation: Conversation,
     navController: Navigator,
@@ -415,6 +419,7 @@ private fun ChatPageContent(
                     showCapsuleBackground = listScrolledUnderTopBar,
                     loading = loadingJob != null,
                     processingStatus = processingStatus,
+                    activeRequestModel = activeRequestModel,
                     currentChatModel = currentChatModel,
                     aireMood = aireMood,
                     aireMoment = aireMoment,
@@ -746,6 +751,7 @@ private fun TopBar(
     showCapsuleBackground: Boolean,
     loading: Boolean,
     processingStatus: String?,
+    activeRequestModel: ActiveChatRequestModel?,
     currentChatModel: Model?,
     aireMood: String?,
     aireMoment: String?,
@@ -795,7 +801,14 @@ private fun TopBar(
                     aireMood,
                     aireMoment?.let { "Moment · $it" },
                 ).joinToString(" · ")
+                val activeModelLabel = activeRequestModel?.let {
+                    listOf(it.modelDisplayName, it.providerName)
+                        .filter(String::isNotBlank)
+                        .distinct()
+                        .joinToString(" · ")
+                }
                 val status = when {
+                    running.isNotEmpty() && !activeModelLabel.isNullOrBlank() -> "$activeModelLabel · $running"
                     running.isNotEmpty() && currentChatModel != null -> "${currentChatModel.displayName} · $running"
                     running.isNotEmpty() -> running
                     sharedState.isNotEmpty() -> sharedState

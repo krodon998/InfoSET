@@ -279,6 +279,9 @@ class ChatService(
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> =
         sessionManager.getProcessingStatusFlow(conversationId)
 
+    fun getActiveRequestModelFlow(conversationId: Uuid): StateFlow<ActiveChatRequestModel?> =
+        sessionManager.getActiveRequestModelFlow(conversationId)
+
     fun getReplyMessageIdFlow(conversationId: Uuid): StateFlow<Uuid?> =
         sessionManager.getReplyMessageIdFlow(conversationId)
 
@@ -821,6 +824,12 @@ class ChatService(
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
             val turn = requestFactory.createContext(settings, conversation)
+            session.activeRequestModel.value = ActiveChatRequestModel(
+                modelId = turn.model.id.toString(),
+                modelDisplayName = turn.model.displayName,
+                providerId = turn.providerSetting.id.toString(),
+                providerName = turn.providerSetting.name,
+            )
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {

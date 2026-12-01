@@ -204,7 +204,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val isDenied = tool.approvalState is ToolApprovalState.Denied
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     val childTools = tool.output.filterIsInstance<UIMessagePart.Tool>()
-    val treeBusy = childTools.any(UIMessagePart.Tool::hasUnfinishedToolTree)
+    val treeBusy = childTools.any { it.hasUnfinishedToolTree() }
     val effectiveLoading = loading || treeBusy
     val duration = rememberToolDuration(tool, effectiveLoading)
 
@@ -352,7 +352,7 @@ private fun UIMessagePart.Tool.hasUnfinishedToolTree(): Boolean {
     if (!isExecuted && approvalState !is ToolApprovalState.Denied && approvalState !is ToolApprovalState.Answered) {
         return true
     }
-    return output.filterIsInstance<UIMessagePart.Tool>().any(UIMessagePart.Tool::hasUnfinishedToolTree)
+    return output.filterIsInstance<UIMessagePart.Tool>().any { it.hasUnfinishedToolTree() }
 }
 
 @Composable

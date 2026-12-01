@@ -47,6 +47,7 @@ import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
@@ -95,6 +96,9 @@ class ChatVM(
     val processingStatus: StateFlow<String?> =
         chatService
             .getProcessingStatusFlow(_conversationId)
+
+    val activeRequestModel: StateFlow<ActiveChatRequestModel?> =
+        chatService.getActiveRequestModelFlow(_conversationId)
 
     val conversationJobs = chatService
         .getConversationJobs()
