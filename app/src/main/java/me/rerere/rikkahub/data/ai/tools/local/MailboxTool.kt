@@ -28,18 +28,14 @@ internal fun buildMailboxWriteTool(
     description = """
         Place a private letter in the user's InfoSET mailbox for a future date.
         Use this only when deliberately sending words that should arrive later.
-        The user can see that a letter is waiting, while its title and contents remain hidden until the recipient manually opens the letter after unlock_at.
+        The user can see that a letter is waiting, while its contents remain hidden until the recipient manually opens the letter after unlock_at.
+        New letters contain plain text only; media and rich objects belong in Moment posts instead.
         Date-only and offset-free values use Asia/Shanghai time. The result never repeats the private letter body.
-        After scheduling, do not quote or summarize the title or body in chat; only say that the letter was sealed.
+        After scheduling, do not quote or summarize the body in chat; only say that the letter was sealed.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("title", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 120)
-                    put("description", "Optional title shown only in the opened letter.")
-                })
                 put("body", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 12000)
@@ -53,21 +49,6 @@ internal fun buildMailboxWriteTool(
                             "Dates and local date-times use Asia/Shanghai."
                     )
                 })
-                put("summary", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 240)
-                    put("description", "Optional short summary shown after manual opening.")
-                })
-                put("salutation", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 160)
-                    put("description", "Optional greeting shown inside the opened letter.")
-                })
-                put("signature", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 160)
-                    put("description", "Optional sign-off shown inside the opened letter.")
-                })
                 put("source_ref", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 512)
@@ -79,7 +60,6 @@ internal fun buildMailboxWriteTool(
     },
     execute = { args ->
         val params = args.jsonObject
-        val title = params.string("title")?.trim()?.ifEmpty { null } ?: "未来信"
         val body = params.string("body")
         val unlockRaw = params.string("unlock_at")?.trim()
 
@@ -89,24 +69,17 @@ internal fun buildMailboxWriteTool(
                 message = "body and unlock_at are required.",
             )
         }
-        if (title.length > 120 || body.length > 12000) {
+        if (body.length > 12000) {
             return@Tool mailboxToolResult(
                 error = "CONTENT_TOO_LONG",
-                message = "title must be at most 120 characters and body at most 12000 characters.",
+                message = "body must be at most 12000 characters.",
             )
         }
 
-        val summary: String?
-        val salutation: String?
-        val signature: String?
-        val sourceRef: String?
-        try {
-            summary = params.optionalString("summary", 240)
-            salutation = params.optionalString("salutation", 160)
-            signature = params.optionalString("signature", 160)
-            sourceRef = params.optionalString("source_ref", 512)
+        val sourceRef = try {
+            params.optionalString("source_ref", 512)
         } catch (e: IllegalArgumentException) {
-            return@Tool mailboxToolResult("CONTENT_TOO_LONG", e.message ?: "Optional content is too long.")
+            return@Tool mailboxToolResult("CONTENT_TOO_LONG", e.message ?: "source_ref is too long.")
         }
 
         val unlockAt = try {
@@ -123,11 +96,11 @@ internal fun buildMailboxWriteTool(
         mailboxLetterDAO.insert(
             MailboxLetterEntity(
                 id = id,
-                title = title,
-                summary = summary,
-                salutation = salutation,
+                title = "未来信",
+                summary = null,
+                salutation = null,
                 body = body,
-                signature = signature,
+                signature = null,
                 unlockAt = unlockAt,
                 writtenAt = writtenAt,
                 openedAt = null,
