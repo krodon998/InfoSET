@@ -2139,6 +2139,7 @@
     <string name="infoos_settings_badge">App Badge</string>
     <string name="infoos_settings_show_details">Show Notification Details</string>
     <string name="infoos_settings_chat">Chat</string>
+    <string name="infoos_settings_now">Moment</string>
     <string name="infoos_settings_mailbox">Mailbox</string>
     <string name="infoos_settings_settings_app">Settings</string>
     <string name="infoos_notification_hidden_content">New message</string>
