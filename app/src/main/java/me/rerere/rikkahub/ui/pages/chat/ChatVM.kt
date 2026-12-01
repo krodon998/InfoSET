@@ -342,6 +342,17 @@ class ChatVM(
         }
     }
 
+    fun setMessageHidden(nodeId: Uuid, messageId: Uuid, hidden: Boolean) {
+        viewModelScope.launch {
+            chatService.setMessageHidden(
+                conversationId = _conversationId,
+                nodeId = nodeId,
+                messageId = messageId,
+                hidden = hidden,
+            )
+        }
+    }
+
     fun toggleMessageReaction(
         nodeId: Uuid,
         messageId: Uuid,

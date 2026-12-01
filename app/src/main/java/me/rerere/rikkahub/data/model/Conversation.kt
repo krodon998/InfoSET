@@ -138,6 +138,8 @@ data class MessageNode(
      * Keeping them in the serialized node also makes old JSON/backups forward-compatible without another Room table.
      */
     val reactions: List<MessageReaction> = emptyList(),
+    /** Presentation-only visibility. Hidden messages stay in Archive/context and keep stable ids. */
+    val hiddenMessageIds: Set<Uuid> = emptySet(),
     @Transient
     val isFavorite: Boolean = false,
 ) {

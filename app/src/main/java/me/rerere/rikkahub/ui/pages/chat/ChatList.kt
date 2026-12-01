@@ -96,6 +96,7 @@ fun ChatList(
     onRegenerate: (UIMessage) -> Unit = {},
     onEdit: (UIMessage) -> Unit = {},
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
+    onHide: (MessageNode) -> Unit = {},
     onDelete: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit = {},
@@ -127,6 +128,7 @@ fun ChatList(
         onRegenerate = onRegenerate,
         onEdit = onEdit,
         onForkMessage = onForkMessage,
+        onHide = onHide,
         onDelete = onDelete,
         onReply = onReply,
         onOpenReplyReference = onOpenReplyReference,
@@ -181,6 +183,7 @@ private fun ChatListNormal(
     onRegenerate: (UIMessage) -> Unit,
     onEdit: (UIMessage) -> Unit,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
+    onHide: (MessageNode) -> Unit,
     onDelete: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
@@ -309,9 +312,13 @@ private fun ChatListNormal(
                 items = conversation.messageNodes,
                 key = { index, item -> item.id },
             ) { index, node ->
-                Column {
+                if (node.currentMessage.id in node.hiddenMessageIds) {
+                    Spacer(Modifier.height(0.dp))
+                } else Column {
                     val previousTime = conversation.messageNodes
-                        .getOrNull(index - 1)
+                        .subList(0, index)
+                        .asReversed()
+                        .firstOrNull { it.currentMessage.id !in it.hiddenMessageIds }
                         ?.currentMessage
                         ?.createdAt
                     if (shouldShowChatTimeSeparator(previousTime, node.currentMessage.createdAt)) {
@@ -364,6 +371,9 @@ private fun ChatListNormal(
                             },
                             onFork = { partId ->
                                 onForkMessage(node.currentMessage, partId)
+                            },
+                            onHide = {
+                                onHide(node)
                             },
                             onDelete = {
                                 onDelete(node.currentMessage)

@@ -64,6 +64,7 @@ internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
             messages = nextMessages,
             selectIndex = node.selectIndex.coerceAtMost(nextMessages.lastIndex),
             reactions = node.reactions.filterNot { it.messageId == messageId },
+            hiddenMessageIds = node.hiddenMessageIds - messageId,
         )
     }
     return copy(messageNodes = updatedNodes)
@@ -73,6 +74,23 @@ internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
  * Add or remove one actor's emoji on a concrete message/part. Different emoji are independent, so one participant
  * can keep several reactions at once. Repeating the same tuple toggles only that tuple off.
  */
+internal fun Conversation.setMessageHidden(
+    nodeId: Uuid,
+    messageId: Uuid,
+    hidden: Boolean,
+): Conversation = copy(
+    messageNodes = messageNodes.map { node ->
+        if (node.id != nodeId || node.messages.none { it.id == messageId }) return@map node
+        node.copy(
+            hiddenMessageIds = if (hidden) {
+                node.hiddenMessageIds + messageId
+            } else {
+                node.hiddenMessageIds - messageId
+            },
+        )
+    },
+)
+
 internal fun Conversation.toggleMessageReaction(
     nodeId: Uuid,
     messageId: Uuid,
