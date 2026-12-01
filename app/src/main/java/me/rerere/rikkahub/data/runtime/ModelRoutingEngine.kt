@@ -242,7 +242,10 @@ class ModelRoutingEngine(
                         waitingFingerprint = null,
                         resumeClaimId = null,
                         waitingToolKey = null,
+                        waitingToolName = null,
                         toolAutoRetryAllowed = false,
+                        activeToolKey = null,
+                        activeToolName = null,
                         updatedAt = now,
                     ) else it
                 },
@@ -564,6 +567,9 @@ class ModelRoutingEngine(
                         waitingReason = null,
                         waitingToolKey = null,
                         waitingToolName = null,
+                        activeToolKey = null,
+                        activeToolName = null,
+                        toolAutoRetryAllowed = false,
                         resumeClaimId = null,
                         attemptEpoch = task.attemptEpoch + 1,
                         updatedAt = System.currentTimeMillis(),
@@ -721,7 +727,10 @@ class ModelRoutingEngine(
             waitingFingerprint = availabilityFingerprint(task),
             resumeClaimId = null,
             waitingToolKey = null,
+            waitingToolName = null,
             toolAutoRetryAllowed = false,
+            activeToolKey = null,
+            activeToolName = null,
             updatedAt = System.currentTimeMillis(),
         )
         runtimeStore.upsertTask(waiting)

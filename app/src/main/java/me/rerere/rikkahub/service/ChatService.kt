@@ -340,6 +340,16 @@ class ChatService(
             session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
         appScope.launch {
+            val runtimeIsWaiting = runtimeModelExecutor.state.value.tasks.any { task ->
+                task.operation == ModelOperation.CHAT &&
+                    task.conversationId == session.id &&
+                    task.status !in setOf(
+                        RuntimeExecutionStatus.COMPLETED,
+                        RuntimeExecutionStatus.FAILED,
+                        RuntimeExecutionStatus.CANCELLED,
+                    )
+            }
+            if (runtimeIsWaiting) return@launch
             // 先压缩再处理收件箱：压缩任务结束时会再回到这里
             if (cause == null && launchAutoCompressIfNeeded(session) != null) return@launch
             dispatchInbox(session.id)

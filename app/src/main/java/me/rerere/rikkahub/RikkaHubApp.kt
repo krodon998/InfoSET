@@ -206,9 +206,9 @@ class RikkaHubApp : Application() {
         )
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
-                get<ModelRoutingEngine>().reconcile(
-                    if (restored) RuntimeReconcileTrigger.RESTORE else RuntimeReconcileTrigger.PROCESS_START
-                )
+                val engine = get<ModelRoutingEngine>()
+                engine.reconcile(RuntimeReconcileTrigger.PROCESS_START)
+                if (restored) engine.reconcile(RuntimeReconcileTrigger.RESTORE)
             }.onFailure {
                 Log.e(TAG, "resumeRuntime failed", it)
             }
