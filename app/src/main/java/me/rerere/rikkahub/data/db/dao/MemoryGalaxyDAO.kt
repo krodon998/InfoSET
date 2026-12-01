@@ -6,6 +6,7 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
@@ -62,6 +63,18 @@ interface MemoryGalaxyDAO {
 
     @Query("DELETE FROM memory_galaxy_membership WHERE galaxy_id = :galaxyId AND atom_id = :atomId")
     suspend fun deleteMembership(galaxyId: String, atomId: String): Int
+
+    @Query("DELETE FROM memory_galaxy_membership WHERE atom_id = :atomId")
+    suspend fun deleteMembershipsForAtom(atomId: String): Int
+
+    @Transaction
+    suspend fun replaceAtomMemberships(
+        atomId: String,
+        memberships: List<MemoryGalaxyMembershipEntity>,
+    ) {
+        deleteMembershipsForAtom(atomId)
+        memberships.forEach { insertMembership(it) }
+    }
 
     @Query("DELETE FROM memory_galaxy WHERE id = :id")
     suspend fun deleteGalaxy(id: String): Int
