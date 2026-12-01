@@ -142,6 +142,10 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 DirectoryAction("通知") { open(Screen.SettingPreferencesNotification) }
                 DirectoryAction("备份与恢复") { open(Screen.Backup) }
 
+                IText("运行与恢复", Infoset.type.section)
+                DirectoryAction("恢复与排程") { open(Screen.RecoveryScheduler) }
+                DirectoryAction("请求日志") { open(Screen.Log) }
+
                 val home = koinInject<DaddyHomeRepository>()
                 val records by remember(home) { home.observeGrants() }.collectAsStateWithLifecycle(initialValue = null)
                 IText("权限与运行记录", Infoset.type.section)
