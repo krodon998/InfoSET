@@ -431,14 +431,18 @@ class AtomicMemoryRepository(
         }
         val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
         val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
-        val atoms = getAtoms(memoryId).filter { atom ->
-            contentFilters.matches(atom) && (
-                sourceFilter == null ||
-                    sourcesOf(memoryId, atom.id).any { (kind, ref) ->
+        val atoms = buildList {
+            for (atom in getAtoms(memoryId)) {
+                if (!contentFilters.matches(atom)) continue
+                if (sourceFilter != null) {
+                    val sourceMatches = sourcesOf(memoryId, atom.id).any { (kind, ref) ->
                         ref == sourceFilter ||
                             (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
                     }
-                )
+                    if (!sourceMatches) continue
+                }
+                add(atom)
+            }
         }
         val selection = AtomicMemoryRecallEngine.recall(
             atoms = atoms,
