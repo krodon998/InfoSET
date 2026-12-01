@@ -63,7 +63,10 @@ fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHom
                     "list" -> toolResult(buildJsonObject {
                         put("status", "ok")
                         put("objects", buildJsonArray {
-                            repository.snapshot().sortedBy { it.placement?.slotIndex ?: Int.MAX_VALUE }.forEach { row ->
+                            repository.snapshot()
+                                .filter { it.placement?.slotIndex in 0 until me.rerere.rikkahub.data.repository.HABITAT_COLLECTION_SLOTS }
+                                .sortedBy { it.placement?.slotIndex ?: Int.MAX_VALUE }
+                                .forEach { row ->
                                 add(buildJsonObject {
                                     put("object_id", row.objectRow.id)
                                     put("label", row.objectRow.label)

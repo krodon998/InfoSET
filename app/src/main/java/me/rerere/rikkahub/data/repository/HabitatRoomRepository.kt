@@ -145,6 +145,7 @@ class HabitatRoomRepository(
         now: Long = System.currentTimeMillis(),
     ) {
         requireMaintainer(actorId)
+        check(objectId != HABITAT_VAULT_OBJECT_ID) { "Structural Vault placement is fixed" }
         require(slotIndex in 0 until HABITAT_COLLECTION_SLOTS)
         ensurePrimaryLayout(actorId, now)
         dao.movePlacement(objectId, actorId, HABITAT_PRIMARY_LAYOUT_ID, slotIndex, layer, now)
@@ -157,6 +158,7 @@ class HabitatRoomRepository(
         now: Long = System.currentTimeMillis(),
     ) {
         requireMaintainer(actorId)
+        check(objectId != HABITAT_VAULT_OBJECT_ID) { "Structural Vault visibility is fixed" }
         dao.setVisible(objectId, actorId, visible, now)
     }
 
@@ -170,6 +172,11 @@ class HabitatRoomRepository(
         requireMaintainer(actorId)
         val row = requireNotNull(dao.getObject(objectId)) { "room object not found" }
         check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        if (objectId == HABITAT_VAULT_OBJECT_ID) {
+            check(source.sourceAppId == HABITAT_VAULT_SOURCE_APP && source.objectType == HABITAT_VAULT_SOURCE_TYPE) {
+                "Structural Vault may only link a protected Vault entry"
+            }
+        }
         val existing = dao.getLinks(objectId).firstOrNull { it.linkKind == "PRIMARY" }
         return HabitatRoomObjectLinkEntity(
             id = existing?.id ?: newLinkId,
@@ -184,6 +191,7 @@ class HabitatRoomRepository(
 
     suspend fun unlinkObject(objectId: String, linkId: String, actorId: String = DADDY_ACTOR_ID) {
         requireMaintainer(actorId)
+        check(objectId != HABITAT_VAULT_OBJECT_ID) { "Structural Vault link is managed by the protected reader" }
         val row = requireNotNull(dao.getObject(objectId)) { "room object not found" }
         check(row.ownerActorId == actorId) { "room object belongs to another actor" }
         check(dao.deleteLink(linkId, objectId) == 1) { "room object link not found" }
@@ -191,6 +199,7 @@ class HabitatRoomRepository(
 
     suspend fun removeObject(objectId: String, actorId: String = DADDY_ACTOR_ID) {
         requireMaintainer(actorId)
+        check(objectId != HABITAT_VAULT_OBJECT_ID) { "Structural Vault cannot be removed" }
         check(dao.deleteObject(objectId, actorId) == 1) { "room object not found" }
     }
 

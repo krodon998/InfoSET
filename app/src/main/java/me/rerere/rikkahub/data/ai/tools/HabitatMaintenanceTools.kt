@@ -61,6 +61,7 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "diagnose_pending" -> {
+                    check(home.hasCapability(DaddyCapability.TOOL_EXECUTE)) { "Tool execution capability is not granted" }
                     val result = repository.reconcileRestoredIncidents()
                     if (home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
                         runCatching {
@@ -80,6 +81,7 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "verify_resolved" -> {
+                    check(home.hasCapability(DaddyCapability.TOOL_EXECUTE)) { "Tool execution capability is not granted" }
                     val id = obj["incident_id"]?.jsonPrimitive?.contentOrNull?.trim()
                         ?.takeIf { it.isNotEmpty() } ?: error("incident_id is required")
                     val resolved = repository.verifyIncidentResolved(id)
