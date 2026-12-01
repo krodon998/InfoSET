@@ -75,6 +75,19 @@ class ChatToolFactory(
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
+        val memoryChatSourceRef = if (assistant.enableMemory) {
+            conversationRepository.getConversationById(conversationId)
+                ?.currentMessages
+                ?.lastOrNull()
+                ?.id
+                ?.toString()
+                ?.let { messageId ->
+                    AtomicMemoryRepository.chatSourceRef(conversationId.toString(), messageId)
+                }
+                ?: conversationId.toString()
+        } else {
+            conversationId.toString()
+        }
         val tools = buildList {
             if (assistant.enableMemory) {
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
@@ -82,7 +95,7 @@ class ChatToolFactory(
                     buildAtomicMemoryTools(
                         repository = atomicMemoryRepository,
                         memoryId = assistant.memoryId,
-                        conversationId = conversationId.toString(),
+                        chatSourceRef = memoryChatSourceRef,
                     )
                 )
                 addAll(buildMemoryGalaxyTools(assistant, memoryGalaxyRepository, atomicMemoryRepository))

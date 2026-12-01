@@ -45,6 +45,8 @@ object AtomicMemoryRecallEngine {
             val line = scored.atom.injectionLine()
             val tokens = ContextComposer.estimateTextTokens(line)
             val reason = when {
+                scored.atom.state == MemoryAtomState.TOMBSTONED ->
+                    MemoryRecallFilterReason.SOURCE_DELETED
                 scored.lexical <= 0.0 && !scored.atom.pinned && !allowNonLexicalMatch ->
                     MemoryRecallFilterReason.NO_LEXICAL_MATCH
                 scored.atom.state == MemoryAtomState.DORMANT && !scored.atom.pinned &&

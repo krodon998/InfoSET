@@ -55,6 +55,7 @@ import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.TranslationHandler
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
@@ -135,6 +136,7 @@ class ChatService(
     private val filesManager: FilesManager,
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val atomicMemoryRepository: AtomicMemoryRepository? = null,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -1718,6 +1720,10 @@ class ChatService(
         conversationRepo.invalidateReplySnapshots(
             targetMessageId = messageId,
             exceptConversationIds = hotIds,
+        )
+        atomicMemoryRepository?.invalidateChatMessage(
+            conversationId = conversationId.toString(),
+            messageId = messageId.toString(),
         )
         hotSessions
             .filter { it.id != conversationId }

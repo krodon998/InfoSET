@@ -73,6 +73,43 @@ class AtomicMemoryRepository(
 
     suspend fun delete(id: String) = dao.deleteAtom(id)
 
+    /**
+     * Permanent chat deletion keeps the atom id as a safe tombstone so Galaxy/relation references
+     * do not dangle, while removing every semantic field that could reproduce the deleted message.
+     * Legacy conversation-only refs are invalidated conservatively because they cannot identify
+     * which historical message originally supplied the fact.
+     */
+    suspend fun invalidateChatMessage(conversationId: String, messageId: String): Int {
+        val messageRef = chatSourceRef(conversationId, messageId)
+        val affected = dao.getAtomsByChatSource(CHAT_SOURCE, conversationId, messageRef)
+        affected.forEach { entity ->
+            val atom = entity.toModel()
+            if (atom.state == MemoryAtomState.TOMBSTONED) return@forEach
+            dao.upsertAtom(
+                atom.copy(
+                    statement = SOURCE_DELETED_STATEMENT,
+                    occurredAt = null,
+                    people = emptyList(),
+                    place = null,
+                    topic = null,
+                    event = null,
+                    change = null,
+                    reflection = null,
+                    sourceExcerpt = null,
+                    importance = null,
+                    stability = null,
+                    confidence = null,
+                    tags = emptyList(),
+                    activation = 0.0,
+                    state = MemoryAtomState.TOMBSTONED,
+                    pinned = false,
+                    updatedAt = clock(),
+                ).toEntity()
+            )
+        }
+        return affected.size
+    }
+
     suspend fun deleteAll(memoryId: String) = dao.deleteAtoms(memoryId)
 
     suspend fun copyNonMarkdown(fromMemoryId: String, toMemoryId: String) {
@@ -277,6 +314,11 @@ class AtomicMemoryRepository(
 
     companion object {
         const val MARKDOWN_SOURCE = "MARKDOWN"
+        const val CHAT_SOURCE = "CHAT"
+        const val SOURCE_DELETED_STATEMENT = "[来源消息已永久删除]"
+
+        fun chatSourceRef(conversationId: String, messageId: String): String =
+            "$conversationId#$messageId"
 
         internal fun stableMarkdownId(memoryId: String, path: String, statement: String): String =
             "md_" + digest("$memoryId\u001f$path\u001f${statement.normalizedForIdentity()}").take(32)

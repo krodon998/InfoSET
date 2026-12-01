@@ -14,12 +14,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 
-private const val ATOM_SOURCE_CHAT = "CHAT"
-
 fun buildAtomicMemoryTools(
     repository: AtomicMemoryRepository,
     memoryId: String,
-    conversationId: String,
+    chatSourceRef: String,
 ): List<Tool> = listOf(
     Tool(
         name = "memory_atom_read",
@@ -51,7 +49,7 @@ fun buildAtomicMemoryTools(
             Create or update one concise stable long-term memory atom.
             Use create for a durable fact, preference, relationship detail, decision, or project state worth recalling later.
             Use update only when you know the stable atom_id. Do not copy whole chat passages.
-            Chat-created atoms keep a source reference to this conversation. Markdown-projected atoms are read-only here.
+            Chat-created atoms keep a stable source reference to the current source message. Markdown-projected atoms are read-only here.
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
@@ -99,8 +97,8 @@ fun buildAtomicMemoryTools(
                         people = obj.stringList("people"),
                         place = obj.optionalString("place"),
                         topic = obj.optionalString("topic"),
-                        sourceKind = ATOM_SOURCE_CHAT,
-                        sourceRef = conversationId,
+                        sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                        sourceRef = chatSourceRef,
                         importance = importance,
                         tags = obj.stringList("tags"),
                         pinned = obj.optionalBoolean("pinned") ?: false,
@@ -114,6 +112,9 @@ fun buildAtomicMemoryTools(
                         ?: error("memory atom not found")
                     check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
                         "Markdown-projected atoms must be edited through their source file"
+                    }
+                    check(current.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED) {
+                        "A tombstoned memory atom cannot be edited; its source was permanently deleted"
                     }
                     val clear = obj.stringList("clear_fields").toSet()
                     val statement = if ("statement" in obj) {

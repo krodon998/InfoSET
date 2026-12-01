@@ -29,6 +29,16 @@ interface MemoryAtomDAO {
     )
     suspend fun getAtomsBySource(memoryId: String, sourceKind: String, sourceRef: String): List<MemoryAtomEntity>
 
+    @Query(
+        "SELECT * FROM memory_atom WHERE source_kind = :sourceKind " +
+            "AND (source_ref = :conversationRef OR source_ref = :messageRef) ORDER BY id"
+    )
+    suspend fun getAtomsByChatSource(
+        sourceKind: String,
+        conversationRef: String,
+        messageRef: String,
+    ): List<MemoryAtomEntity>
+
     @Upsert
     suspend fun upsertAtom(atom: MemoryAtomEntity)
 
