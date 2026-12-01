@@ -41,6 +41,8 @@ val viewModelModule = module {
     viewModel<ChatVM> { params ->
         ChatVM(
             id = params.get(),
+            pagedTimeline = params.getOrNull<Boolean>() ?: false,
+            conversationRepo = get(),
             context = get(),
             settingsStore = get(),
             chatService = get(),

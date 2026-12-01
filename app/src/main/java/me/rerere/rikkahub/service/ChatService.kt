@@ -368,6 +368,8 @@ class ChatService(
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> =
         sessionManager.getConversationFlow(conversationId)
 
+    fun getSessionInitializedFlow(id: Uuid): StateFlow<Boolean> = sessionManager.getOrCreate(id).initialized
+
     /** 会话的最新内容：已加载的以内存为准，否则读数据库 */
     suspend fun getConversation(conversationId: Uuid): Conversation? =
         sessionManager.get(conversationId)?.takeIf { it.isInitialized }?.state?.value
@@ -682,6 +684,24 @@ class ChatService(
     private fun dispatchInbox(conversationId: Uuid): Job? {
         val session = sessionManager.get(conversationId) ?: return null
         synchronized(session) {
+            // A paged screen may never have opened the writable session. Resolve pending
+            // tool approvals against the full archive before taking anything out of its inbox.
+            if (!session.isInitialized && session.inbox.state.value.messages.isNotEmpty()) {
+                return sessionManager.launchWithSession(conversationId) { held ->
+                    if (held !== session) return@launchWithSession
+                    try {
+                        ensureInitialized(held)
+                        if (held.state.value.isAwaitingToolApproval) {
+                            held.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
+                        } else {
+                            dispatchInbox(conversationId)
+                        }
+                    } catch (e: Exception) {
+                        reportFailure(held, e, R.string.error_title_generation)
+                        held.inbox.failReplyWaiters(context.getString(R.string.error_title_generation))
+                    }
+                }
+            }
             if (!session.canStartNextTurn) return null
             return when (val next = session.inbox.takeNext() ?: return null) {
                 is InboxTurn.Message -> {
@@ -1638,6 +1658,10 @@ class ChatService(
      * 还没开始的新会话跟随抽屉里选中的文件夹，首次落库时归入；已经落库的会话不受影响，移动走 [moveConversationToFolder]。
      */
     suspend fun updateDraftConversationFolder(conversationId: Uuid, folderId: Uuid?) {
+        // Opening a persisted timeline must not hydrate its history just to set a draft folder.
+        val existing = sessionManager.get(conversationId)
+        if (existing?.existsInDatabase == true ||
+            (existing?.isInitialized != true && conversationRepo.existsConversationById(conversationId))) return
         val folder = folderId?.let { folderRepository.getFolderById(it) }
         withLoadedSession(conversationId) { session ->
             session.updateDraft { latest ->

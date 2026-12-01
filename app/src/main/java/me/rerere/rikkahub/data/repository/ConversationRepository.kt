@@ -334,6 +334,12 @@ class ConversationRepository(
         ChatTimelinePage(nodes.filter { it.messages.isNotEmpty() }, Uuid.parse(rows.last().id))
     }
 
+    suspend fun readTimelineStart(id: Uuid): ChatTimelineWindow? = database.withTransaction {
+        val metadata = conversationDAO.getConversationById(id.toString()) ?: return@withTransaction null
+        val page = readTimelinePage(id)
+        ChatTimelineWindow(conversationEntityToConversation(metadata, page.nodes), page.oldestNodeId)
+    }
+
     suspend fun countConversations(): Int {
         return conversationDAO.countAll()
     }
@@ -668,6 +674,9 @@ internal data class PersistedMessageNodePayload(
     val messages: List<UIMessage>,
     val reactions: List<MessageReaction> = emptyList(),
 )
+
+/** UI projection only. Writable sessions always initialize independently from the full archive. */
+data class ChatTimelineWindow(val display: Conversation, val oldestNodeId: Uuid?)
 
 data class ChatTimelinePage(val nodes: List<MessageNode>, val oldestNodeId: Uuid?)
 

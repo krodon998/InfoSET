@@ -719,6 +719,7 @@ class RouteActivity : ComponentActivity() {
                                         id = Uuid.parse(key.id),
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
+                                        pagedTimeline = Screen.SoftwareHome in backStack,
                                         nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },

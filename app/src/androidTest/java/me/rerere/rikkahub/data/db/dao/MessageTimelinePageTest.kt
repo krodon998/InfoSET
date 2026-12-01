@@ -1,9 +1,29 @@
 package me.rerere.rikkahub.data.db.dao
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.ui.hooks.readStringPreference
+import me.rerere.rikkahub.ui.hooks.writeStringPreference
+import me.rerere.rikkahub.ui.pages.chat.ChatVM
+import org.koin.core.context.GlobalContext
+import org.koin.core.parameter.parametersOf
+import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
@@ -14,6 +34,51 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MessageTimelinePageTest {
+    @Test(timeout = 60_000)
+    fun openPagePrependAndSendPreservesUnloadedMessages() = runBlocking {
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+        val original = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages((0 until 131).map { UIMessage.user("history $it") })
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val lastChat = context.readStringPreference("lastConversationId")
+        val store = ViewModelStore()
+        repo.insertConversation(original)
+        try {
+            val vm = withContext(Dispatchers.Main) {
+                val factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        koin.get<ChatVM> { parametersOf(original.id.toString(), true) } as T
+                }
+                ViewModelProvider(store, factory)[ChatVM::class.java]
+            }
+            withTimeout(20_000) {
+                val first = vm.conversation.first { it.messageNodes.size == 64 }
+                assertEquals(original.messageNodes.takeLast(64).map { it.id }, first.messageNodes.map { it.id })
+                vm.updateDraftFolder(null)
+                vm.prependHistory()
+                val older = vm.conversation.first { it.messageNodes.size == 128 }
+                assertEquals(original.messageNodes.takeLast(128).map { it.id }, older.messageNodes.map { it.id })
+                assertTrue(!vm.sessionReady.value)
+                vm.handleMessageSend(UIMessage.user("appended offline").parts, answer = false)
+                vm.conversation.first { it.messageNodes.size == 132 }
+                var saved = repo.getConversationById(original.id)
+                while (saved?.messageNodes?.size != 132) {
+                    delay(30)
+                    saved = repo.getConversationById(original.id)
+                }
+                assertEquals(original.messageNodes.map { it.id }, saved.messageNodes.dropLast(1).map { it.id })
+                assertEquals("appended offline", (saved.currentMessages.last().parts.single() as UIMessagePart.Text).text)
+            }
+        } finally {
+            withContext(Dispatchers.Main) { store.clear() }
+            koin.get<ChatService>().deleteConversation(original.id)
+            context.writeStringPreference("lastConversationId", lastChat)
+        }
+    }
+
     @Test
     fun pagesStayInConversationAcrossAppendsAndRenumbering() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

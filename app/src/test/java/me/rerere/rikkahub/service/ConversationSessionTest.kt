@@ -20,6 +20,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.toMessageNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -30,6 +31,25 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ConversationSessionTest {
+    @Test
+    fun `first send after browsing a page persists the entire history`() = runBlocking {
+        val original = Conversation.ofId(Uuid.random()).updateCurrentMessages(
+            (0 until 131).map { UIMessage.user("history $it") }
+        )
+        val store = FakeConversationStore(original)
+        val session = ConversationSession(original.id, Conversation.ofId(original.id), this, store, {})
+        val visible = original.copy(messageNodes = original.messageNodes.takeLast(64))
+        assertEquals(64, visible.messageNodes.size)
+        assertFalse(session.initialized.value)
+        session.flush()
+        assertTrue(store.writes.isEmpty())
+        session.initialize(load = { store.persisted })
+        val sent = UIMessage.user("new message")
+        session.update { it.copy(messageNodes = it.messageNodes + sent.toMessageNode()) }
+        session.flush()
+        assertEquals(original.currentMessages + sent, store.persisted!!.currentMessages)
+    }
+
     @Test
     fun `metadata edits survive reopening and final generation save`() = runBlocking {
         val id = Uuid.random()

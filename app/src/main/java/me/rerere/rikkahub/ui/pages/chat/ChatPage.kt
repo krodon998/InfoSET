@@ -114,10 +114,11 @@ fun ChatPage(
     partId: Uuid? = null,
     momentOrigin: Uuid? = null,
     onMomentOriginHandled: () -> Unit = {},
+    pagedTimeline: Boolean = false,
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
-            parametersOf(id.toString())
+            parametersOf(id.toString(), pagedTimeline && nodeId == null && messageId == null && momentOrigin == null)
         }
     )
     val filesManager: FilesManager = koinInject()
@@ -173,9 +174,16 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
-    LaunchedEffect(momentOrigin, conversation.id, conversation.messageNodes.isNotEmpty()) {
+    val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
+    LaunchedEffect(chatListState, vm, pagedTimeline) {
+        if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
+            vm.chatListInitialized && chatListState.isScrollInProgress && chatListState.firstVisibleItemIndex < 6
+        }.collect { nearTop -> if (nearTop) vm.prependHistory() }
+    }
+    LaunchedEffect(momentOrigin, conversation, sessionReady) {
         val origin = momentOrigin ?: return@LaunchedEffect
-        if (conversation.id != id || conversation.messageNodes.isEmpty()) return@LaunchedEffect
+        if (!sessionReady) { vm.fullConversation(); return@LaunchedEffect }
+        if (!vm.showsLiveConversation(conversation) || conversation.id != id || conversation.messageNodes.isEmpty()) return@LaunchedEffect
         val location = conversation.locateMomentOrigin(id, origin)
         if (location == null) {
             vm.chatListInitialized = true
@@ -189,8 +197,9 @@ fun ChatPage(
         vm.chatListInitialized = true
         onMomentOriginHandled()
     }
-    LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size) {
+    LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady) {
         if (momentOrigin != null) return@LaunchedEffect
+        if ((messageId != null || nodeId != null) && !sessionReady) { vm.fullConversation(); return@LaunchedEffect }
         if (conversation.messageNodes.isEmpty()) return@LaunchedEffect
         val hasExplicitTarget = messageId != null || nodeId != null
         if (hasExplicitTarget || !vm.chatListInitialized) {
@@ -527,6 +536,7 @@ private fun ChatPageContent(
                     conversation = conversation,
                     state = chatListState,
                     selectionState = selectionState,
+                    fullConversation = vm::fullConversation,
                     loading = loadingJob != null,
                     compressing = sessionActivity == SessionActivity.Compressing,
                     processingStatus = processingStatus,
@@ -579,12 +589,15 @@ private fun ChatPageContent(
                     )
                 },
                 onOpenReplyReference = { reference ->
-                    conversation.locateReplyTarget(reference)?.let { location ->
-                        val targetNode = conversation.messageNodes[location.nodeIndex]
+                    scope.launch {
+                        val source = if (conversation.locateReplyTarget(reference) != null) conversation else vm.fullConversation()
+                        val location = source.locateReplyTarget(reference) ?: return@launch
+                        androidx.compose.runtime.withFrameNanos { }
+                        val targetNode = source.messageNodes[location.nodeIndex]
                         if (targetNode.selectIndex != location.branchIndex) {
                             vm.selectMessageNode(location.nodeId, location.branchIndex)
                         }
-                        scope.launch { chatListState.animateScrollToItem(location.nodeIndex) }
+                        chatListState.animateScrollToItem(location.nodeIndex)
                     }
                 },
                 onUpdateMessage = { newNode ->

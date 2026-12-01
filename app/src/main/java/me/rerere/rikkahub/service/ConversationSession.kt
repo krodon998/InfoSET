@@ -61,9 +61,9 @@ class ConversationSession(
     private val initializationMutex = Mutex()
     private val writeMutex = Mutex()
 
-    @Volatile
-    var isInitialized = false
-        private set
+    private val _initialized = MutableStateFlow(false)
+    val initialized = _initialized.asStateFlow()
+    val isInitialized: Boolean get() = _initialized.value
 
     // 上次落库、加载或新建时的状态，内存还是这个实例就说明没有要落库的修改；只在 writeMutex 内修改
     private var lastWritten: Conversation = initial
@@ -98,7 +98,7 @@ class ConversationSession(
             }
             synchronized(this) {
                 _state.value = conversation
-                isInitialized = true
+                _initialized.value = true
             }
         }
     }
@@ -194,7 +194,7 @@ class ConversationSession(
                 write(state.value.takeIf { isInitialized })
                 synchronized(this) {
                     _state.value = conversation
-                    isInitialized = true
+                    _initialized.value = true
                     incarnation++
                 }
                 lastWritten = conversation

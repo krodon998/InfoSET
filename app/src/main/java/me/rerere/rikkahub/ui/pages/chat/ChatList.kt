@@ -87,6 +87,7 @@ fun ChatList(
     conversation: Conversation,
     state: LazyListState,
     selectionState: ChatSelectionState,
+    fullConversation: suspend () -> Conversation = { conversation },
     loading: Boolean,
     compressing: Boolean = false,
     processingStatus: String? = null,
@@ -147,6 +148,7 @@ fun ChatList(
         onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
+        fullConversation = fullConversation,
     )
 }
 
@@ -202,6 +204,7 @@ private fun ChatListNormal(
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
+    fullConversation: suspend () -> Conversation,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -445,10 +448,11 @@ private fun ChatListNormal(
                                     },
                                     onOpenReplyReference = onOpenReplyReference,
                                     onShare = {
-                                        selectionState.start(
-                                            conversation.messageNodes.map { it.id }
-                                                .subList(0, conversation.messageNodes.indexOf(node) + 1)
-                                        )
+                                        scope.launch {
+                                            val ids = fullConversation().messageNodes.map { it.id }
+                                            val at = ids.indexOf(node.id)
+                                            if (at >= 0) selectionState.start(ids.take(at + 1))
+                                        }
                                     },
                                     onUpdate = onUpdateMessage,
                                     isFavorite = node.isFavorite,
