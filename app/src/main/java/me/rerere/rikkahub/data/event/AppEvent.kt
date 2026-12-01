@@ -23,4 +23,18 @@ sealed class AppEvent {
         val senderName: String,
         val contentPreview: String?,
     ) : AppEvent()
+
+    /**
+     * One real Now/Moment activity. Consumers decide whether it belongs on the internal surface
+     * or the Android notification layer; the repository never copies post/comment bodies elsewhere.
+     */
+    data class NowActivity(
+        val eventId: String,
+        val kind: String,
+        val postId: String,
+        val actorId: String,
+        val actorLabel: String,
+        val targetActorId: String,
+        val contentPreview: String? = null,
+    ) : AppEvent()
 }
