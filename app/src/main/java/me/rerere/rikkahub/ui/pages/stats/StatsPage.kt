@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.stats
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,18 +62,24 @@ import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.rikkahub.data.db.dao.SourceUsage
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
@@ -86,6 +94,19 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
     val stats by vm.stats.collectAsStateWithLifecycle()
     val usage by vm.usage.collectAsStateWithLifecycle()
     val range by vm.range.collectAsStateWithLifecycle()
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val navController = LocalNavController.current
+    val taskCosts by produceState(
+        initialValue = emptyList<RuntimeTaskCostSummary>(),
+        key1 = range,
+        key2 = usage,
+    ) {
+        val today = LocalDate.now()
+        val since = range.days
+            ?.let { today.minusDays(it - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+            ?: 0L
+        value = runtimeFacts.recentTaskCostSummaries(since)
+    }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -163,12 +184,71 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
+                        if (taskCosts.isNotEmpty()) {
+                            item {
+                                RuntimeTaskCostCard(
+                                    tasks = taskCosts,
+                                    onOpen = { navController.navigate(Screen.RuntimeTaskCost(it)) },
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+
+@Composable
+private fun RuntimeTaskCostCard(
+    tasks: List<RuntimeTaskCostSummary>,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CustomColors.cardColorsOnSurfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("任务费用详情", style = MaterialTheme.typography.titleMedium)
+            tasks.take(12).forEach { task ->
+                val tokens = task.totalUsage?.let { it.promptTokens + it.completionTokens }
+                val cost = when {
+                    task.estimatedCostMicros != null -> runtimeCostLabel(task.estimatedCostMicros)
+                    task.hasUnknownCost -> "费用未知"
+                    else -> "无计费用量"
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { onOpen(task.taskId) }
+                        .padding(vertical = 6.dp, horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "${task.operation} · ${task.attemptCount} 次调用",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        listOfNotNull(tokens?.let { "$it tok" }, cost).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun runtimeCostLabel(micros: Long): String =
+    if (micros <= 0L) "\$0"
+    else "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
 
 @Composable
 private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {

@@ -60,6 +60,16 @@ data class RuntimeTaskDetail(
     val hasUnknownCost: Boolean,
 )
 
+data class RuntimeTaskCostSummary(
+    val taskId: String,
+    val operation: String,
+    val startedAt: Long,
+    val attemptCount: Int,
+    val totalUsage: TokenUsage?,
+    val estimatedCostMicros: Long?,
+    val hasUnknownCost: Boolean,
+)
+
 /**
  * Durable safe call facts. No prompts, tool arguments, credentials or Vault bodies are written here.
  * The auxiliary table lives in the same SQLite file as UsageRecord, so normal DB backup keeps both
@@ -128,6 +138,41 @@ class RuntimeFactStore(
                WHERE id = ?""".trimIndent(),
             arrayOf<Any?>(usageRecordId, estimatedCostMicros, billingSource.name, attemptId),
         )
+    }
+
+    suspend fun recentTaskCostSummaries(
+        since: Long,
+        limit: Int = 20,
+    ): List<RuntimeTaskCostSummary> {
+        val keys = withContext(Dispatchers.IO) {
+            val cursor = writableDb().query(
+                """SELECT task_id, MIN(started_at) AS first_started
+                   FROM runtime_model_attempt_fact
+                   WHERE started_at >= ?
+                   GROUP BY task_id
+                   ORDER BY MAX(started_at) DESC
+                   LIMIT ?""".trimIndent(),
+                arrayOf<Any?>(since, limit.coerceIn(1, 100)),
+            )
+            cursor.use {
+                buildList {
+                    while (it.moveToNext()) add(it.getString(0) to it.getLong(1))
+                }
+            }
+        }
+        return keys.mapNotNull { (taskId, startedAt) ->
+            taskDetail(taskId)?.let { detail ->
+                RuntimeTaskCostSummary(
+                    taskId = taskId,
+                    operation = detail.operation,
+                    startedAt = startedAt,
+                    attemptCount = detail.attempts.size,
+                    totalUsage = detail.totalUsage,
+                    estimatedCostMicros = detail.estimatedCostMicros,
+                    hasUnknownCost = detail.hasUnknownCost,
+                )
+            }
+        }
     }
 
     suspend fun taskDetail(taskId: String): RuntimeTaskDetail? = withContext(Dispatchers.IO) {

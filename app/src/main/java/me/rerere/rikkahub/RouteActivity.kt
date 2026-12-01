@@ -177,6 +177,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
+import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
@@ -770,6 +771,10 @@ class RouteActivity : ComponentActivity() {
                                 ActivityDetailPage(key.activityId)
                             }
 
+                            entry<Screen.RuntimeTaskCost> { key ->
+                                RuntimeTaskCostPage(key.taskId)
+                            }
+
                             entry<Screen.InfoOsSetting> { key ->
                                 InfoOsSettingsPage(key.section, key.detail)
                             }
@@ -1188,6 +1193,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ActivityDetail(val activityId: String) : Screen
+
+    @Serializable
+    data class RuntimeTaskCost(val taskId: String) : Screen
 
     @Serializable
     data class InfoOsSetting(val section: String, val detail: String = "") : Screen

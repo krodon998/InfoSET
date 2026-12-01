@@ -720,6 +720,7 @@ private fun ActivityRow(activity: ActivityJournalEntity, onClick: () -> Unit) {
 fun ActivityDetailPage(activityId: String) {
     val vm: ActivityDetailVM = koinViewModel { parametersOf(activityId) }
     val activity by vm.activity.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -753,7 +754,21 @@ fun ActivityDetailPage(activityId: String) {
                 value.summary?.let { item { DetailCard("摘要", it) } }
                 value.failureReason?.let { item { DetailCard("失败原因", it) } }
                 value.outputRefsJson?.let { item { DetailCard("产出", it) } }
-                value.relatedRef?.let { item { DetailCard("关联", "${value.relatedKind.orEmpty()} · $it") } }
+                value.relatedRef?.let { related ->
+                    item { DetailCard("关联", "${value.relatedKind.orEmpty()} · $related") }
+                    val runtimeTaskId = when {
+                        value.relatedKind.equals("RUNTIME_TASK", ignoreCase = true) -> related.removePrefix("task:")
+                        related.startsWith("task:") -> related.removePrefix("task:")
+                        else -> null
+                    }
+                    runtimeTaskId?.takeIf(String::isNotBlank)?.let { taskId ->
+                        item {
+                            Button(onClick = { navController.navigate(Screen.RuntimeTaskCost(taskId)) }) {
+                                Text("查看任务费用详情")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
