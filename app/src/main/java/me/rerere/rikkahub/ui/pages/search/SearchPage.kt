@@ -402,6 +402,7 @@ private fun SearchResultItem(
         title = result.title.ifBlank { untitled },
         preview = snippetText.toString(),
         time = result.updateAt.toLocalDateTime(),
+        version = archiveVersionLabel(result.branchIndex, result.branchCount, result.selectedBranch),
         onClick = onClick,
     )
 }
@@ -415,6 +416,7 @@ private fun ArchiveResultItem(
         title = result.title.ifBlank { stringResource(R.string.search_page_untitled) },
         preview = result.preview,
         time = result.createdAt.toString().replace('T', ' '),
+        version = archiveVersionLabel(result.branchIndex, result.branchCount, result.selectedBranch),
         onClick = onClick,
     )
 }
@@ -424,6 +426,7 @@ private fun SearchCard(
     title: String,
     preview: String,
     time: String,
+    version: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -442,6 +445,13 @@ private fun SearchCard(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            version?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(
                 text = preview,
                 style = MaterialTheme.typography.bodySmall,
@@ -455,4 +465,15 @@ private fun SearchCard(
             )
         }
     }
+}
+
+
+private fun archiveVersionLabel(
+    branchIndex: Int,
+    branchCount: Int,
+    selectedBranch: Boolean,
+): String? = if (branchCount <= 1) {
+    null
+} else {
+    "版本 ${branchIndex + 1}/$branchCount · " + if (selectedBranch) "当前" else "历史"
 }

@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -11,6 +12,7 @@ import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 
 data class MessageSearchResult(
@@ -21,6 +23,9 @@ data class MessageSearchResult(
     val updateAt: Instant,
     val snippet: String,
     val partId: String? = null,
+    val branchIndex: Int = 0,
+    val branchCount: Int = 1,
+    val selectedBranch: Boolean = true,
 )
 
 enum class MessageSearchSort(val orderBy: String) {
@@ -173,9 +178,11 @@ class MessageFtsManager(private val database: AppDatabase) {
             """
             SELECT message_fts.node_id, message_fts.message_id, message_fts.conversation_id,
                    conversation.title, conversation.update_at,
-                   simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet
+                   simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet,
+                   node.messages, node.select_index
             FROM message_fts
             JOIN conversationentity AS conversation ON conversation.id = message_fts.conversation_id
+            LEFT JOIN message_node AS node ON node.id = message_fts.node_id
             WHERE message_fts.text MATCH ?
             $assistantFilter
             ORDER BY ${sort.orderBy}
@@ -185,14 +192,23 @@ class MessageFtsManager(private val database: AppDatabase) {
         )
         cursor.use {
             while (it.moveToNext()) {
+                val messageId = it.getString(1)
+                val nodeMessages = if (it.isNull(6)) emptyList() else decodeSearchNodeMessages(it.getString(6))
+                val rawBranchIndex = nodeMessages.indexOfFirst { message -> message.id.toString() == messageId }
+                val hasCanonicalNode = nodeMessages.isNotEmpty()
+                val branchIndex = rawBranchIndex.coerceAtLeast(0)
+                val selectedIndex = if (it.isNull(7)) 0 else it.getInt(7)
                 results.add(
                     MessageSearchResult(
                         nodeId = it.getString(0),
-                        messageId = it.getString(1),
+                        messageId = messageId,
                         conversationId = it.getString(2),
                         title = it.getString(3),
                         updateAt = Instant.ofEpochMilli(it.getLong(4)),
                         snippet = it.getString(5),
+                        branchIndex = branchIndex,
+                        branchCount = nodeMessages.size.coerceAtLeast(1),
+                        selectedBranch = !hasCanonicalNode || rawBranchIndex == selectedIndex,
                     )
                 )
             }
@@ -207,6 +223,15 @@ class MessageFtsManager(private val database: AppDatabase) {
             arrayOf(text)
         ).use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
 }
+
+@Serializable
+private data class SearchMessageNodePayload(
+    val messages: List<UIMessage>,
+)
+
+private fun decodeSearchNodeMessages(raw: String): List<UIMessage> =
+    runCatching { JsonInstant.decodeFromString<SearchMessageNodePayload>(raw).messages }
+        .getOrElse { JsonInstant.decodeFromString<List<UIMessage>>(raw) }
 
 private val QUERY_RUN = Regex("[A-Za-z0-9]+|[^\\sA-Za-z0-9]+")
 
