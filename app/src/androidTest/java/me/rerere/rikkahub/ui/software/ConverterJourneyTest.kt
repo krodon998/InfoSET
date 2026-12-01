@@ -14,6 +14,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -163,6 +167,73 @@ class ConverterJourneyTest {
             } finally {
                 shell("kill -2 $pid")
                 reader.readText()
+            }
+        }
+    }
+
+    @Test
+    fun setAxisRetainsChatDraftAndHidesForKeyboardAndDetail() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(30_000) {
+                var focused = false
+                activity.onActivity { focused = it.hasWindowFocus() }
+                focused
+            }
+            swipeVisibleEdge(activity)
+            awaitNode(hasTestTag("software.timeline"))
+            fun axis(name: String) = hasTestTag("software.axis.$name")
+            fun capture(name: String) {
+                shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Axis-$name.png")
+            }
+            fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            for (name in listOf("home", "chat", "memory", "core", "armillary")) awaitNode(axis(name))
+            capture("home")
+            compose.onNode(axis("chat")).performClick()
+            awaitNode(hasSetTextAction())
+            capture("chat")
+            compose.onNode(axis("armillary")).performClick()
+            val instrument = compose.onNode(hasTestTag("software.armillary.instrument"))
+            awaitNode(hasTestTag("software.armillary.instrument"))
+            capture("wanxiang-concentric")
+            instrument.performTouchInput { swipeLeft() }
+            compose.onNode(hasText("衡准")).assertDoesNotExist()
+            instrument.performTouchInput { swipeUp() }
+            awaitNode(hasText("衡准"))
+            capture("wanxiang-separated")
+            instrument.performTouchInput { swipeDown() }
+            compose.onNode(hasText("衡准")).assertDoesNotExist()
+            instrument.performTouchInput { swipeUp() }
+            compose.onNode(hasText("信箱")).performClick()
+            awaitNode(hasText("收信"))
+            compose.onNode(axis("home")).assertDoesNotExist()
+            back()
+            awaitNode(hasText("衡准"))
+            compose.onNode(axis("core")).performClick()
+            awaitNode(hasText("查看能力与授权"))
+            capture("core")
+            compose.onNode(axis("chat")).performClick()
+            compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")
+            compose.waitUntil(10_000) { compose.onAllNodes(axis("home")).fetchSemanticsNodes().isEmpty() }
+            capture("keyboard")
+            shell("input keyevent KEYCODE_BACK")
+            awaitNode(axis("home"))
+            compose.onNode(axis("memory")).performClick()
+            compose.onNode(axis("chat")).performClick()
+            awaitNode(hasText("Synthetic axis draft"))
+            capture("chat-restored")
+            back()
+            awaitNode(hasTestTag("software.timeline"))
+            try {
+                shell("wm size 2000x1560")
+                awaitNode(hasTestTag("software.axis.rail"))
+                capture("wide-home")
+            } finally {
+                shell("wm size 720x1560")
             }
         }
     }

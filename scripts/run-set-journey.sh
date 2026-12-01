@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1" in
+  axis) class=ConverterJourneyTest; method=setAxisRetainsChatDraftAndHidesForKeyboardAndDetail ;;
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
   video-ui) class=ManagedMomentVideoUiTest; method=pickerCancelPublishAndOpenPlayer ;;
@@ -12,17 +13,28 @@ df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
 adb logcat -v threadtime -s ConverterJourney:I MailJourney:I VideoJourney:I TestRunner:I AndroidRuntime:E WindowManager:W > journey-results/device.log &
 log_pid=$!
-trap 'kill "$log_pid" 2>/dev/null || true' EXIT
+# Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
+snapshot_pid=""
+if [[ "$1" == axis ]]; then
+    (
+        while sleep 3; do
+            timeout 5s adb pull -a /sdcard/Download/InfoSET-native-preview/. journey-results/ >/dev/null 2>&1 || true
+        done
+    ) &
+    snapshot_pid=$!
+fi
+trap 'kill "$log_pid" ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell wm size 720x1560
 adb shell wm density 280
+if [[ "$1" == axis ]]; then adb shell settings put secure show_ime_with_hard_keyboard 1; fi
 adb shell settings put system screen_off_timeout 1800000
 adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk
 # A boot-complete broadcast can precede a usable launcher. Probe the actual HOME
 # window before the converter starts, outside the timed return-and-swipe journey.
-if [[ "$1" == converter ]]; then
+if [[ "$1" == converter || "$1" == axis ]]; then
     home=$(timeout 10s adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
     [[ "$home" == */* ]] || exit 1
     timeout 15s adb shell am start -W -n "$home" > journey-results/launcher-start.txt

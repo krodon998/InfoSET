@@ -52,6 +52,11 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import me.rerere.rikkahub.ui.pages.software.SetAxis
+import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
+import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -359,7 +364,31 @@ class RouteActivity : ComponentActivity() {
             Screen.Chat(id = primaryChatId)
         }
 
-        val backStack = rememberNavBackStack(Screen.LockScreen)
+        val shellStack = rememberNavBackStack(Screen.LockScreen)
+        val inSet = shellStack.contains(Screen.SoftwareHome)
+        var axis by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf(SetAxis.HOME) }
+        val stacks = buildMap {
+            put(SetAxis.HOME, shellStack)
+            if (inSet) androidx.compose.runtime.key(settings.assistantId.toString()) {
+                put(SetAxis.CHAT, rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart))
+                put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
+                put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.SetCore))
+                put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
+            }
+        }
+        val backStack = stacks.getValue(axis)
+        LaunchedEffect(axis, backStack.size) {
+            if (axis != SetAxis.HOME && backStack.size == 1) {
+                backStack.add(when (axis) {
+                    SetAxis.CHAT -> Screen.SetChatStart
+                    SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
+                    SetAxis.CORE -> Screen.SetCore
+                    SetAxis.ARMILLARY -> Screen.SetArmillary
+                    SetAxis.HOME -> return@LaunchedEffect
+                })
+                axis = SetAxis.HOME
+            }
+        }
         LaunchedEffect(backStack.lastOrNull()) {
             val route = backStack.lastOrNull() as? Screen.CrossAppRoute ?: return@LaunchedEffect
             runCatching {
@@ -397,46 +426,7 @@ class RouteActivity : ComponentActivity() {
                         .semantics { testTagsAsResourceId = true }
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    NavDisplay(
-                        backStack = backStack,
-                        entryDecorators = listOf(
-                            rememberSaveableStateHolderNavEntryDecorator(),
-                            rememberViewModelStoreNavEntryDecorator(),
-                        ),
-                        modifier = Modifier.fillMaxSize(),
-                        // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
-                        onBack = {
-                            if (backStack.size > 1) {
-                                if (backStack.lastOrNull().isPresentationRoot()) {
-                                    shellUnlocked = false
-                                }
-                                val removed = backStack.removeLastOrNull()
-                                if (removed is Screen.CrossAppRoute) {
-                                    lifecycleScope.launch {
-                                        navigationOriginRepository.complete(
-                                            removed.originId,
-                                            INFOSET_USER_ACTOR_ID,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        transitionSpec = {
-                            if (backStack.size == 1) fadeIn() togetherWith fadeOut()
-                            else {
-                                slideInHorizontally { it } togetherWith
-                                    slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
-                            }
-                        },
-                        popTransitionSpec = {
-                            slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
-                                slideOutHorizontally { it }
-                        },
-                        predictivePopTransitionSpec = {
-                            slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
-                                slideOutHorizontally { it }
-                        },
-                        entryProvider = entryProvider {
+                    val provider = entryProvider<NavKey> {
                             entry<Screen.LockScreen>(
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
@@ -551,12 +541,12 @@ class RouteActivity : ComponentActivity() {
                                         },
                                         onOpenChat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                backStack.add(initialChatScreen)
+                                                axis = SetAxis.CHAT
                                             }
                                         },
                                         onOpenMemory = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                backStack.add(Screen.AssistantMemory(settings.assistantId.toString()))
+                                                axis = SetAxis.MEMORY
                                             }
                                         },
                                         onOpenDaddyHome = {
@@ -588,6 +578,30 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.SetChatStart> {
+                                val conversations = koinInject<ConversationRepository>()
+                                LaunchedEffect(settings.assistantId) {
+                                    val owner = settings.assistantId
+                                    val saved = readStringPreference("infoset.primaryConversationId.$owner")
+                                    val candidates = listOfNotNull(saved, initialChatScreen.id).distinct()
+                                    val existing = candidates.firstOrNull { candidate ->
+                                        val id = runCatching { Uuid.parse(candidate) }.getOrNull()
+                                        id != null && conversations.getConversationById(id)?.assistantId == owner
+                                    }
+                                    val id = existing ?: conversations.getConversationsOfAssistantPage(owner, 0, 1)
+                                        .items.firstOrNull()?.id?.toString() ?: Uuid.random().toString()
+                                    if (backStack.lastOrNull() == Screen.SetChatStart) {
+                                        writeStringPreference("infoset.primaryConversationId.$owner", id)
+                                        backStack[backStack.lastIndex] = Screen.Chat(id)
+                                    }
+                                }
+                            }
+                            entry<Screen.SetCore> {
+                                SetDirectoryPage(SetAxis.CORE, { backStack.add(it) }, { axis = it })
+                            }
+                            entry<Screen.SetArmillary> {
+                                SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, { axis = it })
+                            }
                             entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
 
                             entry<Screen.Mailbox> {
@@ -908,8 +922,64 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Stats> {
                                 StatsPage()
                             }
+                    }
+                    val entries = stacks.mapValues { (tab, stack) ->
+                        androidx.compose.runtime.key(tab, if (tab == SetAxis.HOME) "" else settings.assistantId.toString()) {
+                            rememberDecoratedNavEntries(stack, listOf(
+                                rememberSaveableStateHolderNavEntryDecorator(),
+                                rememberViewModelStoreNavEntryDecorator()
+                            ), provider)
                         }
-                    )
+                    }
+                    val visibleEntries = if (axis == SetAxis.HOME) entries.getValue(axis)
+                        else entries.getValue(SetAxis.HOME) + entries.getValue(axis).drop(1)
+                    val primaryVisible = inSet && when (axis) {
+                        SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
+                        SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
+                        SetAxis.MEMORY -> backStack.size == 2 && backStack.last() is Screen.AssistantMemory
+                        SetAxis.CORE -> backStack.lastOrNull() == Screen.SetCore
+                        SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
+                    }
+                    SetAxisFrame(axis, primaryVisible, { axis = it }) {
+                        NavDisplay(
+                            entries = visibleEntries,
+                            modifier = Modifier.fillMaxSize(),
+                            // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
+                            onBack = {
+                                if (axis != SetAxis.HOME && backStack.size == 2) {
+                                    axis = SetAxis.HOME
+                                } else if (backStack.size > 1) {
+                                    if (backStack.lastOrNull().isPresentationRoot()) {
+                                        shellUnlocked = false
+                                    }
+                                    val removed = backStack.removeLastOrNull()
+                                    if (removed is Screen.CrossAppRoute) {
+                                        lifecycleScope.launch {
+                                            navigationOriginRepository.complete(
+                                                removed.originId,
+                                                INFOSET_USER_ACTOR_ID,
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            transitionSpec = {
+                                if (backStack.size == 1) fadeIn() togetherWith fadeOut()
+                                else {
+                                    slideInHorizontally { it } togetherWith
+                                        slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
+                                }
+                            },
+                            popTransitionSpec = {
+                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                    slideOutHorizontally { it }
+                            },
+                            predictivePopTransitionSpec = {
+                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                    slideOutHorizontally { it }
+                            },
+                        )
+                    }
                     if (BuildConfig.DEBUG && backStack.lastOrNull() !in setOf(
                             Screen.LockScreen,
                             Screen.Desktop,
@@ -976,6 +1046,10 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SoftwareHome : Screen
+
+    @Serializable data object SetChatStart : Screen
+    @Serializable data object SetCore : Screen
+    @Serializable data object SetArmillary : Screen
 
     @Serializable
     data class SoftwareMoment(val postId: String, val source: String = "timeline") : Screen

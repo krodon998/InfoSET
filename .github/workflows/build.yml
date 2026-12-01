@@ -309,7 +309,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui]
+        journey: [converter, mailbox, video, video-ui, axis]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
