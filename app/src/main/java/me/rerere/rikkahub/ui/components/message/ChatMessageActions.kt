@@ -396,7 +396,7 @@ internal fun ChatMessageContextMenu(
                 }
                 ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
                 ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
-                ListAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete)
+                ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
             }
         }
     }
@@ -497,7 +497,7 @@ fun ChatMessageActionsSheet(
                     )
                 )
             }
-            add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
+            add(MessageSheetAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete))
         }
 
         Column(
