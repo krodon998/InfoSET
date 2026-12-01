@@ -336,6 +336,14 @@ class ChatVM(
         return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId)
     }
 
+    suspend fun forkEditedMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
+        return chatService.forkConversationAtEditedMessage(
+            conversationId = _conversationId,
+            messageId = messageId,
+            parts = parts,
+        )
+    }
+
     fun hideMessage(message: UIMessage) {
         viewModelScope.launch {
             chatService.hideMessage(_conversationId, message.id)

@@ -481,10 +481,16 @@ private fun ChatPageContent(
                     },
                     onLongSendClick = {
                         if (inputState.isEditing()) {
-                            vm.handleMessageEdit(
-                                parts = inputState.getContents(),
-                                messageId = inputState.editingMessage!!,
-                            )
+                            val editingMessageId = inputState.editingMessage!!
+                            val editedParts = inputState.getContents()
+                            inputState.clearInput()
+                            scope.launch {
+                                val fork = vm.forkEditedMessage(
+                                    messageId = editingMessageId,
+                                    parts = editedParts,
+                                )
+                                navigateToChatPage(navController, chatId = fork.id)
+                            }
                         } else {
                             vm.handleMessageSend(
                                 content = inputState.getContents(),
@@ -494,8 +500,8 @@ private fun ChatPageContent(
                             scope.launch {
                                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
                             }
+                            inputState.clearInput()
                         }
-                        inputState.clearInput()
                     },
                     onUpdateChatModel = vm::setChatModel,
                     onUpdateAssistant = vm::updateAssistant,

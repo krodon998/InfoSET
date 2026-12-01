@@ -70,6 +70,7 @@ import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.editMessage
+import me.rerere.rikkahub.data.model.editMessageAsBranch
 import me.rerere.rikkahub.data.model.hideMessage
 import me.rerere.rikkahub.data.model.restoreHiddenMessage
 import me.rerere.rikkahub.data.model.fillModelSnapshots
@@ -1598,6 +1599,36 @@ class ChatService(
         conversationRepo.insertConversation(forkConversation)
         memoryConsolidationScheduler.onConversationForked(forkConversation)
         return forkConversation
+    }
+
+    /**
+     * “从此处重新回复”：在独立 fork 中应用真实的新消息版本，保留原会话与原后续。
+     * 这条分支的模型历史会看到新文本；直接订正则仍只改变显示投影。
+     */
+    suspend fun forkConversationAtEditedMessage(
+        conversationId: Uuid,
+        messageId: Uuid,
+        parts: List<UIMessagePart>,
+    ): Conversation {
+        if (parts.isEmptyInputMessage()) throw BadRequestException("Message is empty")
+        val source = withLoadedSession(conversationId) { it.state.value }
+        val settings = settingsStore.awaitLoaded()
+        val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
+        val fork = source.fork(messageId, existingTitles, copyFile = ::copyChatFile)
+            ?: throw NotFoundException("Message not found")
+        val edited = fork.editMessageAsBranch(
+            messageId = messageId,
+            parts = parts.replaceUserRegexes(settings.getStoredAssistantOf(fork)),
+        )
+        val prepared = conversationStore.prepareWrite()(edited)
+        conversationRepo.insertConversation(prepared)
+        memoryConsolidationScheduler.onConversationForked(prepared)
+
+        val editedMessage = prepared.messageNodes.lastOrNull()?.currentMessage
+        if (editedMessage?.role == MessageRole.USER) {
+            regenerateAtMessage(prepared.id, editedMessage.id)
+        }
+        return prepared
     }
 
     private fun copyChatFile(url: String): String =
