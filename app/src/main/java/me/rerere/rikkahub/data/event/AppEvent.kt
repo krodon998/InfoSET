@@ -23,4 +23,17 @@ sealed class AppEvent {
         val senderName: String,
         val contentPreview: String?,
     ) : AppEvent()
+
+    data class NowPostPublished(
+        val eventId: String,
+        val postId: String,
+        val actorLabel: String,
+    ) : AppEvent()
+
+    data class NowInteractionCreated(
+        val eventId: String,
+        val postId: String,
+        val actorLabel: String,
+        val interactionType: String,
+    ) : AppEvent()
 }
