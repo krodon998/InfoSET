@@ -180,6 +180,23 @@ fun ChatPage(
             vm.chatListInitialized && chatListState.isScrollInProgress && chatListState.firstVisibleItemIndex < 6
         }.collect { nearTop -> if (nearTop) vm.prependHistory() }
     }
+    var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
+    LaunchedEffect(pendingReply, conversation, sessionReady) {
+        val reference = pendingReply ?: return@LaunchedEffect
+        val location = conversation.locateReplyTarget(reference)
+        if (location == null) {
+            if (!sessionReady) vm.fullConversation()
+            else if (vm.showsLiveConversation(conversation)) pendingReply = null
+            return@LaunchedEffect
+        }
+        if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
+            if (!sessionReady) vm.fullConversation()
+            else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(location.nodeId, location.branchIndex)
+            return@LaunchedEffect
+        }
+        chatListState.animateScrollToItem(location.nodeIndex)
+        pendingReply = null
+    }
     LaunchedEffect(momentOrigin, conversation, sessionReady) {
         val origin = momentOrigin ?: return@LaunchedEffect
         if (!sessionReady) { vm.fullConversation(); return@LaunchedEffect }
@@ -232,6 +249,7 @@ fun ChatPage(
     }
 
     ChatPageContent(
+        onOpenReplyReference = { pendingReply = it },
         onStartVoiceMode = startVoiceMode,
         inputState = inputState,
         loadingJob = loadingJob,
@@ -254,6 +272,7 @@ fun ChatPage(
 
 @Composable
 private fun ChatPageContent(
+    onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onStartVoiceMode: () -> Unit,
     inputState: ChatInputState,
     loadingJob: Job?,
@@ -588,18 +607,7 @@ private fun ChatPageContent(
                         previewSnapshot = message.replyPreview(partIndex, segmentIndex),
                     )
                 },
-                onOpenReplyReference = { reference ->
-                    scope.launch {
-                        val source = if (conversation.locateReplyTarget(reference) != null) conversation else vm.fullConversation()
-                        val location = source.locateReplyTarget(reference) ?: return@launch
-                        androidx.compose.runtime.withFrameNanos { }
-                        val targetNode = source.messageNodes[location.nodeIndex]
-                        if (targetNode.selectIndex != location.branchIndex) {
-                            vm.selectMessageNode(location.nodeId, location.branchIndex)
-                        }
-                        chatListState.animateScrollToItem(location.nodeIndex)
-                    }
-                },
+                onOpenReplyReference = onOpenReplyReference,
                 onUpdateMessage = { newNode ->
                     vm.selectMessageNode(newNode.id, newNode.selectIndex)
                 },

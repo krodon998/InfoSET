@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -312,6 +313,7 @@ private fun ChatListNormal(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("chat.timeline")
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
@@ -326,7 +328,7 @@ private fun ChatListNormal(
                 val deleted = current.isPermanentlyDeleted
 
                 if (!hidden || focused) {
-                    Column {
+                    Column(Modifier.testTag("chat.node.${node.id}")) {
                         val previousTime = conversation.messageNodes
                             .take(index)
                             .asReversed()
