@@ -33,6 +33,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -308,6 +309,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
 }
 
 private fun isNotificationChannelEnabled(context: Context, channelId: String): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
     return manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE
