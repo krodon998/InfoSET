@@ -20,6 +20,8 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.deleteMessage
+import me.rerere.rikkahub.data.model.hideMessage
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -171,6 +173,23 @@ class MessageFtsManagerTest {
         assertTrue(repository.searchMessages(secret).isNotEmpty())
         repository.updateConversation(fixture)
         assertSearchBoundary(fixture)
+    }
+
+    @Test(timeout = 90_000)
+    fun hiddenMessagesStaySearchableButPermanentTombstonesArePurged() = runBlocking {
+        val message = UIMessage.user("lifecyclecanary")
+        val original = conversation("lifecycle", message)
+        repository.insertConversation(original)
+
+        val hidden = original.hideMessage(message.id)!!
+        repository.updateConversation(hidden)
+        assertEquals(message.id.toString(), repository.searchMessages("lifecyclecanary").single().messageId)
+        assertEquals(message.id.toString(), repository.browseArchive(ArchiveBrowseKind.MESSAGE).single().messageId)
+
+        val deleted = hidden.deleteMessage(message.id)!!
+        repository.updateConversation(deleted)
+        assertTrue(repository.searchMessages("lifecyclecanary").isEmpty())
+        assertTrue(repository.browseArchive(ArchiveBrowseKind.MESSAGE).isEmpty())
     }
 
     @Test(timeout = 90_000)
