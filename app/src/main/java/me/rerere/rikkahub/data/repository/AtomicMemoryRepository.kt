@@ -31,17 +31,41 @@ class AtomicMemoryRepository(
 
     suspend fun getAtoms(memoryId: String): List<MemoryAtom> = dao.getAtoms(memoryId).map(MemoryAtomEntity::toModel)
 
+    suspend fun getAtom(memoryId: String, id: String): MemoryAtom? =
+        dao.getAtom(id)?.takeIf { it.memoryId == memoryId }?.toModel()
+
     suspend fun upsert(atom: MemoryAtom) {
         require(atom.statement.isNotBlank()) { "A memory atom needs a statement" }
         dao.upsertAtom(atom.toEntity())
     }
 
-    suspend fun create(memoryId: String, statement: String): MemoryAtom {
+    suspend fun create(
+        memoryId: String,
+        statement: String,
+        occurredAt: Long? = null,
+        people: List<String> = emptyList(),
+        place: String? = null,
+        topic: String? = null,
+        sourceKind: String? = null,
+        sourceRef: String? = null,
+        importance: Double? = null,
+        tags: List<String> = emptyList(),
+        pinned: Boolean = false,
+    ): MemoryAtom {
         val now = clock()
         return MemoryAtom(
             id = Uuid.random().toString(),
             memoryId = memoryId,
             statement = statement.trim(),
+            occurredAt = occurredAt,
+            people = people,
+            place = place?.trim()?.takeIf(String::isNotEmpty),
+            topic = topic?.trim()?.takeIf(String::isNotEmpty),
+            sourceKind = sourceKind?.trim()?.takeIf(String::isNotEmpty),
+            sourceRef = sourceRef?.trim()?.takeIf(String::isNotEmpty),
+            importance = importance,
+            tags = tags,
+            pinned = pinned,
             createdAt = now,
             updatedAt = now,
         ).also { upsert(it) }

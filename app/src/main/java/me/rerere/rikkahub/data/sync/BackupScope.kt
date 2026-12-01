@@ -33,6 +33,8 @@ enum class InfoSetBackupApp(
             "memory_file",
             "memory_consolidation",
             "memory_atom",
+            "memory_galaxy",
+            "memory_galaxy_membership",
             "memory_recall_trace",
             "memory_recall_candidate",
         ),
