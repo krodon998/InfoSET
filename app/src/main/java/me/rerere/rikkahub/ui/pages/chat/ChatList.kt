@@ -305,7 +305,7 @@ private fun ChatListNormal(
             LazyColumn(
                 state = state,
                 // 顶部留白放进 contentPadding，让消息可以滚动到透明标题栏下面
-                contentPadding = PaddingValues(16.dp) + PaddingValues(
+                contentPadding = PaddingValues(vertical = 16.dp) + PaddingValues(
                     top = innerPadding.calculateTopPadding(),
                     bottom = 32.dp + innerPadding.calculateBottomPadding(),
                 ),
@@ -328,7 +328,10 @@ private fun ChatListNormal(
                 val deleted = current.isPermanentlyDeleted
 
                 if (!hidden || focused) {
-                    Column(Modifier.testTag("chat.node.${node.id}")) {
+                    ChatBranchFrame(
+                        node.id, current.role, settings.displaySetting.bubbleOpacity,
+                        showControl = !hidden && !deleted && !selectionState.selecting,
+                    ) {
                         val previousTime = conversation.messageNodes
                             .take(index)
                             .asReversed()

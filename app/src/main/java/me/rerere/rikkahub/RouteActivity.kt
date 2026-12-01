@@ -702,7 +702,11 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.Chat>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
+                                metadata = NavDisplay.transitionSpec {
+                                    if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null)
+                                        androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                                    else fadeIn() togetherWith fadeOut()
+                                }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
@@ -717,6 +721,7 @@ class RouteActivity : ComponentActivity() {
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
+                                        branchOffset = key.branchOffset,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
                                         pagedTimeline = Screen.SoftwareHome in backStack,
@@ -1188,6 +1193,7 @@ sealed interface Screen : NavKey {
         val nodeId: String? = null,
         val messageId: String? = null,
         val partId: String? = null,
+        val branchOffset: Int? = null,
     ) : Screen
 
     @Serializable

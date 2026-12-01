@@ -28,6 +28,10 @@ import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.model.BranchEndpoint
+import me.rerere.rikkahub.data.model.BranchMetadata
+import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.branchSwitches
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.MessageReaction
@@ -75,6 +79,19 @@ class ConversationRepository(
                 }
             }
     }
+
+    fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
+        conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->
+            branchSwitches(current, rows.map { row ->
+                val origin = row.config.takeIf { it.isNotEmpty() }?.let {
+                    runCatching { JsonInstant.decodeFromString<ConversationConfig>(it).forkOrigin }.getOrNull()
+                }
+                BranchMetadata(Uuid.parse(row.id), row.title, origin)
+            })
+        }
+
+    suspend fun hasBranchTarget(assistantId: Uuid, target: BranchEndpoint) =
+        conversationDAO.hasBranchTarget(assistantId.toString(), target.conversationId.toString(), target.nodeId.toString())
 
     suspend fun getTitlesOfAssistant(assistantId: Uuid): Set<String> =
         conversationDAO.getTitlesOfAssistant(assistantId.toString()).toSet()

@@ -733,6 +733,12 @@ private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
 
+internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit.Dp = BubbleCorner) = if (role == MessageRole.USER) {
+        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
+    } else {
+        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
+    }
+
 /**
  * 消息气泡：大圆角，靠头像一侧的顶角收紧；可点击时按下其余圆角也跟着收紧
  */
@@ -756,11 +762,7 @@ private fun ChatMessageBubble(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val corner = lerp(BubbleCorner, BubblePressedCorner, pressProgress)
-    val shape = if (role == MessageRole.USER) {
-        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
-    } else {
-        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
-    }
+    val shape = chatBubbleShape(role, corner)
     val contentColor = contentColorFor(color)
     Box(
         modifier = modifier

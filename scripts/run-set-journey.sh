@@ -10,6 +10,8 @@ case "$1" in
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
   archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
+  branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
+  branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
   surface-restart) class=SoftwareRestartJourneyTest; method=reopenNineSurfacesAfterProcessStop ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;

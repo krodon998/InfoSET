@@ -1820,7 +1820,7 @@ class ChatService(
     ): Conversation {
         val source = withLoadedSession(conversationId) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.fork(messageId, existingTitles, throughPartId, copyFile = ::copyChatFile)
+        val fork = source.bindConfig(settingsStore.awaitLoaded()).fork(messageId, existingTitles, throughPartId, copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
@@ -1842,7 +1842,7 @@ class ChatService(
         val source = withLoadedSession(conversationId) { it.state.value }
         val settings = settingsStore.awaitLoaded()
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.fork(messageId, existingTitles, copyFile = ::copyChatFile)
+        val fork = source.bindConfig(settings).fork(messageId, existingTitles, copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         val edited = fork.editMessageAsBranch(
             messageId = messageId,

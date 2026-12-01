@@ -23,6 +23,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.RouteActivity
@@ -173,7 +174,60 @@ class ChatTimelineJourneyTest {
         }
     }
 
-    private fun withPrimaryChat(chat: Conversation, checkChat: () -> Unit) {
+    @Test
+    fun softwareForkRoundTrip() = checkForkRoundTrip(software = true)
+
+    @Test
+    fun osForkRoundTrip() = checkForkRoundTrip(software = false)
+
+    private fun checkForkRoundTrip(software: Boolean) {
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        val owner = runBlocking { koin.get<SettingsStore>().awaitLoaded().assistantId }
+        val anchor = UIMessage.user("在这里分叉")
+        val source = Conversation.ofId(Uuid.random(), assistantId = owner).copy(title = "原路线")
+            .updateCurrentMessages(listOf(anchor, UIMessage.assistant("原路的后续")))
+        withPrimaryChat(source, software) {
+            val fork = runBlocking { service.forkConversationAtMessage(source.id, anchor.id) }
+            try {
+                val destination = fork.updateCurrentMessages(fork.currentMessages + UIMessage.assistant("支路的后续"))
+                runBlocking { repo.updateConversation(destination) }
+                val input = hasTestTag("chat_input")
+                val start = hasTestTag("chat.branch.switch.${source.messageNodes.first().id}")
+                val back = hasTestTag("chat.branch.switch.${fork.messageNodes.first().id}")
+                val title = hasTestTag("chat.branch.title")
+                awaitNode(start)
+                val inputBounds = compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                compose.onNode(title and hasText(source.title)).assertIsDisplayed()
+                compose.onNode(input, useUnmergedTree = true).performTextReplacement("原路草稿")
+                compose.onNode(start).performClick()
+                awaitNode(back)
+                compose.onNode(title and hasText(fork.title)).assertIsDisplayed()
+                compose.onNode(hasText("支路的后续")).assertIsDisplayed()
+                compose.onNode(hasText("原路的后续")).assertDoesNotExist()
+                assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
+                compose.onNode(hasText("原路草稿")).assertDoesNotExist()
+                compose.onNode(back).performClick()
+                awaitNode(start)
+                compose.onNode(hasText("原路的后续")).assertIsDisplayed()
+                compose.onNode(hasText("支路的后续")).assertDoesNotExist()
+                compose.onNode(hasText("原路草稿")).assertExists()
+                runBlocking {
+                    for (saved in listOf(source, destination)) {
+                        val actual = requireNotNull(repo.getConversationById(saved.id))
+                        assertEquals(saved.currentMessages.map { it.id }, actual.currentMessages.map { it.id })
+                        assertEquals(saved.messageNodes.map { it.selectIndex }, actual.messageNodes.map { it.selectIndex })
+                        assertTrue(service.getGenerationJobStateFlow(saved.id).first() == null)
+                    }
+                }
+            } finally {
+                runBlocking { service.deleteConversation(fork.id) }
+            }
+        }
+    }
+
+    private fun withPrimaryChat(chat: Conversation, software: Boolean = true, checkChat: () -> Unit) {
         val koin = GlobalContext.get()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preference = "infoset.primaryConversationId.${chat.assistantId}"
@@ -184,8 +238,11 @@ class ChatTimelineJourneyTest {
             context.writeStringPreference(preference, chat.id.toString())
             val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!software) intent.putExtra("conversationId", chat.id.toString())
             ActivityScenario.launch<RouteActivity>(intent).use {
-                for (entry in listOf(hasText("打开 Infoset 软件"), hasTestTag("software.axis.chat"))) {
+                val entries = if (software) listOf(hasText("打开 Infoset 软件"), hasTestTag("software.axis.chat"))
+                    else listOf(hasContentDescription(context.getString(me.rerere.rikkahub.R.string.infoset_lock_swipe_up)))
+                for (entry in entries) {
                     awaitNode(entry)
                     compose.onNode(entry).performClick()
                 }

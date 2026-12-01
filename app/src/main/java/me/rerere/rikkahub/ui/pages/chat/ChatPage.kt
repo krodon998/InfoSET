@@ -28,6 +28,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -119,10 +123,11 @@ fun ChatPage(
     momentOrigin: Uuid? = null,
     onMomentOriginHandled: () -> Unit = {},
     pagedTimeline: Boolean = false,
+    branchOffset: Int? = null,
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
-            parametersOf(id.toString(), pagedTimeline && nodeId == null && messageId == null && momentOrigin == null)
+            parametersOf(id.toString(), pagedTimeline && (nodeId == null || branchOffset != null) && messageId == null && momentOrigin == null)
         }
     )
     val filesManager: FilesManager = koinInject()
@@ -147,7 +152,13 @@ fun ChatPage(
 
     val startVoiceMode = rememberVoiceModeStarter(vm, setting)
 
-    val inputState = vm.inputState
+    val branchDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
+        viewModelStoreOwner = LocalContext.current as ComponentActivity,
+    )
+    val inputState = remember(vm) {
+        branchDrafts.take(id)?.let { vm.inputState = it }
+        vm.inputState
+    }
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
     LaunchedEffect(files, text) {
@@ -178,6 +189,36 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
+    val repository: ConversationRepository = koinInject()
+    val branches by remember(id, conversation.assistantId) {
+        repository.observeBranchSwitches(conversation.assistantId, id)
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
+    val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
+    var leaving by remember(id) { mutableStateOf(false) }
+    val branchUi = ChatBranchUi(branches, { slide.value }) { node, next ->
+        if (!leaving && arrived) {
+            leaving = true
+            scope.launch {
+                var switched = false
+                try {
+                    if (repository.hasBranchTarget(conversation.assistantId, next)) {
+                        val offset = chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node }?.offset ?: 0
+                        slide.animateTo(1f, tween(180))
+                        switched = navController.switchChatBranch(id.toString(), Screen.Chat(
+                            id = next.conversationId.toString(), nodeId = next.nodeId.toString(), branchOffset = offset,
+                        ))
+                        if (switched) branchDrafts.leave(id, inputState)
+                    }
+                } finally {
+                    if (!switched) {
+                        leaving = false
+                        slide.snapTo(0f)
+                    }
+                }
+            }
+        }
+    }
     val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
     LaunchedEffect(chatListState, vm, pagedTimeline) {
         if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
@@ -220,8 +261,18 @@ fun ChatPage(
     }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady) {
         if (momentOrigin != null) return@LaunchedEffect
-        if ((messageId != null || nodeId != null) && !sessionReady) { vm.fullConversation(); return@LaunchedEffect }
-        if (conversation.messageNodes.isEmpty()) return@LaunchedEffect
+        if (branchOffset != null && arrived) return@LaunchedEffect
+        if ((messageId != null || nodeId != null) && !sessionReady) {
+            if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) return@LaunchedEffect
+            if (branchOffset == null || conversation.messageNodes.none { it.id == nodeId }) {
+                vm.fullConversation()
+                return@LaunchedEffect
+            }
+        }
+        if (conversation.messageNodes.isEmpty()) {
+            if (branchOffset != null && sessionReady) { slide.snapTo(0f); arrived = true }
+            return@LaunchedEffect
+        }
         val hasExplicitTarget = messageId != null || nodeId != null
         if (hasExplicitTarget || !vm.chatListInitialized) {
             val target = when {
@@ -244,34 +295,40 @@ fun ChatPage(
                 }
                 // partIndexOf also resolves deterministic IDs for legacy messages that predate persisted part IDs.
                 partId?.let { node.messages[branchIndex].partIndexOf(it) }
-                chatListState.scrollToItem(index)
+                chatListState.scrollToItem(index, -(branchOffset ?: 0))
             } else if (!hasExplicitTarget) {
                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
             }
             vm.chatListInitialized = true
+            if (branchOffset != null && !arrived) {
+                slide.animateTo(0f, tween(220))
+                arrived = true
+            }
         }
     }
 
-    ChatPageContent(
-        onOpenReplyReference = { pendingReply = it },
-        onStartVoiceMode = startVoiceMode,
-        inputState = inputState,
-        loadingJob = loadingJob,
-        processingStatus = processingStatus,
-        activeRequestModel = activeRequestModel,
-        setting = setting,
-        conversation = conversation,
-        navController = navController,
-        vm = vm,
-        chatListState = chatListState,
-        assistant = assistant,
-        currentChatModel = currentChatModel,
-        errors = errors,
-        focusMessageId = messageId,
-        focusPartId = partId,
-        onDismissError = { vm.dismissError(it) },
-        onClearAllErrors = { vm.clearAllErrors() },
-    )
+    CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
+        ChatPageContent(
+            onOpenReplyReference = { pendingReply = it },
+            onStartVoiceMode = startVoiceMode,
+            inputState = inputState,
+            loadingJob = loadingJob,
+            processingStatus = processingStatus,
+            activeRequestModel = activeRequestModel,
+            setting = setting,
+            conversation = conversation,
+            navController = navController,
+            vm = vm,
+            chatListState = chatListState,
+            assistant = assistant,
+            currentChatModel = currentChatModel,
+            errors = errors,
+            focusMessageId = messageId,
+            focusPartId = partId,
+            onDismissError = { vm.dismissError(it) },
+            onClearAllErrors = { vm.clearAllErrors() },
+        )
+    }
 }
 
 @Composable

@@ -30,6 +30,7 @@ data class ConversationConfig(
     val currentSharedState: String = "",
     val timelineId: String? = null,
     val activeSegmentId: String? = null,
+    val forkOrigin: ConversationForkOrigin? = null,
     val modelContextCursors: List<ModelContextCursor> = emptyList(),
 )
 
@@ -87,6 +88,7 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                     // 内置搜索是模型自身的能力，换模型后跟随新模型的开关
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
                 },
+                forkOrigin = config.forkOrigin,
                 currentSharedState = config.currentSharedState,
                 timelineId = config.timelineId,
                 activeSegmentId = config.activeSegmentId,

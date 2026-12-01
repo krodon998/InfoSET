@@ -53,6 +53,12 @@ class Navigator(
         backStack.add(screen)
     }
 
+    fun switchChatBranch(sourceId: String, target: Screen.Chat): Boolean {
+        if ((backStack.lastOrNull() as? Screen.Chat)?.id != sourceId) return false
+        backStack[backStack.lastIndex] = target
+        return true
+    }
+
     fun popBackStack() {
         if (backStack.size > 1) {
             removeLastAndCompleteOrigin()

@@ -32,11 +32,35 @@ class ConversationForkTest {
 
         assertNotEquals(source.id, fork.id)
         assertEquals(source.assistantId, fork.assistantId)
-        assertEquals(source.config, fork.config)
+        assertEquals(source.config, fork.config?.copy(forkOrigin = null))
+        assertEquals(ConversationForkOrigin(source.id, source.messageNodes.last().id, fork.messageNodes.last().id), fork.config?.forkOrigin)
         assertEquals(source.workspaceCwd, fork.workspaceCwd)
         assertEquals(source.folderId, fork.folderId)
         assertEquals("Source conversation(1)", fork.title)
         assertFalse(fork.isPinned)
+    }
+
+    @Test
+    fun `switch cycles siblings and isolates independent fork points and legacy rows`() {
+        val root = Uuid.random()
+        val node = Uuid.random()
+        val other = Uuid.random()
+        val first = BranchMetadata(Uuid.random(), "first", ConversationForkOrigin(root, node, Uuid.random()))
+        val second = BranchMetadata(Uuid.random(), "second", ConversationForkOrigin(root, node, Uuid.random()))
+        val separate = BranchMetadata(Uuid.random(), "nested", ConversationForkOrigin(first.id, other, Uuid.random()))
+        val legacy = BranchMetadata(Uuid.random(), "root(1)", null)
+        val rows = listOf(BranchMetadata(root, "root", null), first, second, separate, legacy)
+        var target = BranchEndpoint(root, node)
+        val routeIds = mutableSetOf<Uuid>()
+        repeat(3) {
+            routeIds.add(target.conversationId)
+            target = branchSwitches(target.conversationId, rows).getValue(target.nodeId).next
+        }
+        assertEquals(setOf(root, first.id, second.id), routeIds)
+        assertEquals(BranchEndpoint(root, node), target)
+        assertEquals(separate.id, branchSwitches(first.id, rows).getValue(other).next.conversationId)
+        assertEquals(emptyMap<Uuid, BranchSwitch>(), branchSwitches(legacy.id, rows))
+        assertEquals(emptyMap<Uuid, BranchSwitch>(), branchSwitches(second.id, rows.filter { it.id != root }))
     }
 
     @Test
