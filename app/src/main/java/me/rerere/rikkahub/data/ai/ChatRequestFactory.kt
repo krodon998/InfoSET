@@ -211,6 +211,7 @@ class ChatRequestFactory(
             // Runtime fallback treats each exhausted Provider request as one ModelAttempt. Legacy
             // callers keep the existing network retry policy.
             retry = if (runtimeTaskId == null) turn.settings.retryPolicy() else RetryPolicy.NONE,
+            runtimeTaskId = runtimeTaskId,
         )
         var routedAttemptId: String? = null
         var routedStepIndex = 0
@@ -243,7 +244,9 @@ class ChatRequestFactory(
                 activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
-                return buildStep(activeTurn, messages, processingStatus).copy(
+                val step = buildStep(activeTurn, messages, processingStatus)
+                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, step.params)
+                return step.copy(
                     provider = prepared.provider,
                     providerSetting = prepared.providerSetting,
                 )

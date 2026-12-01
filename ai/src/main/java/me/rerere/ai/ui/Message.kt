@@ -46,6 +46,8 @@ data class UIMessage(
     val reasoningLevel: ReasoningLevel? = null,
     val contextSegmentId: String? = null,
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
+    /** Stable task identity; detailed call facts are projected from RuntimeFactStore. */
+    val runtimeTaskId: String? = null,
     // 以生成当时的模型价格计算，单位为百万分之一美元（micro USD）
     val estimatedCostMicros: Long? = null,
     val translation: String? = null,

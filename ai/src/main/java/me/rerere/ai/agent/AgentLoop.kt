@@ -100,7 +100,9 @@ internal class AgentLoop(
         appendPendingParts()
         val current = message
         // Keep one assistant-message identity while a failed Provider is replaced at the step boundary.
-        val seed = current ?: UIMessage(role = MessageRole.ASSISTANT, parts = emptyList())
+        val seed = (current ?: UIMessage(role = MessageRole.ASSISTANT, parts = emptyList())).copy(
+            runtimeTaskId = request.runtimeTaskId ?: current?.runtimeTaskId,
+        )
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
             val params = step.params.copy(tools = request.tools)
