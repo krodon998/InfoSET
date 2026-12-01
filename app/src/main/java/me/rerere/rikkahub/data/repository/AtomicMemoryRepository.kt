@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
+import me.rerere.rikkahub.data.db.entity.MemoryAtomSourceEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
@@ -36,7 +37,21 @@ class AtomicMemoryRepository(
 
     suspend fun upsert(atom: MemoryAtom) {
         require(atom.statement.isNotBlank()) { "A memory atom needs a statement" }
+        val previous = dao.getAtom(atom.id)
+        previous?.sourceEdgeOrNull()?.let { dao.upsertAtomSource(it) }
         dao.upsertAtom(atom.toEntity())
+        atom.sourceEdgeOrNull()?.let { dao.upsertAtomSource(it) }
+    }
+
+    suspend fun sourcesOf(memoryId: String, atomId: String): List<Pair<String, String>> {
+        val atom = getAtom(memoryId, atomId) ?: return emptyList()
+        val edges = dao.getAtomSources(atomId)
+            .map { it.sourceKind to it.sourceRef }
+            .toMutableList()
+        atom.sourceKind?.let { kind ->
+            atom.sourceRef?.let { ref -> edges += kind to ref }
+        }
+        return edges.distinct()
     }
 
     suspend fun create(
@@ -99,58 +114,107 @@ class AtomicMemoryRepository(
      * Legacy conversation-only refs are invalidated conservatively because they cannot identify
      * which historical message originally supplied the fact.
      */
-    suspend fun invalidateChatMessage(conversationId: String, messageId: String): Int {
-        val messageRef = chatSourceRef(conversationId, messageId)
-        val affected = dao.getAtomsByChatSource(CHAT_SOURCE, conversationId, messageRef)
-        affected.forEach { entity ->
-            val atom = entity.toModel()
-            if (atom.state == MemoryAtomState.TOMBSTONED) return@forEach
-            dao.upsertAtom(
-                atom.copy(
-                    statement = SOURCE_DELETED_STATEMENT,
-                    occurredAt = null,
-                    people = emptyList(),
-                    place = null,
-                    topic = null,
-                    event = null,
-                    change = null,
-                    reflection = null,
-                    sourceExcerpt = null,
-                    importance = null,
-                    stability = null,
-                    confidence = null,
-                    tags = emptyList(),
-                    activation = 0.0,
-                    state = MemoryAtomState.TOMBSTONED,
-                    pinned = false,
-                    updatedAt = clock(),
-                ).toEntity()
-            )
+    suspend fun invalidateChatMessage(conversationId: String, messageId: String): Int =
+        invalidateSources(
+            memoryId = null,
+            sourceKind = CHAT_SOURCE,
+            sourceRefs = listOf(chatSourceRef(conversationId, messageId), conversationId),
+        )
+
+    private suspend fun invalidateSources(
+        memoryId: String?,
+        sourceKind: String,
+        sourceRefs: List<String>,
+    ): Int {
+        val cleanRefs = sourceRefs.map(String::trim).filter(String::isNotEmpty).distinct()
+        if (cleanRefs.isEmpty()) return 0
+        val edgeIds = if (memoryId != null) {
+            dao.getAtomIdsBySources(memoryId, sourceKind, cleanRefs)
+        } else {
+            cleanRefs.flatMap { ref ->
+                // Chat deletion is global across memory libraries because a conversation can be copied
+                // between private/global scopes while retaining the same stable message provenance.
+                dao.getAtomsBySourceAcrossMemories(sourceKind, ref).map { it.id }
+            }
         }
-        return affected.size
+        val primary = if (memoryId != null) {
+            cleanRefs.flatMap { ref -> dao.getAtomsBySource(memoryId, sourceKind, ref) }
+        } else {
+            cleanRefs.flatMap { ref -> dao.getAtomsBySourceAcrossMemories(sourceKind, ref) }
+        }
+        val ids = (edgeIds + primary.map { it.id }).distinct()
+        ids.forEach { atomId ->
+            val entity = dao.getAtom(atomId) ?: return@forEach
+            if (memoryId != null && entity.memoryId != memoryId) return@forEach
+            val atom = entity.toModel()
+            dao.deleteAtomSources(atomId, sourceKind, cleanRefs)
+            val primaryDeleted = atom.sourceKind == sourceKind && atom.sourceRef in cleanRefs
+            val remaining = dao.getAtomSources(atomId)
+            when {
+                !primaryDeleted -> Unit
+                remaining.isNotEmpty() -> {
+                    val replacement = remaining.first()
+                    dao.upsertAtom(
+                        atom.copy(
+                            sourceKind = replacement.sourceKind,
+                            sourceRef = replacement.sourceRef,
+                            sourceExcerpt = null,
+                            updatedAt = clock(),
+                        ).toEntity()
+                    )
+                }
+                else -> dao.upsertAtom(tombstone(atom).toEntity())
+            }
+        }
+        return ids.size
     }
+
+    private fun tombstone(atom: MemoryAtom): MemoryAtom = atom.copy(
+        statement = SOURCE_DELETED_STATEMENT,
+        occurredAt = null,
+        people = emptyList(),
+        place = null,
+        topic = null,
+        event = null,
+        change = null,
+        reflection = null,
+        sourceKind = null,
+        sourceRef = null,
+        sourceExcerpt = null,
+        importance = null,
+        stability = null,
+        confidence = null,
+        tags = emptyList(),
+        activation = 0.0,
+        state = MemoryAtomState.TOMBSTONED,
+        pinned = false,
+        updatedAt = clock(),
+    )
 
     suspend fun deleteAll(memoryId: String) = dao.deleteAtoms(memoryId)
 
     suspend fun copyNonMarkdown(fromMemoryId: String, toMemoryId: String) {
         val now = clock()
-        val copies = getAtoms(fromMemoryId)
-            .filter { it.sourceKind != MARKDOWN_SOURCE }
-            .map { atom ->
-                atom.copy(
-                    id = "copy_" + digest("$toMemoryId\u001f${atom.id}").take(32),
-                    memoryId = toMemoryId,
-                    recallCount = 0,
-                    lastRecalledAt = null,
-                    surfaceCount = 0,
-                    lastSurfacedAt = null,
-                    positiveFeedbackCount = 0,
-                    negativeFeedbackCount = 0,
-                    createdAt = now,
-                    updatedAt = now,
-                ).toEntity()
+        val originals = getAtoms(fromMemoryId).filter { it.sourceKind != MARKDOWN_SOURCE }
+        originals.forEach { atom ->
+            val copy = atom.copy(
+                id = "copy_" + digest("$toMemoryId\u001f${atom.id}").take(32),
+                memoryId = toMemoryId,
+                recallCount = 0,
+                lastRecalledAt = null,
+                surfaceCount = 0,
+                lastSurfacedAt = null,
+                positiveFeedbackCount = 0,
+                negativeFeedbackCount = 0,
+                createdAt = now,
+                updatedAt = now,
+            )
+            dao.upsertAtom(copy.toEntity())
+            val sources = sourcesOf(fromMemoryId, atom.id).map { (kind, ref) ->
+                MemoryAtomSourceEntity(copy.id, kind, ref, now)
             }
-        if (copies.isNotEmpty()) dao.upsertAtoms(copies)
+            if (sources.isNotEmpty()) dao.upsertAtomSources(sources)
+        }
     }
 
     suspend fun syncMarkdownFile(memoryId: String, file: MemoryFile, importedAt: Long = clock()): Int {
@@ -180,7 +244,26 @@ class AtomicMemoryRepository(
                 updatedAt = if (old?.statement == statement) old.updatedAt else importedAt,
             )
         }
-        dao.replaceSource(memoryId, MARKDOWN_SOURCE, file.path, atoms)
+        val incomingIds = atoms.mapTo(hashSetOf()) { it.id }
+        if (atoms.isNotEmpty()) dao.upsertAtoms(atoms)
+        atoms.forEach { atom ->
+            dao.upsertAtomSource(
+                MemoryAtomSourceEntity(
+                    atomId = atom.id,
+                    sourceKind = MARKDOWN_SOURCE,
+                    sourceRef = file.path,
+                    createdAt = oldSourceCreatedAt(atom.id, importedAt),
+                )
+            )
+        }
+        // File edits can change a statement-derived compatibility id. Keep the old id as a safe
+        // tombstone so existing relations never become dangling references.
+        existing.values
+            .filter { it.id !in incomingIds }
+            .forEach { old ->
+                dao.deleteAtomSources(old.id, MARKDOWN_SOURCE, listOf(file.path))
+                dao.upsertAtom(tombstone(old.toModel()).toEntity())
+            }
         return atoms.size
     }
 
@@ -191,8 +274,14 @@ class AtomicMemoryRepository(
     }
 
     suspend fun deleteMarkdownSource(memoryId: String, path: String) {
-        dao.deleteAtomsBySource(memoryId, MARKDOWN_SOURCE, path)
+        invalidateSources(memoryId, MARKDOWN_SOURCE, listOf(path))
     }
+
+    private suspend fun oldSourceCreatedAt(atomId: String, fallback: Long): Long =
+        dao.getAtomSources(atomId)
+            .firstOrNull { it.sourceKind == MARKDOWN_SOURCE }
+            ?.createdAt
+            ?: fallback
 
     suspend fun passiveSurface(
         memoryId: String,
@@ -404,6 +493,21 @@ private fun List<String>.toJsonOrNull(): String? = takeIf { it.isNotEmpty() }?.l
 private fun String?.toStringList(): List<String> = if (this.isNullOrBlank()) emptyList() else runCatching {
     atomJson.decodeFromString<List<String>>(this)
 }.getOrDefault(emptyList())
+
+private fun MemoryAtom.sourceEdgeOrNull(): MemoryAtomSourceEntity? {
+    val kind = sourceKind?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    val ref = sourceRef?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (state == MemoryAtomState.TOMBSTONED) return null
+    return MemoryAtomSourceEntity(
+        atomId = id,
+        sourceKind = kind,
+        sourceRef = ref,
+        createdAt = createdAt,
+    )
+}
+
+private fun MemoryAtomEntity.sourceEdgeOrNull(): MemoryAtomSourceEntity? =
+    toModel().sourceEdgeOrNull()
 
 private fun MemoryAtom.toEntity() = MemoryAtomEntity(
     id = id,

@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
+import me.rerere.rikkahub.data.db.entity.MemoryAtomSourceEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
@@ -30,6 +31,14 @@ interface MemoryAtomDAO {
     suspend fun getAtomsBySource(memoryId: String, sourceKind: String, sourceRef: String): List<MemoryAtomEntity>
 
     @Query(
+        "SELECT * FROM memory_atom WHERE source_kind = :sourceKind AND source_ref = :sourceRef ORDER BY memory_id, id"
+    )
+    suspend fun getAtomsBySourceAcrossMemories(
+        sourceKind: String,
+        sourceRef: String,
+    ): List<MemoryAtomEntity>
+
+    @Query(
         "SELECT * FROM memory_atom WHERE source_kind = :sourceKind " +
             "AND (source_ref = :conversationRef OR source_ref = :messageRef) ORDER BY id"
     )
@@ -44,6 +53,40 @@ interface MemoryAtomDAO {
 
     @Upsert
     suspend fun upsertAtoms(atoms: List<MemoryAtomEntity>)
+
+    @Upsert
+    suspend fun upsertAtomSource(source: MemoryAtomSourceEntity)
+
+    @Upsert
+    suspend fun upsertAtomSources(sources: List<MemoryAtomSourceEntity>)
+
+    @Query(
+        "SELECT * FROM memory_atom_source WHERE atom_id = :atomId " +
+            "ORDER BY created_at, source_kind, source_ref"
+    )
+    suspend fun getAtomSources(atomId: String): List<MemoryAtomSourceEntity>
+
+    @Query(
+        "SELECT DISTINCT source.atom_id FROM memory_atom_source AS source " +
+            "INNER JOIN memory_atom AS atom ON atom.id = source.atom_id " +
+            "WHERE atom.memory_id = :memoryId AND source.source_kind = :sourceKind " +
+            "AND source.source_ref IN (:sourceRefs) ORDER BY source.atom_id"
+    )
+    suspend fun getAtomIdsBySources(
+        memoryId: String,
+        sourceKind: String,
+        sourceRefs: List<String>,
+    ): List<String>
+
+    @Query(
+        "DELETE FROM memory_atom_source WHERE atom_id = :atomId " +
+            "AND source_kind = :sourceKind AND source_ref IN (:sourceRefs)"
+    )
+    suspend fun deleteAtomSources(
+        atomId: String,
+        sourceKind: String,
+        sourceRefs: List<String>,
+    )
 
     @Query("DELETE FROM memory_atom WHERE id = :id")
     suspend fun deleteAtom(id: String)
