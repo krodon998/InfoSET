@@ -15,6 +15,7 @@ import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
 import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.dao.FolderDAO
 import me.rerere.rikkahub.data.db.dao.GenMediaDAO
+import me.rerere.rikkahub.data.db.dao.HabitatRoomDAO
 import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
@@ -45,6 +46,8 @@ import me.rerere.rikkahub.data.db.entity.FolderEntity
 import me.rerere.rikkahub.data.db.entity.GenMediaEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomPlacementEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
@@ -115,8 +118,10 @@ import me.rerere.rikkahub.utils.JsonInstant
         SchedulerCheckpointEntity::class,
         SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
+        HabitatRoomObjectEntity::class,
+        HabitatRoomPlacementEntity::class,
     ],
-    version = 50,
+    version = 51,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -155,6 +160,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 47, to = 48),
         AutoMigration(from = 48, to = 49),
         AutoMigration(from = 49, to = 50),
+        AutoMigration(from = 50, to = 51),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -202,6 +208,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun navigationOriginDao(): NavigationOriginDAO
 
     abstract fun recoveryScheduleDao(): RecoveryScheduleDAO
+
+    abstract fun habitatRoomDao(): HabitatRoomDAO
 }
 
 object TokenUsageConverter {
