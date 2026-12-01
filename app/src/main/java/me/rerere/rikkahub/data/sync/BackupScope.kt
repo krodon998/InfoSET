@@ -53,6 +53,11 @@ enum class InfoSetBackupApp(
         "工作区",
         listOf("workspaces", "github_repository_binding"),
     ),
+    HABITAT(
+        "infoset.habitat",
+        "栖所",
+        listOf("habitat_room_object", "habitat_room_placement"),
+    ),
     ACTIVITY(
         "infoset.activity",
         "活动日志",
