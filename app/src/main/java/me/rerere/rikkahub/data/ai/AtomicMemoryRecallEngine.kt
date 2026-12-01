@@ -17,7 +17,7 @@ object AtomicMemoryRecallEngine {
         allowNonLexicalMatch: Boolean = false,
     ): RecallSelection {
         val queryTerms = termsOf(query)
-        val ranked = atoms.map { atom ->
+        val base = atoms.map { atom ->
             val atomTerms = termsOf(atom.searchableText())
             val overlap = queryTerms.intersect(atomTerms).size
             val lexical = if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
@@ -34,7 +34,22 @@ object AtomicMemoryRecallEngine {
             val feedback = if (feedbackTotal == 0) 0.5 else atom.positiveFeedbackCount.toDouble() / feedbackTotal
             val total = lexical * 0.65 + activation * 0.12 + importance * 0.08 +
                 stability * 0.05 + confidence * 0.05 + feedback * 0.05 + if (atom.pinned) 0.75 else 0.0
-            Scored(atom, total, lexical, activation, importance)
+            Scored(atom, total, lexical, activation, importance, relation = 0.0)
+        }
+        val anchorIds = base.asSequence()
+            .filter { it.lexical > 0.0 && it.atom.state != MemoryAtomState.TOMBSTONED }
+            .sortedByDescending { it.lexical }
+            .take(4)
+            .map { it.atom.id }
+            .toSet()
+        val anchorRelations = base.asSequence()
+            .filter { it.atom.id in anchorIds }
+            .flatMap { it.atom.relations.asSequence() }
+            .toSet()
+        val ranked = base.map { scored ->
+            val related = scored.atom.id in anchorRelations || scored.atom.relations.any { it in anchorIds }
+            val relation = if (related) 0.08 else 0.0
+            scored.copy(total = scored.total + relation, relation = relation)
         }.sortedWith(compareByDescending<Scored> { it.total }.thenBy { it.atom.id })
 
         val wrapperTokens = ContextComposer.estimateTextTokens("<atomic_memory>\n</atomic_memory>")
@@ -47,7 +62,7 @@ object AtomicMemoryRecallEngine {
             val reason = when {
                 scored.atom.state == MemoryAtomState.TOMBSTONED ->
                     MemoryRecallFilterReason.SOURCE_DELETED
-                scored.lexical <= 0.0 && !scored.atom.pinned && !allowNonLexicalMatch ->
+                scored.lexical <= 0.0 && scored.relation <= 0.0 && !scored.atom.pinned && !allowNonLexicalMatch ->
                     MemoryRecallFilterReason.NO_LEXICAL_MATCH
                 scored.atom.state == MemoryAtomState.DORMANT && !scored.atom.pinned &&
                     !allowNonLexicalMatch && scored.lexical < DORMANT_WAKE_THRESHOLD ->
@@ -97,6 +112,7 @@ object AtomicMemoryRecallEngine {
         val lexical: Double,
         val activation: Double,
         val importance: Double,
+        val relation: Double,
     )
 
     data class RecallSelection(

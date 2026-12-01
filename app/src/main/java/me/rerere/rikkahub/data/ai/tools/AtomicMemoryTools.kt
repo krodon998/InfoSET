@@ -74,13 +74,14 @@ fun buildAtomicMemoryTools(
                     put("people", stringArraySchema("Optional people/entities involved."))
                     put("place", stringSchema("Optional place. Empty string clears it on update."))
                     put("tags", stringArraySchema("Optional short tags."))
+                    put("relations", stringArraySchema("Optional stable MemoryAtom ids directly related to this fact."))
                     put("importance", buildJsonObject {
                         put("type", "number")
                         put("minimum", 0)
                         put("maximum", 1)
                     })
                     put("pinned", buildJsonObject { put("type", "boolean") })
-                    put("clear_fields", stringArraySchema("For update: metadata fields to clear: topic, occurred_at_ms, people, place, tags, importance."))
+                    put("clear_fields", stringArraySchema("For update: metadata fields to clear: topic, occurred_at_ms, people, place, tags, relations, importance."))
                 },
                 required = listOf("action"),
             )
@@ -104,6 +105,7 @@ fun buildAtomicMemoryTools(
                         sourceRef = chatSourceRef,
                         importance = importance,
                         tags = obj.stringList("tags"),
+                        relations = repository.validateRelations(memoryId, "", obj.stringList("relations")),
                         pinned = obj.optionalBoolean("pinned") ?: false,
                     )
                     atomOutput(atom)
@@ -131,6 +133,15 @@ fun buildAtomicMemoryTools(
                     val place = updateString(obj, "place", current.place, clear)
                     val people = updateList(obj, "people", current.people, clear)
                     val tags = updateList(obj, "tags", current.tags, clear)
+                    val relations = when {
+                        "relations" in clear -> emptyList()
+                        "relations" in obj -> repository.validateRelations(
+                            memoryId,
+                            current.id,
+                            obj.stringList("relations"),
+                        )
+                        else -> current.relations
+                    }
                     val occurredAt = when {
                         "occurred_at_ms" in clear -> null
                         "occurred_at_ms" in obj -> obj.optionalLong("occurred_at_ms")
@@ -152,6 +163,7 @@ fun buildAtomicMemoryTools(
                         people = people,
                         place = place,
                         tags = tags,
+                        relations = relations,
                         importance = importance,
                         pinned = obj.optionalBoolean("pinned") ?: current.pinned,
                         updatedAt = System.currentTimeMillis(),
@@ -236,6 +248,7 @@ fun buildMemoryConsolidationAtomTools(
                     put("people", stringArraySchema("Optional people/entities explicitly involved."))
                     put("place", stringSchema("Optional place explicitly stated."))
                     put("tags", stringArraySchema("Optional short organization tags."))
+                    put("relations", stringArraySchema("Optional stable MemoryAtom ids directly related to this fact."))
                     put("importance", buildJsonObject {
                         put("type", "number")
                         put("minimum", 0)
@@ -267,6 +280,7 @@ fun buildMemoryConsolidationAtomTools(
                     sourceRef = sourceRef,
                     importance = importance,
                     tags = obj.stringList("tags"),
+                    relations = repository.validateRelations(memoryId, "", obj.stringList("relations")),
                 )
             } else {
                 val current = repository.getAtom(memoryId, atomId) ?: error("memory atom not found")
@@ -284,6 +298,11 @@ fun buildMemoryConsolidationAtomTools(
                     sourceRef = sourceRef,
                     importance = if ("importance" in obj) importance else current.importance,
                     tags = if ("tags" in obj) obj.stringList("tags") else current.tags,
+                    relations = if ("relations" in obj) {
+                        repository.validateRelations(memoryId, current.id, obj.stringList("relations"))
+                    } else {
+                        current.relations
+                    },
                     updatedAt = System.currentTimeMillis(),
                 ).also { repository.upsert(it) }
             }

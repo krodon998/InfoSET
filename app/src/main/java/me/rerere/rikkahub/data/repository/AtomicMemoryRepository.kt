@@ -50,11 +50,14 @@ class AtomicMemoryRepository(
         sourceRef: String? = null,
         importance: Double? = null,
         tags: List<String> = emptyList(),
+        relations: List<String> = emptyList(),
         pinned: Boolean = false,
     ): MemoryAtom {
         val now = clock()
+        val id = Uuid.random().toString()
+        val stableRelations = validateRelations(memoryId, id, relations)
         return MemoryAtom(
-            id = Uuid.random().toString(),
+            id = id,
             memoryId = memoryId,
             statement = statement.trim(),
             occurredAt = occurredAt,
@@ -65,10 +68,27 @@ class AtomicMemoryRepository(
             sourceRef = sourceRef?.trim()?.takeIf(String::isNotEmpty),
             importance = importance,
             tags = tags,
+            relations = stableRelations,
             pinned = pinned,
             createdAt = now,
             updatedAt = now,
         ).also { upsert(it) }
+    }
+
+    suspend fun validateRelations(
+        memoryId: String,
+        atomId: String,
+        relationIds: List<String>,
+    ): List<String> {
+        val ids = relationIds.map(String::trim).filter(String::isNotEmpty).distinct().filterNot { it == atomId }
+        ids.forEach { relatedId ->
+            val related = getAtom(memoryId, relatedId)
+                ?: error("related memory atom is not in the same memory library: $relatedId")
+            check(related.state != MemoryAtomState.TOMBSTONED) {
+                "cannot create a relation to a tombstoned memory atom: $relatedId"
+            }
+        }
+        return ids
     }
 
     suspend fun delete(id: String) = dao.deleteAtom(id)
