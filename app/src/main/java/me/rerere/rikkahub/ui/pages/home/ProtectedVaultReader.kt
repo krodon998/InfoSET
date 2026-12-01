@@ -40,7 +40,8 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
     val activities by remember(home) {
         home.observeActivities(me.rerere.rikkahub.data.repository.ActivityRange(now - 86_400_000L * 2, now + 86_400_000L))
     }.collectAsState(initial = emptyList())
-    val traces = activities.sortedByDescending { it.startedAt }.take(8).map { a ->
+    val orderedActivities = activities.sortedByDescending { it.startedAt }
+    val traces = orderedActivities.take(8).map { a ->
         me.rerere.rikkahub.ui.pages.software.visual.TraceUi(
             id = a.id,
             title = a.title,
@@ -49,6 +50,14 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
             running = a.result == "RUNNING",
         )
     }
+    val latestFailure = orderedActivities.firstOrNull { it.result == "FAILED" }
+    val runtime = me.rerere.rikkahub.ui.pages.software.visual.HabitatRuntimeUi(
+        runningCount = orderedActivities.count { it.result == "RUNNING" },
+        latestFailureId = latestFailure?.id,
+        latestFailureTitle = latestFailure?.title,
+        latestFailureReason = latestFailure?.failureReason,
+        latestFailureAt = latestFailure?.endedAt ?: latestFailure?.startedAt,
+    )
     me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
         me.rerere.rikkahub.ui.pages.software.visual.HabitatScreen(
             traces = traces,
@@ -60,6 +69,8 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
             onBack = { nav.popBackStack() },
             statusInset = statusInset,
             bottomInset = navInset,
+            runtime = runtime,
+            onOpenRuntimeFailure = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
         )
     }
     if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
