@@ -164,6 +164,34 @@ data class UIMessage(
     }
 }
 
+val UIMessage.lifecycleState: MessageLifecycleState?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()?.state
+
+val UIMessage.isHiddenFromTimeline: Boolean
+    get() = lifecycleState == MessageLifecycleState.HIDDEN
+
+val UIMessage.isPermanentlyDeleted: Boolean
+    get() = lifecycleState == MessageLifecycleState.DELETED
+
+fun UIMessage.withLifecycleState(state: MessageLifecycleState?): UIMessage {
+    val kept = annotations.filterNot { it is UIMessageAnnotation.MessageLifecycle }
+    return copy(
+        annotations = if (state == null) kept else kept + UIMessageAnnotation.MessageLifecycle(state),
+    )
+}
+
+/**
+ * Content-free permanent-delete tombstone. Stable message identity, role and timing remain so branches/references
+ * keep their structure; user content, attachments, translation and embedded reference snapshots are removed.
+ */
+fun UIMessage.asPermanentDeleteTombstone(): UIMessage = copy(
+    parts = emptyList(),
+    annotations = listOf(UIMessageAnnotation.MessageLifecycle(MessageLifecycleState.DELETED)),
+    translation = null,
+)
+
+fun List<UIMessage>.withoutPermanentlyDeleted(): List<UIMessage> = filterNot(UIMessage::isPermanentlyDeleted)
+
 fun String.asReplyReferenceExcerpt(): String =
     replace(Regex("\\s+"), " ").trim().truncateGraphemes(
         maxGraphemes = MessageBreakConfig.REPLY_EXCERPT_MAX_GRAPHEMES,
