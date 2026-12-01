@@ -34,6 +34,9 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileTrigger
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
@@ -62,6 +65,10 @@ const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
 const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 const val REMINDER_NOTIFICATION_CHANNEL_ID = "infoset_reminders"
+const val MAILBOX_NOTIFICATION_CHANNEL_ID = "infoset_mailbox"
+const val MOMENT_POST_NOTIFICATION_CHANNEL_ID = "infoset_now_posts"
+const val MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID = "infoset_now_comments"
+const val MOMENT_REACTION_NOTIFICATION_CHANNEL_ID = "infoset_now_reactions"
 
 class RikkaHubApp : Application() {
     override fun onCreate() {
@@ -121,6 +128,7 @@ class RikkaHubApp : Application() {
         resumeMediaCreations()
         resumeMemoryConsolidation()
         resumeRecoveryScheduler(restored)
+        resumeRuntime(restored)
         resumeCrossAppIncidentRecovery(restored)
 
         // Increment launch count
@@ -180,6 +188,32 @@ class RikkaHubApp : Application() {
                 )
             }.onFailure {
                 Log.e(TAG, "resumeRecoveryScheduler failed", it)
+            }
+        }
+    }
+
+    private fun resumeRuntime(restored: Boolean) {
+        get<RuntimeReconcileCoordinator>().start()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    get<AppScope>().launch(Dispatchers.IO) {
+                        runCatching {
+                            get<ModelRoutingEngine>().reconcile(RuntimeReconcileTrigger.APP_START)
+                        }.onFailure {
+                            Log.e(TAG, "reconcileRuntimeOnForeground failed", it)
+                        }
+                    }
+                }
+            }
+        )
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                val engine = get<ModelRoutingEngine>()
+                engine.reconcile(RuntimeReconcileTrigger.PROCESS_START)
+                if (restored) engine.reconcile(RuntimeReconcileTrigger.RESTORE)
+            }.onFailure {
+                Log.e(TAG, "resumeRuntime failed", it)
             }
         }
     }
@@ -356,6 +390,35 @@ class RikkaHubApp : Application() {
             .setVibrationEnabled(true)
             .build()
         notificationManager.createNotificationChannel(reminderChannel)
+
+        val mailboxChannel = NotificationChannelCompat
+            .Builder(MAILBOX_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName("InfoSET 信箱")
+            .setVibrationEnabled(true)
+            .build()
+        notificationManager.createNotificationChannel(mailboxChannel)
+
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(MOMENT_POST_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("此刻 · 新动态")
+                .setVibrationEnabled(true)
+                .build()
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("此刻 · 评论与回复")
+                .setVibrationEnabled(true)
+                .build()
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(MOMENT_REACTION_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("此刻 · Reaction")
+                .setVibrationEnabled(false)
+                .build()
+        )
     }
 
     override fun onTerminate() {

@@ -1,0 +1,191 @@
+package me.rerere.rikkahub.ui.pages.software.visual
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** Stable keys of the home list, in order. Used to restore the anchor after returning. */
+fun homeItemKeys(moments: List<MomentUi>?, demo: List<MomentUi>): List<String> = buildList {
+    add("home")
+    add("life")
+    add("composer")
+    if (moments.isNullOrEmpty()) add("empty") else {
+        var day: String? = null
+        moments.forEach { m ->
+            val d = dayKey(m.publishedAt)
+            if (d != day) { add("day:$d"); day = d }
+            add("post:" + m.id)
+        }
+    }
+    if (demo.isNotEmpty()) {
+        add("demo-head")
+        demo.forEach { add("demo:" + it.id) }
+    }
+}
+
+class HomeComposerState(
+    val composing: Boolean,
+    val onToggle: () -> Unit,
+    val draft: String,
+    val onDraft: (String) -> Unit,
+    val publishing: Boolean,
+    val failed: Boolean,
+    val onPublish: () -> Unit,
+    val hasPhoto: Boolean = false,
+    val archive: @Composable () -> Unit = {},
+    val sharedState: @Composable () -> Unit = {},
+    val attachmentPicker: @Composable () -> Unit = {},
+)
+
+@Composable
+fun InfosetHomeScreen(
+    list: LazyListState,
+    dateLabel: String,
+    statusInset: Dp,
+    bottomInset: Dp,
+    nodes: List<HomeNode>,
+    annotations: List<Triple<HomeNode, String, String?>>,
+    caption: String,
+    moments: List<MomentUi>?,
+    timelineFailed: Boolean = false,
+    demo: List<MomentUi>,
+    composer: HomeComposerState,
+    onOpenMoment: (moment: MomentUi, photoId: String?) -> Unit,
+    onOpenChat: () -> Unit,
+    showHorizon: Boolean,
+    reveal: Float,
+    modifier: Modifier = Modifier,
+    composerField: Modifier = Modifier,
+    momentsOnly: Boolean = false,
+    life: @Composable () -> Unit = {},
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.testTag("software.timeline").fillMaxSize(),
+            state = list,
+            contentPadding = PaddingValues(bottom = when { showHorizon -> HorizonHeight + bottomInset + 24.dp; momentsOnly -> bottomInset + 24.dp; else -> 24.dp }),
+        ) {
+            item(key = "home") {
+                if (momentsOnly) Spacer(Modifier.height(statusInset)) else Column(Modifier.fillMaxWidth()) {
+                    HomeHero(dateLabel, nodes, onOpenChat, caption, statusInset, furniture = window(reveal, 0f, .7f))
+                    Spacer(Modifier.height(12.dp))
+                    HomeAnnotations(annotations, Modifier.widthIn(max = 680.dp).align(Alignment.CenterHorizontally).graphicsLayer {
+                        alpha = window(reveal, .1f, .8f)
+                        translationY = (1f - window(reveal, .1f, .8f)) * 10.dp.toPx()
+                    })
+                }
+            }
+            if (!momentsOnly) {
+                item(key = "life") {
+                    Column(
+                        Modifier.widthIn(max = 680.dp).fillMaxWidth().graphicsLayer {
+                            alpha = window(reveal, .16f, .9f)
+                            translationY = (1f - window(reveal, .16f, .9f)) * 10.dp.toPx()
+                        }
+                    ) {
+                        life()
+                    }
+                }
+            }
+            item(key = "composer") {
+                Column(
+                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp).graphicsLayer { alpha = window(reveal, .2f, 1f) },
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SectionHead("此刻", "MOMENT · 两个人各自的此刻") {
+                        QuietAction(
+                            label = if (composer.composing) "收起" else if (composer.draft.isEmpty()) "写一条" else "继续写",
+                            onClick = composer.onToggle,
+                        )
+                    }
+                    composer.sharedState()
+                    composer.archive()
+                    if (composer.composing) {
+                        MomentComposer(composer.draft, composer.onDraft, composer.publishing, composer.failed, composer.onPublish, fieldModifier = composerField, hasPhoto = composer.hasPhoto, attachmentPicker = composer.attachmentPicker)
+                    }
+                }
+            }
+            if (moments.isNullOrEmpty()) {
+                item(key = "empty") {
+                    Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp)) {
+                        IText(when { moments == null -> "正在读取动态…"; timelineFailed -> "动态暂时没有读到。"; else -> "还没有已发布的动态。" }, t.bodySmall)
+                    }
+                }
+            } else {
+                val groups = moments.groupBy { dayKey(it.publishedAt) }
+                var index = 0
+                groups.forEach { (day, rows) ->
+                    item(key = "day:$day") {
+                        DayHeader(rows.first().publishedAt, rows.size, Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp))
+                    }
+                    rows.forEachIndexed { i, m ->
+                        val order = index++
+                        item(key = "post:" + m.id) {
+                            MomentSheet(
+                                moment = m,
+                                source = ObjectSource.TIMELINE,
+                                onOpen = { photo -> onOpenMoment(m, photo) },
+                                modifier = Modifier
+                                    .widthIn(max = 680.dp)
+                                    .padding(horizontal = 22.dp)
+                                    .graphicsLayer {
+                                        val delay = minOf(order, 3) * .09f
+                                        val pr = ((reveal - delay) / (1f - delay)).coerceIn(0f, 1f)
+                                        alpha = pr
+                                        translationY = (1f - pr) * 13.dp.toPx()
+                                    }
+                                    .testTag("moment:" + m.id),
+                                first = false,
+                                last = i == rows.lastIndex,
+                            )
+                        }
+                    }
+                }
+            }
+            if (demo.isNotEmpty()) {
+                item(key = "demo-head") {
+                    Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 34.dp, bottom = 4.dp)) {
+                        SectionHead("视觉样片", "DEMO VISUAL SOURCE · 非真实动态 · 不保存") { DemoTag() }
+                        Spacer(Modifier.height(8.dp))
+                        IText("真实动态还没有照片附件时，这里用程序生成的样片演示照片从原位展开、再缩回原位。", t.bodySmall)
+                    }
+                }
+                demo.forEachIndexed { i, m ->
+                    item(key = "demo:" + m.id) {
+                        MomentSheet(
+                            moment = m,
+                            source = ObjectSource.TIMELINE,
+                            onOpen = { photo -> onOpenMoment(m, photo) },
+                            modifier = Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp).padding(top = if (i == 0) 10.dp else 0.dp).testTag("moment:" + m.id),
+                            first = i == 0,
+                            last = i == demo.lastIndex,
+                        )
+                    }
+                }
+            }
+        }
+        if (showHorizon) {
+            HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomInset).background(p.base))
+        }
+    }
+}

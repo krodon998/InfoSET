@@ -1,0 +1,237 @@
+package me.rerere.rikkahub.data.runtime
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.data.ai.UsageRecorder
+import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
+
+data class RuntimePreparedModelStep(
+    val execution: RuntimeTaskExecution,
+    val attempt: ModelAttemptFact,
+    val model: Model,
+    val providerSetting: ProviderSetting,
+    val provider: Provider<ProviderSetting>,
+)
+
+class RuntimeExecutionWaitingException(
+    val execution: RuntimeTaskExecution,
+) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}")
+
+/**
+ * The only app-layer bridge that turns a Runtime model decision into a concrete Provider call.
+ * Policy snapshots stay in [ModelRoutingEngine]; Provider authorization is checked live there.
+ */
+class RuntimeModelExecutor(
+    private val providerManager: ProviderManager,
+    private val usageRecorder: UsageRecorder,
+    private val routingEngine: ModelRoutingEngine,
+    private val runtimeFacts: RuntimeFactStore,
+) {
+    val state: StateFlow<RuntimePersistedState> get() = routingEngine.state
+
+    fun activeTask(operation: ModelOperation, checkpointRef: String): RuntimeTaskExecution? =
+        routingEngine.activeTask(operation, checkpointRef)
+
+    suspend fun claimResume(taskId: String): RuntimeTaskExecution? =
+        routingEngine.claimResume(taskId)
+
+    suspend fun prepareStep(
+        taskId: String,
+        operation: ModelOperation,
+        stepKey: String,
+        checkpointRef: String?,
+        usageTag: UsageTag,
+        preferredCandidate: ModelCandidateRef? = null,
+        requiredAbilities: Set<ModelAbility> = emptySet(),
+        requiredInputModalities: Set<Modality> = emptySet(),
+    ): RuntimePreparedModelStep {
+        routingEngine.startTask(
+            taskId = taskId,
+            operation = operation,
+            stepKey = stepKey,
+            checkpointRef = checkpointRef,
+            conversationId = usageTag.conversationId,
+            preferredCandidate = preferredCandidate,
+            requiredAbilities = requiredAbilities,
+            requiredInputModalities = requiredInputModalities,
+        )
+        val selection = routingEngine.selectNext(taskId)
+        val attempt = selection.attempt ?: throw RuntimeExecutionWaitingException(selection.task)
+        val model = selection.model ?: run {
+            routingEngine.finishAttempt(
+                attemptId = attempt.id,
+                succeeded = false,
+                failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
+            )
+            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+        }
+        val providerSetting = selection.providerSetting ?: run {
+            routingEngine.finishAttempt(
+                attemptId = attempt.id,
+                succeeded = false,
+                failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
+            )
+            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+        }
+        val provider = usageRecorder.wrap(
+            providerManager.getProviderByType(providerSetting),
+            usageTag.copy(runtimeAttemptId = attempt.id),
+        )
+        return RuntimePreparedModelStep(
+            execution = selection.task,
+            attempt = attempt,
+            model = model,
+            providerSetting = providerSetting,
+            provider = provider,
+        )
+    }
+
+    suspend fun <T> executeSingleStep(
+        taskId: String,
+        operation: ModelOperation,
+        checkpointRef: String,
+        usageTag: UsageTag,
+        preferredCandidate: ModelCandidateRef? = null,
+        requiredAbilities: Set<ModelAbility> = emptySet(),
+        requiredInputModalities: Set<Modality> = emptySet(),
+        request: suspend (RuntimePreparedModelStep) -> T,
+        commit: suspend (T) -> Unit = {},
+    ): T {
+        while (true) {
+            val prepared = prepareStep(
+                taskId = taskId,
+                operation = operation,
+                stepKey = "model:0",
+                checkpointRef = checkpointRef,
+                usageTag = usageTag,
+                preferredCandidate = preferredCandidate,
+                requiredAbilities = requiredAbilities,
+                requiredInputModalities = requiredInputModalities,
+            )
+            val value = try {
+                request(prepared)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeExecutionWaitingException) {
+                throw e
+            } catch (e: Throwable) {
+                finishFailed(prepared.attempt.id, e)
+                continue
+            }
+
+            try {
+                commit(value)
+            } catch (e: CancellationException) {
+                // Keep the attempt running: process/start recovery can safely replay from the same
+                // business checkpoint because commit completion was not observed.
+                throw e
+            } catch (e: Throwable) {
+                // The Provider call succeeded; the business projection did not. Record those facts
+                // separately instead of misclassifying the model as failed and falling back.
+                routingEngine.finishAttempt(attemptId = prepared.attempt.id, succeeded = true)
+                routingEngine.failTask(taskId, "business_commit_failed:${e::class.simpleName ?: "unknown"}")
+                throw e
+            }
+            routingEngine.finishAttempt(attemptId = prepared.attempt.id, succeeded = true)
+            routingEngine.finishTask(taskId)
+            return value
+        }
+    }
+
+    suspend fun annotateAttempt(
+        attemptId: String,
+        params: me.rerere.ai.provider.TextGenerationParams,
+    ) {
+        runtimeFacts.annotateAttempt(attemptId, params)
+    }
+
+    suspend fun finishSingleStepSucceeded(
+        taskId: String,
+        attemptId: String,
+    ) {
+        routingEngine.finishAttempt(attemptId = attemptId, succeeded = true)
+        routingEngine.finishTask(taskId)
+    }
+
+    suspend fun finishSucceeded(
+        taskId: String,
+        attemptId: String,
+        nextStepKey: String,
+    ) {
+        routingEngine.finishAttempt(attemptId = attemptId, succeeded = true)
+        routingEngine.completeStep(taskId = taskId, nextStepKey = nextStepKey)
+    }
+
+    suspend fun finishFailed(attemptId: String, error: Throwable) {
+        if (error is CancellationException) throw error
+        routingEngine.finishAttempt(
+            attemptId = attemptId,
+            succeeded = false,
+            failureKind = classifyFailure(error),
+        )
+    }
+
+    suspend fun markToolStarted(
+        taskId: String,
+        toolName: String,
+        toolKey: String,
+        autoRetryAllowed: Boolean,
+    ) = routingEngine.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+
+    suspend fun markToolFinished(taskId: String, toolKey: String) =
+        routingEngine.markToolFinished(taskId, toolKey)
+
+    suspend fun readyInterruptedTool(taskId: String) =
+        routingEngine.readyInterruptedTool(taskId)
+
+    suspend fun waitForModelDependency(
+        taskId: String,
+        dependencyTaskId: String,
+    ): RuntimeTaskExecution = routingEngine.waitForModel(
+        taskId = taskId,
+        reason = "dependency_wait:$dependencyTaskId",
+    )
+
+    suspend fun waitForTool(
+        taskId: String,
+        toolKey: String,
+        reason: String,
+        autoRetryAllowed: Boolean,
+        toolName: String? = null,
+    ): RuntimeTaskExecution = routingEngine.waitForTool(
+        taskId = taskId,
+        toolKey = toolKey,
+        reason = reason,
+        autoRetryAllowed = autoRetryAllowed,
+        toolName = toolName,
+    )
+
+    suspend fun completeTask(taskId: String) {
+        routingEngine.finishTask(taskId)
+    }
+
+    private fun classifyFailure(error: Throwable): ModelFailureKind {
+        val message = error.message.orEmpty().lowercase()
+        val type = error::class.simpleName.orEmpty().lowercase()
+        return when {
+            "401" in message || "403" in message || "auth" in type || "unauthorized" in message ->
+                ModelFailureKind.AUTH
+            "429" in message || "rate" in type || "rate limit" in message ->
+                ModelFailureKind.RATE_LIMIT
+            "timeout" in type || "network" in type || "connect" in type ||
+                "timeout" in message || "connection" in message ->
+                ModelFailureKind.NETWORK
+            "model" in message && ("unavailable" in message || "not found" in message) ->
+                ModelFailureKind.MODEL_UNAVAILABLE
+            else -> ModelFailureKind.UNKNOWN
+        }
+    }
+}

@@ -8,7 +8,10 @@ import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 @Dao
 interface UsageRecordDAO {
     @Insert
-    suspend fun insert(record: UsageRecordEntity)
+    suspend fun insert(record: UsageRecordEntity): Long
+
+    @Query("SELECT * FROM usage_record WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<UsageRecordEntity>
 
     @Query(
         "SELECT COALESCE(SUM(prompt_tokens), 0) AS promptTokens, " +
@@ -58,6 +61,20 @@ interface UsageRecordDAO {
             "GROUP BY source ORDER BY SUM(prompt_tokens + completion_tokens) DESC"
     )
     suspend fun getTotalsBySource(since: Long): List<SourceUsage>
+
+    /**
+     * Historical routing signal only. Cost is the recorded estimate, never presented as actual
+     * billing. Group by stable Provider/Model ids so same-named models do not collapse together.
+     */
+    @Query(
+        "SELECT provider_id AS providerId, model_id AS modelId, COUNT(*) AS requestCount, " +
+            "AVG(estimated_cost_micros) AS averageEstimatedCostMicros, " +
+            "AVG(duration_ms) AS averageDurationMs " +
+            "FROM usage_record WHERE created_at >= :since " +
+            "AND provider_id IS NOT NULL AND model_id IS NOT NULL " +
+            "GROUP BY provider_id, model_id"
+    )
+    suspend fun getRuntimeModelMetrics(since: Long): List<RuntimeModelMetric>
 }
 
 data class UsageTotals(
@@ -103,4 +120,13 @@ data class SourceUsage(
     val cacheWriteTokens: Long = 0,
     val reasoningTokens: Long = 0,
     val estimatedCostMicros: Long = 0,
+)
+
+
+data class RuntimeModelMetric(
+    val providerId: String,
+    val modelId: String,
+    val requestCount: Long,
+    val averageEstimatedCostMicros: Double,
+    val averageDurationMs: Double,
 )

@@ -141,6 +141,19 @@ class UIMessageSerializationTest {
     }
 
     @Test
+    fun `direct correction history survives serialization`() {
+        val original = UIMessage.user("before").withStablePartIds()
+        val corrected = original.withDirectCorrection(listOf(UIMessagePart.Text("after")), revisedAtEpochMillis = 123L)
+
+        val restored = Json.decodeFromString<UIMessage>(Json.encodeToString(corrected))
+
+        assertEquals("after", restored.toText())
+        assertEquals("before", restored.asModelHistoryVersion().toText())
+        assertEquals(original.id, restored.id)
+        assertEquals(123L, restored.messageRevision?.revisedAtEpochMillis)
+    }
+
+    @Test
     fun `legacy parts receive deterministic identities before migrated save`() {
         val messageId = Uuid.parse("00000000-0000-0000-0000-000000000123")
         val legacy = UIMessage(

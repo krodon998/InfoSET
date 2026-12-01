@@ -2,12 +2,14 @@ package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +68,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
@@ -78,12 +82,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.isEmptyUIMessage
+import me.rerere.ai.ui.partIdAt
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.MusicNote03
@@ -92,7 +97,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.model.replaceRegexes
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
@@ -121,7 +128,7 @@ fun ChatMessage(
     model: Model? = null,
     assistant: Assistant? = null,
     lastMessage: Boolean = false,
-    onFork: () -> Unit,
+    onFork: (partId: kotlin.uuid.Uuid?) -> Unit,
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
     onShare: () -> Unit,
@@ -131,12 +138,14 @@ fun ChatMessage(
     onUpdate: (MessageNode) -> Unit,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    onToggleReaction: ((partId: kotlin.uuid.Uuid?, emoji: String) -> Unit)? = null,
+    onTapAssistant: (() -> Unit)? = null,
     onTranslate: ((UIMessage, Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
-    val message = node.currentMessage.sealPrivateVaultParts()
+    val message = node.currentMessage.forOrdinaryChat(keepPendingApproval = true)
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
@@ -166,6 +175,7 @@ fun ChatMessage(
     )
     var actionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var previewTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
+    var reactionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     Column(
@@ -185,6 +195,7 @@ fun ChatMessage(
                     model = model,
                     assistant = assistant,
                     loading = loading,
+                    onDoubleTap = onTapAssistant,
                     modifier = Modifier.weight(1f)
                 )
                 ChatMessageUserAvatar(
@@ -232,6 +243,12 @@ fun ChatMessage(
             ChatMessageNerdLine(message = message)
         }
 
+        MessageReactionRow(
+            reactions = node.reactions.filter { it.messageId == message.id },
+            currentActorId = INFOSET_USER_ACTOR_ID,
+            onToggle = onToggleReaction,
+        )
+
     }
     actionTarget?.let { target ->
         ChatMessageContextMenu(
@@ -250,11 +267,22 @@ fun ChatMessage(
             onToggleFavorite = onToggleFavorite,
             onRegenerate = onRegenerate,
             onReply = { onReply(target.partIndex, target.segmentIndex) },
+            onReact = { reactionTarget = target },
             onTranslate = onTranslate?.let { { showTranslateDialog = true } },
             onEdit = onEdit,
             onDelete = onDelete,
-            onFork = onFork,
+            onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
             onDismissRequest = { actionTarget = null },
+        )
+    }
+
+    reactionTarget?.let { target ->
+        MessageReactionPicker(
+            onSelect = { emoji ->
+                onToggleReaction?.invoke(target.partIndex?.let(message::partIdAt), emoji)
+                reactionTarget = null
+            },
+            onDismissRequest = { reactionTarget = null },
         )
     }
 
@@ -279,6 +307,81 @@ fun ChatMessage(
             },
             onDismissRequest = { showTranslateDialog = false },
         )
+    }
+}
+
+private val quickReactionEmoji = listOf("💙", "🥺", "😘", "🍰", "🍦", "👏", "😂", "❤️")
+
+@Composable
+private fun MessageReactionRow(
+    reactions: List<MessageReaction>,
+    currentActorId: String,
+    onToggle: ((kotlin.uuid.Uuid?, String) -> Unit)?,
+) {
+    if (reactions.isEmpty()) return
+    val groups = reactions.groupBy { it.partId to it.emoji }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        groups.forEach { (key, values) ->
+            val selected = values.any { it.actorId == currentActorId }
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = onToggle != null) { onToggle?.invoke(key.first, key.second) },
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(999.dp),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .45f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f),
+                ),
+            ) {
+                Text(
+                    text = if (values.size > 1) "${key.second} ${values.size}" else key.second,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageReactionPicker(
+    onSelect: (String) -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 320.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 8.dp,
+        ) {
+            FlowRow(
+                modifier = Modifier.padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                quickReactionEmoji.forEach { emoji ->
+                    Surface(
+                        onClick = { onSelect(emoji) },
+                        modifier = Modifier.size(52.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(emoji, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -389,6 +492,7 @@ private fun MessagePartsBlock(
                                 key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
                                     ChatMessageToolStep(
                                         tool = step.tool,
+                                        sourceMessageId = message.id.toString(),
                                         loading = loading && !step.tool.isExecuted,
                                         assistant = assistant,
                                         onToolApproval = onToolApproval,

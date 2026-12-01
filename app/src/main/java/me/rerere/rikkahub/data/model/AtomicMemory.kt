@@ -40,9 +40,11 @@ enum class MemoryAtomState {
     ACTIVE,
     COOLING,
     DORMANT,
+    TOMBSTONED,
 }
 
 enum class MemoryRecallFilterReason {
+    SOURCE_DELETED,
     NO_LEXICAL_MATCH,
     DORMANT_WEAK_CUE,
     DIVERSITY_LIMIT,

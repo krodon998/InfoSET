@@ -8,7 +8,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
@@ -33,10 +40,35 @@ private val assetPath = Regex("""/(?:index\.html|opening\.js|scene3d\.min\.js|sc
 @Composable
 fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
     val choose by rememberUpdatedState(onChoose)
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
+    val density = LocalDensity.current
+    val statusInset = WindowInsets.statusBars.getTop(density) / density.density
     var renderer by remember { mutableStateOf<WebView?>(null) }
-    var inWorld by remember { mutableStateOf(false) }
-    BackHandler(enabled = inWorld) {
-        renderer?.evaluateJavascript("returnToObject()", null)
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    DisposableEffect(dispatcher, renderer) {
+        val web = renderer
+        val callback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web?.evaluateJavascript(
+                    "typeof route !== 'undefined' && route === 'face' && " +
+                        "(phase === 'enter' || phase === 'landing') && (returnToObject(), true)"
+                ) { handled ->
+                    if (handled != "true" && isEnabled) {
+                        isEnabled = false
+                        try {
+                            dispatcher?.onBackPressed()
+                        } finally {
+                            isEnabled = true
+                        }
+                    }
+                }
+            }
+        }
+        if (web != null) dispatcher?.addCallback(callback)
+        onDispose {
+            callback.isEnabled = false
+            callback.remove()
+        }
     }
     AndroidView(
         modifier = Modifier.fillMaxSize().navigationBarsPadding().semantics {
@@ -85,8 +117,6 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
                             when (uri.path) {
                                 "/enter/point" -> choose(false)
                                 "/enter/line" -> choose(true)
-                                "/enter/face" -> inWorld = true
-                                "/enter/back" -> inWorld = false
                             }
                         }
                         return true
@@ -99,6 +129,8 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
                 }
                 val reduced = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
                 loadUrl(Uri.Builder().scheme("https").authority(openingHost).path("/index.html")
+                    .appendQueryParameter("palette", if (dark) "night" else "day")
+                    .appendQueryParameter("statusInset", statusInset.toString())
                     .appendQueryParameter("native", "1").appendQueryParameter("reduce", if (reduced) "1" else "0").build().toString())
             }
         },

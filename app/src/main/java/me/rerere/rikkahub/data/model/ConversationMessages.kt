@@ -4,6 +4,11 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.MessageLifecycleState
+import me.rerere.ai.ui.asPermanentDeleteTombstone
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.withLifecycleState
+import me.rerere.ai.ui.withDirectCorrection
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.withoutPartIds
@@ -22,60 +27,190 @@ data class ReplyTargetLocation(
 fun Conversation.locateReplyTarget(
     reference: UIMessageAnnotation.ReplyReference,
 ): ReplyTargetLocation? {
+    return locateMessage(reference.targetMessageId)?.let { location ->
+        val message = messageNodes[location.nodeIndex].messages[location.branchIndex]
+        location.copy(partIndex = reference.targetPartId?.let(message::partIndexOf)
+            ?: reference.targetPartIndex?.takeIf { it in message.parts.indices })
+    }
+}
+
+internal fun Conversation.locateMomentOrigin(conversationId: Uuid, messageId: Uuid): ReplyTargetLocation? =
+    if (id == conversationId) locateMessage(messageId) else null
+
+private fun Conversation.locateMessage(messageId: Uuid): ReplyTargetLocation? {
     messageNodes.forEachIndexed { nodeIndex, node ->
-        val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
+        val branchIndex = node.messages.indexOfFirst { it.id == messageId }
         if (branchIndex == -1) return@forEachIndexed
         val message = node.messages[branchIndex]
-        val partIndex = reference.targetPartId
-            ?.let(message::partIndexOf)
-            ?: reference.targetPartIndex?.takeIf { it in message.parts.indices }
+        if (message.isPermanentlyDeleted) return null
         return ReplyTargetLocation(
             nodeIndex = nodeIndex,
             nodeId = node.id,
             branchIndex = branchIndex,
             messageId = message.id,
-            partIndex = partIndex,
+            partIndex = null,
         )
     }
     return null
 }
 
+/** Hide one concrete message version from the ordinary timeline without changing its content or model history. */
+internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
+    var found = false
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            if (message.id != messageId) return@map message
+            found = true
+            if (message.isPermanentlyDeleted) message else message.withLifecycleState(MessageLifecycleState.HIDDEN)
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (found) copy(messageNodes = nodes) else null
+}
+
+/** Restore a previously hidden message to the ordinary timeline. */
+internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
+    var found = false
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            if (message.id != messageId) return@map message
+            found = true
+            if (message.isPermanentlyDeleted) message else message.withLifecycleState(null)
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (found) copy(messageNodes = nodes) else null
+}
+
 /**
- * 删除一条消息：节点里没有别的分支时整个节点一起删掉，否则选中的分支向前收拢。
- * 消息不存在时返回 null。
+ * Permanently clear one message's user content while preserving its stable messageId and branch position.
+ * Reply snapshots in the same Conversation are invalidated immediately so cached excerpts cannot reveal deleted text.
  */
 internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
     val targetNodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
     if (targetNodeIndex == -1) return null
 
-    val updatedNodes = messageNodes.mapIndexedNotNull { index, node ->
-        if (index != targetNodeIndex) return@mapIndexedNotNull node
-        val nextMessages = node.messages.filterNot { it.id == messageId }
-        if (nextMessages.isEmpty()) return@mapIndexedNotNull null
-        node.copy(messages = nextMessages, selectIndex = node.selectIndex.coerceAtMost(nextMessages.lastIndex))
+    val nodes = messageNodes.mapIndexed { nodeIndex, node ->
+        node.copy(
+            messages = node.messages.map { message ->
+                when {
+                    message.id == messageId -> message.asPermanentDeleteTombstone()
+                    nodeIndex > targetNodeIndex && message.isContextCheckpoint ->
+                        message.asPermanentDeleteTombstone()
+                    else -> message.invalidateReplySnapshot(messageId)
+                }
+            },
+            reactions = node.reactions.filterNot { it.messageId == messageId },
+        )
     }
-    return copy(messageNodes = updatedNodes)
+    return copy(
+        messageNodes = nodes,
+        chatSuggestions = emptyList(),
+    )
+}
+
+/** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
+internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
+    var changed = false
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            val updated = message.invalidateReplySnapshot(targetMessageId)
+            if (updated !== message) changed = true
+            updated
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (changed) copy(messageNodes = nodes) else this
+}
+
+private fun UIMessage.invalidateReplySnapshot(targetMessageId: Uuid): UIMessage {
+    var changed = false
+    val next = annotations.map { annotation ->
+        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId == targetMessageId) {
+            if (annotation.previewSnapshot == DELETED_REPLY_PREVIEW) {
+                annotation
+            } else {
+                changed = true
+                annotation.copy(previewSnapshot = DELETED_REPLY_PREVIEW)
+            }
+        } else {
+            annotation
+        }
+    }
+    return if (changed) copy(annotations = next) else this
+}
+
+internal const val DELETED_REPLY_PREVIEW = "原文已删除"
+
+/**
+ * Add or remove one actor's emoji on a concrete message/part. Different emoji are independent, so one participant
+ * can keep several reactions at once. Repeating the same tuple toggles only that tuple off.
+ */
+internal fun Conversation.toggleMessageReaction(
+    nodeId: Uuid,
+    messageId: Uuid,
+    partId: Uuid?,
+    actorId: String,
+    actorLabel: String,
+    emoji: String,
+): Conversation {
+    val normalized = emoji.trim()
+    if (normalized.isEmpty()) return this
+    return copy(
+        messageNodes = messageNodes.map { node ->
+            if (node.id != nodeId || node.messages.none { it.id == messageId }) return@map node
+            val existing = node.reactions.indexOfFirst {
+                it.messageId == messageId &&
+                    it.partId == partId &&
+                    it.actorId == actorId &&
+                    it.emoji == normalized
+            }
+            node.copy(
+                reactions = if (existing >= 0) {
+                    node.reactions.toMutableList().also { it.removeAt(existing) }
+                } else {
+                    node.reactions + MessageReaction(
+                        messageId = messageId,
+                        partId = partId,
+                        actorId = actorId,
+                        actorLabel = actorLabel,
+                        emoji = normalized,
+                    )
+                },
+            )
+        },
+    )
 }
 
 /**
- * 用 [parts] 替换消息的内容，作为原节点的新分支；压缩检查点原地改写。消息不存在时原样返回。
+ * Direct correction: keep messageId, original createdAt and model metadata while changing only the visible projection.
+ * The original provider-history parts are retained in MessageRevision and restored by ChatRequestFactory.
  */
 internal fun Conversation.editMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
     val node = getMessageNodeByMessageId(messageId) ?: return this
     val original = node.messages.first { it.id == messageId }
     val edited = if (original.isContextCheckpoint) {
-        // 摘要原地改写：新建分支会丢掉检查点标记，删除摘要时还会露出旧版本。
         original.copy(parts = parts)
     } else {
-        UIMessage(
-            role = node.role,
-            parts = parts.withoutPartIds(),
-            annotations = original.annotations,
-            // 编辑的是原消息的内容，来源仍是生成它的模型
-            modelId = original.modelId,
-            modelSnapshot = original.modelSnapshot,
-        )
+        original.withDirectCorrection(parts)
     }
+    return upsertMessage(node.id, edited)
+}
+
+/**
+ * Branch-style edit retained for “from here” workflows: creates a new response version and leaves the original version intact.
+ */
+internal fun Conversation.editMessageAsBranch(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
+    val node = getMessageNodeByMessageId(messageId) ?: return this
+    val original = node.messages.first { it.id == messageId }
+    if (original.isContextCheckpoint) return upsertMessage(node.id, original.copy(parts = parts))
+    val edited = UIMessage(
+        role = node.role,
+        parts = parts.withoutPartIds(),
+        annotations = original.annotations.filterNot { it is UIMessageAnnotation.MessageRevision },
+        modelId = original.modelId,
+        modelSnapshot = original.modelSnapshot,
+    )
     return upsertMessage(node.id, edited)
 }
 

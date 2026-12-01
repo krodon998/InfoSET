@@ -23,27 +23,24 @@ private val MAILBOX_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 internal fun buildMailboxWriteTool(
     mailboxLetterDAO: MailboxLetterDAO,
     nowMillis: () -> Long = System::currentTimeMillis,
+    onScheduled: suspend () -> Unit = {},
 ): Tool = Tool(
     name = "mailbox_write_letter",
     description = """
         Place a private letter in the user's InfoSET mailbox for a future date.
         Use this only when deliberately sending words that should arrive later.
-        The user can see that a letter is waiting, while its title and contents remain hidden until unlock_at.
+        The user can see that a letter is waiting, while its contents remain hidden until the recipient manually opens the letter after unlock_at.
+        New letters contain plain text only; media and rich objects belong in Moment posts instead.
         Date-only and offset-free values use Asia/Shanghai time. The result never repeats the private letter body.
-        After scheduling, do not quote or summarize the title or body in chat; only say that the letter was sealed.
+        After scheduling, do not quote or summarize the body in chat; only say that the letter was sealed.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("title", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 120)
-                    put("description", "Title revealed only after the letter arrives.")
-                })
                 put("body", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 12000)
-                    put("description", "Private letter body, hidden until the unlock time.")
+                    put("description", "Plain text body, readable only after manual opening in the mailbox.")
                 })
                 put("unlock_at", buildJsonObject {
                     put("type", "string")
@@ -53,60 +50,37 @@ internal fun buildMailboxWriteTool(
                             "Dates and local date-times use Asia/Shanghai."
                     )
                 })
-                put("summary", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 240)
-                    put("description", "Optional short summary shown after arrival.")
-                })
-                put("salutation", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 160)
-                    put("description", "Optional greeting shown inside the opened letter.")
-                })
-                put("signature", buildJsonObject {
-                    put("type", "string")
-                    put("maxLength", 160)
-                    put("description", "Optional sign-off shown inside the opened letter.")
-                })
                 put("source_ref", buildJsonObject {
                     put("type", "string")
                     put("maxLength", 512)
                     put("description", "Optional stable source reference for later tracing.")
                 })
             },
-            required = listOf("title", "body", "unlock_at"),
+            required = listOf("body", "unlock_at"),
         )
     },
     execute = { args ->
         val params = args.jsonObject
-        val title = params.string("title")?.trim()
         val body = params.string("body")
         val unlockRaw = params.string("unlock_at")?.trim()
 
-        if (title.isNullOrEmpty() || body.isNullOrBlank() || unlockRaw.isNullOrEmpty()) {
+        if (body.isNullOrBlank() || unlockRaw.isNullOrEmpty()) {
             return@Tool mailboxToolResult(
                 error = "MISSING_REQUIRED",
-                message = "title, body, and unlock_at are required.",
+                message = "body and unlock_at are required.",
             )
         }
-        if (title.length > 120 || body.length > 12000) {
+        if (body.length > 12000) {
             return@Tool mailboxToolResult(
                 error = "CONTENT_TOO_LONG",
-                message = "title must be at most 120 characters and body at most 12000 characters.",
+                message = "body must be at most 12000 characters.",
             )
         }
 
-        val summary: String?
-        val salutation: String?
-        val signature: String?
-        val sourceRef: String?
-        try {
-            summary = params.optionalString("summary", 240)
-            salutation = params.optionalString("salutation", 160)
-            signature = params.optionalString("signature", 160)
-            sourceRef = params.optionalString("source_ref", 512)
+        val sourceRef = try {
+            params.optionalString("source_ref", 512)
         } catch (e: IllegalArgumentException) {
-            return@Tool mailboxToolResult("CONTENT_TOO_LONG", e.message ?: "Optional content is too long.")
+            return@Tool mailboxToolResult("CONTENT_TOO_LONG", e.message ?: "source_ref is too long.")
         }
 
         val unlockAt = try {
@@ -123,11 +97,11 @@ internal fun buildMailboxWriteTool(
         mailboxLetterDAO.insert(
             MailboxLetterEntity(
                 id = id,
-                title = title,
-                summary = summary,
-                salutation = salutation,
+                title = "未来信",
+                summary = null,
+                salutation = null,
                 body = body,
-                signature = signature,
+                signature = null,
                 unlockAt = unlockAt,
                 writtenAt = writtenAt,
                 openedAt = null,
@@ -135,6 +109,7 @@ internal fun buildMailboxWriteTool(
                 sourceRef = sourceRef,
             )
         )
+        onScheduled()
 
         listOf(
             UIMessagePart.Text(
@@ -147,6 +122,86 @@ internal fun buildMailboxWriteTool(
         )
     },
 )
+
+
+internal fun buildMailboxOpenTool(
+    mailboxLetterDAO: MailboxLetterDAO,
+    recipientId: String,
+    nowMillis: () -> Long = System::currentTimeMillis,
+): Tool {
+    require(recipientId.isNotBlank()) { "recipientId must not be blank" }
+    return Tool(
+        name = "mailbox_open_letter",
+        description = """
+            Open one future letter addressed to you by its stable letter_id.
+            Before unlock_at, this returns only a sealed status and the delivery time.
+            On or after unlock_at, calling this tool is your deliberate opening action: openedAt is recorded
+            and the plain-text body is returned. It cannot read letters addressed to another assistant.
+        """.trimIndent().replace("\n", " "),
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("letter_id", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Stable mailbox letter id.")
+                    })
+                },
+                required = listOf("letter_id"),
+            )
+        },
+        execute = { args ->
+            val id = args.jsonObject.string("letter_id")?.trim().orEmpty()
+            if (id.isEmpty()) {
+                return@Tool mailboxToolResult("MISSING_REQUIRED", "letter_id is required.")
+            }
+
+            val availability = mailboxLetterDAO.getRecipientAvailability(id, recipientId)
+                ?: return@Tool listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "unavailable")
+                            put("id", id)
+                        }.toString()
+                    )
+                )
+
+            val now = nowMillis()
+            if (availability.unlockAt > now) {
+                return@Tool listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "sealed")
+                            put("id", id)
+                            put("unlock_at", Instant.ofEpochMilli(availability.unlockAt).atZone(MAILBOX_ZONE).toString())
+                        }.toString()
+                    )
+                )
+            }
+
+            val opened = mailboxLetterDAO.open(id, now, recipientId)
+                ?: return@Tool listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "unavailable")
+                            put("id", id)
+                        }.toString()
+                    )
+                )
+
+            listOf(
+                UIMessagePart.Text(
+                    buildJsonObject {
+                        put("status", "opened")
+                        put("id", opened.id)
+                        put("unlock_at", Instant.ofEpochMilli(opened.unlockAt).atZone(MAILBOX_ZONE).toString())
+                        put("opened_at", Instant.ofEpochMilli(opened.openedAt ?: now).atZone(MAILBOX_ZONE).toString())
+                        put("body", opened.body)
+                    }.toString()
+                )
+            )
+        },
+    )
+}
 
 internal fun parseMailboxUnlockAt(value: String): Long {
     value.toLongOrNull()?.let { return it }

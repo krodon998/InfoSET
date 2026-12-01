@@ -11,9 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.REMINDER_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.db.entity.ReminderScheduleEntity
+import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
@@ -73,10 +75,46 @@ class AndroidReminderNotifier(
     }
 }
 
+class AndroidMailboxLetterNotifier(
+    private val context: Context,
+) : MailboxLetterNotifier {
+    override fun notify(): Boolean {
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            MAILBOX_READY_NOTIFICATION_ID,
+            Intent(context, RouteActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return context.sendNotification(
+            channelId = MAILBOX_NOTIFICATION_CHANNEL_ID,
+            notificationId = MAILBOX_READY_NOTIFICATION_ID,
+        ) {
+            title = "InfoSET 信箱"
+            content = "有一封可以拆开的信"
+            autoCancel = true
+            category = NotificationCompat.CATEGORY_MESSAGE
+            visibility = NotificationCompat.VISIBILITY_PRIVATE
+            this.contentIntent = contentIntent
+            useDefaults = true
+        }
+    }
+
+    private companion object {
+        const val MAILBOX_READY_NOTIFICATION_ID = 4517
+    }
+}
+
 class AndroidRuntimePermissionGate(
     private val context: Context,
 ) : RuntimePermissionGate {
     override fun missingPermission(reminder: ReminderScheduleEntity): String? =
+        if (NotificationUtil.hasNotificationPermission(context)) {
+            null
+        } else {
+            Manifest.permission.POST_NOTIFICATIONS
+        }
+
+    override fun missingMailboxNotificationPermission(): String? =
         if (NotificationUtil.hasNotificationPermission(context)) {
             null
         } else {

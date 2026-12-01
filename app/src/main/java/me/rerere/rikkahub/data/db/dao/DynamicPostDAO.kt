@@ -16,28 +16,74 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 data class PublishedMomentRow(
     @Embedded val post: DynamicPostEntity,
     val commentCount: Int,
+    val reactionCount: Int,
+    val viewerReacted: Boolean,
+    @Relation(parentColumn = "id", entityColumn = "post_id")
+    val objects: List<DynamicPostObjectEntity> = emptyList(),
 )
 
 data class PublishedDiscussion(
     @Embedded val post: DynamicPostEntity,
     @Relation(parentColumn = "id", entityColumn = "post_id")
     val interactions: List<DynamicPostInteractionEntity>,
+    @Relation(parentColumn = "id", entityColumn = "post_id")
+    val objects: List<DynamicPostObjectEntity> = emptyList(),
+)
+
+data class ChatMomentPreview(val state: String, val body: String?)
+
+data class MomentNotificationSummary(
+    val newPosts: Int,
+    val comments: Int,
+    val reactions: Int,
+) {
+    val total: Int get() = newPosts + comments + reactions
+}
+
+data class MomentNotificationRow(
+    val id: String,
+    val postId: String,
+    val kind: String,
+    val actorLabel: String,
+    val createdAt: Long,
 )
 
 @Dao
 interface DynamicPostDAO {
+    @Transaction
     @Query("""
         SELECT p.*, (
             SELECT COUNT(*) FROM dynamic_post_interaction i
             WHERE i.post_id = p.id AND i.type IN ('COMMENT', 'REPLY') AND i.deleted_at IS NULL
-        ) AS commentCount
+        ) AS commentCount,
+        (SELECT COUNT(*) FROM dynamic_post_interaction i
+         WHERE i.post_id = p.id AND i.type = 'REACTION') AS reactionCount,
+        EXISTS(SELECT 1 FROM dynamic_post_interaction i
+               WHERE i.post_id = p.id AND i.type = 'REACTION' AND i.actor_id = :viewerId) AS viewerReacted
         FROM dynamic_post p WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id = p.id
+            AND m.source_app_id = 'infoset.now' AND m.source_object_type = 'post')
         ORDER BY p.published_at DESC, p.created_at DESC, p.id DESC LIMIT :limit
     """)
-    fun observePublishedRows(limit: Int): Flow<List<PublishedMomentRow>>
+    fun observePublishedRows(limit: Int, viewerId: String): Flow<List<PublishedMomentRow>>
+
+    @Query("""
+        SELECT CASE WHEN marker.state = 'DELETED' OR p.deleted_at IS NOT NULL OR p.status = 'DELETED' THEN 'DELETED'
+                    WHEN marker.state IS NOT NULL OR p.id IS NULL THEN 'UNAVAILABLE'
+                    WHEN p.status = 'PUBLISHED' THEN 'AVAILABLE' ELSE 'RESTRICTED' END AS state,
+               CASE WHEN marker.state IS NULL AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                    THEN substr(p.body, 1, 160) END AS body
+        FROM (SELECT :postId AS id) target
+        LEFT JOIN dynamic_post p ON p.id = target.id
+        LEFT JOIN object_source_state marker ON marker.source_object_id = target.id
+            AND marker.source_app_id = 'infoset.now' AND marker.source_object_type = 'post'
+    """)
+    fun observeChatMoment(postId: String): Flow<ChatMomentPreview>
 
     @Transaction
-    @Query("SELECT * FROM dynamic_post WHERE id = :postId AND status = 'PUBLISHED' AND deleted_at IS NULL")
+    @Query("""SELECT * FROM dynamic_post WHERE id = :postId AND status = 'PUBLISHED' AND deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM object_source_state WHERE source_object_id = :postId
+            AND source_app_id = 'infoset.now' AND source_object_type = 'post')""")
     fun observePublishedDiscussion(postId: String): Flow<PublishedDiscussion?>
 
     @Insert
@@ -63,6 +109,72 @@ interface DynamicPostDAO {
             "ORDER BY published_at DESC, created_at DESC LIMIT :limit"
     )
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>>
+
+    @Query("""
+        SELECT
+            (
+                SELECT COUNT(*) FROM dynamic_post p
+                WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                  AND p.author_id != :viewerId
+                  AND COALESCE(p.published_at, p.created_at) > :since
+            ) AS newPosts,
+            (
+                SELECT COUNT(*) FROM dynamic_post_interaction i
+                JOIN dynamic_post p ON p.id = i.post_id
+                LEFT JOIN dynamic_post_interaction parent ON parent.id = i.parent_interaction_id
+                WHERE i.type IN ('COMMENT','REPLY')
+                  AND i.deleted_at IS NULL
+                  AND i.actor_id != :viewerId
+                  AND i.created_at > :since
+                  AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                  AND (p.author_id = :viewerId OR parent.actor_id = :viewerId)
+            ) AS comments,
+            (
+                SELECT COUNT(*) FROM dynamic_post_interaction i
+                JOIN dynamic_post p ON p.id = i.post_id
+                WHERE i.type = 'REACTION'
+                  AND i.actor_id != :viewerId
+                  AND i.created_at > :since
+                  AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+                  AND p.author_id = :viewerId
+            ) AS reactions
+    """)
+    fun observeNotificationSummary(viewerId: String, since: Long): Flow<MomentNotificationSummary>
+
+    @Query("""
+        SELECT p.id AS id,
+               p.id AS postId,
+               'NEW_POST' AS kind,
+               p.author_label AS actorLabel,
+               COALESCE(p.published_at, p.created_at) AS createdAt
+        FROM dynamic_post p
+        WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+          AND p.author_id != :viewerId
+        UNION ALL
+        SELECT i.id AS id,
+               i.post_id AS postId,
+               CASE
+                   WHEN i.type = 'REACTION' THEN 'REACTION'
+                   WHEN i.type = 'REPLY' THEN 'REPLY'
+                   ELSE 'COMMENT'
+               END AS kind,
+               i.actor_label AS actorLabel,
+               i.created_at AS createdAt
+        FROM dynamic_post_interaction i
+        JOIN dynamic_post p ON p.id = i.post_id
+        LEFT JOIN dynamic_post_interaction parent ON parent.id = i.parent_interaction_id
+        WHERE i.deleted_at IS NULL
+          AND i.actor_id != :viewerId
+          AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+          AND (
+              (i.type = 'REACTION' AND p.author_id = :viewerId)
+              OR
+              (i.type IN ('COMMENT','REPLY') AND (p.author_id = :viewerId OR parent.actor_id = :viewerId))
+          )
+        ORDER BY createdAt DESC
+        LIMIT :limit
+    """)
+    fun observeNotificationRows(viewerId: String, limit: Int = 100): Flow<List<MomentNotificationRow>>
 
     @Query(
         "SELECT * FROM dynamic_post WHERE status = 'DRAFT' AND author_id = :authorId " +
@@ -256,9 +368,17 @@ interface DynamicPostDAO {
         postId: String,
         actorId: String,
         type: String,
+        toggleIfCurrent: Boolean,
     ) {
+        val post = getPost(postId)
+        check(post?.status == DynamicPostStatuses.PUBLISHED && post.deletedAt == null)
+        val remove = toggleIfCurrent && when (type) {
+            DynamicPostInteractionTypes.REACTION -> getReaction(postId, actorId)?.value == interaction?.value
+            DynamicPostInteractionTypes.FAVORITE -> hasFavorite(postId, actorId)
+            else -> error("Unsupported toggle")
+        }
         deleteActorInteraction(postId, actorId, type)
-        interaction?.let { insertInteraction(it) }
+        if (!remove && interaction != null) insertInteraction(interaction)
     }
 
     @Transaction

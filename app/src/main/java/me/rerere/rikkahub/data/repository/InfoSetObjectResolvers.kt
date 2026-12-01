@@ -5,6 +5,8 @@ import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 
 object InfoSetObjectTypes {
+    const val TODO_APP = "infoset.todo"
+    const val TASK = "task"
     const val NOW_APP = "infoset.now"
     const val NOW_POST = "post"
     const val MAILBOX_APP = "infoset.mailbox"
@@ -20,7 +22,7 @@ class DynamicPostObjectResolver(
     override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
         val post = dao.getPost(ref.objectId) ?: return null
         if (post.deletedAt != null || post.status == DynamicPostStatuses.DELETED) {
-            return ObjectResolution(ref, ObjectAvailability.DELETED, "已删除", updatedAt = post.updatedAt)
+            return ObjectResolution(ref, ObjectAvailability.DELETED, "动态已删除", summary = null, updatedAt = post.updatedAt)
         }
         if (
             requestingActorId != INFOSET_USER_ACTOR_ID &&
@@ -51,7 +53,7 @@ class MailboxLetterObjectResolver(
         if (requestingActorId != INFOSET_USER_ACTOR_ID || availability.unlockAt > now) {
             return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
         }
-        val letter = dao.getUnlocked(ref.objectId, now) ?: return null
+        val letter = dao.getOpened(ref.objectId, now) ?: return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
         return ObjectResolution(
             ref = ref,
             availability = ObjectAvailability.AVAILABLE,
@@ -59,5 +61,20 @@ class MailboxLetterObjectResolver(
             summary = letter.summary,
             updatedAt = letter.openedAt ?: letter.unlockAt,
         )
+    }
+}
+
+class TaskObjectResolver(private val dao: me.rerere.rikkahub.data.db.dao.TaskDAO) : ObjectSourceResolver {
+    override val sourceAppId = InfoSetObjectTypes.TODO_APP
+    override val objectType = InfoSetObjectTypes.TASK
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val task = dao.owned(requestingActorId, ref.objectId) ?: return null
+        return when {
+            task.deletedAt != null -> ObjectResolution(ref, ObjectAvailability.DELETED, "已删除")
+            task.archivedAt != null -> ObjectResolution(ref, ObjectAvailability.RESTRICTED, "暂不可访问")
+            else -> ObjectResolution(ref, ObjectAvailability.AVAILABLE, task.title,
+                if (task.completedAt == null) "未完成" else "已完成")
+        }
     }
 }

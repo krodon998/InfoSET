@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.db
 
+import me.rerere.rikkahub.data.db.dao.TaskDAO
+import me.rerere.rikkahub.data.db.entity.TaskEntity
 import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
@@ -13,9 +15,11 @@ import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
 import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.dao.FolderDAO
 import me.rerere.rikkahub.data.db.dao.GenMediaDAO
+import me.rerere.rikkahub.data.db.dao.HabitatRoomDAO
 import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
+import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
@@ -43,9 +47,15 @@ import me.rerere.rikkahub.data.db.entity.FolderEntity
 import me.rerere.rikkahub.data.db.entity.GenMediaEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomLayoutEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectLinkEntity
+import me.rerere.rikkahub.data.db.entity.HabitatRoomPlacementEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationNodeEntity
@@ -89,6 +99,8 @@ import me.rerere.rikkahub.utils.JsonInstant
         UsageRecordEntity::class,
         MailboxLetterEntity::class,
         MemoryAtomEntity::class,
+        MemoryGalaxyEntity::class,
+        MemoryGalaxyMembershipEntity::class,
         MemoryRecallTraceEntity::class,
         MemoryRecallCandidateEntity::class,
         ActorCapabilityGrantEntity::class,
@@ -96,6 +108,8 @@ import me.rerere.rikkahub.utils.JsonInstant
         GitHubRepositoryBindingEntity::class,
         ActivityJournalEntity::class,
         SharedStateEventEntity::class,
+        TaskEntity::class,
+        me.rerere.rikkahub.data.db.entity.TaskTransition::class,
         DynamicPostEntity::class,
         DynamicPostObjectEntity::class,
         DynamicPostInteractionEntity::class,
@@ -111,8 +125,12 @@ import me.rerere.rikkahub.utils.JsonInstant
         SchedulerCheckpointEntity::class,
         SchedulerDependencyEntity::class,
         ReminderDeliveryEventEntity::class,
+        HabitatRoomLayoutEntity::class,
+        HabitatRoomObjectEntity::class,
+        HabitatRoomPlacementEntity::class,
+        HabitatRoomObjectLinkEntity::class,
     ],
-    version = 47,
+    version = 52,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -148,6 +166,10 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 44, to = 45),
         AutoMigration(from = 45, to = 46),
         AutoMigration(from = 46, to = 47),
+        AutoMigration(from = 47, to = 48),
+        AutoMigration(from = 48, to = 49),
+        AutoMigration(from = 49, to = 50),
+        AutoMigration(from = 50, to = 51),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -180,9 +202,13 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun memoryAtomDao(): MemoryAtomDAO
 
+    abstract fun memoryGalaxyDao(): MemoryGalaxyDAO
+
     abstract fun daddyHomeDao(): DaddyHomeDAO
 
     abstract fun sharedStateDao(): SharedStateDAO
+
+    abstract fun taskDao(): TaskDAO
 
     abstract fun dynamicPostDao(): DynamicPostDAO
 
@@ -193,6 +219,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun navigationOriginDao(): NavigationOriginDAO
 
     abstract fun recoveryScheduleDao(): RecoveryScheduleDAO
+
+    abstract fun habitatRoomDao(): HabitatRoomDAO
 }
 
 object TokenUsageConverter {

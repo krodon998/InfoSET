@@ -160,6 +160,8 @@ fun ChatDrawerContent(
     // 文件夹相关状态
     var showMoveToFolderSheet by remember { mutableStateOf(false) }
     var conversationToMoveFolder by remember { mutableStateOf<Conversation?>(null) }
+    var conversationToRename by remember { mutableStateOf<Conversation?>(null) }
+    var renameConversationText by remember { mutableStateOf("") }
     val folderSheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var folderToRename by remember { mutableStateOf<Folder?>(null) }
@@ -323,6 +325,10 @@ fun ChatDrawerContent(
                 onRegenerateTitle = {
                     vm.generateTitle(it, true)
                 },
+                onRename = {
+                    conversationToRename = it
+                    renameConversationText = it.title
+                },
                 onDelete = {
                     scope.launch {
                         vm.deleteConversation(it).join()
@@ -462,6 +468,33 @@ fun ChatDrawerContent(
                 )
             }
         }
+    }
+
+    conversationToRename?.let { conversation ->
+        AlertDialog(
+            onDismissRequest = { conversationToRename = null },
+            title = { Text("重命名会话 / 分支") },
+            text = {
+                OutlinedTextField(
+                    value = renameConversationText,
+                    onValueChange = { renameConversationText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.updateTitle(conversation.id, renameConversationText)
+                        conversationToRename = null
+                    },
+                    enabled = renameConversationText.isNotBlank(),
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { conversationToRename = null }) { Text("取消") }
+            },
+        )
     }
 
     // 昵称编辑对话框

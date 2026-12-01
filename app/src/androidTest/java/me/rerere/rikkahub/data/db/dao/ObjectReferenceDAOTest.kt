@@ -39,7 +39,8 @@ class ObjectReferenceDAOTest {
         repository = ObjectReferenceRepository(
             dao = database.objectReferenceDao(),
             resolverRegistry = ObjectSourceResolverRegistry(
-                listOf(DynamicPostObjectResolver(database.dynamicPostDao()))
+                listOf(DynamicPostObjectResolver(database.dynamicPostDao()),
+                    me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver(database.mailboxLetterDao()))
             ),
         )
     }
@@ -90,14 +91,47 @@ class ObjectReferenceDAOTest {
         assertEquals("before", before.summary)
 
         assertEquals(1, database.dynamicPostDao().editPublishedBody("post-1", "assistant:aire", "after", 200))
+        val dao = database.dynamicPostDao()
+        assertEquals("after", dao.observeChatMoment(ref.objectId).first().body)
+        dao.archive(ref.objectId, "assistant:aire", 201, 201)
+        assertNull(dao.observeChatMoment(ref.objectId).first().body)
+        assertNull(dao.observePublishedDiscussion(ref.objectId).first())
+        dao.restoreArchive(ref.objectId, "assistant:aire", 202)
+        assertEquals("after", dao.observeChatMoment(ref.objectId).first().body)
+        repository.markUnrestored(ref, now = 203)
+        assertNull(dao.observeChatMoment(ref.objectId).first().body)
+        assertNull(dao.observePublishedDiscussion(ref.objectId).first())
+        repository.markAvailable(ref)
         val after = repository.resolve(ref, INFOSET_USER_ACTOR_ID)
         assertEquals("after", after.summary)
-        assertEquals(200L, after.updatedAt)
+        assertEquals(202L, after.updatedAt)
+        repository.markDeleted(ref, now = 204)
+        val deleted = dao.observeChatMoment(ref.objectId).first()
+        assertEquals("DELETED", deleted.state)
+        assertNull(deleted.body)
+        assertNull(dao.observeChatMoment("missing").first().body)
     }
 
     @Test
     fun lifecycleMarkersAndActorPolicyProduceSafePlaceholders() = runBlocking {
+        val letters = database.mailboxLetterDao()
+        val mail = ObjectRef(InfoSetObjectTypes.MAILBOX_APP, InfoSetObjectTypes.MAILBOX_LETTER, "fixture-letter")
+        letters.insert(me.rerere.rikkahub.data.db.entity.MailboxLetterEntity(
+            mail.objectId, "合成标题", null, null, "合成正文", null, 101L, 100L, null, "ai", null))
+        val reference = me.rerere.rikkahub.ui.pages.mailbox.openedMailboxReference(database, repository, mail.objectId)
+        assertNull(reference.first())
+        assertNull(letters.getOpened(mail.objectId, 102L))
+        letters.open(mail.objectId, 102L)
+        assertEquals("合成正文", reference.first()?.body)
+        assertEquals(ObjectAvailability.RESTRICTED, repository.resolve(mail, "assistant:other").availability)
+        repository.markUnrestored(mail)
+        assertNull(reference.first())
+        repository.markAvailable(mail)
+        assertEquals(102L, reference.first()?.openedAt)
+        repository.markDeleted(mail)
+        assertNull(reference.first())
         insertPost("post-1", "secret", status = DynamicPostStatuses.DRAFT)
+        assertNull(database.dynamicPostDao().observeChatMoment(ref.objectId).first().body)
         val restricted = repository.resolve(ref, "assistant:other")
         assertEquals(ObjectAvailability.RESTRICTED, restricted.availability)
         assertNull(restricted.summary)

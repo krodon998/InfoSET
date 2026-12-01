@@ -11,16 +11,20 @@ import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
-import me.rerere.ai.agent.withRetry
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.coerceReasoningLevel
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.withoutPermanentlyDeleted
+import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
@@ -44,6 +48,8 @@ import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transformThinkTags
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
@@ -58,6 +64,8 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -94,6 +102,7 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val sharedStateRepository: SharedStateRepository,
+    private val runtimeModelExecutor: RuntimeModelExecutor,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
 ) {
@@ -124,7 +133,7 @@ class ChatRequestFactory(
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val memoryId = assistant.memoryId
         val legacyMemories = if (assistant.enableMemory) memoryRepository.getFiles(memoryId) else emptyList()
-        val recallQuery = conversation.currentMessages.lastOrNull {
+        val recallQuery = conversation.currentMessages.withoutPermanentlyDeleted().lastOrNull {
             it.role == MessageRole.USER && !it.isContextCheckpoint
         }
         var atoms = if (assistant.enableMemory) atomicMemoryRepository.getAtoms(memoryId) else emptyList()
@@ -185,6 +194,10 @@ class ChatRequestFactory(
         processingStatus: MutableStateFlow<String?>,
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
+        runtimeTaskId: String? = null,
+        runtimeCheckpointRef: String? = null,
+        onRuntimeModelSelected: (RuntimePreparedModelStep) -> Unit = {},
+        commitRuntimeState: suspend (UIMessage) -> Unit = {},
     ): Pair<AgentRequest, AgentHooks> {
         val request = AgentRequest(
             provider = usageRecorder.wrap(
@@ -195,24 +208,102 @@ class ChatRequestFactory(
             messages = messages,
             tools = turn.tools,
             stream = turn.assistant.streamOutput,
-            retry = turn.settings.retryPolicy(),
+            // Runtime fallback treats each exhausted Provider request as one ModelAttempt. Legacy
+            // callers keep the existing network retry policy.
+            retry = if (runtimeTaskId == null) turn.settings.retryPolicy() else RetryPolicy.NONE,
+            runtimeTaskId = runtimeTaskId,
         )
+        var routedAttemptId: String? = null
+        var routedStepIndex = 0
+        var activeTurn = turn
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
-                Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                if (runtimeTaskId == null) {
+                    activeTurn = turn
+                    Log.i(TAG, "prepareStep: ${turn.model.id}")
+                    return buildStep(turn, messages, processingStatus)
+                }
+                val prepared = runtimeModelExecutor.prepareStep(
+                    taskId = runtimeTaskId,
+                    operation = ModelOperation.CHAT,
+                    stepKey = "model:$routedStepIndex",
+                    checkpointRef = runtimeCheckpointRef,
+                    usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+                    preferredCandidate = ModelCandidateRef(turn.providerSetting.id, turn.model.id),
+                    requiredAbilities = if (turn.tools.isEmpty()) emptySet() else setOf(ModelAbility.TOOL),
+                    requiredInputModalities = if (messages.any { message ->
+                            message.parts.any { it is UIMessagePart.Image }
+                        }
+                    ) setOf(Modality.IMAGE) else emptySet(),
+                )
+                routedStepIndex = prepared.execution.currentStepKey
+                    .substringAfter("model:", missingDelimiterValue = "")
+                    .toIntOrNull()
+                    ?: routedStepIndex
+                routedAttemptId = prepared.attempt.id
+                activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                onRuntimeModelSelected(prepared)
+                Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
+                val step = buildStep(activeTurn, messages, processingStatus)
+                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, step.params)
+                return step.copy(
+                    provider = prepared.provider,
+                    providerSetting = prepared.providerSetting,
+                )
+            }
+
+            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
+                if (runtimeTaskId == null) return false
+                val attemptId = routedAttemptId ?: return false
+                runtimeModelExecutor.finishFailed(attemptId, error)
+                routedAttemptId = null
+                // Re-enter prepareStep at the same boundary. Failed candidates are excluded by
+                // Runtime for the current epoch; exhaustion becomes waitingModel.
+                return true
+            }
+
+            override suspend fun onStepCommitted(message: UIMessage) {
+                val taskId = runtimeTaskId ?: return
+                val attemptId = routedAttemptId ?: return
+                commitRuntimeState(message)
+                routedStepIndex += 1
+                runtimeModelExecutor.finishSucceeded(
+                    taskId = taskId,
+                    attemptId = attemptId,
+                    nextStepKey = "model:$routedStepIndex",
+                )
+                routedAttemptId = null
+            }
+
+            override suspend fun onToolExecutionStarted(
+                toolName: String,
+                toolKey: String,
+                autoRetryAllowed: Boolean,
+            ) {
+                val taskId = runtimeTaskId ?: return
+                runtimeModelExecutor.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+            }
+
+            override suspend fun onToolExecutionCommitted(
+                message: UIMessage,
+                toolName: String,
+                toolKey: String,
+            ) {
+                val taskId = runtimeTaskId ?: return
+                commitRuntimeState(message)
+                runtimeModelExecutor.markToolFinished(taskId, toolKey)
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
                 message.transformNewParts(newPartsFrom) {
-                    it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.visualTransforms(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
                 }
 
             override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                 message.transformNewParts(newPartsFrom) {
-                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.transforms(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
+                        .visualTransforms(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
+                        .onGenerationFinish(outputTransformers, context, activeTurn.model, activeTurn.assistant, activeTurn.settings)
                 }
 
             override suspend fun pendingParts() = takePendingParts()
@@ -233,11 +324,21 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         compressPrompt: String,
+        runtimeCheckpointRef: String,
+        commit: suspend (String) -> Unit,
     ): String {
         // 组装请求要把全部历史过一遍输入转换器，长对话要算好几秒：不能放在调用方的主线程上，
         // 这段纯计算里也检查不到取消。放进独立的协程，调用方取消时 await 立刻返回、不用等它算完；
-        // 没算完的那份同时被取消，在下一个挂起点停下，最迟在发出请求之前
-        val work = CoroutineScope(Dispatchers.IO).async { requestCompressionSummary(turn, messages, compressPrompt) }
+        // 没算完的那份同时被取消，在下一个挂起点停下，最迟在发出请求之前。
+        val work = CoroutineScope(Dispatchers.IO).async {
+            requestCompressionSummary(
+                turn = turn,
+                messages = messages,
+                compressPrompt = compressPrompt,
+                runtimeCheckpointRef = runtimeCheckpointRef,
+                commit = commit,
+            )
+        }
         return try {
             work.await()
         } finally {
@@ -249,30 +350,38 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         compressPrompt: String,
+        runtimeCheckpointRef: String,
+        commit: suspend (String) -> Unit,
     ): String {
-        val (requestMessages, params) = buildStep(
-            turn = turn,
-            messages = messages,
-            contextTokenBudgetOverride = turn.model.contextLength.takeIf { it > 0 },
+        val preferred = ModelCandidateRef(turn.providerSetting.id, turn.model.id)
+        return runtimeModelExecutor.executeSingleStep(
+            taskId = runtimeCheckpointRef,
+            operation = ModelOperation.COMPRESSION,
+            checkpointRef = runtimeCheckpointRef,
+            usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
+            preferredCandidate = preferred,
+            requiredAbilities = if (turn.tools.isEmpty()) emptySet() else setOf(ModelAbility.TOOL),
+            request = { prepared ->
+                val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                val (requestMessages, params) = buildStep(
+                    turn = activeTurn,
+                    messages = messages,
+                    contextTokenBudgetOverride = prepared.model.contextLength.takeIf { it > 0 },
+                )
+                val requestParams = params.copy(maxTokens = null)
+                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
+                // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法。
+                val result = prepared.provider.generateText(
+                    providerSetting = prepared.providerSetting,
+                    messages = requestMessages + UIMessage.user(compressPrompt),
+                    params = requestParams,
+                )
+                val summary = result.message.compressionSummaryOrNull()
+                    ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
+                summary.ifBlank { error("Failed to generate compressed summary") }
+            },
+            commit = commit,
         )
-        // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法
-        val result = withRetry(
-            policy = turn.settings.retryPolicy(),
-            onRetry = { Log.w(TAG, "Compression request failed, retrying in ${it.delay}", it.cause) },
-        ) {
-            usageRecorder.wrap(
-                providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
-            ).generateText(
-                providerSetting = turn.providerSetting,
-                messages = requestMessages + UIMessage.user(compressPrompt),
-                // 助手的输出上限是给聊天回复定的，结构化摘要写不完会被截断；max_tokens 不属于请求前缀，改了不影响缓存
-                params = params.copy(maxTokens = null),
-            )
-        }
-        val summary = result.message.compressionSummaryOrNull()
-            ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
-        return summary.ifBlank { error("Failed to generate compressed summary") }
     }
 
     /** 一步请求实际发出的消息和参数；正常对话和压缩共用，二者的请求前缀必须一致才能命中提示词缓存 */
@@ -308,10 +417,11 @@ class ChatRequestFactory(
         } else {
             null
         }
+        val modelHistory = messages.map { it.asModelHistoryVersion() }
         val toolPrompt = buildString {
             turn.tools.forEach { tool ->
                 if (isNotEmpty()) appendLine()
-                append(tool.systemPrompt(turn.model, messages))
+                append(tool.systemPrompt(turn.model, modelHistory))
             }
         }.takeIf { it.isNotBlank() }
             ?.let { UIMessage.system(it).copy(isSynthetic = true) }
@@ -320,7 +430,7 @@ class ChatRequestFactory(
             currentSharedState = currentState,
             optionalRecall = optionalRecall,
             toolContract = toolPrompt,
-            recentRaw = messages.withContinuationHint(),
+            recentRaw = modelHistory.withContinuationHint(),
             totalTokenBudget = contextTokenBudgetOverride ?: assistant.effectiveContextTokenBudget(),
             recallTokenBudget = assistant.contextRecallTokenBudget,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,
@@ -343,7 +453,7 @@ class ChatRequestFactory(
             // 旧 Assistant maxTokens 先兼容；新设置从 Provider/Model 高级页覆盖
             maxTokens = assistant.maxTokens ?: turn.model.maxOutputTokens,
             tools = turn.tools,
-            reasoningLevel = assistant.reasoningLevel,
+            reasoningLevel = turn.model.coerceReasoningLevel(assistant.reasoningLevel),
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
                 addAll(turn.model.customHeaders)
@@ -363,6 +473,22 @@ class ChatRequestFactory(
         return StepRequest(requestMessages, params)
     }
 }
+
+private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting) = ChatTurnContext(
+    settings = settings,
+    assistant = assistant,
+    model = model,
+    providerSetting = providerSetting,
+    conversationId = conversationId,
+    conversationSystemPrompt = conversationSystemPrompt,
+    workspaceCwd = workspaceCwd,
+    memories = memories,
+    atomicMemoryActive = atomicMemoryActive,
+    passiveSurface = passiveSurface,
+    tools = tools,
+    currentSharedState = currentSharedState,
+    contextSegmentId = contextSegmentId,
+)
 
 private const val CONTINUATION_HINT =
     "The conversation history before this point was replaced by the summary above. " +
@@ -419,7 +545,7 @@ internal fun backgroundTextGenerationParams(
     reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
 ): TextGenerationParams = TextGenerationParams(
     model = model,
-    reasoningLevel = reasoningLevel,
+    reasoningLevel = model.coerceReasoningLevel(reasoningLevel),
     customHeaders = model.customHeaders,
     customBody = model.customBodies,
     sessionId = sessionId.toString(),

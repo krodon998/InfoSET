@@ -1,11 +1,18 @@
 package me.rerere.rikkahub.ui.software
 
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.NowToolNames
+import me.rerere.rikkahub.ui.components.message.ChatMessageToolStep
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
+import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,7 +21,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.runtime.CompositionLocalProvider
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.rikkahub.ui.pages.software.LocalMomentFiles
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.viewModelScope
@@ -37,7 +54,207 @@ import org.junit.Test
 
 @org.junit.runner.RunWith(AndroidJUnit4::class)
 class SoftwareMomentJourneyTest {
-    @get:Rule val compose = createComposeRule()
+    private val compose = createComposeRule()
+    private var mailboxFixtureDb: AppDatabase? = null
+
+    @get:Rule val resources: org.junit.rules.RuleChain = org.junit.rules.RuleChain
+        .outerRule(object : org.junit.rules.ExternalResource() {
+            override fun after() {
+                mailboxFixtureDb?.close()
+            }
+        })
+        .around(compose)
+
+    private fun awaitText(label: String) {
+        try {
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText(label)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (failure: Throwable) {
+            val roots = compose.onAllNodes(isRoot())
+            for (i in roots.fetchSemanticsNodes().indices) android.util.Log.i("MomentJourney", roots[i].printToString(6))
+            throw failure
+        }
+    }
+
+    private fun capturePreview(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
+        }
+        val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
+        }
+    }
+
+    @Test
+    fun futureMailSendReviewAndRecipientUnseal() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        mailboxFixtureDb = db
+        val mailbox = db.mailboxLetterDao()
+        val arrival = System.currentTimeMillis() - 1000
+        val fixture = me.rerere.rikkahub.data.db.entity.MailboxLetterEntity(
+            id = java.util.UUID.randomUUID().toString(), title = "合成收件标题", summary = "合成的封存摘要",
+            salutation = null, body = "只有亲手拆封才能读到的合成正文", signature = null,
+            unlockAt = arrival, writtenAt = arrival - 1000, openedAt = null, source = "ai", sourceRef = null,
+        )
+        runBlocking { mailbox.insert(fixture) }
+        val stack = androidx.compose.runtime.mutableStateListOf<androidx.navigation3.runtime.NavKey>(
+            me.rerere.rikkahub.Screen.SoftwareHome, me.rerere.rikkahub.Screen.Mailbox)
+        val nav = me.rerere.rikkahub.ui.context.Navigator(stack)
+        compose.setContent {
+            CompositionLocalProvider(me.rerere.rikkahub.ui.context.LocalNavController provides nav) {
+                val route = stack.last()
+                if (route is me.rerere.rikkahub.Screen.MailboxLetter) {
+                    me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage(route.id, dao = mailbox)
+                } else me.rerere.rikkahub.ui.pages.mailbox.MailboxPage(
+                    onOpenLetter = { nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(it)) },
+                    dao = mailbox, outgoingRecipientId = "synthetic-recipient",
+                )
+            }
+        }
+        awaitText("收信")
+        compose.onNode(hasText("寄信")).performClick()
+        awaitText("写未来信")
+        compose.onNode(hasText("写未来信")).performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
+        compose.onNode(hasText("正式寄出")).performClick()
+        val sentCard = hasText("已寄 ·", substring = true)
+        compose.waitUntil(10_000) { compose.onAllNodes(sentCard).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(sentCard).performClick()
+        awaitText("合成的已寄原文")
+        android.util.Log.i("MailJourney", "sent original visible")
+        compose.onNode(hasText("关闭")).performClick()
+        capturePreview("InfoSET-Mail-sent.png")
+        compose.onNode(hasText("收信")).performClick()
+        capturePreview("InfoSET-Mail-inbox.png")
+        awaitText("待拆的信")
+        compose.onNode(hasText("待拆的信")).performClick()
+        awaitText("拆封")
+        check(compose.onAllNodes(hasText(fixture.body)).fetchSemanticsNodes().isEmpty())
+        check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) } == null)
+        android.util.Log.i("MailJourney", "due envelope still sealed")
+        compose.onNode(hasText("拆封")).performClick()
+        awaitText(fixture.body)
+        capturePreview("InfoSET-Mail-open.png")
+        android.util.Log.i("MailJourney", "recipient opened original")
+        check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) }?.openedAt != null)
+        compose.onNodeWithContentDescription("返回信箱").performClick()
+        awaitText("收信")
+    }
+
+    @Test
+    fun chatToolResultOpensOriginalPostAndReturnsToItsMessage() {
+        val posts = org.koin.core.context.GlobalContext.get().get<DynamicPostRepository>()
+        val post = runBlocking { posts.publishNow("assistant:test", "测试作者", body = "来自源帖的合成正文") }
+        val result = UIMessagePart.Tool(
+            toolCallId = "synthetic-chat-result", toolName = NowToolNames.POST,
+            input = """{"body":"旧参数不可显示"}""",
+            output = listOf(UIMessagePart.Text("""{"status":"published","post_id":"${post.id}"}""")),
+        )
+        val detail = MomentDetailVM(post.id, posts, SavedStateHandle())
+        try {
+            compose.setContent {
+                var selected by rememberSaveable { mutableStateOf<String?>(null) }
+                val id = selected
+                if (id == null) {
+                    CompositionLocalProvider(LocalOpenChatMoment provides { postId, messageId ->
+                        check(messageId == "synthetic-message")
+                        selected = postId
+                    }) {
+                        ChainOfThought(steps = listOf(result)) { ChatMessageToolStep(it, "synthetic-message") }
+                    }
+                } else MomentDetailPage(id, "测试用户", { selected = null }, vm = detail, source = "chat", backLabel = "聊天")
+            }
+            awaitText("此刻动态")
+            compose.onNodeWithText("此刻动态").performClick()
+            awaitText("来自源帖的合成正文")
+            compose.onNodeWithText("前往此刻").performClick()
+            awaitText("返回聊天")
+            compose.onNodeWithText("返回聊天").performClick()
+            awaitText("此刻动态")
+            runBlocking { posts.archive(post.id, "assistant:test") }
+            awaitText("动态暂不可用")
+            compose.onNodeWithText("来自源帖的合成正文").assertDoesNotExist()
+            compose.onNodeWithText("旧参数不可显示").assertDoesNotExist()
+        } finally {
+            detail.viewModelScope.cancel()
+            runBlocking { posts.deletePost(post.id, "assistant:test") }
+        }
+    }
+
+    @Test
+    fun choosePhotoPublishOpenAndHandleRemovedSource() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val scope = AppScope()
+        val files = FilesManager(context, FilesRepository(db.managedFileDao()), scope)
+        val posts = DynamicPostRepository(db.dynamicPostDao())
+        val home = SoftwareHomeVM(posts, SavedStateHandle())
+        val bitmap = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        val bytes = java.io.ByteArrayOutputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            it.toByteArray()
+        }
+        val image = runBlocking { files.saveManagedFromBytes(FileFolders.MOMENT_IMAGES, bytes, "合成色块.png", "image/png") }
+        var detail: MomentDetailVM? = null
+        try {
+            compose.setContent {
+                var selected by rememberSaveable { mutableStateOf<String?>(null) }
+                CompositionLocalProvider(LocalMomentFiles provides files) {
+                    val id = selected
+                    if (id == null) SoftwareHomePage("测试用户", {}, { selected = it }, {}, {}, vm = home)
+                    else {
+                        val vm = androidx.compose.runtime.remember(id) { MomentDetailVM(id, posts, SavedStateHandle()).also { detail = it } }
+                        MomentDetailPage(id, "测试用户", onBack = { selected = null }, vm = vm)
+                    }
+                }
+            }
+            compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
+            compose.onNodeWithText("写一条").performClick()
+            compose.onNodeWithText("添加图片").performScrollTo().performClick()
+            awaitText("选择一张图片")
+            awaitText("合成色块.png")
+            compose.onNodeWithText("合成色块.png").performClick()
+            compose.waitUntil(10_000) { home.photo.value == image.relativePath }
+            compose.onNodeWithText("发布").performScrollTo().performClick()
+            compose.waitUntil(10_000) { home.timeline.value?.size == 1 || home.publishFailed }
+            check(!home.publishFailed) { "Publishing the readable, selected synthetic image failed" }
+            val row = home.timeline.value!!.single()
+            assertEquals(image.relativePath, row.objects.single().ref)
+            compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + row.post.id)
+            compose.onNodeWithTag("moment:" + row.post.id).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
+            capturePreview("InfoSET-Moment-photo.png")
+            compose.onNodeWithText("管理动态").performScrollTo().performClick()
+            compose.onNodeWithText("编辑正文").performClick()
+            compose.onNodeWithTag("moment.edit.body").performTextInput("修订的合成正文")
+            compose.onNodeWithText("保存").performClick()
+            awaitText("修订的合成正文")
+            val edited = runBlocking { posts.observePublishedRows().first().single() }
+            assertEquals(row.post.id, edited.post.id)
+            assertEquals(row.post.publishedAt, edited.post.publishedAt)
+            assertEquals(row.objects, edited.objects)
+            check(runBlocking { files.removeMomentImage(image) })
+            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
+            capturePreview("InfoSET-Moment-missing.png")
+            assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })
+            compose.onNodeWithText("返回此间").performClick()
+        } finally {
+            runBlocking { files.delete(image.id) }
+            home.viewModelScope.cancel()
+            detail?.viewModelScope?.cancel()
+            scope.cancel()
+            db.close()
+        }
+    }
 
     @Test
     fun replyReturnsToSameTimelineItemWithUpdatedCount() {
@@ -55,7 +272,10 @@ class SoftwareMomentJourneyTest {
                         16 -> "今天想把画了一半的那页补完。"
                         else -> "动态 " + i
                     }
-                    posts.publishNow("user:self", "隐", body, id = "p" + i, now = 1_796_014_800_000L + i * 60_000L)
+                    val objects = if (i == 5) listOf(
+                        me.rerere.rikkahub.data.repository.DynamicPostObjectDraft("PHOTO", "file:///synthetic-restricted-file")
+                    ) else emptyList()
+                    posts.publishNow("user:self", "隐", body, objects = objects, id = "p" + i, now = 1_796_014_800_000L + i * 60_000L)
                 }
                 posts.addComment("p5", "assistant:aire", "Aire", "第一条", id = "c5")
             }
@@ -74,17 +294,7 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) { home.timeline.value?.size == 18 }
             if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true") {
                 compose.onNodeWithText("对 Aire 说…").assertExists()
-                val image = compose.onRoot().captureToImage().asAndroidBitmap()
-                val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, "InfoSET-Home.png")
-                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
-                }
-                val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-                requireNotNull(resolver.openOutputStream(uri)).use { stream ->
-                    check(image.compress(Bitmap.CompressFormat.PNG, 100, stream))
-                }
+                capturePreview("InfoSET-Home.png")
             }
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
             val source = compose.onNodeWithTag("moment:p5")
@@ -93,6 +303,12 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) {
                 detail.detail.value is me.rerere.rikkahub.ui.pages.software.MomentState.Open
             }
+            compose.onNodeWithText("图片不可用").assertExists()
+            compose.onNodeWithText("喜欢 0").performClick()
+            awaitText("喜欢 1")
+            compose.onNodeWithText("收藏").performClick()
+            awaitText("已收藏")
+            compose.onNodeWithText("评论 1").assertExists()
             compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
             compose.onNodeWithText("回复").performClick()
             compose.onNodeWithTag("software.comment.editor").performTextInput("在同一条下面")
@@ -105,6 +321,9 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithText("返回此间").performClick()
             compose.waitUntil(10_000) { home.timeline.value?.firstOrNull { it.post.id == "p5" }?.commentCount == 2 }
             compose.onNodeWithText("2 条评论").assertExists()
+            compose.waitUntil(10_000) {
+                kotlin.math.abs(top - source.fetchSemanticsNode().boundsInRoot.top) <= 1f
+            }
             assertEquals(top, source.fetchSemanticsNode().boundsInRoot.top, 1f)
         } finally {
             home.viewModelScope.cancel()

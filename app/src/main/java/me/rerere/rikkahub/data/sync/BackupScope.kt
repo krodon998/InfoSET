@@ -33,6 +33,8 @@ enum class InfoSetBackupApp(
             "memory_file",
             "memory_consolidation",
             "memory_atom",
+            "memory_galaxy",
+            "memory_galaxy_membership",
             "memory_recall_trace",
             "memory_recall_candidate",
         ),
@@ -52,6 +54,16 @@ enum class InfoSetBackupApp(
         "infoset.workspace",
         "工作区",
         listOf("workspaces", "github_repository_binding"),
+    ),
+    HABITAT(
+        "infoset.habitat",
+        "栖所",
+        listOf(
+            "habitat_room_layout",
+            "habitat_room_object",
+            "habitat_room_placement",
+            "habitat_room_object_link",
+        ),
     ),
     ACTIVITY(
         "infoset.activity",

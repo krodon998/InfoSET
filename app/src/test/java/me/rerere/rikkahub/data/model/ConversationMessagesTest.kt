@@ -5,9 +5,13 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.asModelHistoryVersion
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.withStablePartIds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,30 +20,126 @@ import kotlin.uuid.Uuid
 
 class ConversationMessagesTest {
     @Test
-    fun `deleting the only message of a node removes the node`() {
+    fun momentReturnFindsOriginalBranchAfterInsertionOnlyInsideSourceChat() {
+        val original = UIMessage.assistant("synthetic")
+        val source = MessageNode(messages = listOf(original, UIMessage.assistant("alternative")), selectIndex = 1)
+        val chat = conversationOf(UIMessage.user("inserted").toMessageNode(), source)
+        val location = chat.locateMomentOrigin(chat.id, original.id)!!
+        assertEquals(1, location.nodeIndex)
+        assertEquals(0, location.branchIndex)
+        assertEquals(source.id, location.nodeId)
+        assertNull(chat.locateMomentOrigin(Uuid.random(), original.id))
+        assertNull(chat.deleteMessage(original.id)!!.locateMomentOrigin(chat.id, original.id))
+    }
+
+    @Test
+    fun `permanent delete keeps stable message tombstone instead of removing node`() {
         val user = UIMessage.user("hi")
         val reply = UIMessage.assistant("hello")
         val conversation = conversationOf(user.toMessageNode(), reply.toMessageNode())
 
         val updated = conversation.deleteMessage(reply.id)!!
+        val tombstone = updated.currentMessages.last()
 
-        assertEquals(listOf(user.id), updated.currentMessages.map { it.id })
+        assertEquals(listOf(user.id, reply.id), updated.currentMessages.map { it.id })
+        assertTrue(tombstone.isPermanentlyDeleted)
+        assertTrue(tombstone.parts.isEmpty())
+        assertEquals(MessageRole.ASSISTANT, tombstone.role)
     }
 
     @Test
-    fun `deleting the selected last branch selects the previous one`() {
+    fun `permanent delete keeps branch identity and selected index`() {
         val first = UIMessage.assistant("first")
         val second = UIMessage.assistant("second")
         val conversation = conversationOf(MessageNode(messages = listOf(first, second), selectIndex = 1))
 
         val updated = conversation.deleteMessage(second.id)!!
+        val node = updated.messageNodes.single()
 
-        assertEquals(listOf(first.id), updated.currentMessages.map { it.id })
+        assertEquals(1, node.selectIndex)
+        assertEquals(listOf(first.id, second.id), node.messages.map { it.id })
+        assertEquals("first", node.messages[0].toText())
+        assertTrue(node.messages[1].isPermanentlyDeleted)
     }
 
     @Test
     fun `deleting a missing message returns null`() {
         assertNull(conversationOf(UIMessage.user("hi").toMessageNode()).deleteMessage(Uuid.random()))
+    }
+
+    @Test
+    fun `one actor can keep several independent reactions`() {
+        val message = UIMessage.assistant("dessert").withStablePartIds()
+        val node = message.toMessageNode()
+        val first = conversationOf(node).toggleMessageReaction(
+            node.id, message.id, message.partIdAt(0), "user:self", "隐", "💙",
+        )
+        val second = first.toggleMessageReaction(
+            node.id, message.id, message.partIdAt(0), "user:self", "隐", "🍰",
+        )
+
+        assertEquals(listOf("💙", "🍰"), second.messageNodes.single().reactions.map { it.emoji })
+    }
+
+    @Test
+    fun `toggling one reaction leaves the others and deleting its message clears it`() {
+        val message = UIMessage.assistant("dessert")
+        val node = message.toMessageNode()
+        val reacted = conversationOf(node)
+            .toggleMessageReaction(node.id, message.id, null, "user:self", "隐", "💙")
+            .toggleMessageReaction(node.id, message.id, null, "user:self", "隐", "🍰")
+            .toggleMessageReaction(node.id, message.id, null, "aire:self", "Aire", "💙")
+        val toggled = reacted.toggleMessageReaction(
+            node.id, message.id, null, "user:self", "隐", "💙",
+        )
+
+        assertFalse(toggled.messageNodes.single().reactions.any { it.actorId == "user:self" && it.emoji == "💙" })
+        assertEquals(2, toggled.messageNodes.single().reactions.size)
+        val deleted = toggled.deleteMessage(message.id)!!
+        assertTrue(deleted.messageNodes.single().currentMessage.isPermanentlyDeleted)
+        assertTrue(deleted.messageNodes.single().reactions.isEmpty())
+    }
+
+    @Test
+    fun `hidden message preserves content and can be restored`() {
+        val message = UIMessage.user("keep this in archive")
+        val conversation = conversationOf(message.toMessageNode())
+
+        val hidden = conversation.hideMessage(message.id)!!
+        assertTrue(hidden.currentMessages.single().isHiddenFromTimeline)
+        assertEquals("keep this in archive", hidden.currentMessages.single().toText())
+
+        val restored = hidden.restoreHiddenMessage(message.id)!!
+        assertFalse(restored.currentMessages.single().isHiddenFromTimeline)
+        assertEquals("keep this in archive", restored.currentMessages.single().toText())
+    }
+
+    @Test
+    fun `permanent delete invalidates reply snapshot and downstream checkpoint`() {
+        val target = UIMessage.user("secret source")
+        val reference = UIMessageAnnotation.ReplyReference(
+            targetMessageId = target.id,
+            targetRole = MessageRole.USER,
+            speakerSnapshot = "隐",
+            previewSnapshot = "secret source",
+        )
+        val reply = UIMessage.assistant("reply").copy(annotations = listOf(reference))
+        val checkpoint = UIMessage.user("summary containing secret source").copy(isContextCheckpoint = true)
+        val conversation = conversationOf(
+            target.toMessageNode(),
+            reply.toMessageNode(),
+            checkpoint.toMessageNode(),
+        ).copy(chatSuggestions = listOf("secret suggestion"))
+
+        val deleted = conversation.deleteMessage(target.id)!!
+        val updatedReference = deleted.messageNodes[1].currentMessage.annotations
+            .filterIsInstance<UIMessageAnnotation.ReplyReference>()
+            .single()
+
+        assertEquals(DELETED_REPLY_PREVIEW, updatedReference.previewSnapshot)
+        assertTrue(deleted.messageNodes[2].currentMessage.isPermanentlyDeleted)
+        assertTrue(deleted.chatSuggestions.isEmpty())
+        assertNull(deleted.locateReplyTarget(updatedReference))
     }
 
     @Test
@@ -228,6 +328,22 @@ class ConversationMessagesTest {
 
         assertNull(conversation.cancelInterruptedTools())
         assertNull(Conversation.ofId(Uuid.random()).cancelInterruptedTools())
+    }
+
+    @Test
+    fun `direct correction preserves message identity and original provider history`() {
+        val original = UIMessage.user("teh answer").withStablePartIds()
+        val conversation = conversationOf(original.toMessageNode())
+
+        val corrected = conversation.editMessage(
+            original.id,
+            listOf(UIMessagePart.Text("the answer")),
+        ).currentMessages.single()
+
+        assertEquals(original.id, corrected.id)
+        assertEquals(original.createdAt, corrected.createdAt)
+        assertEquals("the answer", corrected.toText())
+        assertEquals("teh answer", corrected.asModelHistoryVersion().toText())
     }
 
     private fun conversationOf(vararg nodes: MessageNode) =
