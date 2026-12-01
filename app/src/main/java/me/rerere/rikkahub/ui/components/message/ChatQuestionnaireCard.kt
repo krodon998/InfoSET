@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
@@ -82,6 +81,7 @@ internal fun QuestionnaireDraft.createAnswerOrNull(
 internal fun InfoSetQuestionnaireAnswer.displaySummary(): String {
     fun labels(ids: List<String>): String =
         ids.joinToString(" · ") { optionLabelsSnapshot[it] ?: it }
+    val submittedSliderValue = sliderValue
 
     return when {
         rankedOptionIds.isNotEmpty() -> rankedOptionIds.mapIndexed { index, id ->
@@ -92,8 +92,8 @@ internal fun InfoSetQuestionnaireAnswer.displaySummary(): String {
             labels(selectedOptionIds) + "\n自定义：" + freeText
 
         selectedOptionIds.isNotEmpty() -> labels(selectedOptionIds)
-        sliderValue != null -> sliderValue.formatQuestionnaireNumber()
-        !freeText.isNullOrBlank() -> freeText
+        submittedSliderValue != null -> submittedSliderValue.formatQuestionnaireNumber()
+        !freeText.isNullOrBlank() -> freeText.orEmpty()
         else -> "—"
     }
 }

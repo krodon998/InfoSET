@@ -5,7 +5,7 @@ import kotlinx.serialization.encodeToString
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.util.json
+import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Duration
 
 /** Stable, presentation-ready request facts for the message detail sheet. */
@@ -46,6 +46,6 @@ internal fun UIMessage.toChatMessageDetailSnapshot(modelName: String?): ChatMess
         totalUsage = usage,
         lastUsage = lastRequestUsage(),
         contextBlocks = contextBlocks,
-        rawJson = json.encodeToString(this),
+        rawJson = JsonInstant.encodeToString(this),
     )
 }
