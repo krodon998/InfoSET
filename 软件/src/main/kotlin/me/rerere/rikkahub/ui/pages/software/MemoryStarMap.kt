@@ -57,6 +57,7 @@ private data class ProjectedMemoryStar(
 
 @Composable
 internal fun MemoryStarMap(
+    memoryId: String,
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
     onOpenMarkdownSource: (String) -> Unit = {},
@@ -184,6 +185,10 @@ internal fun MemoryStarMap(
                 .padding(vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            MemoryGalaxyHeader(
+                memoryId = memoryId,
+                atoms = atoms,
+            )
             Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 IText("原子星图", t.section)
                 Mono(if (atoms.isEmpty()) "NO MEMORY ATOMS" else "${atoms.size} REAL ATOMS · DRAG ROTATE · PINCH ZOOM", micro = true)
@@ -350,6 +355,10 @@ internal fun MemoryStarMap(
                         ?.let { sourcePath ->
                             QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
                         }
+                    MemoryGalaxyMembershipEditor(
+                        memoryId = memoryId,
+                        atom = atom,
+                    )
                     if (atom.sourceKind != "MARKDOWN") {
                         QuietAction(
                             "编辑星星",
