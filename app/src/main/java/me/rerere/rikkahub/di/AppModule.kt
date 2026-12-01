@@ -167,6 +167,7 @@ val appModule = module {
             filesManager = get(),
             folderRepository = get(),
             backgroundShellManager = get(),
+            runtimeModelExecutor = get(),
             atomicMemoryRepository = get(),
         )
     }

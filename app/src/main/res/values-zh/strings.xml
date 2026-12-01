@@ -2174,4 +2174,9 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_model_routing_allowed_count">已允许 %1$d 个模型</string>
   <string name="setting_model_routing_reset">沿用默认</string>
   <string name="setting_model_routing_save">保存候选池</string>
+  <string name="runtime_status_waiting_model">正在等待模型…</string>
+  <string name="runtime_status_waiting_permission">正在等待权限…</string>
+  <string name="runtime_status_fallback_model">已切换备用模型：%1$s</string>
+  <string name="runtime_status_recovering">正在恢复…</string>
+  <string name="runtime_status_resumed">已恢复</string>
 </resources>

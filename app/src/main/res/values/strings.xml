@@ -2173,4 +2173,9 @@
   <string name="setting_model_routing_allowed_count">%1$d allowed models</string>
   <string name="setting_model_routing_reset">Use default</string>
   <string name="setting_model_routing_save">Save pool</string>
+  <string name="runtime_status_waiting_model">Waiting for a model…</string>
+  <string name="runtime_status_waiting_permission">Waiting for permission…</string>
+  <string name="runtime_status_fallback_model">Switched to fallback model: %1$s</string>
+  <string name="runtime_status_recovering">Resuming…</string>
+  <string name="runtime_status_resumed">Resumed</string>
 </resources>
