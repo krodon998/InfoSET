@@ -79,6 +79,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.platform.LocalDensity
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -256,6 +257,9 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
     val sent by remember(dao) { dao.observeSentByUser() }.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val settings = LocalSettings.current
+    val recipientLabel = settings.assistants.firstOrNull { it.id.toString() == recipientId }
+        ?.name?.takeIf { it.isNotBlank() } ?: "Aire"
     val zone = ZoneId.systemDefault()
     var writing by remember { mutableStateOf(false) }
     var body by remember { mutableStateOf("") }
@@ -270,13 +274,35 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
         if (sent.isEmpty()) item { IText("还没有寄出的信。", Infoset.type.bodySmall) }
         items(sent, key = { it.id }) { letter ->
             val unlock = Instant.ofEpochMilli(letter.unlockAt).atZone(zone).toLocalDate()
-            QuietAction("已寄 · ${unlock} 可拆", { readingId = letter.id })
+            QuietAction("已寄给 $recipientLabel · ${unlock} 可拆", { readingId = letter.id })
         }
     }
     if (readingId != null) AlertDialog(
         onDismissRequest = { readingId = null }, containerColor = Infoset.palette.paper,
-        title = { IText("已寄原文", Infoset.type.title) },
-        text = { LazyColumn { item { IText(original?.body.orEmpty(), Infoset.type.body) } } },
+        title = { IText("已寄未来信", Infoset.type.title) },
+        text = {
+            LazyColumn {
+                item {
+                    val letter = original
+                    if (letter == null) {
+                        IText("正在读取原文…", Infoset.type.bodySmall)
+                    } else {
+                        IText("收件人 · $recipientLabel", Infoset.type.bodySmall)
+                        IText(
+                            "寄出 · " + sentLetterTime.format(Instant.ofEpochMilli(letter.writtenAt).atZone(zone)),
+                            Infoset.type.bodySmall,
+                        )
+                        IText(
+                            "可拆 · " + sentLetterTime.format(Instant.ofEpochMilli(letter.unlockAt).atZone(zone)),
+                            Infoset.type.bodySmall,
+                        )
+                        IText("正文与可拆时间已在寄出时冻结。", Infoset.type.bodySmall)
+                        Spacer(Modifier.height(12.dp))
+                        IText(letter.body, Infoset.type.body)
+                    }
+                }
+            }
+        },
         confirmButton = { QuietAction("关闭", { readingId = null }) },
     )
     if (writing) AlertDialog(
@@ -389,6 +415,8 @@ fun MailboxLetterPage(
         )
     }
 }
+
+private val sentLetterTime = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm", Locale.getDefault())
 
 private fun daysUntil(now: Long, unlockAt: Long): Long {
     val today = Instant.ofEpochMilli(now).atZone(ShanghaiZone).toLocalDate()
