@@ -24,6 +24,7 @@ class SoftwareHomeVM(
     val timeline = posts.observePublishedRows()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val drafts = posts.observeDrafts(INFOSET_USER_ACTOR_ID)
+    val scheduled = posts.observeScheduled(INFOSET_USER_ACTOR_ID)
     val editingDraftId = state.getStateFlow<String?>("editingDraftId", null)
     val taskId = state.getStateFlow<String?>("taskId", null)
 
@@ -163,6 +164,150 @@ class SoftwareHomeVM(
                 draftFailed = true
             } finally {
                 draftBusy = false
+            }
+        }
+    }
+
+    var scheduleBusy by mutableStateOf(false)
+        private set
+    var scheduleFailed by mutableStateOf(false)
+        private set
+
+    fun scheduleCurrent(
+        authorLabel: String,
+        scheduledAt: Long,
+        files: me.rerere.rikkahub.data.files.FilesManager? = null,
+    ) {
+        if (publishing || importingVideo || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val objects = composerObjects(files)
+                val text = draft.value.trim()
+                require(text.isNotEmpty() || objects.isNotEmpty())
+                val editing = editingDraftId.value
+                if (editing == null) {
+                    posts.schedule(
+                        authorId = INFOSET_USER_ACTOR_ID,
+                        authorLabel = authorLabel,
+                        scheduledAt = scheduledAt,
+                        body = text,
+                        objects = objects,
+                    )
+                } else {
+                    posts.updatePending(
+                        postId = editing,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        body = text,
+                        objects = objects,
+                        scheduledAt = scheduledAt,
+                    )
+                }
+                clearComposer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun reschedule(id: String, scheduledAt: Long) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                posts.updatePending(
+                    postId = id,
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    body = post.body,
+                    objects = null,
+                    scheduledAt = scheduledAt,
+                    timeZoneId = post.originalTimeZoneId,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun cancelScheduleToDraft(id: String, continueEditing: Boolean) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                val objects = if (continueEditing) posts.observeObjects(id).first() else emptyList()
+                posts.updatePending(
+                    postId = id,
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    body = post.body,
+                    objects = null,
+                    scheduledAt = null,
+                )
+                if (continueEditing) {
+                    state["draft"] = post.body.orEmpty()
+                    state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
+                    state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
+                    state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                    state["editingDraftId"] = id
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun publishScheduledNow(id: String) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED && post.deletedAt == null)
+                posts.publishPending(id, INFOSET_USER_ACTOR_ID)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
+            }
+        }
+    }
+
+    fun deleteScheduled(id: String) {
+        if (publishing || draftBusy || scheduleBusy) return
+        scheduleBusy = true
+        scheduleFailed = false
+        viewModelScope.launch {
+            try {
+                val post = requireNotNull(posts.getPost(id))
+                require(post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.SCHEDULED)
+                posts.deletePost(id, INFOSET_USER_ACTOR_ID)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scheduleFailed = true
+            } finally {
+                scheduleBusy = false
             }
         }
     }

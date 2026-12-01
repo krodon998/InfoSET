@@ -145,11 +145,19 @@ fun SoftwareHomePage(
                 onPublish = { vm.publish(authorLabel, files) },
                 hasPhoto = photo != null || video != null || taskId != null,
                 archive = {
+                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
                     MomentDraftBox(
                         vm = vm,
                         authorLabel = authorLabel,
                         files = files,
-                        hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null,
+                        hasComposerContent = hasComposerContent,
+                        onContinue = { composing = true },
+                    )
+                    MomentScheduleBox(
+                        vm = vm,
+                        authorLabel = authorLabel,
+                        files = files,
+                        hasComposerContent = hasComposerContent,
                         onContinue = { composing = true },
                     )
                     MomentArchive(vm)
