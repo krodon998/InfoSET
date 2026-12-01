@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -23,10 +25,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -39,6 +43,9 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 private data class ProjectedMemoryStar(
     val atom: MemoryAtom,
@@ -52,6 +59,7 @@ internal fun MemoryStarMap(
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
     onOpenMarkdownSource: (String) -> Unit = {},
+    onUpdateAtom: (MemoryAtom) -> Unit = {},
 ) {
     SoftwareVisualHost {
         val p = Infoset.palette
@@ -61,7 +69,13 @@ internal fun MemoryStarMap(
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
         var widthPx by remember { mutableIntStateOf(0) }
         var heightPx by remember { mutableIntStateOf(0) }
-        var selectedId by rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+        var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+        var editingId by remember { mutableStateOf<String?>(null) }
+        var editTopic by remember { mutableStateOf("") }
+        var editStatement by remember { mutableStateOf("") }
+        var editDate by remember { mutableStateOf<LocalDate?>(null) }
+        val context = LocalContext.current
+        val zone = remember { ZoneId.systemDefault() }
 
         val projected = remember(atoms, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) emptyList()
@@ -70,6 +84,75 @@ internal fun MemoryStarMap(
             }.sortedBy { it.depth }
         }
         val selected = remember(atoms, selectedId) { atoms.firstOrNull { it.id == selectedId } }
+        val editing = remember(atoms, editingId) { atoms.firstOrNull { it.id == editingId } }
+
+        editing?.let { atom ->
+            AlertDialog(
+                onDismissRequest = { editingId = null },
+                containerColor = p.paper,
+                title = { IText("编辑记忆星", t.title) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editTopic,
+                            onValueChange = { editTopic = it },
+                            label = { IText("标题 / 主题", t.bodySmall) },
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = editStatement,
+                            onValueChange = { editStatement = it },
+                            label = { IText("正文", t.bodySmall) },
+                            minLines = 3,
+                            maxLines = 7,
+                        )
+                        QuietAction(
+                            editDate?.let { "发生日期 · $it" } ?: "发生日期 · 未知",
+                            {
+                                val seed = editDate ?: LocalDate.now(zone)
+                                DatePickerDialog(
+                                    context,
+                                    { _, year, month, day ->
+                                        editDate = LocalDate.of(year, month + 1, day)
+                                    },
+                                    seed.year,
+                                    seed.monthValue - 1,
+                                    seed.dayOfMonth,
+                                ).show()
+                            },
+                        )
+                        if (editDate != null) {
+                            QuietAction("清除日期", { editDate = null })
+                        }
+                    }
+                },
+                confirmButton = {
+                    QuietAction(
+                        "保存",
+                        {
+                            val statement = editStatement.trim()
+                            if (statement.isNotEmpty()) {
+                                onUpdateAtom(
+                                    atom.copy(
+                                        statement = statement,
+                                        topic = editTopic.trim().takeIf { it.isNotEmpty() },
+                                        occurredAt = editDate
+                                            ?.atStartOfDay(zone)
+                                            ?.toInstant()
+                                            ?.toEpochMilli(),
+                                    )
+                                )
+                                editingId = null
+                            }
+                        },
+                        enabled = editStatement.isNotBlank(),
+                    )
+                },
+                dismissButton = {
+                    QuietAction("取消", { editingId = null })
+                },
+            )
+        }
 
         Column(
             modifier = modifier
@@ -224,6 +307,18 @@ internal fun MemoryStarMap(
                         ?.let { sourcePath ->
                             QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
                         }
+                    if (atom.sourceKind != "MARKDOWN") {
+                        QuietAction(
+                            "编辑星星",
+                            {
+                                editingId = atom.id
+                                editTopic = atom.topic.orEmpty()
+                                editStatement = atom.statement
+                                editDate = atom.occurredAt
+                                    ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                            },
+                        )
+                    }
                 }
             }
         }

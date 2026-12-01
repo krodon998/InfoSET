@@ -174,6 +174,10 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                             scope.launch { pagerState.animateScrollToPage(MemoryTab.SETTINGS.ordinal) }
                         },
                         onOrganizeMemory = { vm.organizeMemory() },
+                        onOpenMarkdownSource = { path ->
+                            navController.navigate(Screen.MemoryFile(vm.memoryId, path))
+                        },
+                        onUpdateAtom = vm::updateMemoryAtom,
                     )
 
                     MemoryTab.FILES -> MemoryFilesTab(
@@ -213,6 +217,8 @@ private fun MemoryOverviewTab(
     onOpenRecall: () -> Unit,
     onOpenSettings: () -> Unit,
     onOrganizeMemory: () -> Unit,
+    onOpenMarkdownSource: (String) -> Unit,
+    onUpdateAtom: (MemoryAtom) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -225,9 +231,8 @@ private fun MemoryOverviewTab(
             MemoryStarMap(
                 atoms = atoms,
                 modifier = Modifier.fillMaxWidth(),
-                onOpenMarkdownSource = { path ->
-                    navController.navigate(Screen.MemoryFile(vm.memoryId, path))
-                },
+                onOpenMarkdownSource = onOpenMarkdownSource,
+                onUpdateAtom = onUpdateAtom,
             )
         }
 
