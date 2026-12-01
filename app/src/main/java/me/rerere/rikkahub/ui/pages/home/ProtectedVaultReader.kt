@@ -104,6 +104,7 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
+            onOpenAutonomousActivity = { nav.navigate(me.rerere.rikkahub.Screen.AutonomousActivity) },
             onOpenVault = { open = true },
             vaultLabel = "保险箱 · Aire 的私密记录",
             onBack = { nav.popBackStack() },
