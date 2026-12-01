@@ -77,6 +77,13 @@ class ChatToolFactory(
             if (assistant.enableMemory) {
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
                 addAll(
+                    buildAtomicMemoryTools(
+                        repository = atomicMemoryRepository,
+                        memoryId = assistant.memoryId,
+                        conversationId = conversationId.toString(),
+                    )
+                )
+                addAll(
                     buildActiveMemoryRecallTools(
                         repository = atomicMemoryRepository,
                         conversationRepository = conversationRepository,
