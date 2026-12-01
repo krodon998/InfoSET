@@ -1,0 +1,469 @@
+package me.rerere.rikkahub.data.runtime
+
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.rerere.ai.provider.Model
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.supportsOperation
+import me.rerere.rikkahub.data.db.dao.RuntimeModelMetric
+import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+
+enum class RuntimeReconcileTrigger {
+    APP_START,
+    RESTORE,
+    PROVIDER_CHANGED,
+    LOGIN_CHANGED,
+    PERMISSION_CHANGED,
+    MANUAL,
+}
+
+enum class ModelFailureKind {
+    AUTH,
+    NETWORK,
+    RATE_LIMIT,
+    MODEL_UNAVAILABLE,
+    TOOL,
+    UNKNOWN,
+}
+
+data class SkippedModelCandidate(
+    val ref: ModelCandidateRef,
+    val reason: String,
+)
+
+data class RuntimeModelSelection(
+    val task: RuntimeTaskExecution,
+    val attempt: ModelAttemptFact?,
+    val model: Model?,
+    val skipped: List<SkippedModelCandidate>,
+) {
+    val waiting: Boolean get() = attempt == null
+}
+
+/**
+ * Runtime model selection for a frozen task snapshot.
+ *
+ * The snapshot freezes user routing configuration only. Provider enablement, credentials and
+ * Daddy capability grants are checked live before every attempt, so an old task can never bypass
+ * a later revocation.
+ */
+class ModelRoutingEngine(
+    private val settingsStore: SettingsStore,
+    private val availability: ProviderAvailabilityRepository,
+    private val usageDao: UsageRecordDAO,
+    private val runtimeStore: RuntimeExecutionStore,
+    private val daddyHome: DaddyHomeRepository,
+) {
+    suspend fun startTask(
+        taskId: String,
+        operation: ModelOperation,
+        stepKey: String,
+        checkpointRef: String? = null,
+        requiredCapability: DaddyCapability? = null,
+    ): RuntimeTaskExecution {
+        runtimeStore.task(taskId)?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
+        settingsStore.awaitLoaded()
+        val settings = settingsStore.settingsFlow.value
+        val explicitPool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
+        val now = System.currentTimeMillis()
+        val task = RuntimeTaskExecution(
+            taskId = taskId,
+            operation = operation,
+            currentStepKey = stepKey,
+            status = RuntimeExecutionStatus.RUNNING,
+            routingSnapshot = ModelRoutingSnapshot(
+                operation = operation,
+                policyVersion = settings.modelRoutingPolicy.version,
+                candidatePoolVersion = explicitPool?.version ?: 0L,
+                candidates = settings.resolveModelCandidates(operation).map { it.ref }.distinct(),
+                createdAt = now,
+            ),
+            checkpointRef = checkpointRef,
+            requiredCapability = requiredCapability?.name,
+            createdAt = now,
+            updatedAt = now,
+        )
+        runtimeStore.upsertTask(task)
+        daddyHome.recordAudit(
+            action = "MODEL_POLICY_SNAPSHOT",
+            capability = requiredCapability,
+            sourceRef = "task:$taskId",
+            targetRef = "operation:${operation.name}",
+            result = "SUCCEEDED",
+            detail = "policy=${task.routingSnapshot.policyVersion};pool=${task.routingSnapshot.candidatePoolVersion};candidates=${task.routingSnapshot.candidates.size}",
+            executionSource = "RUNTIME",
+        )
+        return task
+    }
+
+    suspend fun selectNext(taskId: String): RuntimeModelSelection = withContext(Dispatchers.IO) {
+        val initial = requireNotNull(runtimeStore.task(taskId)) { "Unknown runtime task $taskId" }
+        val liveRunning = initial.currentAttemptId?.let { id ->
+            runtimeStore.attempts(taskId, initial.currentStepKey)
+                .firstOrNull { it.id == id && it.status == ModelAttemptStatus.RUNNING }
+        }
+        if (liveRunning != null) {
+            val model = resolveModel(settingsStore.settingsFlow.value, liveRunning.providerId, liveRunning.modelId)
+            return@withContext RuntimeModelSelection(initial, liveRunning, model, emptyList())
+        }
+
+        if (!hasLivePermission(initial)) {
+            val waiting = markWaiting(initial, RuntimeExecutionStatus.WAITING_PERMISSION, "permission_revoked")
+            return@withContext RuntimeModelSelection(waiting, null, null, emptyList())
+        }
+
+        val settings = settingsStore.settingsFlow.value
+        val failedThisEpoch = runtimeStore.attempts(taskId, initial.currentStepKey)
+            .filter { it.attemptEpoch == initial.attemptEpoch && it.status == ModelAttemptStatus.FAILED }
+            .mapTo(HashSet()) { it.providerId to it.modelId }
+        val skipped = mutableListOf<SkippedModelCandidate>()
+        val ready = initial.routingSnapshot.candidates.mapNotNull { ref ->
+            val provider = settings.providers.firstOrNull { it.id == ref.providerId }
+            if (provider == null) {
+                skipped += SkippedModelCandidate(ref, "provider_removed")
+                return@mapNotNull null
+            }
+            val providerStatus = availability.status(provider)
+            if (!providerStatus.ready) {
+                skipped += SkippedModelCandidate(ref, providerStatus.reason)
+                return@mapNotNull null
+            }
+            val model = provider.models.firstOrNull { it.id == ref.modelId }
+            if (model == null) {
+                skipped += SkippedModelCandidate(ref, "model_removed")
+                return@mapNotNull null
+            }
+            if (!model.supportsOperation(initial.operation)) {
+                skipped += SkippedModelCandidate(ref, "capability_mismatch")
+                return@mapNotNull null
+            }
+            if ((ref.providerId.toString() to ref.modelId.toString()) in failedThisEpoch) {
+                skipped += SkippedModelCandidate(ref, "already_failed_this_step")
+                return@mapNotNull null
+            }
+            Triple(ref, provider, model)
+        }
+
+        if (ready.isEmpty()) {
+            val reason = if (skipped.any { it.reason == "already_failed_this_step" }) {
+                "all_candidates_exhausted"
+            } else {
+                "no_available_candidate"
+            }
+            val waiting = markWaiting(initial, RuntimeExecutionStatus.WAITING_MODEL, reason)
+            auditDecision(waiting, null, skipped, reason)
+            return@withContext RuntimeModelSelection(waiting, null, null, skipped)
+        }
+
+        val metrics = usageMetrics()
+        val ranked = ready.sortedWith(
+            compareBy<Triple<ModelCandidateRef, me.rerere.ai.provider.ProviderSetting, Model>> {
+                metrics[it.first.providerId.toString() to it.first.modelId.toString()]
+                    ?.averageEstimatedCostMicros ?: Double.POSITIVE_INFINITY
+            }.thenBy {
+                metrics[it.first.providerId.toString() to it.first.modelId.toString()]
+                    ?.averageDurationMs ?: Double.POSITIVE_INFINITY
+            }.thenBy { it.first.providerId.toString() }
+                .thenBy { it.first.modelId.toString() }
+        )
+        val chosen = ranked.first()
+        val now = System.currentTimeMillis()
+        val sequence = runtimeStore.attempts(taskId, initial.currentStepKey).size + 1
+        val attempt = ModelAttemptFact(
+            id = UUID.randomUUID().toString(),
+            taskId = taskId,
+            stepKey = initial.currentStepKey,
+            sequence = sequence,
+            attemptEpoch = initial.attemptEpoch,
+            providerId = chosen.first.providerId.toString(),
+            modelId = chosen.first.modelId.toString(),
+            modelName = chosen.third.modelId,
+            status = ModelAttemptStatus.RUNNING,
+            decisionReason = routingReason(metrics[chosen.first.providerId.toString() to chosen.first.modelId.toString()]),
+            startedAt = now,
+        )
+        var accepted = false
+        val updatedState = runtimeStore.update { state ->
+            val current = state.tasks.firstOrNull { it.taskId == taskId } ?: return@update state
+            val alreadyRunning = current.currentAttemptId?.let { id ->
+                state.attempts.any { it.id == id && it.status == ModelAttemptStatus.RUNNING }
+            } == true
+            if (alreadyRunning || current.currentStepKey != initial.currentStepKey) return@update state
+            accepted = true
+            state.copy(
+                tasks = state.tasks.map {
+                    if (it.taskId == taskId) it.copy(
+                        status = RuntimeExecutionStatus.RUNNING,
+                        currentAttemptId = attempt.id,
+                        waitingReason = null,
+                        waitingFingerprint = null,
+                        resumeClaimId = null,
+                        updatedAt = now,
+                    ) else it
+                },
+                attempts = state.attempts + attempt,
+            )
+        }
+        if (!accepted) {
+            val current = updatedState.tasks.first { it.taskId == taskId }
+            val currentAttempt = current.currentAttemptId?.let { id ->
+                updatedState.attempts.firstOrNull { it.id == id }
+            }
+            val model = currentAttempt?.let { resolveModel(settings, it.providerId, it.modelId) }
+            return@withContext RuntimeModelSelection(current, currentAttempt, model, skipped)
+        }
+        val task = updatedState.tasks.first { it.taskId == taskId }
+        auditDecision(task, attempt, skipped, attempt.decisionReason)
+        RuntimeModelSelection(task, attempt, chosen.third, skipped)
+    }
+
+    suspend fun finishAttempt(
+        attemptId: String,
+        succeeded: Boolean,
+        failureKind: ModelFailureKind? = null,
+        usageRecordId: Long? = null,
+    ) {
+        val now = System.currentTimeMillis()
+        var taskId: String? = null
+        var providerId: String? = null
+        var modelId: String? = null
+        runtimeStore.update { state ->
+            val attempt = state.attempts.firstOrNull { it.id == attemptId } ?: return@update state
+            if (attempt.status != ModelAttemptStatus.RUNNING) return@update state
+            taskId = attempt.taskId
+            providerId = attempt.providerId
+            modelId = attempt.modelId
+            state.copy(
+                attempts = state.attempts.map {
+                    if (it.id == attemptId) it.copy(
+                        status = if (succeeded) ModelAttemptStatus.SUCCEEDED else ModelAttemptStatus.FAILED,
+                        failureReason = failureKind?.name,
+                        usageRecordId = usageRecordId,
+                        endedAt = now,
+                    ) else it
+                },
+                tasks = state.tasks.map {
+                    if (it.taskId == attempt.taskId && it.currentAttemptId == attemptId) {
+                        it.copy(currentAttemptId = null, updatedAt = now)
+                    } else it
+                },
+            )
+        }
+        taskId?.let { id ->
+            daddyHome.recordAudit(
+                action = if (succeeded) "MODEL_ATTEMPT_SUCCEEDED" else "MODEL_ATTEMPT_FAILED",
+                sourceRef = "task:$id",
+                targetRef = "provider:$providerId/model:$modelId",
+                result = if (succeeded) "SUCCEEDED" else "FAILED",
+                detail = failureKind?.let { "reason=${it.name}" } ?: "completed",
+                executionSource = "RUNTIME",
+            )
+        }
+    }
+
+    suspend fun completeStep(
+        taskId: String,
+        nextStepKey: String? = null,
+        checkpointRef: String? = null,
+    ): RuntimeTaskExecution {
+        val now = System.currentTimeMillis()
+        val state = runtimeStore.update { current ->
+            current.copy(tasks = current.tasks.map { task ->
+                if (task.taskId != taskId) task else task.copy(
+                    currentStepKey = nextStepKey ?: task.currentStepKey,
+                    status = if (nextStepKey == null) RuntimeExecutionStatus.COMPLETED else RuntimeExecutionStatus.RUNNING,
+                    checkpointRef = checkpointRef ?: task.checkpointRef,
+                    currentAttemptId = null,
+                    waitingReason = null,
+                    waitingFingerprint = null,
+                    resumeClaimId = null,
+                    attemptEpoch = if (nextStepKey == null) task.attemptEpoch else 0,
+                    updatedAt = now,
+                )
+            })
+        }
+        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+    }
+
+    /**
+     * Reconcile only changes a waiting task into READY_TO_RESUME. The business executor must claim
+     * it separately, which makes repeated app opens/reconcile events idempotent.
+     */
+    suspend fun reconcile(trigger: RuntimeReconcileTrigger): List<String> {
+        settingsStore.awaitLoaded()
+        val current = runtimeStore.state.value
+        val readyIds = mutableListOf<String>()
+        for (task in current.tasks) {
+            if (task.status !in setOf(
+                    RuntimeExecutionStatus.WAITING_MODEL,
+                    RuntimeExecutionStatus.WAITING_PERMISSION,
+                )
+            ) continue
+            if (!hasLivePermission(task)) continue
+            val fingerprint = availabilityFingerprint(task)
+            val hasReady = hasLiveCandidate(task)
+            if (!hasReady) continue
+            val changed = task.waitingFingerprint != fingerprint
+            val mayRetry = when (task.waitingReason) {
+                "all_candidates_exhausted" -> trigger in setOf(
+                    RuntimeReconcileTrigger.PROVIDER_CHANGED,
+                    RuntimeReconcileTrigger.LOGIN_CHANGED,
+                    RuntimeReconcileTrigger.MANUAL,
+                ) && changed
+                else -> changed || trigger == RuntimeReconcileTrigger.MANUAL
+            }
+            if (!mayRetry) continue
+            val now = System.currentTimeMillis()
+            runtimeStore.upsertTask(
+                task.copy(
+                    status = RuntimeExecutionStatus.READY_TO_RESUME,
+                    waitingReason = null,
+                    waitingFingerprint = null,
+                    currentAttemptId = null,
+                    attemptEpoch = task.attemptEpoch + 1,
+                    updatedAt = now,
+                )
+            )
+            daddyHome.recordAudit(
+                action = "MODEL_RESUME_READY",
+                sourceRef = "task:${task.taskId}",
+                targetRef = "step:${task.currentStepKey}",
+                result = "SUCCEEDED",
+                detail = "trigger=${trigger.name}",
+                executionSource = "RUNTIME",
+            )
+            readyIds += task.taskId
+        }
+        return readyIds
+    }
+
+    /** Atomic resume claim: the same task can be claimed once per reconcile. */
+    suspend fun claimResume(taskId: String): RuntimeTaskExecution? {
+        var claimed: RuntimeTaskExecution? = null
+        val claimId = UUID.randomUUID().toString()
+        runtimeStore.update { state ->
+            state.copy(tasks = state.tasks.map { task ->
+                if (task.taskId != taskId || task.status != RuntimeExecutionStatus.READY_TO_RESUME) {
+                    task
+                } else {
+                    task.copy(
+                        status = RuntimeExecutionStatus.RUNNING,
+                        resumeClaimId = claimId,
+                        updatedAt = System.currentTimeMillis(),
+                    ).also { claimed = it }
+                }
+            })
+        }
+        return claimed
+    }
+
+    private suspend fun hasLivePermission(task: RuntimeTaskExecution): Boolean {
+        val capability = task.requiredCapability
+            ?.let { runCatching { DaddyCapability.valueOf(it) }.getOrNull() }
+            ?: return true
+        return daddyHome.hasCapability(capability)
+    }
+
+    private fun hasLiveCandidate(task: RuntimeTaskExecution): Boolean {
+        val settings = settingsStore.settingsFlow.value
+        return task.routingSnapshot.candidates.any { ref ->
+            val provider = settings.providers.firstOrNull { it.id == ref.providerId } ?: return@any false
+            if (!availability.status(provider).ready) return@any false
+            provider.models.any { it.id == ref.modelId && it.supportsOperation(task.operation) }
+        }
+    }
+
+    private fun availabilityFingerprint(task: RuntimeTaskExecution): String {
+        val settings = settingsStore.settingsFlow.value
+        return task.routingSnapshot.candidates
+            .sortedWith(compareBy<ModelCandidateRef> { it.providerId.toString() }.thenBy { it.modelId.toString() })
+            .joinToString("|") { ref ->
+                val provider = settings.providers.firstOrNull { it.id == ref.providerId }
+                val state = provider?.let(availability::status)?.availability?.name ?: "REMOVED"
+                "${ref.providerId}:${ref.modelId}:$state"
+            }
+    }
+
+    private suspend fun markWaiting(
+        task: RuntimeTaskExecution,
+        status: RuntimeExecutionStatus,
+        reason: String,
+    ): RuntimeTaskExecution {
+        val waiting = task.copy(
+            status = status,
+            currentAttemptId = null,
+            waitingReason = reason,
+            waitingFingerprint = availabilityFingerprint(task),
+            resumeClaimId = null,
+            updatedAt = System.currentTimeMillis(),
+        )
+        runtimeStore.upsertTask(waiting)
+        daddyHome.recordAudit(
+            action = when (status) {
+                RuntimeExecutionStatus.WAITING_PERMISSION -> "WAITING_PERMISSION"
+                else -> "WAITING_MODEL"
+            },
+            sourceRef = "task:${task.taskId}",
+            targetRef = "step:${task.currentStepKey}",
+            result = "WAITING",
+            detail = "reason=$reason",
+            executionSource = "RUNTIME",
+        )
+        return waiting
+    }
+
+    private suspend fun usageMetrics(): Map<Pair<String, String>, RuntimeModelMetric> {
+        val since = System.currentTimeMillis() - ROUTING_HISTORY_MS
+        return usageDao.getRuntimeModelMetrics(since).associateBy { it.providerId to it.modelId }
+    }
+
+    private fun routingReason(metric: RuntimeModelMetric?): String =
+        if (metric == null) "available_capable_no_history" else "available_capable_historical_estimate"
+
+    private suspend fun auditDecision(
+        task: RuntimeTaskExecution,
+        attempt: ModelAttemptFact?,
+        skipped: List<SkippedModelCandidate>,
+        reason: String,
+    ) {
+        daddyHome.recordAudit(
+            action = if (attempt == null) "MODEL_SELECTION_WAIT" else "MODEL_SELECTED",
+            sourceRef = "task:${task.taskId}",
+            targetRef = attempt?.let { "provider:${it.providerId}/model:${it.modelId}" },
+            result = if (attempt == null) "WAITING" else "SUCCEEDED",
+            detail = buildString {
+                append("reason=")
+                append(reason)
+                append(";policy=")
+                append(task.routingSnapshot.policyVersion)
+                append(";pool=")
+                append(task.routingSnapshot.candidatePoolVersion)
+                if (skipped.isNotEmpty()) {
+                    append(";skipped=")
+                    append(skipped.joinToString(",") { "${it.ref.providerId}/${it.ref.modelId}:${it.reason}" })
+                }
+            },
+            executionSource = "RUNTIME",
+        )
+    }
+
+    private fun resolveModel(settings: Settings, providerId: String, modelId: String): Model? =
+        settings.providers.firstOrNull { it.id.toString() == providerId }
+            ?.models?.firstOrNull { it.id.toString() == modelId }
+
+    companion object {
+        private val TERMINAL_STATUSES = setOf(
+            RuntimeExecutionStatus.COMPLETED,
+            RuntimeExecutionStatus.FAILED,
+            RuntimeExecutionStatus.CANCELLED,
+        )
+        private const val ROUTING_HISTORY_MS = 30L * 24L * 60L * 60L * 1000L
+    }
+}

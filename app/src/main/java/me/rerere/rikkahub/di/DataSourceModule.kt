@@ -42,6 +42,10 @@ import me.rerere.rikkahub.data.remote.RemoteFileStore
 import me.rerere.rikkahub.data.remote.RikkaHubAPI
 import me.rerere.rikkahub.data.remote.SettingsProxyAuthenticator
 import me.rerere.rikkahub.data.remote.SettingsProxySelector
+import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
+import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
 import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator
 import me.rerere.rikkahub.data.remote.SponsorAPI
 import me.rerere.rikkahub.data.sync.BackupManager
@@ -324,6 +328,26 @@ val dataSourceModule = module {
 
     single { ProviderCredentialVault.create(get()) }
     single { GitHubCredentialVault.create(get()) }
+
+    single { RuntimeExecutionStore.create(get()) }
+    single { ProviderAvailabilityRepository(accounts = get()) }
+    single {
+        ModelRoutingEngine(
+            settingsStore = get(),
+            availability = get(),
+            usageDao = get(),
+            runtimeStore = get(),
+            daddyHome = get(),
+        )
+    }
+    single {
+        RuntimeReconcileCoordinator(
+            scope = get(),
+            settingsStore = get(),
+            accounts = get(),
+            engine = get(),
+        )
+    }
 
     single {
         GitHubAccountManager(

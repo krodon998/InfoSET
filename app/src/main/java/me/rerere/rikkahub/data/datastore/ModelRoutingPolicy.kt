@@ -32,6 +32,8 @@ data class OperationModelPool(
     val operation: ModelOperation,
     /** User-authorized candidates. Runtime chooses order inside this set. */
     val allowedCandidates: List<ModelCandidateRef> = emptyList(),
+    /** Per-operation generation; a task freezes this together with the global policy version. */
+    val version: Long = 1L,
 )
 
 @Serializable
@@ -88,7 +90,11 @@ fun Settings.withOperationModelPool(
         modelRoutingPolicy = modelRoutingPolicy.copy(
             version = modelRoutingPolicy.version + 1L,
             pools = modelRoutingPolicy.pools.filterNot { it.operation == operation } +
-                OperationModelPool(operation, normalized),
+                OperationModelPool(
+                    operation = operation,
+                    allowedCandidates = normalized,
+                    version = (existing?.version ?: 0L) + 1L,
+                ),
         )
     )
 }

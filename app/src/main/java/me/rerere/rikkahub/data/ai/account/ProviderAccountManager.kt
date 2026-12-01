@@ -181,6 +181,7 @@ class ProviderAccountManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                setStatus(setting.id, AccountLoginStatus.Failed("Session refresh failed"))
                 throw IllegalStateException(
                     "${latest.name}: failed to refresh sign-in, please sign in again",
                     e
@@ -190,6 +191,7 @@ class ProviderAccountManager(
             if (!replaceCredential(latest.id, expected = credential, credential = refreshed)) {
                 error("${latest.name}: sign-in changed during refresh, please try again")
             }
+            setStatus(setting.id, null)
             refreshed
         }
     }

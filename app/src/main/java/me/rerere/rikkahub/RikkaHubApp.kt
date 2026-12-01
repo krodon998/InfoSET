@@ -34,6 +34,9 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileTrigger
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
@@ -122,6 +125,7 @@ class RikkaHubApp : Application() {
         resumeMediaCreations()
         resumeMemoryConsolidation()
         resumeRecoveryScheduler(restored)
+        resumeRuntime(restored)
         resumeCrossAppIncidentRecovery(restored)
 
         // Increment launch count
@@ -181,6 +185,32 @@ class RikkaHubApp : Application() {
                 )
             }.onFailure {
                 Log.e(TAG, "resumeRecoveryScheduler failed", it)
+            }
+        }
+    }
+
+    private fun resumeRuntime(restored: Boolean) {
+        get<RuntimeReconcileCoordinator>().start()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    get<AppScope>().launch(Dispatchers.IO) {
+                        runCatching {
+                            get<ModelRoutingEngine>().reconcile(RuntimeReconcileTrigger.APP_START)
+                        }.onFailure {
+                            Log.e(TAG, "reconcileRuntimeOnForeground failed", it)
+                        }
+                    }
+                }
+            }
+        )
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                get<ModelRoutingEngine>().reconcile(
+                    if (restored) RuntimeReconcileTrigger.RESTORE else RuntimeReconcileTrigger.APP_START
+                )
+            }.onFailure {
+                Log.e(TAG, "resumeRuntime failed", it)
             }
         }
     }
