@@ -100,6 +100,30 @@ class MessageFtsManagerTest {
     }
 
     @Test(timeout = 90_000)
+    fun searchReportsTheMatchedBranchVersion() = runBlocking {
+        val first = UIMessage.assistant("branchword first")
+        val second = UIMessage.assistant("branchword second")
+        val conversation = Conversation(
+            assistantId = assistantId,
+            title = "branches",
+            messageNodes = listOf(
+                MessageNode(messages = listOf(first, second), selectIndex = 1),
+            ),
+        )
+        repository.insertConversation(conversation)
+
+        val results = repository.searchMessages("branchword").sortedBy { it.branchIndex }
+
+        assertEquals(2, results.size)
+        assertEquals(0, results[0].branchIndex)
+        assertEquals(2, results[0].branchCount)
+        assertFalse(results[0].selectedBranch)
+        assertEquals(1, results[1].branchIndex)
+        assertEquals(2, results[1].branchCount)
+        assertTrue(results[1].selectedBranch)
+    }
+
+    @Test(timeout = 90_000)
     fun deletingConversationKeepsOthers() = runBlocking {
         val kept = conversation("kept", UIMessage.user("shared word kept"))
         val deleted = conversation("deleted", UIMessage.user("shared word deleted"))
