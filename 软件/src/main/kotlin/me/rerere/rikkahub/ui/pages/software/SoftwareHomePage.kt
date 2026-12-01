@@ -93,7 +93,7 @@ fun SoftwareHomePage(
     LaunchedEffect(moments != null) {
         val key = anchor ?: return@LaunchedEffect
         if (moments == null) return@LaunchedEffect
-        val index = homeItemKeys(moments, emptyList()).indexOf(key)
+        val index = homeItemKeys(moments, emptyList(), momentsOnly).indexOf(key)
         if (index >= 0) list.scrollToItem(index, offset)
         anchor = null
     }

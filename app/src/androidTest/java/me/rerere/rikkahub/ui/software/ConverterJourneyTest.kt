@@ -13,6 +13,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextClearance
@@ -394,10 +397,12 @@ class ConverterJourneyTest {
                 shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Axis-$name.png")
             }
             fun mailboxReturn(state: String) {
+                android.util.Log.i("ConverterJourney", "open mailbox from $state")
                 compose.onNode(hasText("信箱")).performClick()
                 awaitNode(hasText("收信"))
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 awaitNode(androidx.compose.ui.test.hasStateDescription(state))
+                android.util.Log.i("ConverterJourney", "returned to $state")
             }
             capture("home")
             val original = shell("settings get global animator_duration_scale")
@@ -419,6 +424,7 @@ class ConverterJourneyTest {
                 }
                 instrument.performTouchInput { swipeUp() }
                 mailboxReturn("分离圆环")
+                android.util.Log.i("ConverterJourney", "resize to navigation rail")
                 shell("wm size 2000x1560")
                 awaitNode(hasTestTag("software.axis.rail"))
                 awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
@@ -476,8 +482,10 @@ class ConverterJourneyTest {
             compose.onNode(directorySearch).performImeAction()
             compose.onNode(hasText("设置 / Provider / Runtime", substring = true)).performClick()
             awaitNode(hasTestTag("settings.root"))
-            compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToKey("modelServices")
-            compose.onNode(hasText(ctx.getString(R.string.setting_page_providers))).performScrollTo().performClick()
+            val providerRow = hasText(ctx.getString(R.string.setting_page_providers))
+            compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("settings.root")))
+                .performScrollToNode(providerRow)
+            compose.onNode(providerRow).performClick()
             awaitNode(hasTestTag("settings.providers"))
             back()
             awaitNode(hasTestTag("settings.root"))

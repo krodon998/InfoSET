@@ -9,13 +9,14 @@ case "$1" in
   moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
+  surface-restart) class=SoftwareRestartJourneyTest; method=reopenNineSurfacesAfterProcessStop ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
   *) exit 2 ;;
 esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I MailJourney:I VideoJourney:I TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
@@ -50,9 +51,23 @@ if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
     fi
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
+extra_args=()
+if [[ "$1" == surface-restart ]]; then
+    fixture=$(cat /proc/sys/kernel/random/uuid)
+    extra_args=(-e restartFixture "$fixture")
+    timeout 2m adb shell am instrument -w -r -e class "$fqcn#publishBeforeProcessStop" "${extra_args[@]}" \
+        com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/before-restart.txt
+    grep -Fq 'OK (1 test)' journey-results/before-restart.txt
+    adb shell am force-stop com.infoset.app.debug
+fi
 status=0
-timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" -e captureSoftwareHome true -e captureJourneyVideo "$capture_video" com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
+timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" "${extra_args[@]}" -e captureSoftwareHome true -e captureJourneyVideo "$capture_video" com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
 if [[ "$status" != 0 ]] || ! grep -Fq "OK (1 test)" journey-results/instrumentation.txt; then
+    {
+        cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+        sudo -n journalctl -b -u systemd-oomd --since '15 minutes ago' --no-pager 2>/dev/null | tail -12 || true
+        find /tmp/android-runner -type f -name '*.dmp' -printf '%f %s bytes\n' 2>/dev/null || true
+    } > journey-results/host-exit.txt
     timeout 6s adb logcat -b crash -d -t 150 > journey-results/crash.txt 2>/dev/null || true
     sudo -n dmesg --level=err,warn 2>/dev/null | grep -Ei "out of memory|oom-kill|killed process|segfault|qemu-system" | tail -30 > journey-results/host-errors.txt || true
 fi

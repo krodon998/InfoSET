@@ -304,7 +304,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -316,6 +316,21 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Start Mesa display for media and timeline UI journeys
+        if: matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply'
+        run: |
+          set -euo pipefail
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
+          for attempt in {1..30}; do
+            if DISPLAY=:97 xdpyinfo >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          DISPLAY=:97 xdpyinfo >/dev/null
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+          echo "JOURNEY_GPU=host" >> "$GITHUB_ENV"
       - uses: ReactiveCircus/android-emulator-runner@v2
         with:
           # Keep the API 35 graphics stack reproducible across runner-image upgrades.
@@ -327,7 +342,7 @@ jobs:
           cores: 2
           ram-size: 4096
           disable-animations: true
-          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu ${{ env.JOURNEY_GPU || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4
         if: always()
