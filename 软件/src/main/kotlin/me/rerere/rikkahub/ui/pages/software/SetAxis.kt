@@ -177,11 +177,14 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
             val left = node.left
             val cardWidth = minOf(112.dp, width * .34f)
             val nearX = if (left) x - cardWidth else x
-            val sideX = if (left) 0.dp else width - cardWidth
+            val separatedLeft = ring % 2 == 1
+            val sideX = if (separatedLeft) 0.dp else width - cardWidth
             val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
             val nearY = y + (if (node.angle < 0) (-23).dp else 2.dp)
-            val labelY = interpolate(nearY, centerY(ring) - 24.dp).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
-            val endX = if (left) labelX + cardWidth else labelX
+            val rowOffset = if (ring != 0) 0.dp else if (node.angle < 0) (-24).dp else 24.dp
+            val labelY = interpolate(nearY, centerY(ring) - 24.dp + rowOffset).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
+            val alignEnd = if (progress < .5f) left else separatedLeft
+            val endX = if (alignEnd) labelX + cardWidth else labelX
             Canvas(Modifier.fillMaxSize()) {
                 drawLine(ink, Offset(x.toPx(), y.toPx()), Offset(endX.toPx(), (labelY + 24.dp).toPx()))
                 drawCircle(if (node.activate == null) ink else accent, 3.dp.toPx(), Offset(x.toPx(), y.toPx()))
@@ -192,7 +195,7 @@ private fun ArmillaryInstrument(expanded: Boolean, setExpanded: (Boolean) -> Uni
                 .semantics { contentDescription = node.name + "节点" })
             Column(Modifier.offset(labelX, labelY).width(cardWidth).heightIn(min = 48.dp)
                 .then(if (activate != null) Modifier.clickable(role = Role.Button, onClick = activate) else Modifier)
-                .padding(horizontal = 3.dp), horizontalAlignment = if (left) Alignment.End else Alignment.Start,
+                .padding(horizontal = 3.dp), horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
                 verticalArrangement = Arrangement.Center) {
                 IText(node.domain, Infoset.type.mono, Modifier.background(Infoset.palette.base), color = Infoset.palette.ink2)
                 IText(node.name, Infoset.type.label, Modifier.background(Infoset.palette.base),
