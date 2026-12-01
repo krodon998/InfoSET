@@ -182,6 +182,9 @@ class SettingsStore internal constructor(
         // 备份提醒
         val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")
 
+        // Aire 自主活动
+        val AUTONOMOUS_ACTIVITY_POLICY = stringPreferencesKey("autonomous_activity_policy")
+
         // InfoOS 系统设置
         val INFO_OS_SETTINGS = stringPreferencesKey("info_os_settings")
 
