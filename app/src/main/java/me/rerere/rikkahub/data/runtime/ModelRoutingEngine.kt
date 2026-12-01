@@ -87,7 +87,8 @@ class ModelRoutingEngine(
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
     ): RuntimeTaskExecution {
-        runtimeStore.task(taskId)?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
+        val previousTask = runtimeStore.task(taskId)
+        previousTask?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
         settingsStore.awaitLoaded()
         val settings = settingsStore.settingsFlow.value
         val explicitPool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
@@ -115,6 +116,7 @@ class ModelRoutingEngine(
             ),
             checkpointRef = checkpointRef,
             requiredCapability = requiredCapability?.name,
+            attemptEpoch = previousTask?.attemptEpoch?.plus(1) ?: 0,
             createdAt = now,
             updatedAt = now,
             conversationId = conversationId,
@@ -362,7 +364,10 @@ class ModelRoutingEngine(
                     waitingFingerprint = null,
                     resumeClaimId = null,
                     waitingToolKey = null,
+                    waitingToolName = null,
                     toolAutoRetryAllowed = false,
+                    activeToolKey = null,
+                    activeToolName = null,
                     attemptEpoch = if (nextStepKey == null) task.attemptEpoch else 0,
                     completedStepKeys = if (task.currentStepKey in task.completedStepKeys) {
                         task.completedStepKeys
@@ -553,7 +558,10 @@ class ModelRoutingEngine(
                     waitingFingerprint = null,
                     resumeClaimId = null,
                     waitingToolKey = null,
+                    waitingToolName = null,
                     toolAutoRetryAllowed = false,
+                    activeToolKey = null,
+                    activeToolName = null,
                     updatedAt = now,
                 )
             })
