@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.runtime.RuntimeBillingSource
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import java.net.URI
 import kotlin.uuid.Uuid
 import kotlin.time.TimeSource
 
@@ -88,13 +89,31 @@ class UsageRecorder(
                 val recordId = dao.insert(record)
                 tag.runtimeAttemptId?.let { attemptId ->
                     runtimeFacts.linkUsage(
-                        attemptId, recordId, estimatedCost,
-                        if (estimatedCost != null) RuntimeBillingSource.API_ESTIMATE else RuntimeBillingSource.UNKNOWN,
+                        attemptId = attemptId,
+                        usageRecordId = recordId,
+                        estimatedCostMicros = estimatedCost,
+                        billingSource = providerSetting.runtimeBillingSource(estimatedCost),
                     )
                 }
             }.onFailure { Log.w(TAG, "Failed to record usage", it) }
         }
     }
+
+    private fun ProviderSetting.runtimeBillingSource(
+        estimatedCostMicros: Long?,
+    ): RuntimeBillingSource = when {
+        this is ProviderSetting.Account -> RuntimeBillingSource.SUBSCRIPTION
+        this is ProviderSetting.ApiKey && isLoopbackEndpoint(baseUrl) -> RuntimeBillingSource.LOCAL
+        estimatedCostMicros != null -> RuntimeBillingSource.API_ESTIMATE
+        else -> RuntimeBillingSource.UNKNOWN
+    }
+
+    private fun isLoopbackEndpoint(baseUrl: String): Boolean = runCatching {
+        when (URI(baseUrl.trim()).host?.lowercase()) {
+            "localhost", "127.0.0.1", "::1", "0.0.0.0" -> true
+            else -> false
+        }
+    }.getOrDefault(false)
 
     private inner class UsageRecordingProvider<T : ProviderSetting>(
         private val delegate: Provider<T>,

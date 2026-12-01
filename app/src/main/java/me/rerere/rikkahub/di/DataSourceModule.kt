@@ -44,6 +44,7 @@ import me.rerere.rikkahub.data.remote.SettingsProxyAuthenticator
 import me.rerere.rikkahub.data.remote.SettingsProxySelector
 import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
+import me.rerere.rikkahub.data.runtime.ProviderRuntimeQuotaRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
@@ -334,10 +335,12 @@ val dataSourceModule = module {
 
     single { RuntimeExecutionStore.create(get()) }
     single { ProviderAvailabilityRepository(accounts = get()) }
+    single { ProviderRuntimeQuotaRepository(providerManager = get()) }
     single {
         ModelRoutingEngine(
             settingsStore = get(),
             availability = get(),
+            quota = get(),
             usageDao = get(),
             runtimeStore = get(),
             runtimeFacts = get(),

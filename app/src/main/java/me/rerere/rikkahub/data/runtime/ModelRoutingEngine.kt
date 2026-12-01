@@ -63,6 +63,7 @@ data class RuntimeModelSelection(
 class ModelRoutingEngine(
     private val settingsStore: SettingsStore,
     private val availability: ProviderAvailabilityRepository,
+    private val quota: ProviderRuntimeQuotaRepository,
     private val usageDao: UsageRecordDAO,
     private val runtimeStore: RuntimeExecutionStore,
     private val runtimeFacts: RuntimeFactStore,
@@ -154,6 +155,11 @@ class ModelRoutingEngine(
             .filter { it.attemptEpoch == initial.attemptEpoch && it.status == ModelAttemptStatus.FAILED }
             .mapTo(HashSet()) { it.providerId to it.modelId }
         val skipped = mutableListOf<SkippedModelCandidate>()
+        val quotaByProvider = mutableMapOf<kotlin.uuid.Uuid, ProviderRuntimeQuotaStatus>()
+        for (ref in initial.routingSnapshot.candidates) {
+            val provider = settings.providers.firstOrNull { it.id == ref.providerId } ?: continue
+            if (provider.id !in quotaByProvider) quotaByProvider[provider.id] = quota.status(provider)
+        }
         val ready = initial.routingSnapshot.candidates.mapNotNull { ref ->
             val provider = settings.providers.firstOrNull { it.id == ref.providerId }
             if (provider == null) {
@@ -163,6 +169,11 @@ class ModelRoutingEngine(
             val providerStatus = availability.status(provider)
             if (!providerStatus.ready) {
                 skipped += SkippedModelCandidate(ref, providerStatus.reason)
+                return@mapNotNull null
+            }
+            val quotaStatus = quotaByProvider[provider.id]
+            if (quotaStatus?.limitReached == true) {
+                skipped += SkippedModelCandidate(ref, quotaStatus.reason)
                 return@mapNotNull null
             }
             val model = provider.models.firstOrNull { it.id == ref.modelId }
@@ -226,7 +237,10 @@ class ModelRoutingEngine(
             modelId = chosen.first.modelId.toString(),
             modelName = chosen.third.modelId,
             status = ModelAttemptStatus.RUNNING,
-            decisionReason = routingReason(metrics[chosen.first.providerId.toString() to chosen.first.modelId.toString()]),
+            decisionReason = routingReason(
+                metrics[chosen.first.providerId.toString() to chosen.first.modelId.toString()],
+                quotaByProvider[chosen.first.providerId],
+            ),
             fallbackReason = fallbackReason,
             startedAt = now,
         )
@@ -766,8 +780,16 @@ class ModelRoutingEngine(
         return usageDao.getRuntimeModelMetrics(since).associateBy { it.providerId to it.modelId }
     }
 
-    private fun routingReason(metric: RuntimeModelMetric?): String =
-        if (metric == null) "available_capable_no_history" else "available_capable_historical_estimate"
+    private fun routingReason(
+        metric: RuntimeModelMetric?,
+        quotaStatus: ProviderRuntimeQuotaStatus?,
+    ): String = buildString {
+        append(if (metric == null) "available_capable_no_history" else "available_capable_historical_estimate")
+        if (quotaStatus?.known == true) {
+            append("+")
+            append(quotaStatus.reason)
+        }
+    }
 
     private suspend fun auditDecision(
         task: RuntimeTaskExecution,
