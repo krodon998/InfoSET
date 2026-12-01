@@ -122,6 +122,7 @@ class ChatToolFactory(
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
             addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
+            addAll(buildHabitatMaintenanceTools(crossAppOperationRepository, daddyHome))
             addAll(buildObjectReferenceTools(assistant = assistant, repository = objectReferenceRepository))
             addAll(buildCrossAppOperationTools(assistant = assistant, repository = crossAppOperationRepository))
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))

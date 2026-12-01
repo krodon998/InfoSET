@@ -30,13 +30,77 @@ import org.koin.compose.koinInject
  * Activity Journal entries; the vault door opens the same protected reader as before.
  */
 @Composable
-fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
+fun HabitatPage(
+    home: DaddyHomeRepository = koinInject(),
+    room: me.rerere.rikkahub.data.repository.HabitatRoomRepository = koinInject(),
+    references: me.rerere.rikkahub.data.repository.ObjectReferenceRepository = koinInject(),
+    navigationOrigins: me.rerere.rikkahub.data.repository.NavigationOriginRepository = koinInject(),
+    operations: me.rerere.rikkahub.data.repository.CrossAppOperationRepository = koinInject(),
+) {
     var open by remember { mutableStateOf(false) }
     val nav = me.rerere.rikkahub.ui.context.LocalNavController.current
+    val settings = me.rerere.rikkahub.ui.context.LocalSettings.current
+    val scope = rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val now = remember { System.currentTimeMillis() }
+
+    LaunchedEffect(room) {
+        runCatching { room.ensurePrimaryLayout() }
+    }
+
+    val roomRows by remember(room) { room.observeRoom() }.collectAsState(initial = emptyList())
+    val resolutions by produceState<Map<String, me.rerere.rikkahub.data.repository.ObjectResolution?>>(
+        initialValue = emptyMap(),
+        roomRows,
+    ) {
+        value = roomRows.associate { bundle ->
+            val link = bundle.links.firstOrNull()
+            bundle.objectRow.id to if (link == null) {
+                null
+            } else {
+                runCatching {
+                    references.resolve(
+                        me.rerere.rikkahub.data.repository.ObjectRef(
+                            link.sourceAppId,
+                            link.sourceObjectType,
+                            link.sourceObjectId,
+                        ),
+                        me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID,
+                    )
+                }.getOrNull()
+            }
+        }
+    }
+
+    val roomObjects = roomRows.mapNotNull { bundle ->
+        val placement = bundle.placement ?: return@mapNotNull null
+        if (!placement.visible) return@mapNotNull null
+        val link = bundle.links.firstOrNull()
+        val resolution = resolutions[bundle.objectRow.id]
+        val status = if (!settings.habitatSetting.showObjectSourceStatus) null else when (resolution?.availability) {
+            me.rerere.rikkahub.data.repository.ObjectAvailability.UNRESTORED -> "未恢复"
+            me.rerere.rikkahub.data.repository.ObjectAvailability.DELETED -> "已删除"
+            me.rerere.rikkahub.data.repository.ObjectAvailability.RESTRICTED -> "受限"
+            me.rerere.rikkahub.data.repository.ObjectAvailability.UNSUPPORTED -> "暂不支持"
+            else -> null
+        }
+        me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi(
+            id = bundle.objectRow.id,
+            label = bundle.objectRow.label,
+            kind = bundle.objectRow.kind,
+            slot = placement.slotIndex,
+            layer = placement.layer,
+            sourceTitle = resolution?.title,
+            sourceStatus = status,
+            sourceAppId = link?.sourceAppId,
+            sourceObjectType = link?.sourceObjectType,
+            sourceObjectId = link?.sourceObjectId,
+            canOpen = resolution?.availability == me.rerere.rikkahub.data.repository.ObjectAvailability.AVAILABLE,
+        )
+    }.sortedWith(compareBy({ it.slot }, { it.layer }, { it.id }))
+
     val activities by remember(home) {
         home.observeActivities(me.rerere.rikkahub.data.repository.ActivityRange(now - 86_400_000L * 2, now + 86_400_000L))
     }.collectAsState(initial = emptyList())
@@ -66,27 +130,33 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
             me.rerere.rikkahub.data.repository.previousActivityRange(me.rerere.rikkahub.data.repository.ActivityPeriod.MONTH),
         )
     }.collectAsState(initial = emptyActivitySummary)
-    val activitySummaries = listOf(
-        "今日" to daySummary,
-        "本周" to weekSummary,
-        "本月" to monthSummary,
-    ).map { (label, summary) ->
-        me.rerere.rikkahub.ui.pages.software.visual.HabitatActivitySummaryUi(
-            label = label,
-            activityCount = summary.activityCount,
-            activeDurationMs = summary.activeDurationMs,
-            previousActiveDurationMs = summary.previousActiveDurationMs,
-            topCategory = summary.categories.firstOrNull()?.category?.label,
-        )
+    val activitySummaries = if (!settings.habitatSetting.journalShowSummaries) {
+        emptyList()
+    } else {
+        listOf("今日" to daySummary, "本周" to weekSummary, "本月" to monthSummary).map { pair ->
+            val label = pair.first
+            val summary = pair.second
+            me.rerere.rikkahub.ui.pages.software.visual.HabitatActivitySummaryUi(
+                label = label,
+                activityCount = summary.activityCount,
+                activeDurationMs = summary.activeDurationMs,
+                previousActiveDurationMs = summary.previousActiveDurationMs
+                    .takeIf { settings.habitatSetting.journalShowPeriodComparison },
+                topCategory = summary.categories.firstOrNull()?.category?.label,
+            )
+        }
     }
+
     val orderedActivities = activities.sortedByDescending { it.startedAt }
-    val traces = orderedActivities.take(8).map { a ->
+    val traces = orderedActivities.take(8).map { activity ->
         me.rerere.rikkahub.ui.pages.software.visual.TraceUi(
-            id = a.id,
-            title = a.title,
-            category = runCatching { me.rerere.rikkahub.data.repository.ActivityCategory.valueOf(a.category).label }.getOrDefault(a.category),
-            at = a.startedAt,
-            running = a.result == "RUNNING",
+            id = activity.id,
+            title = activity.title,
+            category = runCatching {
+                me.rerere.rikkahub.data.repository.ActivityCategory.valueOf(activity.category).label
+            }.getOrDefault(activity.category),
+            at = activity.startedAt,
+            running = activity.result == "RUNNING",
         )
     }
     val latestFailure = orderedActivities.firstOrNull { it.result == "FAILED" }
@@ -97,14 +167,59 @@ fun HabitatPage(home: DaddyHomeRepository = koinInject()) {
         latestFailureReason = latestFailure?.failureReason,
         latestFailureAt = latestFailure?.endedAt ?: latestFailure?.startedAt,
     )
+    val incidents by remember(operations) { operations.observeIncidents() }.collectAsState(initial = emptyList())
+    val maintenance = me.rerere.rikkahub.ui.pages.software.visual.HabitatMaintenanceUi(
+        openCount = incidents.count { it.status == "OPEN" || it.status == "NEEDS_MANUAL" },
+        verificationCount = incidents.count { it.status == "NEEDS_VERIFICATION" },
+    )
+    val autonomous = settings.autonomousActivityPolicy
+    val autonomousStatus = when {
+        !autonomous.enabled -> "关闭"
+        autonomous.paused -> "已暂停"
+        else -> "运行中 · " + autonomous.heartbeatIntervalMinutes + " 分钟 heartbeat"
+    }
+
+    fun openRoomObject(item: me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi) {
+        val appId = item.sourceAppId ?: return
+        val objectType = item.sourceObjectType ?: return
+        val objectId = item.sourceObjectId ?: return
+        scope.launch {
+            runCatching {
+                val source = me.rerere.rikkahub.ui.context.NavigationRoutes.habitatObject(
+                    objectId = item.id,
+                    sourceStack = nav.backStackSnapshot(),
+                )
+                val destination = me.rerere.rikkahub.ui.context.NavigationRoutes.destination(
+                    me.rerere.rikkahub.data.repository.ObjectRef(appId, objectType, objectId)
+                )
+                navigationOrigins.create(
+                    actorId = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID,
+                    source = source,
+                    sourceState = me.rerere.rikkahub.data.repository.NavigationSourceState(anchor = item.id),
+                    destination = destination,
+                    requestingActorId = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID,
+                )
+            }.onSuccess { origin ->
+                nav.navigateCrossApp(origin.entity.id)
+            }
+        }
+    }
+
     me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
         me.rerere.rikkahub.ui.pages.software.visual.HabitatScreen(
             traces = traces,
             activitySummaries = activitySummaries,
+            roomObjects = roomObjects,
+            compactObjectLabels = settings.habitatSetting.compactObjectLabels,
+            maintenance = maintenance,
+            autonomousStatus = autonomousStatus,
+            onOpenObject = ::openRoomObject,
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
             onOpenAutonomousActivity = { nav.navigate(me.rerere.rikkahub.Screen.AutonomousActivity) },
+            onOpenMaintenance = { nav.navigate(me.rerere.rikkahub.Screen.HabitatMaintenance) },
+            onOpenSettings = { nav.navigate(me.rerere.rikkahub.Screen.HabitatSettings) },
             onOpenVault = { open = true },
             vaultLabel = "保险箱 · Aire 的私密记录",
             onBack = { nav.popBackStack() },

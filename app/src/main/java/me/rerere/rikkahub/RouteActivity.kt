@@ -683,6 +683,7 @@ class RouteActivity : ComponentActivity() {
                             }
                             entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
                             entry<Screen.HabitatSettings> { me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage() }
+                            entry<Screen.HabitatMaintenance> { me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage() }
 
                             entry<Screen.Mailbox> {
                                 MailboxPage(
@@ -1164,6 +1165,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object HabitatSettings : Screen
+
+    @Serializable
+    data object HabitatMaintenance : Screen
 
     @Serializable
     data object Mailbox : Screen

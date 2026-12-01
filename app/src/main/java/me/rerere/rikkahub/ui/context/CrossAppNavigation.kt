@@ -24,6 +24,17 @@ object NavigationRoutes {
     const val OBJECT_REFERENCES = "object_references"
     const val MAILBOX_LETTER = "mailbox_letter"
     const val OBJECT_DETAIL = "object_detail"
+    const val HABITAT_OBJECT = "habitat_object"
+
+    fun habitatObject(objectId: String, sourceStack: List<NavKey> = emptyList()) = NavigationTarget(
+        appId = "infoset.habitat",
+        route = HABITAT_OBJECT,
+        objectType = "room_object",
+        objectId = objectId,
+        arguments = sourceStack.takeIf { it.isNotEmpty() }?.let {
+            mapOf(SOURCE_STACK_ARGUMENT to JsonInstant.encodeToString(safeSourceStack(it)))
+        }.orEmpty(),
+    )
 
     fun objectReferences(sourceStack: List<NavKey> = emptyList()) = NavigationTarget(
         appId = SETTINGS_APP,
@@ -87,6 +98,7 @@ private fun safeSourceStack(stack: List<NavKey>): List<NavigationScreenSnapshot>
             )
             is Screen.ObjectReferences -> NavigationScreenSnapshot("object_references")
             Screen.Mailbox -> NavigationScreenSnapshot("mailbox")
+            Screen.Habitat -> NavigationScreenSnapshot("habitat")
             is Screen.Chat -> NavigationScreenSnapshot(
                 "chat",
                 buildMap {
@@ -108,6 +120,7 @@ private fun restoredSourceStack(root: NavigationOriginRecord): List<Screen>? {
     }.orEmpty().ifEmpty {
         when (root.source.route) {
             NavigationRoutes.OBJECT_REFERENCES -> listOf(NavigationScreenSnapshot("object_references"))
+            NavigationRoutes.HABITAT_OBJECT -> listOf(NavigationScreenSnapshot("habitat"))
             else -> return null
         }
     }
@@ -120,6 +133,7 @@ private fun restoredSourceStack(root: NavigationOriginRecord): List<Screen>? {
             )
             "object_references" -> Screen.ObjectReferences(root.entity.id)
             "mailbox" -> Screen.Mailbox
+            "habitat" -> Screen.Habitat
             "chat" -> snapshot.arguments["id"]?.let { id ->
                 Screen.Chat(
                     id = id,
