@@ -1,0 +1,260 @@
+package me.rerere.rikkahub.data.runtime
+
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.sum
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.ContextBlockSnapshot
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
+import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
+import me.rerere.rikkahub.utils.JsonInstant
+
+enum class RuntimeBillingSource { SUBSCRIPTION, API_ESTIMATE, API_CREDIT, LOCAL, UNKNOWN }
+
+data class RuntimeUsageFact(
+    val recordId: Long,
+    val usage: TokenUsage,
+    val durationMs: Long,
+    val reasoningLevel: String?,
+)
+
+data class RuntimeModelAttemptDetail(
+    val id: String,
+    val taskId: String,
+    val operation: String,
+    val conversationId: String?,
+    val stepKey: String,
+    val sequence: Int,
+    val attemptEpoch: Int,
+    val providerId: String,
+    val providerName: String?,
+    val modelId: String,
+    val modelName: String,
+    val modelDisplayName: String?,
+    val status: String,
+    val decisionReason: String,
+    val fallbackReason: String?,
+    val failureReason: String?,
+    val reasoningLevel: String?,
+    val contextSegmentId: String?,
+    val contextBlocks: List<ContextBlockSnapshot>,
+    val startedAt: Long,
+    val finishedAt: Long?,
+    val billingSource: RuntimeBillingSource,
+    val estimatedCostMicros: Long?,
+    val usage: RuntimeUsageFact?,
+)
+
+data class RuntimeTaskDetail(
+    val taskId: String,
+    val operation: String,
+    val conversationId: String?,
+    val attempts: List<RuntimeModelAttemptDetail>,
+    val totalUsage: TokenUsage?,
+    val estimatedCostMicros: Long?,
+    val hasUnknownCost: Boolean,
+)
+
+/**
+ * Durable safe call facts. No prompts, tool arguments, credentials or Vault bodies are written here.
+ * The auxiliary table lives in the same SQLite file as UsageRecord, so normal DB backup keeps both
+ * while avoiding a Room-version collision with parallel product branches.
+ */
+class RuntimeFactStore(
+    private val database: AppDatabase,
+    private val usageDao: UsageRecordDAO,
+) {
+    suspend fun recordAttemptStarted(
+        task: RuntimeTaskExecution,
+        attempt: ModelAttemptFact,
+        providerName: String?,
+        modelDisplayName: String?,
+    ) = withContext(Dispatchers.IO) {
+        writableDb().execSQL(
+            """INSERT OR IGNORE INTO runtime_model_attempt_fact (
+                id, task_id, operation, conversation_id, step_key, sequence, attempt_epoch,
+                provider_id, provider_name, model_id, model_name, model_display_name,
+                status, decision_reason, fallback_reason, started_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""".trimIndent(),
+            arrayOf<Any?>(
+                attempt.id, attempt.taskId, task.operation.name, task.conversationId?.toString(),
+                attempt.stepKey, attempt.sequence, attempt.attemptEpoch, attempt.providerId,
+                providerName, attempt.modelId, attempt.modelName, modelDisplayName,
+                attempt.status.name, attempt.decisionReason, attempt.fallbackReason, attempt.startedAt,
+            ),
+        )
+    }
+
+    suspend fun annotateAttempt(attemptId: String, params: TextGenerationParams) = withContext(Dispatchers.IO) {
+        writableDb().execSQL(
+            """UPDATE runtime_model_attempt_fact
+               SET reasoning_level = ?, context_segment_id = ?, context_blocks_json = ?
+               WHERE id = ?""".trimIndent(),
+            arrayOf<Any?>(
+                params.reasoningLevel.name,
+                params.contextSegmentId,
+                JsonInstant.encodeToString(params.contextBlocks),
+                attemptId,
+            ),
+        )
+    }
+
+    suspend fun finishAttempt(
+        attemptId: String,
+        status: ModelAttemptStatus,
+        failureReason: String?,
+        finishedAt: Long,
+    ) = withContext(Dispatchers.IO) {
+        writableDb().execSQL(
+            "UPDATE runtime_model_attempt_fact SET status = ?, failure_reason = ?, finished_at = ? WHERE id = ?",
+            arrayOf<Any?>(status.name, failureReason, finishedAt, attemptId),
+        )
+    }
+
+    suspend fun linkUsage(
+        attemptId: String,
+        usageRecordId: Long,
+        estimatedCostMicros: Long?,
+        billingSource: RuntimeBillingSource,
+    ) = withContext(Dispatchers.IO) {
+        writableDb().execSQL(
+            """UPDATE runtime_model_attempt_fact
+               SET usage_record_id = ?, estimated_cost_micros = ?, billing_source = ?
+               WHERE id = ?""".trimIndent(),
+            arrayOf<Any?>(usageRecordId, estimatedCostMicros, billingSource.name, attemptId),
+        )
+    }
+
+    suspend fun taskDetail(taskId: String): RuntimeTaskDetail? = withContext(Dispatchers.IO) {
+        val rows = readRows(taskId)
+        if (rows.isEmpty()) return@withContext null
+        val ids = rows.mapNotNull { it.usageRecordId }.distinct()
+        val usageById = if (ids.isEmpty()) emptyMap() else usageDao.getByIds(ids).associateBy { it.id }
+        val attempts = rows.map { row ->
+            val usage = row.usageRecordId?.let(usageById::get)?.toUsageFact()
+            RuntimeModelAttemptDetail(
+                id = row.id, taskId = row.taskId, operation = row.operation,
+                conversationId = row.conversationId, stepKey = row.stepKey,
+                sequence = row.sequence, attemptEpoch = row.attemptEpoch,
+                providerId = row.providerId, providerName = row.providerName,
+                modelId = row.modelId, modelName = row.modelName,
+                modelDisplayName = row.modelDisplayName, status = row.status,
+                decisionReason = row.decisionReason, fallbackReason = row.fallbackReason,
+                failureReason = row.failureReason,
+                reasoningLevel = row.reasoningLevel ?: usage?.reasoningLevel,
+                contextSegmentId = row.contextSegmentId,
+                contextBlocks = row.contextBlocksJson.decodeBlocks(),
+                startedAt = row.startedAt, finishedAt = row.finishedAt,
+                billingSource = row.billingSource?.let {
+                    runCatching { RuntimeBillingSource.valueOf(it) }.getOrNull()
+                } ?: RuntimeBillingSource.UNKNOWN,
+                estimatedCostMicros = row.estimatedCostMicros,
+                usage = usage,
+            )
+        }
+        val usageBearing = attempts.filter { it.usage != null }
+        val unknownCost = usageBearing.any { it.estimatedCostMicros == null }
+        RuntimeTaskDetail(
+            taskId = taskId,
+            operation = rows.first().operation,
+            conversationId = rows.first().conversationId,
+            attempts = attempts,
+            totalUsage = attempts.fold<TokenUsage?, TokenUsage?>(null) { total, a -> total.sum(a.usage?.usage) },
+            estimatedCostMicros = if (usageBearing.isNotEmpty() && !unknownCost) {
+                usageBearing.sumOf { it.estimatedCostMicros ?: 0L }
+            } else null,
+            hasUnknownCost = unknownCost,
+        )
+    }
+
+    private fun writableDb(): SupportSQLiteDatabase =
+        database.openHelper.writableDatabase.also(::ensureSchema)
+
+    private fun ensureSchema(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS runtime_model_attempt_fact (
+                id TEXT NOT NULL PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                conversation_id TEXT,
+                step_key TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                attempt_epoch INTEGER NOT NULL DEFAULT 0,
+                provider_id TEXT NOT NULL,
+                provider_name TEXT,
+                model_id TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                model_display_name TEXT,
+                status TEXT NOT NULL,
+                decision_reason TEXT NOT NULL,
+                fallback_reason TEXT,
+                failure_reason TEXT,
+                reasoning_level TEXT,
+                context_segment_id TEXT,
+                context_blocks_json TEXT,
+                usage_record_id INTEGER,
+                started_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                billing_source TEXT,
+                estimated_cost_micros INTEGER
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_runtime_attempt_task ON runtime_model_attempt_fact(task_id, started_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_runtime_attempt_conversation ON runtime_model_attempt_fact(conversation_id, started_at)")
+    }
+
+    private fun readRows(taskId: String): List<Row> {
+        val cursor = writableDb().query(
+            """SELECT id, task_id, operation, conversation_id, step_key, sequence, attempt_epoch,
+               provider_id, provider_name, model_id, model_name, model_display_name, status,
+               decision_reason, fallback_reason, failure_reason, reasoning_level, context_segment_id,
+               context_blocks_json, usage_record_id, started_at, finished_at, billing_source, estimated_cost_micros
+               FROM runtime_model_attempt_fact WHERE task_id = ? ORDER BY started_at, sequence""".trimIndent(),
+            arrayOf(taskId),
+        )
+        return cursor.use {
+            buildList {
+                while (it.moveToNext()) add(
+                    Row(
+                        it.getString(0), it.getString(1), it.getString(2), it.str(3), it.getString(4),
+                        it.getInt(5), it.getInt(6), it.getString(7), it.str(8), it.getString(9),
+                        it.getString(10), it.str(11), it.getString(12), it.getString(13), it.str(14),
+                        it.str(15), it.str(16), it.str(17), it.str(18), it.lng(19), it.getLong(20),
+                        it.lng(21), it.str(22), it.lng(23),
+                    )
+                )
+            }
+        }
+    }
+
+    private data class Row(
+        val id:String, val taskId:String, val operation:String, val conversationId:String?,
+        val stepKey:String, val sequence:Int, val attemptEpoch:Int, val providerId:String,
+        val providerName:String?, val modelId:String, val modelName:String, val modelDisplayName:String?,
+        val status:String, val decisionReason:String, val fallbackReason:String?, val failureReason:String?,
+        val reasoningLevel:String?, val contextSegmentId:String?, val contextBlocksJson:String?,
+        val usageRecordId:Long?, val startedAt:Long, val finishedAt:Long?, val billingSource:String?,
+        val estimatedCostMicros:Long?,
+    )
+}
+
+private fun UsageRecordEntity.toUsageFact() = RuntimeUsageFact(
+    recordId = id,
+    usage = TokenUsage(
+        promptTokens = promptTokens, completionTokens = completionTokens, cachedTokens = cachedTokens,
+        cacheWriteTokens = cacheWriteTokens, reasoningTokens = reasoningTokens,
+        totalTokens = promptTokens + completionTokens,
+    ),
+    durationMs = durationMs,
+    reasoningLevel = reasoningLevel.takeIf(String::isNotBlank),
+)
+
+private fun String?.decodeBlocks(): List<ContextBlockSnapshot> =
+    if (isNullOrBlank()) emptyList()
+    else runCatching { JsonInstant.decodeFromString<List<ContextBlockSnapshot>>(this) }.getOrDefault(emptyList())
+
+private fun android.database.Cursor.str(i:Int): String? = if (isNull(i)) null else getString(i)
+private fun android.database.Cursor.lng(i:Int): Long? = if (isNull(i)) null else getLong(i)

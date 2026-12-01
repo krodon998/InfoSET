@@ -8,7 +8,10 @@ import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 @Dao
 interface UsageRecordDAO {
     @Insert
-    suspend fun insert(record: UsageRecordEntity)
+    suspend fun insert(record: UsageRecordEntity): Long
+
+    @Query("SELECT * FROM usage_record WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<UsageRecordEntity>
 
     @Query(
         "SELECT COALESCE(SUM(prompt_tokens), 0) AS promptTokens, " +

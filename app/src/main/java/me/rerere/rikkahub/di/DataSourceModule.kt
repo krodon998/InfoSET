@@ -184,8 +184,10 @@ val dataSourceModule = module {
 
     single { DaddyHomeRepository(dao = get()) }
 
+    single { RuntimeFactStore(database = get(), usageDao = get()) }
+
     single {
-        UsageRecorder(dao = get(), scope = get<AppScope>())
+        UsageRecorder(dao = get(), scope = get<AppScope>(), runtimeFacts = get())
     }
 
     single {

@@ -82,6 +82,7 @@ data class ModelAttemptFact(
     val modelName: String,
     val status: ModelAttemptStatus,
     val decisionReason: String,
+    val fallbackReason: String? = null,
     val failureReason: String? = null,
     val usageRecordId: Long? = null,
     val startedAt: Long,
