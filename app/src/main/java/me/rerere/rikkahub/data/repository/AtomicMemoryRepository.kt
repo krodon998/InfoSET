@@ -236,6 +236,7 @@ class AtomicMemoryRepository(
         filters: MemoryRecallFilters = MemoryRecallFilters(),
     ): MemoryRecallResult {
         val now = clock()
+        refreshDormancy(memoryId, now)
         val traceId = traceKey?.let { stableTraceId(memoryId, mode, it) } ?: Uuid.random().toString()
         dao.getTrace(traceId)?.let { trace ->
             return MemoryRecallResult(
@@ -304,6 +305,30 @@ class AtomicMemoryRepository(
         return result
     }
 
+    /**
+     * Dormancy is derived from the last real interaction time, so repeated checks are idempotent and
+     * do not need a second decay clock. Pinned atoms stay active; tombstones never wake.
+     */
+    private suspend fun refreshDormancy(memoryId: String, now: Long) {
+        val coolingAfter = 45L * DAY_MS
+        val dormantAfter = 120L * DAY_MS
+        getAtoms(memoryId).forEach { atom ->
+            if (atom.pinned || atom.state == MemoryAtomState.TOMBSTONED) return@forEach
+            val lastTouch = listOfNotNull(atom.lastRecalledAt, atom.lastSurfacedAt, atom.updatedAt).maxOrNull()
+                ?: atom.createdAt
+            val age = (now - lastTouch).coerceAtLeast(0L)
+            val next = when {
+                age >= dormantAfter -> MemoryAtomState.DORMANT
+                age >= coolingAfter -> MemoryAtomState.COOLING
+                else -> MemoryAtomState.ACTIVE
+            }
+            if (next != atom.state) {
+                // Preserve updatedAt: dormancy is derived state, not a semantic edit.
+                dao.upsertAtom(atom.copy(state = next).toEntity())
+            }
+        }
+    }
+
     suspend fun candidates(traceId: String) = dao.getCandidates(traceId)
 
     suspend fun trace(traceId: String) = dao.getTrace(traceId)
@@ -316,6 +341,7 @@ class AtomicMemoryRepository(
         const val MARKDOWN_SOURCE = "MARKDOWN"
         const val CHAT_SOURCE = "CHAT"
         const val SOURCE_DELETED_STATEMENT = "[来源消息已永久删除]"
+        private const val DAY_MS = 24L * 60 * 60 * 1000
 
         fun chatSourceRef(conversationId: String, messageId: String): String =
             "$conversationId#$messageId"
