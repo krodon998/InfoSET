@@ -35,6 +35,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
+import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import kotlin.math.PI
 import kotlin.math.cos
@@ -62,6 +63,7 @@ internal fun MemoryStarMap(
     onUpdateAtom: (MemoryAtom) -> Unit = {},
 ) {
     SoftwareVisualHost {
+        ObservationSurface {
         val p = Infoset.palette
         val t = Infoset.type
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
@@ -362,6 +364,7 @@ internal fun MemoryStarMap(
                     }
                 }
             }
+        }
         }
     }
 }
