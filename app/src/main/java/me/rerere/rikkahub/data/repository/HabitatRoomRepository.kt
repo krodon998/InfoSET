@@ -13,6 +13,10 @@ import java.util.UUID
 const val HABITAT_PRIMARY_LAYOUT_ID = "habitat:aire:primary"
 const val HABITAT_PRIMARY_ROOM_KEY = "aire-room"
 const val HABITAT_COLLECTION_SLOTS = 12
+const val HABITAT_VAULT_OBJECT_ID = "habitat:structural:vault"
+const val HABITAT_VAULT_PLACEMENT_ID = "habitat:placement:vault"
+const val HABITAT_VAULT_SOURCE_APP = "infoset.vault"
+const val HABITAT_VAULT_SOURCE_TYPE = "entry"
 
 class HabitatRoomRepository(
     private val dao: HabitatRoomDAO,
@@ -37,6 +41,50 @@ class HabitatRoomRepository(
             createdAt = now,
             updatedAt = now,
         ).also(dao::upsertLayout)
+    }
+
+    suspend fun ensureStructuralVault(
+        now: Long = System.currentTimeMillis(),
+    ) {
+        val layout = ensurePrimaryLayout(DADDY_ACTOR_ID, now)
+        if (dao.getObject(HABITAT_VAULT_OBJECT_ID) != null) return
+        dao.addObject(
+            row = HabitatRoomObjectEntity(
+                id = HABITAT_VAULT_OBJECT_ID,
+                ownerActorId = DADDY_ACTOR_ID,
+                kind = "PRIVATE_VAULT",
+                label = "保险箱",
+                createdAt = now,
+                updatedAt = now,
+            ),
+            placement = HabitatRoomPlacementEntity(
+                id = HABITAT_VAULT_PLACEMENT_ID,
+                layoutId = layout.id,
+                objectId = HABITAT_VAULT_OBJECT_ID,
+                slotIndex = 100,
+                layer = 0,
+                visible = true,
+                updatedAt = now,
+            ),
+            link = null,
+        )
+    }
+
+    suspend fun vaultSourceRef(): ObjectRef? {
+        ensureStructuralVault()
+        return dao.getLinks(HABITAT_VAULT_OBJECT_ID).firstOrNull { it.linkKind == "PRIMARY" }?.let {
+            ObjectRef(it.sourceAppId, it.sourceObjectType, it.sourceObjectId)
+        }
+    }
+
+    suspend fun bindVaultSource(entryId: String, now: Long = System.currentTimeMillis()) {
+        ensureStructuralVault(now)
+        linkObject(
+            objectId = HABITAT_VAULT_OBJECT_ID,
+            source = ObjectRef(HABITAT_VAULT_SOURCE_APP, HABITAT_VAULT_SOURCE_TYPE, entryId),
+            actorId = DADDY_ACTOR_ID,
+            now = now,
+        )
     }
 
     suspend fun addObject(

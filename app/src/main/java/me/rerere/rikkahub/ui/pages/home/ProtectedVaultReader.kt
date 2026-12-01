@@ -47,7 +47,10 @@ fun HabitatPage(
     val now = remember { System.currentTimeMillis() }
 
     LaunchedEffect(room) {
-        runCatching { room.ensurePrimaryLayout() }
+        runCatching {
+            room.ensurePrimaryLayout()
+            room.ensureStructuralVault()
+        }
     }
 
     val roomRows by remember(room) { room.observeRoom() }.collectAsState(initial = emptyList())
@@ -76,7 +79,9 @@ fun HabitatPage(
 
     val roomObjects = roomRows.mapNotNull { bundle ->
         val placement = bundle.placement ?: return@mapNotNull null
-        if (!placement.visible) return@mapNotNull null
+        if (!placement.visible || placement.slotIndex !in 0 until me.rerere.rikkahub.data.repository.HABITAT_COLLECTION_SLOTS) {
+            return@mapNotNull null
+        }
         val link = bundle.links.firstOrNull()
         val resolution = resolutions[bundle.objectRow.id]
         val status = if (!settings.habitatSetting.showObjectSourceStatus) null else when (resolution?.availability) {
@@ -236,6 +241,7 @@ fun HabitatPage(
 internal fun ProtectedVaultReader(
     entrance: VaultEntrance,
     home: DaddyHomeRepository = koinInject(),
+    room: me.rerere.rikkahub.data.repository.HabitatRoomRepository = koinInject(),
     grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> = AireVaultGateway.grants,
     actorControls: (@Composable (DaddyHomeRepository, VaultReadingGrant?) -> Unit)? = null,
     onClose: () -> Unit,
@@ -249,8 +255,20 @@ internal fun ProtectedVaultReader(
     var failed by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val link = remember(context) { VaultObjectLink(context.applicationContext) }
-    val target = remember(grant) { grant?.ref ?: link.resolve() }
+    var persistedTarget by remember { mutableStateOf<PrivateVaultRef?>(null) }
+    LaunchedEffect(room) {
+        persistedTarget = runCatching {
+            room.vaultSourceRef()
+                ?.takeIf {
+                    it.sourceAppId == me.rerere.rikkahub.data.repository.HABITAT_VAULT_SOURCE_APP &&
+                        it.objectType == me.rerere.rikkahub.data.repository.HABITAT_VAULT_SOURCE_TYPE
+                }
+                ?.objectId
+                ?.let { java.util.UUID.fromString(it) }
+                ?.let(::PrivateVaultRef)
+        }.getOrNull()
+    }
+    val target = grant?.ref ?: persistedTarget
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -299,7 +317,8 @@ internal fun ProtectedVaultReader(
                             try {
                                 check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
                                 val authorized = AireVaultGateway.authorize(context)
-                                link.bind(authorized.ref)
+                                room.bindVaultSource(authorized.ref.id.toString())
+                                persistedTarget = authorized.ref
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { failed = true }
                             finally { busy = false }
