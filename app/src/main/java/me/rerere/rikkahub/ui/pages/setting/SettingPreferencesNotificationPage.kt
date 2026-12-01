@@ -41,6 +41,7 @@ import java.time.Instant
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.BuildConfig
+import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.MOMENT_POST_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.MOMENT_REACTION_NOTIFICATION_CHANNEL_ID
@@ -152,6 +153,27 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             },
                         )
                     }
+                }
+            }
+            item {
+                CardGroup(title = { Text("信箱 · Android 外部通知") }) {
+                    item(
+                        onClick = { openNotificationChannelSettings(context, MAILBOX_NOTIFICATION_CHANNEL_ID) },
+                        headlineContent = { Text("未来信到期") },
+                        supportingContent = {
+                            val refresh = notificationChannelRefresh
+                            Text(
+                                if (refresh >= 0 && isNotificationChannelEnabled(context, MAILBOX_NOTIFICATION_CHANNEL_ID)) {
+                                    "系统允许 · 通知内容保持封存"
+                                } else {
+                                    "系统已关闭"
+                                }
+                            )
+                        },
+                        trailingContent = {
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                        },
+                    )
                 }
             }
             item {
