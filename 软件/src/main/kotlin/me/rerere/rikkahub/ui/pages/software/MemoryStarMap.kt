@@ -488,19 +488,65 @@ internal fun MemoryStarMap(
                             }
                         }
 
-                        val byId = projected.associateBy { it.atom.id }
+                        if (galaxySnapshot.galaxies.isNotEmpty()) {
+                            val stableGalaxies = galaxySnapshot.galaxies.sortedWith(
+                                compareBy<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity> { it.createdAt }
+                                    .thenBy { it.id }
+                            )
+                            stableGalaxies.forEachIndexed { index, galaxy ->
+                                val origin = galaxyWorldCenter(galaxy.id, index, stableGalaxies.size)
+                                val galaxyCenter = projectGalaxyPoint(
+                                    x = origin.x,
+                                    y = origin.y,
+                                    z = origin.z,
+                                    width = size.width,
+                                    height = size.height,
+                                    yaw = yaw,
+                                    pitch = pitch,
+                                    zoom = zoom,
+                                ).first
+                                val color = galaxyColor(galaxy.colorIndex)
+                                val haloRadius = min(size.width, size.height) *
+                                    if (stableGalaxies.size == 1) .30f else .13f
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(
+                                            color.copy(alpha = .11f),
+                                            color.copy(alpha = .025f),
+                                            color.copy(alpha = 0f),
+                                        ),
+                                        center = galaxyCenter,
+                                        radius = haloRadius,
+                                    ),
+                                    center = galaxyCenter,
+                                    radius = haloRadius,
+                                )
+                                drawCircle(
+                                    color = color.copy(alpha = .18f),
+                                    radius = 3.dp.toPx(),
+                                    center = galaxyCenter,
+                                )
+                            }
+                        }
+
+                        val byGroup = projected.groupBy { it.galaxyId }.mapValues { (_, stars) ->
+                            stars.associateBy { it.atom.id }
+                        }
                         val drawnRelations = HashSet<String>()
                         for (star in projected) {
+                            val sameGroup = byGroup[star.galaxyId].orEmpty()
                             for (relationId in star.atom.relations) {
-                                val target = byId[relationId] ?: continue
-                                val key = if (star.atom.id < target.atom.id) {
+                                val target = sameGroup[relationId] ?: continue
+                                val pair = if (star.atom.id < target.atom.id) {
                                     star.atom.id + "\u001f" + target.atom.id
                                 } else {
                                     target.atom.id + "\u001f" + star.atom.id
                                 }
+                                val key = (star.galaxyId ?: "FREE") + "\u001f" + pair
                                 if (drawnRelations.add(key)) {
+                                    val relationColor = star.colorIndex?.let(::galaxyColor) ?: p.line2
                                     drawLine(
-                                        color = p.line2.copy(alpha = .20f),
+                                        color = relationColor.copy(alpha = .20f),
                                         start = star.center,
                                         end = target.center,
                                         strokeWidth = 1.dp.toPx(),
@@ -520,7 +566,11 @@ internal fun MemoryStarMap(
                             val alpha = (
                                 .18f + activation * .38f + activity * .10f + importance * .20f
                                 ).coerceIn(.20f, .94f)
-                            val color = if (star.atom.pinned || selectedStar) p.gold else p.accent
+                            val color = if (star.atom.pinned || selectedStar) {
+                                p.gold
+                            } else {
+                                star.colorIndex?.let(::galaxyColor) ?: p.accent
+                            }
                             val halo = star.radius * if (selectedStar) 3.8f else 2.7f
                             drawCircle(
                                 brush = Brush.radialGradient(
