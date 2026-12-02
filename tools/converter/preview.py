@@ -1,6 +1,7 @@
 """Pack a single-place review from the same offline Android assets.
 
-python tools/converter/preview.py villa downpour /tmp/InfoSET-Villa-Downpour.html
+Pass an output directory for a content-versioned filename, or a path for a fixed name.
+python tools/converter/preview.py villa downpour /tmp/
 """
 import argparse
 import base64
@@ -32,9 +33,14 @@ def build(scene, weather, destination):
         boot += "window.INFOSET_PREVIEW_PLATES=" + json.dumps({scene: "data:image/webp;base64," + data(ASSETS / "scenes" / (scene + ".webp"))}) + ";\n"
     # The fitting room lists the location actually included in this review.
     opening = opening.replace('["scene", "地点", places]', '["scene", "地点", {[window.INFOSET_GIFT.scene]: places[window.INFOSET_GIFT.scene]}]')
-    controls = """<aside aria-label="试玩控制"><button id="replay">重播</button><button id="fit">试天气</button></aside>"""
+    # Stamp the whole offline page. Two exports only share an edition if the
+    # player, geometry, weather, controls and any embedded legacy assets match.
+    marker = "__INFOSET_REVIEW_EDITION__"
+    shell = shell.replace("<title>Infoset · 转换器</title>", f"<title>InfoSET 转换器试玩 · {marker}</title>")
+    controls = f"""<aside aria-label="试玩控制"><button id="replay">重播</button><button id="fit">试天气</button><small id="review-edition">试玩 {marker}</small></aside>"""
     shell = shell.replace("</style>", """
-      aside {position:fixed;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:8px}
+      aside {position:fixed;bottom:max(8px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:auto auto;gap:4px 8px}
+      aside small {grid-column:span 2;text-align:center;white-space:nowrap;color:#e6edf2;text-shadow:0 1px 3px #10212c;font:11px system-ui;letter-spacing:.05em;pointer-events:none}
       aside button {padding:8px 14px;color:#eaf2f4;background:#213440de;border:1px solid #6e8590;border-radius:20px;font:13px system-ui}
     </style>""")
     events = "document.querySelector('#replay').onclick=()=>InfoSETGift.open(InfoSETGift.current);document.querySelector('#fit').onclick=openStudio;"
@@ -44,7 +50,11 @@ def build(scene, weather, destination):
     shell = shell.replace("script-src 'self'; img-src 'self'", "script-src " + hashes + "; img-src data:")
     shell = re.sub(r'<script src="scene3d.min.js"></script>\s*<script src="opening.js"></script>',
                    lambda _: controls + "\n" + "\n".join("<script>" + js + "</script>" for js in sources), shell)
-    destination.write_text(shell)
+    edition = hashlib.sha256(shell.encode("utf-8")).hexdigest()[:8].upper()
+    if destination.is_dir():
+        destination = destination / f"InfoSET-{scene.title()}-{weather.title()}-{edition}.html"
+    destination.write_text(shell.replace(marker, edition), encoding="utf-8")
+    return destination
 
 
 if __name__ == "__main__":
@@ -53,5 +63,5 @@ if __name__ == "__main__":
     parser.add_argument("weather")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    build(args.scene, args.weather, args.output)
+    print(build(args.scene, args.weather, args.output))
 
