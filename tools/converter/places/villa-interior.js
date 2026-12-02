@@ -2,7 +2,7 @@ import * as T from "three";
 import {brass, cream, wood, lamp, table, cup, cloth, eaves, lampStand, panes} from "./workshop.js";
 import {porcelain, cobalt, ink, ice, blueGlass, slidingFront, flightDeck, exoframe, weatherMast} from "./villa-shell.js";
 import {livingY, bedroomY, bedroomRoofY, houseStair, stairwell} from "./villa-plan.js";
-import {padded, livingSofa, wardrobe, kitchen, landingFerns, stairGarden} from "./villa-rooms.js";
+import {padded, livingSofa, wardrobe, windowReadingCorner, bedsideRugs, kitchen, landingFerns, stairGarden} from "./villa-rooms.js";
 import {boxBesideCellar, basementEntry} from "./villa-cellar.js";
 
 const linen = "#d6e2ec";
@@ -62,6 +62,13 @@ function bed(k) {
   k.part("oval",[sideX,.77,-.81],[.25,.20,.25],"#ffd69e","glow",bed);
   k.point([bed.position.x+sideX,bedroomY+.77,bed.position.z-.81],9);
   k.box([sideX-.04,.464,-.58],[.20,.03,.15],cobalt,"dry",bed,[0,.12,0]);
+  const bedside=k.group("right-nightstand",[1.058,0,-.794],bed);
+  k.box([0,.042,0],[.294,.084,.308],ink,"enamel",bedside);
+  k.part(padded,[0,.240,0],[.372,.319,.38],"#d8d7c9","enamel",bedside);
+  k.box([0,.277,.190],[.329,.182,.014],"#e6e0ce","dry",bedside);
+  k.box([0,.342,.198],[.101,.012,.011],brass,"metal",bedside);
+  k.part(padded,[0,.416,0],[.386,.034,.396],wood,"dry",bedside);
+  k.box([-.048,.443,.003],[.112,.019,.17],cobalt,"dry",bedside,[0,.16,0]);
 }
 
 function monitorFace(k,desk,at,w,h) {
@@ -246,6 +253,8 @@ export function residence(k) {
   stairGarden(k);
   bed(k);
   wardrobe(k);
+  bedsideRugs(k);
+  windowReadingCorner(k);
   kitchen(k);
   const trace=workstation(k);
 
@@ -262,10 +271,24 @@ export function residence(k) {
     k.box([x,2.92,-2.54],[1.40,.044,.18],lamp,"glow");
   }
   k.point([-3.88,livingY+1.29,-.59],17);
-  for(const [x,y,z,w] of [[1.02,2.91,.78,1.06],[-3.34,bedroomRoofY-.27,-.44,.91]])
-    k.beam([x-w/2,y,z],[x+w/2,y,z],.022,brass,"metal");
+  k.beam([.49,2.91,.78],[1.55,2.91,.78],.022,brass,"metal");
   cloth(k,"living-room-sheers",[.99,2.90,.78],.68,2.06,"#e0efff",k.root,k.climate.snow?.13:1);
-  cloth(k,"upstairs-drape",[-3.34,bedroomRoofY-.28,-.44],.72,upperHeight-.18,"#adc9e5",k.root,k.climate.snow?.1:.46);
+  // Each return tracks its own pane. Local +z points inside the room so
+  // even the fullest gust pulls the hem away from the glass.
+  const railY=bedroomY+upperHeight-.044;
+  for(const [name,at,angle,span,fold,width] of [
+    ["upstairs-drape",[-1.59,railY,upperFront-.103],Math.PI,4.55,1.77,.64],
+    ["bedroom-side-drape",[upperLeft+.105,railY,-.74],Math.PI/2,1.43,.48,.34],
+  ]) {
+    const rail=k.group(name+"-track",at);rail.rotation.y=angle;
+    k.beam([-span/2,0,0],[span/2,0,0],.014,"#849ba9","metal",rail);
+    for(const x of [-span*.42,span*.42]) k.beam([x,.044,-.07],[x,0,0],.012,porcelain,"enamel",rail);
+    for(let i=0;i<5;i++) {
+      const x=fold+width*(i/4-.5);
+      k.beam([x,.005,0],[x,-.046,0],.009,porcelain,"enamel",rail);
+    }
+    cloth(k,name,[fold,-.042,0],width,upperHeight-.171,"#bccfdd",rail,k.climate.snow?.11:.38);
+  }
   eaves(k,[-.42,bedroomY-.36,1.49],8.11,2.14);
   eaves(k,[-1.59,bedroomRoofY-.16,.34],4.86,1.66);
   return trace;

@@ -150,6 +150,33 @@ def inspect_room_and_route(page):
     mounting=page.evaluate(SURFACES,{"samples":{"wall":[-.91,-4.24],"case":[-.91,-4.14]},"name":None})
     at_height(mounting["wall"],5.49)
     at_height(mounting["case"],3.32+2.0545)
+    furniture=page.evaluate(SURFACES,{"name":None,"samples":{
+        "round_table":[-2.30,-.70],"rocker":[-3.21,-.84],"bedside":[-1.43,-3.78],
+        "rug":[-2.58,-1.37],"door_mat":[.35,-3.60],"wardrobe_front":[-.53,-3.68]}})
+    for name,h in (("round_table",.4925),("rocker",.4565),("bedside",.433),
+                   ("rug",.016),("door_mat",.011)):
+        at_height(furniture[name],3.32+h)
+    walkable(furniture["wardrobe_front"],3.32)
+    # Check the sewn headers and the entire billowing fabric against both
+    # actual glazing planes throughout the gust, including the held pose.
+    curtains=page.evaluate("""()=>{
+      const meshes=['upstairs-drape','bedroom-side-drape'].map(n=>stage.kit.root.getObjectByName(n));
+      let min=99,maxHeader=0,maxHem=0;
+      for(const t of [.1,.7,2.8,4.6,7]){
+        stage.kit.tick(t);stage.kit.root.updateMatrixWorld(true);
+        meshes.forEach((m,i)=>{
+          const p=m.geometry.attributes.position,v=stage.target.clone();
+          for(let j=0;j<p.count;j++){
+            m.localToWorld(v.fromBufferAttribute(p,j));
+            const gap=i?v.x+3.99:.08-v.z;
+            min=Math.min(min,gap);
+            if(p.getY(j)>-.01)maxHeader=Math.max(maxHeader,gap);
+            if(p.getY(j)<-1.65)maxHem=Math.max(maxHem,gap);
+          }
+        });
+      }
+      return [min,maxHeader,maxHem]}""")
+    assert .025<curtains[0]<.10 and curtains[1]<.17 and curtains[2]>curtains[1],curtains
     for name in ("tea_chair_front","tea_chair_back"):
         at_height(hits[name], .80+.4685)
     for name in ("landing_post_left","landing_post_right"):

@@ -1,5 +1,5 @@
 import {RoundedBoxGeometry} from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import {BufferGeometry, Float32BufferAttribute, OctahedronGeometry, DoubleSide, Mesh, MeshLambertMaterial} from "three";
+import {BufferGeometry, Float32BufferAttribute, OctahedronGeometry, ExtrudeGeometry, Shape, DoubleSide, Mesh, MeshLambertMaterial} from "three";
 import {brass, cream, wood, cup, table} from "./workshop.js";
 import {porcelain, ink, cobalt} from "./villa-shell.js";
 import {livingY, bedroomY} from "./villa-plan.js";
@@ -22,15 +22,70 @@ export function livingSofa(k, x, floor, z) {
 export function wardrobe(k) {
   // The cabinet backs onto the opaque headboard wall. Bypass doors open
   // within its width, leaving the approach from the east slider clear.
-  const cabinet=k.group("bedroom-wardrobe",[-.91,bedroomY,-3.879]);
-  k.box([0,.042,0],[1.31,.084,.50],ink,"dry",cabinet);
-  k.box([0,1.046,0],[1.40,1.93,.56],"#a07958","dry",cabinet);
+  const cabinet=k.group("bedroom-wardrobe",[-.53,bedroomY,-3.963]);
+  k.box([0,.042,0],[1.08,.084,.34],ink,"dry",cabinet);
+  k.box([0,1.046,0],[1.17,1.93,.39],"#dad7c8","enamel",cabinet);
   for(const side of [-1,1]) {
-    const z=side>0?.318:.285;
-    k.box([side*.342,1.052,z],[.705,1.87,.027],side===1?"#c7a888":"#c0a180","dry",cabinet);
-    k.box([side*.10,1.00,z+.015],[.021,.21,.006],ink,"metal",cabinet);
+    const z=side>0?.223:.202;
+    k.box([side*.285,1.052,z],[.582,1.87,.022],side>0?"#efecdf":"#e3e2d5","enamel",cabinet);
+    k.box([side*.061,1.01,z+.014],[.018,.195,.008],ink,"metal",cabinet);
   }
-  k.box([0,2.033,.022],[1.42,.043,.621],wood,"dry",cabinet);
+  k.box([0,2.033,.010],[1.19,.043,.422],"#e8e6d8","enamel",cabinet);
+  k.box([0,1.996,.209],[1.12,.023,.024],ink,"enamel",cabinet);
+  k.box([0,1.995,.223],[1.08,.012,.005],"#84d7fb","signal",cabinet);
+}
+
+// The rocking shoes have a short flat contact at rest, rising at both ends.
+function curvedRunner() {
+  const profile=new Shape();
+  profile.moveTo(-.47,.123);
+  profile.quadraticCurveTo(-.25,.008,-.045,0);
+  profile.lineTo(.045,0);
+  profile.quadraticCurveTo(.27,.009,.48,.131);
+  profile.lineTo(.463,.17);
+  profile.quadraticCurveTo(.02,-.049,-.454,.163);
+  profile.closePath();
+  const g=new ExtrudeGeometry(profile,{depth:.046,bevelEnabled:false,curveSegments:8});
+  g.translate(0,0,-.023);g.rotateY(-Math.PI/2);
+  return g;
+}
+const rockerShoe=curvedRunner();
+
+export function windowReadingCorner(k) {
+  const chair=k.group("window-rocking-chair",[-3.21,bedroomY,-.84]);
+  chair.rotation.y=.32;
+  for(const x of [-.265,.265]) {
+    k.part(rockerShoe,[x,0,0],[1,1,1],wood,"dry",chair);
+    for(const sign of [-1,1])
+      k.beam([x,.072,sign*.274],[x,.389,sign*.179],.024,wood,"dry",chair);
+    k.beam([x,.38,.161],[x,.551,.175],.019,porcelain,"enamel",chair);
+    k.beam([x,.377,-.159],[x,.563,-.251],.019,porcelain,"enamel",chair);
+    k.part(padded,[x,.559,-.036],[.063,.047,.47],wood,"dry",chair,[.028,0,0]);
+  }
+  for(const z of [-.162,.162]) k.beam([-.26,.366,z],[.26,.366,z],.021,ink,"metal",chair);
+  k.part(padded,[0,.374,-.010],[.525,.065,.51],wood,"dry",chair);
+  k.part(padded,[0,.419,.014],[.49,.075,.465],"#88a6ae","dry",chair);
+  k.part(padded,[0,.644,-.244],[.488,.50,.086],"#7897a6","dry",chair,[-.22,0,0]);
+  const stand=k.group("window-round-table",[-2.30,bedroomY,-.66]);
+  k.part("tube",[0,.019,0],[.269,.038,.269],ink,"enamel",stand);
+  k.part("tube",[0,.245,0],[.046,.422,.046],porcelain,"enamel",stand);
+  k.part("tube",[0,.474,0],[.48,.037,.48],wood,"dry",stand);
+  const tea=k.group("reading-cup",[.056,.493,-.037],stand);
+  tea.scale.setScalar(.42);cup(k,0,0,0,tea);
+  k.part(padded,[-.084,.501,.029],[.103,.016,.142],"#c57e58","dry",stand,[0,-.17,0]);
+}
+
+export function bedsideRugs(k) {
+  const foot=k.group("bed-foot-rug",[-2.36,bedroomY,-1.71]);
+  k.part(padded,[0,.008,0],[2.06,.016,1.02],"#879faa","dry",foot);
+  for(const end of [-1,1]) {
+    for(const offset of [.028,.057,.114])
+      k.box([end*(1.03-offset),.016,0],[.012,.002,.96],"#c8d4cd","dry",foot);
+  }
+  const mat=k.group("bedroom-door-mat",[.35,bedroomY,-3.60]);
+  k.part(padded,[0,.0055,0],[.69,.011,.85],"#88959d","dry",mat);
+  for(const z of [-.345,-.311,.311,.345])
+    k.box([0,.0115,z],[.61,.001,.012],"#cbd4c9","dry",mat);
 }
 
 export function stairGarden(k) {
