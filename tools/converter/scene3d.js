@@ -116,7 +116,7 @@ function makeSky(climate) {
         sun: { value: V3(dusk ? 13 : -8, dusk ? 3.2 : after ? 8 : 15, -9).normalize() },
         skyOrientation: {value:new T.Matrix3()},
         miniatureHaze: { value: 0 },
-        miniatureTint: { value: new T.Color(after ? "#ebdbc1" : snow ? "#eccdc9" : "#eed0be") },
+        miniatureTint: { value: new T.Color(after ? "#f1e8da" : snow ? "#f1dbd8" : "#f3e3da") },
         storm: { value: rain ? 1 : 0 },
         lightning: { value: 0 },
         skyTime: { value: 0 },

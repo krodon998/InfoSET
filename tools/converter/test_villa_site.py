@@ -428,8 +428,8 @@ def inspect_sky(page, weather_name, period):
         return [sky(.33),sky(5.54),sky(7),sky(7,.036,.42,.058,.06)];
       }finally{fx.flashOffset=offset;paintAt(7)}
     }""")
-    targets={("clear","dusk"):(238,208,190),("after_rain","day"):(235,219,193),
-             ("snow","dusk"):(236,205,201)}
+    targets={("clear","dusk"):(243,227,218),("after_rain","day"):(241,232,218),
+             ("snow","dusk"):(241,219,216)}
     target=targets.get((weather_name,period))
     if target:
         assert max(abs(a-b) for a,b in zip(horizon,target))<2, (horizon,target)
