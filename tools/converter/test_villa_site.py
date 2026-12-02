@@ -309,6 +309,54 @@ def inspect_pool_reflection(page):
     assert replayed==early, result
 
 
+def inspect_garden_route(page):
+    probes={"high":[7.72,11.06],"low":[6.61,10.47],
+            "original_1":[4.91,4.83],"original_2":[4.91,9.70],"original_3":[8.43,12.28]}
+    probes.update({f"lamp{i}":pos for i,pos in enumerate(([5.15,2.48],[3.35,10.62],[3.40,15.39]))})
+    for i,z in enumerate((13.22,14.75)):
+        probes[f"toe{i}"]=[5.90,z]
+        probes[f"back{i}"]=[7.00,z]
+    h=page.evaluate(SURFACES,{"samples":probes,"name":None})
+    at_height(h["high"],1.00)
+    at_height(h["low"],.65)
+    for i in range(3):
+        walkable(h[f"original_{i+1}"],.16)
+        at_height(h[f"lamp{i}"],.25)
+    for i in range(2):
+        at_height(h[f"toe{i}"],.16+.402)
+        assert any(.81<y<1.16 for y in h[f"back{i}"]), h[f"back{i}"]
+    route={}
+    for j,z in enumerate((13.88,12.65,11.58,10.29,9.07,8.15)):
+        for i,x in enumerate((5.10,5.46,5.78)):
+            route[f"court{j}/{i}"]=([x,z],.16)
+    for i,x in enumerate((6.17,7.40,8.71,9.16,9.33,9.54,9.76,10.15,10.57)):
+        for j,z in enumerate((7.72,8.16,8.58)):
+            route[f"crossing{i}/{j}"]=([x,z],.16+.035*max(0,min(1,(x-9.235)/.595)))
+    for j,z in enumerate((8.72,7.53,5.93,3.90,1.94,-.61,-2.68,-3.48)):
+        for i,x in enumerate((10.23,10.63,11.00)):
+            route[f"garden{j}/{i}"]=([x,z],.195)
+    for i,(x,z) in enumerate(((10.22,-3.69),(9.52,-3.99),(8.42,-4.02),(7.63,-4.00),
+          (6.50,-4.01),(5.32,-4.03),(4.95,-4.58),(4.91,-5.02),(4.02,-5.04),(2.99,-5.02),(1.43,-5.04))):
+        route[f"home{i}"]=([x,z],.20)
+    h=page.evaluate(SURFACES,{"samples":{n:v[0] for n,v in route.items()},"name":None})
+    for name,(_,level) in route.items():
+        at_height(h[name],level,.018)
+        assert all(not level+.055<y<level+1.90 for y in h[name]), (name,h[name])
+    motion="""()=>stage.kit.root.getObjectsByProperty('name','pergola-lanterns').map(o=>o.rotation.x)"""
+    paint(page,.42)
+    early=page.evaluate(motion)
+    paint(page,1.14)
+    blowing=page.evaluate(motion)
+    assert len(early)==2 and all(a!=b for a,b in zip(early,blowing))
+    paint(page,7)
+    frozen=page.evaluate(motion)
+    paint(page,11)
+    assert page.evaluate(motion)==frozen
+    page.evaluate("stage.kit.tick(-.72)")
+    assert page.evaluate(motion)!=frozen
+    paint(page,7)
+
+
 def releases_on_switch(page):
     # Each previous scene must release its exact GPU owners, including the
     # detached reflection targets, monitor texture and both settled and airborne snow meshes.
@@ -380,6 +428,7 @@ def run(preview, executable):
             inspect_room_and_route(page)
             inspect_court_and_hillside(page)
             inspect_pool_reflection(page)
+            inspect_garden_route(page)
             releases_on_switch(page)
             winter(page,quality)
             assert not errors, errors

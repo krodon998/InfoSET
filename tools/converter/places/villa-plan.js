@@ -25,3 +25,6 @@ export const gardenTreads = Array.from({length:libraryPorch.rises-1}, (_,i) => (
 }));
 export const stairFootZ = gardenTreads[gardenTreads.length-1].front;
 export const bench = {x:4.22, z:7.45};
+export const loungers = {x:6.30,z:[13.22,14.75]};
+export const eastWalk = {x:10.63,width:1.62,back:-3.59,front:15.19,y:.195};
+export const courtBridge = {left:9.235,right:9.83,z:8.15,width:1.30};

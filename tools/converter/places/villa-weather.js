@@ -1,6 +1,6 @@
 import * as T from "three";
 import {fract} from "./workshop.js";
-import {pavingY, libraryY, bedroomY, bedroomRoofY, libraryRoofY, pool, ladder, libraryPorch, gardenTreads, stairFootZ, bench} from "./villa-plan.js";
+import {pavingY, libraryY, bedroomY, bedroomRoofY, libraryRoofY, pool, ladder, libraryPorch, gardenTreads, stairFootZ, bench, loungers, eastWalk, courtBridge} from "./villa-plan.js";
 
 const smooth=T.MathUtils.smoothstep;
 const mix=T.MathUtils.lerp;
@@ -125,7 +125,8 @@ function snowpack(k) {
     depth*=shelter(x,z,6.01,8.38,9.60,11.92);
     depth*=shelter(x,z,bench.x-.31,bench.x+.35,bench.z-.82,bench.z+.82);
     depth*=shelter(x,z,8.19,9.17,4.10,6.15);
-    depth*=shelter(x,z,5.18,6.24,13.58,15.28)*shelter(x,z,6.54,7.54,13.58,15.28);
+    for(const seatZ of loungers.z)
+      depth*=shelter(x,z,loungers.x-.96,loungers.x+.99,seatZ-.40,seatZ+.40);
     // Thin windward coping, a cleared rim around the ladder's two sockets.
     if(x<3.80) depth*=.28+.72*smooth(x,3.10,3.80);
     if(Math.abs(z-ladder.z)<.58 && x<3.75) depth*=.52;
@@ -163,7 +164,14 @@ function snowpack(k) {
   roof(6.62,-.67,4.69,3.96,libraryRoofY);
   patch(8.3,9.08,4.27,5.99,pavingY+.215,(x,z,u,v)=>.038+.08*u+.02*Math.sin(4*z));
   patch(-8.47,-5.00,-3.88,1.50,.0575,(x,z,u)=>.072+.12*(1-u)**2+.02*Math.sin(z*2));
-  patch(9.30,11.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52));
+  // The sheltered channel stays open beneath the footbridge. On the
+  // adjoining paved walk a used centre line separates the two snow banks.
+  patch(9.27,9.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52)
+    *smooth(Math.abs(z-courtBridge.z),courtBridge.width/2,courtBridge.width/2+.18));
+  patch(11.45,11.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52));
+  patch(eastWalk.x-eastWalk.width/2,eastWalk.x+eastWalk.width/2,eastWalk.back,eastWalk.front,eastWalk.y,
+    (x,z)=>.012+.095*smooth(Math.abs(x-eastWalk.x+.04*Math.sin(z)),.28,.81)
+      *smooth(Math.abs(z-courtBridge.z),.43,.91),false,.22);
   patch(-11.18,-8.66,-4.35,15.69,-.06,(x,z,u)=>.102+.075*(1-u)+.027*Math.cos(z*.8));
   const geometry=new T.BufferGeometry();
   geometry.setAttribute("position",new T.Float32BufferAttribute(positions,3));

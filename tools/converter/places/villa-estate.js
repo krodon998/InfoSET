@@ -5,6 +5,7 @@ import {flightDeck, exoframe, blueGlass, slidingFront, porcelain, cobalt, ink, i
 
 import {libraryDrain} from "./villa-weather.js";
 import {studyTeaTable} from "./villa-rooms.js";
+import {poolLoungers, gardenWalk, pergola} from "./villa-terrace.js";
 import {boxBesideCellar} from "./villa-cellar.js";
 import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY} from "./villa-plan.js";
 
@@ -16,7 +17,7 @@ const gust = t => .56+.24*Math.sin(1.88*t-.4)+.15*Math.sin(3.71*t+.6);
 
 function flagstones(k,x,z,w,d,y,cols,rows,cellar=false) {
   const pitch=w/cols, depth=d/rows;
-  const bottom=-.063,top=y-.029;
+  const bottom=-.063,top=y+.0275;
   const stone=cellar ? (at,size,tint)=>boxBesideCellar(k,at,size,tint,"wet")
     : (at,size,tint)=>k.box(at,size,tint,"wet");
   stone([x,(top+bottom)/2,z],[w,top-bottom,d],"#303f42");
@@ -78,14 +79,6 @@ export function cedar(k,x,y,z,height,seed) {
   k.motion(crown,(t,c)=>{crown.rotation.z=-.12*c.wind*(gust(t)+.17*Math.sin(t*3+seed));});
 }
 
-function rope(k,a,b,sag,parent) {
-  const from=new T.Vector3(...a),to=new T.Vector3(...b),last=from.clone();
-  for(let i=1;i<=9;i++){
-    const u=i/9,current=from.clone().lerp(to,u);current.y-=sag*4*u*(1-u);
-    k.beam(last.toArray(),current.toArray(),.017,dark,"dry",parent);
-    last.copy(current);
-  }
-}
 function umbrella(k,at,parent) {
   const ribs=9, pivot=k.group("overturned-umbrella",at,parent);
   const umbrella=k.group("umbrella-canopy",[-.52,-.25,0],pivot);
@@ -268,7 +261,6 @@ export function rainCourt(k) {
   for(let i=0;i<14;i++){
     const z=-3.83+i*1.41;
     k.slab([-10.58,.09,z],[.95,.16,1.32],"#718398");
-    if(i>0) k.slab([10.63,.10,z],[1.62,.19,1.34],slate[i%4]);
     for(const [x,width] of [[-9.26,.63],[11.72,.39]]) {
       const foliage=["#728d6c","#869876","#769181"][i%3];
       k.part("oval",[x,.041,z+.19],[width,.116,.94],foliage,"dry");
@@ -276,7 +268,7 @@ export function rainCourt(k) {
       if(k.climate.snow)
         k.part("oval",[x,.090,z+.19],[width*.86,.055*k.climate.snow,.78],"#d5e4e7","dry");
     }
-    if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,10.11,.17,i?z:-2.91,.58); }
+    if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,11.27,.195,i?z:-2.91,.58); }
   }
   for(let i=0;i<6;i++){
     const x=-10.06+i*3.74;
@@ -285,12 +277,8 @@ export function rainCourt(k) {
     cedar(k,x-(i===3?1.95:0),i<4?.05:-.30,z,3.46+.86*fract(i*.61+.2),i+.37);
     if(i<4) k.slab([x,.07,-5.19],[3.5,.13,.82],"#677d87");
   }
-  // Two recliners under the side gallery, over the exposed front water section.
-  for(const x of [5.70,7.05]){
-    k.box([x,.35,14.45],[.88,.16,1.64],porcelain,"enamel");
-    k.box([x,.56,14.05],[.83,.10,.85],cobalt,"enamel",k.root,[.45,0,0]);
-    for(const dx of [-.32,.32]) k.box([x+dx,.22,14.46],[.07,.24,1.39],ink,"metal");
-  }
+  gardenWalk(k);
+  poolLoungers(k);
   for(let i=0;i<9;i++) k.box([3.22+i*.72,.63,15.73],[.045,.99,.055],porcelain,"enamel");
   k.beam([3.20,1.09,15.73],[9.01,1.09,15.73],.027,ice,"signal");
 
@@ -316,7 +304,7 @@ export function rainCourt(k) {
   flagstones(k,6.17,8.81,6.16,14.15,pavingY-.0325,7,16);
   flagstones(k,-7.60,7.42,1.81,11.37,pavingY-.0325,2,14);
   flagstones(k,.35,-1.44,17.68,6.24,.025,15,6,true);
-  for(const [x,z] of [[-7.68,2.53],[-7.68,7.77],[-7.68,12.43],[4.91,4.83],[4.91,9.70],[8.43,12.28]]) bollard(k,x,pavingY,z);
+  for(const [x,z] of [[-7.68,2.53],[-7.68,7.77],[-7.68,12.43],[5.15,2.48],[3.35,10.62],[3.40,15.39]]) bollard(k,x,pavingY,z);
   gardenStair(k);
   poolAccess(k);
   courtBench(k);
@@ -380,23 +368,7 @@ export function hillsideStudio(k) {
   k.box([4.58,2.82,1.46],[2.64,.14,1.15],porcelain,"enamel");
   rainChain(k,8.53,libraryRoofY-.09,1.26,.68);
   libraryDrain(k);
-  // The path bends under a louvered pergola at the far end of the court.
-  for(const dx of [-1.06,1.06]) for(const dz of [-.92,.92]) k.box([7.19+dx,1.22,10.76+dz],[.15,2.19,.16],porcelain,"enamel");
-  for(const dz of [-1.04,1.04]) k.box([7.19,2.39,10.76+dz],[2.52,.16,.16],porcelain,"enamel");
-  const louvers=k.group("terrace-storm-louvers",[7.19,2.42,10.76]);
-  for(let i=0;i<6;i++) {
-    const panel=k.group("louver",[(i-2.5)*.42,0,0],louvers);
-    k.box([0,0,0],[.44,.075,2.16],i%2?cobalt:porcelain,"enamel",panel);
-    k.motion(panel,(t,c)=>{panel.rotation.z=-.34-.24*c.rain-.09*c.wind*Math.sin(1.2*t);});
-  }
-  k.box([7.15,.62,11.13],[1.79,.13,.64],wood);
-  for(const dx of [-.69,.69]) k.box([7.15+dx,.34,11.13],[.18,.49,.48],dark);
-  const cord=k.group("pergola-lanterns",[6.15,2.28,9.83]);
-  rope(k,[0,0,0],[2.08,0,0],.18,cord);
-  for(let i=1;i<5;i++){
-    const u=i/5;k.part("oval",[2.08*u,-.105-.72*u*(1-u),0],[.13,.19,.13],amber,"glow",cord);
-  }
-  k.motion(cord,(t,c)=>{cord.rotation.x=.21*c.wind*gust(t);});
+  pergola(k);
   for(const [tx,tz,h] of [[-7.55,-2.16,3.53],[9.17,3.20,3.12],[-7.83,11.75,1.95]]) cedar(k,tx,.19,tz,h,tx);
 }
 
