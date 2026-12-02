@@ -126,9 +126,15 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
             it.copy(
                 parts = it.parts.map { part ->
                     if (part is UIMessagePart.Text) {
-                        part.copy(
-                            text = replacePlaceholders(text = part.text, ctx = ctx, settingsStore = settingsStore)
-                        )
+                        // Archive evidence is a verbatim source layer. Placeholder expansion would
+                        // silently rewrite historical text and break provenance fidelity.
+                        if (part.text.contains("<retrieved_archive_evidence>")) {
+                            part
+                        } else {
+                            part.copy(
+                                text = replacePlaceholders(text = part.text, ctx = ctx, settingsStore = settingsStore)
+                            )
+                        }
                     } else {
                         part
                     }
