@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.opening.OpeningPreferences
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -176,6 +177,7 @@ data class InfoOsSettings(
      * copied here; every App continues to query its own canonical repository or navigation catalog.
      */
     val appLocalSearchStates: List<AppLocalSearchState> = emptyList(),
+    val opening: OpeningPreferences = OpeningPreferences(),
 )
 
 @Serializable

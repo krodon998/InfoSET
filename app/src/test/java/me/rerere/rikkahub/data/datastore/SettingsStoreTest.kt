@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.opening.OpeningChoice
+import me.rerere.rikkahub.data.opening.OpeningMode
+import me.rerere.rikkahub.data.opening.OpeningPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -55,6 +58,25 @@ class SettingsStoreTest {
     }
 
     private suspend fun reopened(): Settings = open().store.awaitLoaded()
+
+    @Test
+    fun openingPreferencesSurviveRestartAndOlderDataKeepsItsOtherFields() = runBlocking {
+        val oldBackup = me.rerere.rikkahub.utils.JsonInstant.decodeFromString<Settings>(
+            """{"infoOsSettings":{"boldText":true}}""",
+        )
+        assertEquals(OpeningPreferences(), oldBackup.infoOsSettings.opening)
+        assertTrue(oldBackup.infoOsSettings.boldText)
+        val disk = open().disk
+        disk.edit { it[SettingsStore.INFO_OS_SETTINGS] = """{"boldText":true}""" }
+        val store = open().store
+        val initial = store.awaitLoaded().infoOsSettings
+        assertEquals(OpeningPreferences(), initial.opening)
+        assertTrue(initial.boldText)
+        val chosen = OpeningPreferences(OpeningChoice("villa", OpeningMode.FIXED),
+            OpeningChoice("thunder", OpeningMode.REAL_WEATHER), OpeningChoice("notes", OpeningMode.AI))
+        store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
+        assertEquals(initial.copy(opening = chosen), reopened().infoOsSettings)
+    }
 
     @Test
     fun `typing faster than the disk can write loses no keystroke`() = runBlocking {

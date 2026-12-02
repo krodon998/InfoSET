@@ -1,5 +1,6 @@
 package me.rerere.rikkahub
 
+import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -35,6 +36,7 @@ import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -448,6 +450,7 @@ class RouteActivity : ComponentActivity() {
                                 var opening by rememberSaveable {
                                     mutableStateOf(intent.action == Intent.ACTION_MAIN || intent.action == null)
                                 }
+                                var openingEntry by rememberSaveable { mutableStateOf(0) }
                                 var requestSoftware by rememberSaveable { mutableStateOf(false) }
                                 // Keep the last rendered horizon above the gate while the existing
                                 // lock policy runs. A required PIN takes the foreground immediately.
@@ -463,6 +466,7 @@ class RouteActivity : ComponentActivity() {
                                         BackHandler {
                                             requestSoftware = false
                                             holdHorizon = false
+                                            openingEntry++
                                             opening = true
                                         }
                                         InfoSetLockScreenPage(
@@ -483,14 +487,18 @@ class RouteActivity : ComponentActivity() {
                                     } else if (!opening && !holdHorizon) {
                                         CircularProgressIndicator(Modifier.align(Alignment.Center))
                                     }
-                                    if (opening || holdHorizon) {
-                                        ConverterOpening(onChoose = { software ->
-                                            if (opening) {
-                                                holdHorizon = software
-                                                requestSoftware = software
-                                                opening = false
-                                            }
-                                        })
+                                    if ((opening || holdHorizon) && !settings.init) {
+                                        val resolver = koinInject<OpeningSceneResolver>()
+                                        val config = rememberSaveable(openingEntry) { resolver.resolve(settings.infoOsSettings.opening) }
+                                        key(openingEntry) {
+                                            ConverterOpening(config, onChoose = { software ->
+                                                if (opening) {
+                                                    holdHorizon = software
+                                                    requestSoftware = software
+                                                    opening = false
+                                                }
+                                            })
+                                        }
                                     }
                                 }
                             }

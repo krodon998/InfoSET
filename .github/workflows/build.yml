@@ -66,6 +66,8 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.opening.OpeningSceneResolverTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsStoreTest.openingPreferencesSurviveRestartAndOlderDataKeepsItsOtherFields \
             --tests me.rerere.rikkahub.data.files.MomentVideoStorageTest \
             --tests me.rerere.rikkahub.data.sync.ProtectedBackupArchiveTest \
             --tests me.rerere.rikkahub.data.sync.BackupSettingsProjectionTest \

@@ -96,7 +96,7 @@ const pick = (choices) => choices[Math.floor(Math.random() * choices.length)];
 const previousSceneKey = "infoset.last-opening-scene";
 let previousScene;
 try {
-  previousScene = localStorage.getItem(previousSceneKey);
+  if (!nativeHost) previousScene = localStorage.getItem(previousSceneKey);
 } catch {}
 
 function chooseGift(input = {}) {
@@ -127,12 +127,15 @@ function chooseGift(input = {}) {
     trace: allowed(traces, trace) ? trace : pick(Object.keys(traces)),
   };
 }
-let gift = chooseGift(window.INFOSET_GIFT),
+// The native host supplies a fully resolved config. Studio-only choices stay in the preview.
+let gift = nativeHost
+    ? { scene: params.get("scene"), weather: params.get("weather"), trace: params.get("trace") }
+    : chooseGift(window.INFOSET_GIFT),
   place = gift.scene,
   weather = gift.weather,
   sky = climates[weather];
 try {
-  localStorage.setItem(previousSceneKey, place);
+  if (!nativeHost) localStorage.setItem(previousSceneKey, place);
 } catch {}
 let seed = 30611;
 function random() {
@@ -1928,8 +1931,7 @@ window.InfoSETGift = Object.freeze({
   get current() {
     return { ...gift };
   },
-  choose: chooseGift,
-  open: changeGift,
+  ...(!nativeHost && { choose: chooseGift, open: changeGift }),
 });
 function openStudio() {
   if (document.querySelector("dialog")) return;
@@ -1976,11 +1978,11 @@ function openStudio() {
   dialog.showModal();
 }
 addEventListener("keydown", (e) => {
-  if (e.shiftKey && e.code === "KeyG") {
+  if (!nativeHost && e.shiftKey && e.code === "KeyG") {
     e.preventDefault();
     openStudio();
   }
 });
-if (location.hash === "#studio") openStudio();
+if (!nativeHost && location.hash === "#studio") openStudio();
 resize();
 image.src = "scenes/" + place + ".webp";

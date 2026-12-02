@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.sync
 
+import me.rerere.rikkahub.data.opening.OpeningChoice
+import me.rerere.rikkahub.data.opening.OpeningMode
+import me.rerere.rikkahub.data.opening.OpeningPreferences
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -139,6 +142,25 @@ class BackupManagerTest {
         }
         manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
         assertEquals("live", probe(liveDatabase))
+    }
+
+    @Test fun openingSettingsRoundTripThroughSettingsOnlyArchive() = runBlocking {
+        val store = GlobalContext.get().get<SettingsStore>()
+        val original = store.awaitLoaded().infoOsSettings.opening
+        val chosen = OpeningPreferences(OpeningChoice("train", OpeningMode.FIXED),
+            OpeningChoice("snownight", OpeningMode.REAL_WEATHER), OpeningChoice("notes", OpeningMode.AI))
+        try {
+            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
+            val selection = BackupSelection(categories = listOf(BackupCategory.SETTINGS))
+            val archive = manager.createBackup(selection)
+            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = OpeningPreferences())) }
+            manager.stageRestore(archive, selection)
+            val staged = File(context.noBackupFilesDir, "backup-restore/pending/settings.json")
+            assertEquals(chosen, JsonInstant.decodeFromString<Settings>(staged.readText()).infoOsSettings.opening)
+            assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        } finally {
+            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = original)) }
+        }
     }
 
     @Test fun settingsBackupStagesAppLocalSearchNavigationStateWithoutResults() = runBlocking {
