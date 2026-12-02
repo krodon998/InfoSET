@@ -73,6 +73,7 @@ class SoftwareRestartJourneyTest {
                     await(marker)
                     activity.recreate()
                     await(marker)
+                    compose.captureJourneyFrame("surface-" + name.substringBefore(" /") + ".png")
                     Log.i("SurfaceRestart", "$name restored")
                 }
                 fun backTo(marker: SemanticsMatcher) {

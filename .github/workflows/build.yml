@@ -11,7 +11,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main, set/software-integration]
+    branches: [main, set/software-integration, feature/software-acceptance-v1]
   workflow_dispatch:
     inputs:
       tests_only:

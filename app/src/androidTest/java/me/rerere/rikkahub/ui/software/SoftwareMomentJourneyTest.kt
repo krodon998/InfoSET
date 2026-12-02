@@ -322,6 +322,21 @@ class SoftwareMomentJourneyTest {
 internal fun androidx.compose.ui.test.junit4.ComposeTestRule.captureJourneyFrame(name: String) {
     if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
     val image = onRoot().captureToImage().asAndroidBitmap()
+    writeJourneyFrame(name, image)
+}
+
+// A Compose root excludes a platform Dialog window. Capture the complete window stack for menus.
+internal fun captureJourneyWindow(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
+    val image = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+    try {
+        writeJourneyFrame(name, image)
+    } finally {
+        image.recycle()
+    }
+}
+
+private fun writeJourneyFrame(name: String, image: Bitmap) {
     val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)

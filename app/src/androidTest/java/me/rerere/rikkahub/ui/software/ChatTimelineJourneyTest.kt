@@ -196,10 +196,12 @@ class ChatTimelineJourneyTest {
             assertTrue(runBlocking { store.awaitLoaded() }.getChatModelOf(chat) == null)
             withPrimaryChat(chat) {
                 awaitNode(hasText(original.toText()))
+                compose.captureJourneyFrame("chat-timeline.png")
                 compose.onNode(hasText(original.toText())).performTouchInput { longClick() }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val edit = hasText(context.getString(me.rerere.rikkahub.R.string.edit))
                 awaitNode(edit)
+                captureJourneyWindow("chat-menu.png")
                 compose.onNode(edit).performClick()
                 compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(corrected)
                 compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
