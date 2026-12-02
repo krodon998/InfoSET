@@ -311,6 +311,53 @@ data class ContextBlockSnapshot(
     val kind: String,
     val estimatedTokens: Int,
     val messageCount: Int,
+    val source: String = "",
+    val priority: Int = 0,
+    val insertionOrder: Int = 0,
+    val enabled: Boolean = true,
+    val selectionReason: String = "",
+    val tokenBudget: Int? = null,
+    val items: List<ContextItemSnapshot> = emptyList(),
+    val droppedCandidates: List<ContextDroppedItemSnapshot> = emptyList(),
+)
+
+@Serializable
+data class ContextItemSnapshot(
+    val id: String,
+    val contentKind: String,
+    val source: String,
+    val estimatedTokens: Int,
+    val priority: Int,
+    val insertionOrder: Int,
+    val enabled: Boolean,
+    val selectionReason: String,
+    val relevance: Float? = null,
+    val providerTarget: String? = null,
+    val provenance: ContextProvenanceSnapshot,
+)
+
+@Serializable
+data class ContextDroppedItemSnapshot(
+    val id: String,
+    val layer: String,
+    val source: String,
+    val estimatedTokens: Int,
+    val relevance: Float? = null,
+    val reason: String,
+    val provenance: ContextProvenanceSnapshot,
+)
+
+@Serializable
+data class ContextProvenanceSnapshot(
+    val sourceType: String,
+    val sourceId: String,
+    val conversationId: String? = null,
+    val nodeId: String? = null,
+    val messageId: String? = null,
+    val partId: String? = null,
+    val fileRef: String? = null,
+    val branchIndex: Int? = null,
+    val selectedBranch: Boolean? = null,
 )
 
 /** 按模型价格估算一次或多步请求的费用，单位为 micro USD。 */

@@ -105,7 +105,7 @@ internal class AgentLoop(
         )
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
-            val params = step.params.copy(tools = request.tools)
+            val params = if (step.toolSelectionApplied) step.params else step.params.copy(tools = request.tools)
             val provider = step.provider ?: request.provider
             val providerSetting = step.providerSetting ?: request.providerSetting
             val base = seed.copy(
