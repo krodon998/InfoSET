@@ -63,72 +63,40 @@ const smooth = (x) => {
   },
   pi = Math.PI,
   TAU = pi * 2;
-const places = {
-  lodge: "跨山溪的廊屋",
-  tide: "潮汐观测站",
-  coast: "海边小别墅",
-  duplex: "双层小公寓",
-  villa: "泳池别墅",
-  garden: "池塘花园",
-  studio: "阁楼工作间",
-  glass: "临水温室",
-  train: "夜车卧铺",
-  roof: "旧城屋顶厨房",
-};
+const places = Object.fromEntries(Object.entries(window.openingMaps).map(([id, map]) => [id, map.name]));
+const mapEnvironments = Object.fromEntries(Object.entries(window.openingMaps).map(([id, map]) =>
+  [id, map.environments.map(([weather, timeOfDay]) => ({ weather, timeOfDay }))]));
 const weatherNames = { clear: "晴", after_rain: "雨后晴", downpour: "大雨", snow: "大雪" };
 const timeNames = { day: "白日", dusk: "黄昏", night: "夜晚" };
-const environments = [
-  ["clear", "day"], ["clear", "dusk"], ["after_rain", "day"], ["downpour", "night"],
-  ["snow", "day"], ["snow", "dusk"], ["snow", "night"],
-].map(([weather, timeOfDay]) => ({ weather, timeOfDay }));
+const pick = choices => choices[Math.floor(Math.random() * choices.length)];
+const published = id => Object.hasOwn(places, id);
 
-function matchingEnvironment(weather, timeOfDay) {
-  return environments.find(e => e.weather === weather && e.timeOfDay === timeOfDay);
+function matchingEnvironment(scene, weather, timeOfDay) {
+  return mapEnvironments[scene].find(e => e.weather === weather && e.timeOfDay === timeOfDay);
 }
-function editEnvironment(current, key, value) {
+function fitEnvironment(scene, weather, timeOfDay) {
+  return matchingEnvironment(scene, weather, timeOfDay) || mapEnvironments[scene].find(e => e.weather === weather) ||
+    mapEnvironments[scene][0];
+}
+function editEnvironment(scene, current, key, value) {
   const next = { ...current, [key]: value };
-  return matchingEnvironment(next.weather, next.timeOfDay) || environments.find(e => e[key] === value) || current;
+  return matchingEnvironment(scene, next.weather, next.timeOfDay) ||
+    mapEnvironments[scene].find(e => e[key] === value) || current;
 }
-const traces = {
-  draft: "摊开的设计稿",
-  notes: "写了一半的手记",
-  scraps: "散开的废纸",
-};
-const allowed = (options, key) => Object.hasOwn(options, key);
-const pick = (choices) => choices[Math.floor(Math.random() * choices.length)];
-const previousSceneKey = "infoset.last-opening-scene";
-let previousScene;
-try {
-  if (!nativeHost) previousScene = localStorage.getItem(previousSceneKey);
-} catch {}
-
 function chooseGift(input = {}) {
-  const moods = { quiet: "lodge", curious: "glass", homesick: "studio", wandering: "train" };
-  const holidays = { 春节: "roof", 中秋: "garden", 圣诞节: "duplex" };
-  const themed = (allowed(holidays, input.holiday) && holidays[input.holiday]) ||
-    (allowed(moods, input.mood) && moods[input.mood]);
-  const scene = params.get("scene") || input.scene,
-    weather = params.get("weather") || input.weather || input.realWeather,
-    timeOfDay = params.get("timeOfDay") || input.timeOfDay,
-    trace = params.get("trace") || input.trace;
-  const env = matchingEnvironment(weather, timeOfDay) ||
-    environments.find(e => e.weather === weather) || environments.find(e => e.timeOfDay === timeOfDay) ||
-    pick(environments);
-  return {
-    scene: allowed(places, scene) ? scene : themed || pick(Object.keys(places).filter(key => key !== previousScene)),
-    ...env,
-    trace: allowed(traces, trace) ? trace : pick(Object.keys(traces)),
-  };
+  const requested = params.get("scene") || input.scene;
+  const scene = published(requested) ? requested : pick(Object.keys(places));
+  const weather = params.get("weather") || input.weather || input.realWeather;
+  const time = params.get("timeOfDay") || input.timeOfDay;
+  const env = weather ? fitEnvironment(scene, weather, time) :
+    mapEnvironments[scene].find(e => e.timeOfDay === time) || pick(mapEnvironments[scene]);
+  return { scene, ...env };
 }
-// Native launches consume the resolver's result. Only the standalone studio chooses its own environment.
+const nativeScene = published(params.get("scene")) ? params.get("scene") : Object.keys(places)[0];
 let gift = nativeHost
-    ? { scene: params.get("scene"), trace: params.get("trace"),
-        ...(matchingEnvironment(params.get("weather"), params.get("timeOfDay")) || environments[2]) }
+    ? { scene: nativeScene, ...fitEnvironment(nativeScene, params.get("weather"), params.get("timeOfDay")) }
     : chooseGift(window.INFOSET_GIFT),
   place = gift.scene;
-try {
-  if (!nativeHost) localStorage.setItem(previousSceneKey, place);
-} catch {}
 let seed = 30611;
 function random() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -1875,7 +1843,7 @@ image.onload = async () => {
     );
   }
   try {
-    const next = await ConverterWorld.load(place, gift.weather, gift.timeOfDay, gift.trace, image);
+    const next = await ConverterWorld.load(place, gift.weather, gift.timeOfDay, image);
     if (id !== loadId || !next) return;
     stage = next;
     ConverterWorld.resize(stage, W, H, D);
@@ -1898,14 +1866,11 @@ image.onerror = () => {
 // Retain the existing hidden fitting room and host API. Normal opens go straight to the gift.
 function changeGift(next) {
   if (!next) return;
-  const scene = allowed(places, next.scene) ? next.scene : place;
-  let env = matchingEnvironment(next.weather, next.timeOfDay);
-  if (!env) {
-    const current = matchingEnvironment(gift.weather, gift.timeOfDay);
-    env = next.weather ? editEnvironment(current, "weather", next.weather) : editEnvironment(current, "timeOfDay", next.timeOfDay);
-  }
-  const trace = allowed(traces, next.trace) ? next.trace : gift.trace;
-  gift = { scene, ...env, trace };
+  const scene = published(next.scene) ? next.scene : place;
+  const current = fitEnvironment(scene, gift.weather, gift.timeOfDay);
+  const env = matchingEnvironment(scene, next.weather, next.timeOfDay) ||
+    (next.weather ? editEnvironment(scene, current, "weather", next.weather) : editEnvironment(scene, current, "timeOfDay", next.timeOfDay));
+  gift = { scene, ...env };
   place = scene;
   route = "";
   phase = "loading";
@@ -1936,7 +1901,6 @@ function openStudio() {
     ["scene", "地点", places],
     ["weather", "天气", weatherNames],
     ["timeOfDay", "时段", timeNames],
-    ["trace", "桌面痕迹", traces],
   ]) {
     const row = document.createElement("label"),
       select = document.createElement("select");
@@ -1962,23 +1926,27 @@ function openStudio() {
     for (const [key, labels, other, otherLabels] of [
       ["weather", weatherNames, "timeOfDay", timeNames], ["timeOfDay", timeNames, "weather", weatherNames],
     ]) {
-      for (const option of fields[key].options) {
-        const next = editEnvironment(env, key, option.value);
+      fields[key].replaceChildren();
+      for (const id of Object.keys(labels).filter(id => mapEnvironments[fields.scene.value].some(e => e[key] === id))) {
+        const option = new Option(labels[id], id, false, id === env[key]);
+        fields[key].add(option);
+        const next = editEnvironment(fields.scene.value, env, key, option.value);
         option.text = labels[option.value] + (env[other] === next[other] ? "" : " · 同时切到" + otherLabels[next[other]]);
       }
     }
-    output.textContent = ["scene", "weather", "timeOfDay", "trace"].map(key => key + "=" + fields[key].value).join(" · ");
+    output.textContent = ["scene", "weather", "timeOfDay"].map(key => key + "=" + fields[key].value).join(" · ");
   };
-  let selected = matchingEnvironment(gift.weather, gift.timeOfDay);
+  let selected = fitEnvironment(gift.scene, gift.weather, gift.timeOfDay);
   form.onchange = e => {
     const key = e.target.name;
-    if (key === "weather" || key === "timeOfDay") selected = editEnvironment(selected, key, e.target.value);
+    if (key === "scene") selected = fitEnvironment(fields.scene.value, selected.weather, selected.timeOfDay);
+    else if (key === "weather" || key === "timeOfDay") selected = editEnvironment(fields.scene.value, selected, key, e.target.value);
     refresh(selected);
   };
   const randomize = document.createElement("button");
   randomize.type = "button";
   randomize.textContent = "随机天气与时段";
-  randomize.onclick = () => { selected = pick(environments); refresh(selected); };
+  randomize.onclick = () => { selected = pick(mapEnvironments[fields.scene.value]); refresh(selected); };
   form.append(output, randomize);
   refresh(selected);
   const submit = document.createElement("button");

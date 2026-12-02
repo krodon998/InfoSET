@@ -1,4 +1,5 @@
 """Run with Python and Playwright Chromium. CHROMIUM_PATH selects a system browser."""
+import json
 import os
 from contextlib import contextmanager
 from functools import partial
@@ -39,33 +40,54 @@ class OpeningPreviewTest(unittest.TestCase):
     def test_native_scene_receives_every_pair(self):
         browser, url = self.host
         page = browser.new_page(viewport={"width": 360, "height": 600})
-        # Observe the state returned by the shipped renderer, including its model and trace.
+        # Observe the state returned by the shipped renderer, including its model and the absence of legacy overlays.
         page.route("**/opening.js", lambda route: route.fulfill(content_type="application/javascript", body="""
           const originalLoad = ConverterWorld.load;
           ConverterWorld.load = async (...args) => {
             const st = await originalLoad(...args);
-            window.received = [st.place, st.weather, st.timeOfDay, st.trace];
+            window.received = [st.place, st.weather, st.timeOfDay, Object.hasOwn(st, "trace"), Object.hasOwn(st, "paper")];
+            document.documentElement.dataset.sceneReady = "yes";
             return st;
           };
         """ + (ASSETS / "opening.js").read_text()))
         try:
             for weather, time in PAIRS:
                 page.goto(f"{url}?native=1&scene=lodge&weather={weather}&timeOfDay={time}&trace=notes&reduce=1")
-                page.wait_for_function("window.received !== undefined", timeout=30000)
-                assert page.evaluate("received") == ["lodge", weather, time, "notes"]
+                page.locator("html[data-scene-ready=yes]").wait_for(state="attached")
+                assert page.evaluate("received") == ["villa", weather, time, False, False]
         finally:
             page.close()
 
+
+    def test_new_map_limits_manual_and_random_choices(self):
+        browser, url = self.host
+        page = browser.new_page()
+        maps = json.loads((ASSETS / "maps.json").read_text())
+        maps["lodge"] = {"name": "测试地图", "environments": [["snow", "dusk"]]}
+        page.route("**/maps.json", lambda route: route.fulfill(json=maps))
+        try:
+            page.goto(url + "?scene=villa#studio")
+            page.locator("select[name=scene]").select_option("lodge")
+            assert page.locator("select[name=weather] option").all_text_contents() == ["大雪"]
+            assert page.locator("select[name=timeOfDay] option").all_text_contents() == ["黄昏"]
+            page.get_by_text("随机天气与时段").click()
+            page.get_by_text("观看组合").click()
+            assert page.evaluate("InfoSETGift.current") == {"scene": "lodge", "weather": "snow", "timeOfDay": "dusk"}
+        finally:
+            page.close()
 
     def test_preview_pickers_random_and_legacy_inputs(self):
         browser, url = self.host
         page = browser.new_page()
         try:
             page.goto(url + "#studio")
+            assert page.locator("select[name=scene] option").all_text_contents() == ["泳池别墅"]
             weather = page.locator("select[name=weather]")
             time = page.locator("select[name=timeOfDay]")
             assert weather.locator("option").count() == 4
             assert time.locator("option").count() == 3
+            assert page.locator("select[name=trace]").count() == 0
+            assert "trace" not in page.evaluate("InfoSETGift.current")
             weather.select_option("downpour")
             assert time.input_value() == "night"
             time.select_option("dusk")
@@ -76,7 +98,7 @@ class OpeningPreviewTest(unittest.TestCase):
                 page.evaluate("v => Math.random = () => v", (index + 0.5) / len(PAIRS))
                 page.get_by_text("随机天气与时段").click()
                 assert (weather.input_value(), time.input_value()) == (w, t)
-                assert page.locator("output").inner_text().count("=") == 4
+                assert page.locator("output").inner_text().count("=") == 3
                 assert page.evaluate("() => { const c=InfoSETGift.choose(); return [c.weather, c.timeOfDay]; }") == [w, t]
             page.get_by_text("观看组合").click()
             assert page.evaluate("InfoSETGift.current.timeOfDay") == "night"

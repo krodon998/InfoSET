@@ -33,13 +33,12 @@ import me.rerere.rikkahub.data.opening.OpeningSceneConfig
 import java.io.ByteArrayInputStream
 
 private const val openingHost = "opening.infoset.invalid"
-private const val placeName = "(?:lodge|tide|coast|duplex|villa|garden|studio|glass|train|roof)"
-private val assetPath = Regex("""/(?:index\.html|opening\.js|scene3d\.min\.js|scenes/$placeName\.webp|models/$placeName\.bin)""")
-
 /** Renders packaged artwork. Only the native lock screen can grant access to either shell. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -> Unit) {
+    val place = Regex.escape(config.scene)
+    val assetPath = Regex("""/(?:index\.html|maps\.json|opening-loader\.js|opening\.js|scene3d\.min\.js|scenes/$place\.webp|models/$place\.bin)""")
     val choose by rememberUpdatedState(onChoose)
     val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
     val density = LocalDensity.current
@@ -98,6 +97,7 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
                         val path = uri.path.orEmpty()
                         if (uri.scheme == "https" && uri.authority == openingHost && assetPath.matches(path)) {
                             val mime = when {
+                                path.endsWith(".json") -> "application/json"
                                 path.endsWith(".js") -> "application/javascript"
                                 path.endsWith(".webp") -> "image/webp"
                                 path.endsWith(".bin") -> "application/octet-stream"
@@ -133,7 +133,6 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
                     .appendQueryParameter("scene", config.scene)
                     .appendQueryParameter("weather", config.weather)
                     .appendQueryParameter("timeOfDay", config.timeOfDay)
-                    .appendQueryParameter("trace", config.trace)
                     .appendQueryParameter("palette", if (dark) "night" else "day")
                     .appendQueryParameter("statusInset", statusInset.toString())
                     .appendQueryParameter("native", "1").appendQueryParameter("reduce", if (reduced) "1" else "0").build().toString())

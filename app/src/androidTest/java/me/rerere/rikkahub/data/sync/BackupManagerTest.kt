@@ -153,7 +153,7 @@ class BackupManagerTest {
         val launchCount = store.launchCountFlow.first()
         val readerScope = AppScope()
         val chosen = OpeningPreferences(OpeningChoice("train", OpeningMode.FIXED),
-            OpeningEnvironment.SNOW_NIGHT, OpeningChoice("notes", OpeningMode.AI), OpeningMode.REAL_WEATHER)
+            OpeningEnvironment.SNOW_NIGHT, OpeningMode.REAL_WEATHER)
         try {
             store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
             val selection = BackupSelection(categories = listOf(BackupCategory.SETTINGS))
@@ -161,7 +161,7 @@ class BackupManagerTest {
             val legacy = File(directory, "legacy-opening.zip")
             ZipOutputStream(legacy.outputStream()).use { zip ->
                 zip.putNextEntry(ZipEntry("settings.json"))
-                zip.write("""{"infoOsSettings":{"boldText":true,"opening":{"weather":{"id":"snowdawn","mode":"FIXED"}}}}""".toByteArray())
+                zip.write("""{"infoOsSettings":{"boldText":true,"opening":{"weather":{"id":"snowdawn","mode":"FIXED"},"trace":{"id":"scraps","mode":"AI"}}}}""".toByteArray())
                 zip.closeEntry()
             }
             manager.stageRestore(legacy, selection)

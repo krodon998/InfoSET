@@ -15,8 +15,12 @@ enum class OpeningEnvironment(val weather: String, val timeOfDay: String) {
     SNOW_DUSK("snow", "dusk"),
     SNOW_NIGHT("snow", "night");
 
-    fun withWeather(id: String) = find(id, timeOfDay) ?: entries.firstOrNull { it.weather == id } ?: this
-    fun withTimeOfDay(id: String) = find(weather, id) ?: entries.firstOrNull { it.timeOfDay == id } ?: this
+    fun withWeather(id: String, allowed: List<OpeningEnvironment> = entries) =
+        allowed.firstOrNull { it.weather == id && it.timeOfDay == timeOfDay }
+            ?: allowed.firstOrNull { it.weather == id } ?: this
+    fun withTimeOfDay(id: String, allowed: List<OpeningEnvironment> = entries) =
+        allowed.firstOrNull { it.timeOfDay == id && it.weather == weather }
+            ?: allowed.firstOrNull { it.timeOfDay == id } ?: this
 
     companion object {
         fun find(weather: String?, timeOfDay: String?) =
@@ -38,19 +42,21 @@ enum class OpeningEnvironment(val weather: String, val timeOfDay: String) {
 
 @Serializable(with = OpeningPreferencesSerializer::class)
 data class OpeningPreferences(
-    val scene: OpeningChoice = OpeningChoice("lodge"),
+    val scene: OpeningChoice = OpeningChoice("villa"),
     val environment: OpeningEnvironment = OpeningEnvironment.AFTER_RAIN_DAY,
-    val trace: OpeningChoice = OpeningChoice("draft"),
     val environmentMode: OpeningMode = OpeningMode.RANDOM,
 )
 
 // Preserve the old weather choice object (including its source) on disk and in settings.json.
 @Serializable
 private data class OpeningPreferencesWire(
-    val scene: OpeningChoice = OpeningChoice("lodge"),
+    val scene: OpeningChoice = OpeningChoice("villa"),
     val weather: OpeningChoice = OpeningChoice("after_rain"),
-    val trace: OpeningChoice = OpeningChoice("draft"),
     val timeOfDay: String? = null,
+    // Older archives included an independently selected desk detail. Read and discard it.
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val trace: kotlinx.serialization.json.JsonElement? = null,
 )
 
 object OpeningPreferencesSerializer : KSerializer<OpeningPreferences> {
@@ -60,11 +66,11 @@ object OpeningPreferencesSerializer : KSerializer<OpeningPreferences> {
     override fun deserialize(decoder: Decoder): OpeningPreferences {
         val value = decoder.decodeSerializableValue(wire)
         val environment = OpeningEnvironment.fromStorage(value.weather.id, value.timeOfDay, OpeningEnvironment.AFTER_RAIN_DAY)
-        return OpeningPreferences(value.scene, environment, value.trace, value.weather.mode)
+        return OpeningPreferences(value.scene, environment, value.weather.mode)
     }
 
     override fun serialize(encoder: Encoder, value: OpeningPreferences) {
         encoder.encodeSerializableValue(wire, OpeningPreferencesWire(value.scene,
-            OpeningChoice(value.environment.weather, value.environmentMode), value.trace, value.environment.timeOfDay))
+            OpeningChoice(value.environment.weather, value.environmentMode), value.environment.timeOfDay))
     }
 }

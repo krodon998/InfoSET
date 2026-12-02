@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.di
 
+import org.koin.android.ext.koin.androidContext
+import me.rerere.rikkahub.data.opening.OpeningMapCatalog
 import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import com.google.firebase.Firebase
 import com.google.firebase.analytics.analytics
@@ -29,7 +31,8 @@ import org.koin.dsl.module
 
 val appModule = module {
     single<Json> { JsonInstant }
-    single { OpeningSceneResolver(ai = getOrNull(), weather = getOrNull()) }
+    single { androidContext().assets.open("converter/maps.json").bufferedReader().use { OpeningMapCatalog.read(it.readText()) } }
+    single { OpeningSceneResolver(catalog = get(), ai = getOrNull(), weather = getOrNull()) }
 
     single {
         AppEventBus()

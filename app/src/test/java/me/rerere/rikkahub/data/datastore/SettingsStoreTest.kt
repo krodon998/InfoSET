@@ -75,7 +75,7 @@ class SettingsStoreTest {
         assertEquals(OpeningMode.AI, initial.opening.environmentMode)
         assertTrue(initial.boldText)
         val chosen = OpeningPreferences(OpeningChoice("villa", OpeningMode.FIXED),
-            OpeningEnvironment.DOWNPOUR_NIGHT, OpeningChoice("notes", OpeningMode.AI), OpeningMode.REAL_WEATHER)
+            OpeningEnvironment.DOWNPOUR_NIGHT, OpeningMode.REAL_WEATHER)
         store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
         assertEquals(initial.copy(opening = chosen), reopened().infoOsSettings)
     }

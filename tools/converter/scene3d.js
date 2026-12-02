@@ -412,62 +412,6 @@ function surroundings(scene, place) {
     return mesh;
   }
 }
-function paperMesh(anchor, trace) {
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 360;
-  const g = c.getContext("2d");
-  g.fillStyle = "#f2e8cf";
-  g.fillRect(0, 0, 512, 360);
-  g.strokeStyle = "#787d75";
-  g.lineWidth = 2;
-  if (trace === "draft") {
-    for (const [x, y, w, h] of [
-      [45, 51, 361, 238],
-      [53, 59, 344, 222],
-      [66, 73, 126, 99],
-      [199, 73, 184, 98],
-      [66, 182, 213, 84],
-      [286, 182, 94, 84],
-    ])
-      g.strokeRect(x, y, w, h);
-    for (let i = 0; i < 8; i++) g.strokeRect(229 + i * 12, 110, 11, 39);
-    g.lineWidth = 1;
-    for (let i = 0; i < 7; i++) {
-      g.beginPath();
-      g.moveTo(43 + i * 60, 36);
-      g.lineTo(43 + i * 60, 51);
-      g.stroke();
-    }
-  } else {
-    for (let j = 0; j < (trace === "notes" ? 10 : 4); j++) {
-      g.beginPath();
-      for (let x = 0; x < 275 + 36 * Math.sin(j); x += 2) {
-        const y =
-          57 + j * 20 + 3 * Math.sin(x * 0.33 + j) * Math.cos(x * 0.082);
-        x ? g.lineTo(50 + x, y) : g.moveTo(50, y);
-      }
-      g.stroke();
-    }
-  }
-  const tex = new T.CanvasTexture(c);
-  tex.colorSpace = T.SRGBColorSpace;
-  const mesh = new T.Mesh(
-    new T.PlaneGeometry(0.4, 0.26, 14, 12),
-    new T.MeshStandardMaterial({
-      map: tex,
-      side: T.DoubleSide,
-      roughness: 0.8,
-    }),
-  );
-  mesh.rotation.order = "YXZ";
-  mesh.rotation.y = -0.33;
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.fromArray(anchor);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
 function prismMesh() {
   const group = new T.Group(),
     colors = ["#eceeea", "#a6bdcc", "#889baa", "#c1ced1", "#fff9e8"];
@@ -757,22 +701,11 @@ function updateTheme(st, weather, timeOfDay) {
   st.weather = weather;
   st.timeOfDay = timeOfDay;
 }
-async function load(place, weather, timeOfDay, trace, image) {
+async function load(place, weather, timeOfDay, image) {
   const id = ++serial,
     r = makeRenderer();
   if (active?.place === place) {
     updateTheme(active, weather, timeOfDay);
-    if (active.trace !== trace) {
-      const old = active.paper;
-      active.scene.remove(old);
-      old.geometry.dispose();
-      old.material.map.dispose();
-      old.material.dispose();
-      active.paper = paperMesh(active.anchor, trace);
-      active.paper.material.clippingPlanes = active.diorama.planes;
-      active.scene.add(active.paper);
-      active.trace = trace;
-    }
     return active;
   }
   const res = await fetch("models/" + place + ".bin");
@@ -857,16 +790,13 @@ async function load(place, weather, timeOfDay, trace, image) {
   trees(scene, instances, target);
   const shelter = surroundings(scene, place);
   if (place === "lodge") alder(scene);
-  const porcelain = prismMesh(),
-    anchor = extras.paper || [0, 1.44, 6.0],
-    paper = paperMesh(anchor, trace);
+  const porcelain = prismMesh();
   const st = {
     scene,
     model,
     place,
     weather,
     timeOfDay,
-    trace,
     camera,
     reference,
     mirrorCamera,
@@ -877,8 +807,6 @@ async function load(place, weather, timeOfDay, trace, image) {
     hemi,
     sun,
     prism: porcelain,
-    anchor,
-    paper,
     target,
     scale: 1,
     screenW: 0,
@@ -907,7 +835,7 @@ async function load(place, weather, timeOfDay, trace, image) {
   scene.overrideMaterial = null;
   depthMat.dispose();
   hidden.forEach((o) => (o.visible = true));
-  scene.add(paper, porcelain);
+  scene.add(porcelain);
   porcelain.position.copy(target);
   st.weatherFx = makeAtmosphere(st);
   wetPaneDrops(st);
@@ -1034,15 +962,6 @@ function draw(
   );
   camera.updateMatrixWorld(true);
   frameDiorama(st, clock, world, azimuth, elevation);
-  const pos = st.paper.geometry.attributes.position;
-  const lift = 0.13 * smooth((clock - 0.62) / 0.86);
-  for (let i = 0; i < pos.count; i++) {
-    const u = (pos.getX(i) + 0.2) / 0.4,
-      v = (pos.getY(i) + 0.13) / 0.26;
-    pos.setZ(i, 0.002 + lift * (sat(u) * sat(v)) ** 3.1);
-  }
-  pos.needsUpdate = true;
-  st.paper.geometry.computeVertexNormals();
   st.waveTime.value = clock;
   animateAir(st, clock);
   if (st.windowBeads) {

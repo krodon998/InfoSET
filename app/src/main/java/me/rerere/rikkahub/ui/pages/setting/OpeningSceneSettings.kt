@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,13 +40,24 @@ internal fun OpeningSceneSettings(
 ) {
     var preview by remember { mutableStateOf<OpeningSceneConfig?>(null) }
     Column {
-        OpeningChoiceGroup("场景来源", "场景", prefs.scene, OpeningOptions.scenes,
-            onMode = { mode -> update { it.copy(scene = it.scene.copy(mode = mode)) } },
-            onId = { id -> update { it.copy(scene = it.scene.copy(id = id)) } })
-        OpeningEnvironmentGroup(prefs, update)
-        OpeningChoiceGroup("生活痕迹", "痕迹", prefs.trace, OpeningOptions.traces,
-            onMode = { mode -> update { it.copy(trace = it.trace.copy(mode = mode)) } },
-            onId = { id -> update { it.copy(trace = it.trace.copy(id = id)) } })
+        val catalog = resolver.catalog
+        val selected = catalog.preferred(prefs.scene.id)
+        CardGroup {
+            catalog.maps.forEach { map ->
+                item(onClick = { update { it.copy(scene = OpeningChoice(map.id, OpeningMode.FIXED), environment = map.fit(it.environment)) } },
+                    leadingContent = {
+                        AsyncImage(model = "file:///android_asset/converter/scenes/${map.id}.webp",
+                            contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(width = 76.dp, height = 90.dp).clip(RoundedCornerShape(12.dp)))
+                    },
+                    headlineContent = { Text(map.name) },
+                    trailingContent = { if (map == selected) Text("已选") })
+            }
+        }
+        if (catalog.maps.size > 1) {
+            OpeningSceneMode(prefs.scene.mode) { mode -> update { it.copy(scene = it.scene.copy(mode = mode)) } }
+        }
+        OpeningEnvironmentGroup(prefs, selected, update)
         CardGroup { item(onClick = { preview = resolver.resolve(prefs) }, headlineContent = { Text("预览开屏") }) }
     }
     preview?.let { result ->
@@ -50,9 +66,8 @@ internal fun OpeningSceneSettings(
                 Column {
                     TextButton(onClick = { preview = null }) { Text("关闭预览") }
                     Text(listOf(
-                        "${OpeningOptions.scenes[result.scene]}（${sourceLabels[result.sceneSource]}）",
+                        "${resolver.catalog.preferred(result.scene).name}（${sourceLabels[result.sceneSource]}）",
                         "${OpeningOptions.weather[result.weather]} · ${OpeningOptions.times[result.timeOfDay]}（${sourceLabels[result.weatherSource]}）",
-                        "${OpeningOptions.traces[result.trace]}（${sourceLabels[result.traceSource]}）",
                     ).joinToString(" · "), modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                     ConverterOpening(result) { preview = null }
                 }
@@ -62,9 +77,9 @@ internal fun OpeningSceneSettings(
 }
 
 @Composable
-private fun OpeningEnvironmentGroup(prefs: OpeningPreferences, update: ((OpeningPreferences) -> OpeningPreferences) -> Unit) {
+private fun OpeningEnvironmentGroup(prefs: OpeningPreferences, map: OpeningMap, update: ((OpeningPreferences) -> OpeningPreferences) -> Unit) {
     var editing by remember { mutableStateOf<String?>(null) }
-    val env = prefs.environment
+    val env = map.fit(prefs.environment)
     val prefix = if (prefs.environmentMode == OpeningMode.FIXED) "" else "备用"
     CardGroup {
         item(onClick = { editing = "source" }, headlineContent = { Text("开屏天气") },
@@ -80,38 +95,25 @@ private fun OpeningEnvironmentGroup(prefs: OpeningPreferences, update: ((Opening
     when (editing) {
         "source" -> OpeningPicker("开屏天气", modeLabels, prefs.environmentMode,
             { mode -> update { it.copy(environmentMode = mode) } }, dismiss)
-        "weather" -> OpeningPicker("${prefix}天气", OpeningOptions.weather.mapValues { (id, label) ->
-            val next = env.withWeather(id)
+        "weather" -> OpeningPicker("${prefix}天气", OpeningOptions.weather.filterKeys { id -> map.environments.any { it.weather == id } }.mapValues { (id, label) ->
+            val next = env.withWeather(id, map.environments)
             if (next.timeOfDay == env.timeOfDay) label else "$label · 同时切到${OpeningOptions.times.getValue(next.timeOfDay)}"
-        }, env.weather, { id -> update { it.copy(environment = it.environment.withWeather(id)) } }, dismiss)
-        "time" -> OpeningPicker("${prefix}时段", OpeningOptions.times.mapValues { (id, label) ->
-            val next = env.withTimeOfDay(id)
+        }, env.weather, { id -> update { it.copy(environment = map.fit(it.environment).withWeather(id, map.environments)) } }, dismiss)
+        "time" -> OpeningPicker("${prefix}时段", OpeningOptions.times.filterKeys { id -> map.environments.any { it.timeOfDay == id } }.mapValues { (id, label) ->
+            val next = env.withTimeOfDay(id, map.environments)
             if (next.weather == env.weather) label else "$label · 同时切到${OpeningOptions.weather.getValue(next.weather)}"
-        }, env.timeOfDay, { id -> update { it.copy(environment = it.environment.withTimeOfDay(id)) } }, dismiss)
+        }, env.timeOfDay, { id -> update { it.copy(environment = map.fit(it.environment).withTimeOfDay(id, map.environments)) } }, dismiss)
     }
 }
 
 @Composable
-private fun OpeningChoiceGroup(
-    title: String, field: String, choice: OpeningChoice, options: Map<String, String>,
-    onMode: (OpeningMode) -> Unit, onId: (String) -> Unit,
-) {
-    var editingMode by remember { mutableStateOf(false) }
-    var editingValue by remember { mutableStateOf(false) }
-    val valueTitle = if (choice.mode == OpeningMode.FIXED) "固定$field" else "备用$field"
+private fun OpeningSceneMode(mode: OpeningMode, select: (OpeningMode) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
     CardGroup {
-        item(onClick = { editingMode = true }, headlineContent = { Text(title) },
-            trailingContent = { Text(modeLabels.getValue(choice.mode)) })
-        if (choice.mode != OpeningMode.RANDOM) {
-            item(onClick = { editingValue = true }, headlineContent = { Text(valueTitle) },
-                trailingContent = { Text(options[choice.id] ?: options.values.first()) })
-        }
+        item(onClick = { editing = true }, headlineContent = { Text("地图来源") },
+            trailingContent = { Text(modeLabels.getValue(mode)) })
     }
-    if (editingMode) {
-        OpeningPicker(title, modeLabels.filterKeys { it != OpeningMode.REAL_WEATHER }, choice.mode,
-            select = onMode, dismiss = { editingMode = false })
-    }
-    if (editingValue) OpeningPicker(valueTitle, options, choice.id, select = onId, dismiss = { editingValue = false })
+    if (editing) OpeningPicker("地图来源", modeLabels.filterKeys { it != OpeningMode.REAL_WEATHER }, mode, select) { editing = false }
 }
 
 @Composable

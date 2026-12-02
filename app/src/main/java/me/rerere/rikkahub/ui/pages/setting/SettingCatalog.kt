@@ -146,7 +146,7 @@ object SettingCatalog {
         entry("infoos.appearance_schedule", R.string.infoos_settings_appearance_schedule, SettingDestination.DISPLAY_BRIGHTNESS,
             R.string.infoos_settings_display_brightness, aliases = setOf("浅色时间", "深色时间", "schedule")),
         entry("infoos.opening", R.string.setting_opening_scene, SettingDestination.OPENING_SCENE,
-            R.string.infoos_settings_display_brightness, aliases = setOf("开屏", "场景", "天气", "生活痕迹", "转换器")),
+            R.string.infoos_settings_display_brightness, aliases = setOf("开屏", "开屏礼", "场景", "天气", "时段", "转换器")),
         entry("infoos.font", R.string.infoos_settings_font, SettingDestination.FONT,
             R.string.infoos_settings_display_brightness, aliases = setOf("字体", "font")),
         entry("infoos.text_size", R.string.infoos_settings_text_size, SettingDestination.FONT,
