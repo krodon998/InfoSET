@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.sync
 
 import kotlinx.coroutines.cancel
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.opening.OpeningEnvironment
 import me.rerere.rikkahub.data.opening.OpeningChoice
 import me.rerere.rikkahub.data.opening.OpeningMode
 import me.rerere.rikkahub.data.opening.OpeningPreferences
@@ -152,11 +153,23 @@ class BackupManagerTest {
         val launchCount = store.launchCountFlow.first()
         val readerScope = AppScope()
         val chosen = OpeningPreferences(OpeningChoice("train", OpeningMode.FIXED),
-            OpeningChoice("snownight", OpeningMode.REAL_WEATHER), OpeningChoice("notes", OpeningMode.AI))
+            OpeningEnvironment.SNOW_NIGHT, OpeningChoice("notes", OpeningMode.AI), OpeningMode.REAL_WEATHER)
         try {
             store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
             val selection = BackupSelection(categories = listOf(BackupCategory.SETTINGS))
             val archive = manager.createBackup(selection)
+            val legacy = File(directory, "legacy-opening.zip")
+            ZipOutputStream(legacy.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("settings.json"))
+                zip.write("""{"infoOsSettings":{"boldText":true,"opening":{"weather":{"id":"snowdawn","mode":"FIXED"}}}}""".toByteArray())
+                zip.closeEntry()
+            }
+            manager.stageRestore(legacy, selection)
+            assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+            val restored = SettingsStore(context, readerScope).awaitLoaded().infoOsSettings
+            assertEquals(OpeningEnvironment.SNOW_DAY, restored.opening.environment)
+            assertEquals(OpeningMode.FIXED, restored.opening.environmentMode)
+            assertTrue(restored.boldText)
             store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = OpeningPreferences())) }
             manager.stageRestore(archive, selection)
             val staged = File(context.noBackupFilesDir, "backup-restore/pending/settings.json")

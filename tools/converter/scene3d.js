@@ -80,10 +80,10 @@ function disposeScene(stage) {
   stage.photo.dispose();
   stage.sun.shadow.map?.dispose();
 }
-function makeSky(weather) {
-  const night = ["snownight", "thunder"].includes(weather),
-    wet = ["downpour", "gale"].includes(weather),
-    dusk = weather === "dusk";
+function makeSky(weather, timeOfDay) {
+  const night = timeOfDay === "night",
+    wet = weather === "downpour",
+    dusk = timeOfDay === "dusk";
   return new T.Mesh(
     new T.SphereGeometry(125, 32, 16),
     new T.ShaderMaterial({
@@ -718,12 +718,12 @@ function wetPaneDrops(stage) {
   stage.scene.add(drops);
   stage.windowBeads = { beads, drops, tmp };
 }
-function updateTheme(st, weather) {
-  const night = weather === "snownight" || weather === "thunder",
-    rain = weather === "downpour" || weather === "gale",
-    dusk = weather === "dusk";
+function updateTheme(st, weather, timeOfDay) {
+  const night = timeOfDay === "night",
+    rain = weather === "downpour",
+    dusk = timeOfDay === "dusk";
   st.sky.material.dispose();
-  const sky = makeSky(weather);
+  const sky = makeSky(weather, timeOfDay);
   st.sky.material = sky.material;
   if (st.diorama)
     st.sky.material.uniforms.caseCenter.value.copy(st.diorama.center);
@@ -741,32 +741,27 @@ function updateTheme(st, weather) {
   st.bakeWeight.value = night ? 0.25 : rain ? 0.51 : dusk ? 0.58 : 0.98;
   if (st.water) {
     st.water.material.uniforms.rainWet.value =
-      weather === "downpour" || weather === "thunder"
-        ? 1
-        : weather === "sunshower"
-          ? 0.64
-          : weather === "sunbreak"
-            ? 0.14
-            : 0;
+      rain ? 1 : weather === "after_rain" ? 0.14 : 0;
   }
   st.sun.position.set(
     dusk ? 8 : -8,
-    night ? 12 : rain ? 10 : weather === "sunbreak" ? 5.8 : 7.5,
+    night ? 12 : rain ? 10 : weather === "after_rain" ? 5.8 : 7.5,
     -10,
   );
-  if (weather === "snowdawn") {
+  if (weather === "snow" && timeOfDay === "day") {
     st.hemi.color.set("#c3d9f3");
     st.scene.fog.color.set("#c9d5dc");
     st.bakeWeight.value = 0.62;
   }
   st.airDensity = st.scene.fog.density;
   st.weather = weather;
+  st.timeOfDay = timeOfDay;
 }
-async function load(place, weather, trace, image) {
+async function load(place, weather, timeOfDay, trace, image) {
   const id = ++serial,
     r = makeRenderer();
   if (active?.place === place) {
-    updateTheme(active, weather);
+    updateTheme(active, weather, timeOfDay);
     if (active.trace !== trace) {
       const old = active.paper;
       active.scene.remove(old);
@@ -817,7 +812,7 @@ async function load(place, weather, trace, image) {
   photo.needsUpdate = true;
   photo.minFilter = T.LinearFilter;
   photo.generateMipmaps = false;
-  const sky = makeSky(weather);
+  const sky = makeSky(weather, timeOfDay);
   scene.add(model, sky);
   scene.fog = new T.FogExp2(0xb6c4c2, 0.017);
   const hemi = new T.HemisphereLight(0xc8e3f7, 0x7a634d, 1.9),
@@ -870,6 +865,7 @@ async function load(place, weather, trace, image) {
     model,
     place,
     weather,
+    timeOfDay,
     trace,
     camera,
     reference,
@@ -955,7 +951,7 @@ async function load(place, weather, trace, image) {
     scene.add(st.floorGlint);
   }
   st.diorama = makeDiorama(st);
-  updateTheme(st, weather);
+  updateTheme(st, weather, timeOfDay);
   r.shadowMap.needsUpdate = true;
   active = st;
   return st;

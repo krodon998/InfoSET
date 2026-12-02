@@ -38,9 +38,7 @@ internal fun OpeningSceneSettings(
         OpeningChoiceGroup("场景来源", "场景", prefs.scene, OpeningOptions.scenes,
             onMode = { mode -> update { it.copy(scene = it.scene.copy(mode = mode)) } },
             onId = { id -> update { it.copy(scene = it.scene.copy(id = id)) } })
-        OpeningChoiceGroup("开屏天气", "天气", prefs.weather, OpeningOptions.weather, allowWeather = true,
-            onMode = { mode -> update { it.copy(weather = it.weather.copy(mode = mode)) } },
-            onId = { id -> update { it.copy(weather = it.weather.copy(id = id)) } })
+        OpeningEnvironmentGroup(prefs, update)
         OpeningChoiceGroup("生活痕迹", "痕迹", prefs.trace, OpeningOptions.traces,
             onMode = { mode -> update { it.copy(trace = it.trace.copy(mode = mode)) } },
             onId = { id -> update { it.copy(trace = it.trace.copy(id = id)) } })
@@ -53,7 +51,7 @@ internal fun OpeningSceneSettings(
                     TextButton(onClick = { preview = null }) { Text("关闭预览") }
                     Text(listOf(
                         "${OpeningOptions.scenes[result.scene]}（${sourceLabels[result.sceneSource]}）",
-                        "${OpeningOptions.weather[result.weather]}（${sourceLabels[result.weatherSource]}）",
+                        "${OpeningOptions.weather[result.weather]} · ${OpeningOptions.times[result.timeOfDay]}（${sourceLabels[result.weatherSource]}）",
                         "${OpeningOptions.traces[result.trace]}（${sourceLabels[result.traceSource]}）",
                     ).joinToString(" · "), modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                     ConverterOpening(result) { preview = null }
@@ -64,8 +62,38 @@ internal fun OpeningSceneSettings(
 }
 
 @Composable
+private fun OpeningEnvironmentGroup(prefs: OpeningPreferences, update: ((OpeningPreferences) -> OpeningPreferences) -> Unit) {
+    var editing by remember { mutableStateOf<String?>(null) }
+    val env = prefs.environment
+    val prefix = if (prefs.environmentMode == OpeningMode.FIXED) "" else "备用"
+    CardGroup {
+        item(onClick = { editing = "source" }, headlineContent = { Text("开屏天气") },
+            trailingContent = { Text(modeLabels.getValue(prefs.environmentMode)) })
+        if (prefs.environmentMode != OpeningMode.RANDOM) {
+            item(onClick = { editing = "weather" }, headlineContent = { Text("${prefix}天气") },
+                trailingContent = { Text(OpeningOptions.weather.getValue(env.weather)) })
+            item(onClick = { editing = "time" }, headlineContent = { Text("${prefix}时段") },
+                trailingContent = { Text(OpeningOptions.times.getValue(env.timeOfDay)) })
+        }
+    }
+    val dismiss = { editing = null }
+    when (editing) {
+        "source" -> OpeningPicker("开屏天气", modeLabels, prefs.environmentMode,
+            { mode -> update { it.copy(environmentMode = mode) } }, dismiss)
+        "weather" -> OpeningPicker("${prefix}天气", OpeningOptions.weather.mapValues { (id, label) ->
+            val next = env.withWeather(id)
+            if (next.timeOfDay == env.timeOfDay) label else "$label · 同时切到${OpeningOptions.times.getValue(next.timeOfDay)}"
+        }, env.weather, { id -> update { it.copy(environment = it.environment.withWeather(id)) } }, dismiss)
+        "time" -> OpeningPicker("${prefix}时段", OpeningOptions.times.mapValues { (id, label) ->
+            val next = env.withTimeOfDay(id)
+            if (next.weather == env.weather) label else "$label · 同时切到${OpeningOptions.weather.getValue(next.weather)}"
+        }, env.timeOfDay, { id -> update { it.copy(environment = it.environment.withTimeOfDay(id)) } }, dismiss)
+    }
+}
+
+@Composable
 private fun OpeningChoiceGroup(
-    title: String, field: String, choice: OpeningChoice, options: Map<String, String>, allowWeather: Boolean = false,
+    title: String, field: String, choice: OpeningChoice, options: Map<String, String>,
     onMode: (OpeningMode) -> Unit, onId: (String) -> Unit,
 ) {
     var editingMode by remember { mutableStateOf(false) }
@@ -80,7 +108,7 @@ private fun OpeningChoiceGroup(
         }
     }
     if (editingMode) {
-        OpeningPicker(title, modeLabels.filterKeys { allowWeather || it != OpeningMode.REAL_WEATHER }, choice.mode,
+        OpeningPicker(title, modeLabels.filterKeys { it != OpeningMode.REAL_WEATHER }, choice.mode,
             select = onMode, dismiss = { editingMode = false })
     }
     if (editingValue) OpeningPicker(valueTitle, options, choice.id, select = onId, dismiss = { editingValue = false })

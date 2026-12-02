@@ -132,6 +132,7 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
                 loadUrl(Uri.Builder().scheme("https").authority(openingHost).path("/index.html")
                     .appendQueryParameter("scene", config.scene)
                     .appendQueryParameter("weather", config.weather)
+                    .appendQueryParameter("timeOfDay", config.timeOfDay)
                     .appendQueryParameter("trace", config.trace)
                     .appendQueryParameter("palette", if (dark) "night" else "day")
                     .appendQueryParameter("statusInset", statusInset.toString())

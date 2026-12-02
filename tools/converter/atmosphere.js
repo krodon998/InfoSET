@@ -184,23 +184,19 @@ export function animateAir(st, time) {
   }
   const { rain, specks, meta, drops, flecks, mist } = st.weatherFx,
     w = st.weather;
-  const snow = w === "snowdawn" || w === "snownight",
-    wind = w === "gale",
-    storm = w === "thunder" || w === "downpour",
-    shower = w === "sunshower";
-  const after = w === "sunbreak",
-    rainy = storm || shower;
-  rain.visible = rainy || after;
-  specks.visible = snow || wind || after || w === "dawn" || w === "dusk";
+  const snow = w === "snow",
+    wind = st.place === "coast" || st.place === "tide",
+    storm = w === "downpour",
+    after = w === "after_rain";
+  rain.visible = storm || after;
+  specks.visible = snow || wind || after || w === "clear";
   const count = meta.length,
     nRain =
       after && st.weatherFx.eaves.length
         ? st.weatherFx.eaves.length
         : after
           ? 15
-          : shower
-            ? 110
-            : count,
+          : count,
     nSpecks = snow ? 170 : wind ? 64 : 44;
   if (rain.visible) {
     rain.geometry.setDrawRange(0, nRain * 2);
@@ -277,15 +273,11 @@ export function animateAir(st, time) {
           ? 0.18
           : 0.12;
     mist.uniforms.tint.value.set(
-      w === "snownight" || w === "thunder"
+      st.timeOfDay === "night"
         ? "#7285a4"
-        : w === "dusk"
+        : st.timeOfDay === "dusk"
           ? "#e4bea3"
           : "#ded8be",
     );
-  }
-  if (w === "thunder") {
-    const swell = clamp(1 - Math.abs(time - 1.3) / 0.54, 0, 1);
-    st.sun.intensity = 0.32 + 0.57 * swell * swell;
   }
 }
