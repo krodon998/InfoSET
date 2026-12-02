@@ -49,10 +49,11 @@ def paint(page, time):
     page.evaluate("t=>paintAt(t)", time)
 
 
-def weather(page, name):
-    page.evaluate("(weather)=>InfoSETGift.open({scene:'villa',weather})", name)
-    page.wait_for_function("w=>stage?.weather===w && phase!=='loading'", arg=name, polling=25)
-    paint(page, 7)
+def weather(page, name, period):
+    pair={"weather":name,"timeOfDay":period}
+    page.evaluate("p=>InfoSETGift.open({scene:'villa',...p})",pair)
+    page.wait_for_function("p=>stage?.weather===p.weather && stage?.timeOfDay===p.timeOfDay && phase!=='loading'",arg=pair,polling=25)
+    paint(page,7)
 
 
 def at_height(hits, expected, tolerance=.006):
@@ -183,7 +184,7 @@ def inspect_room_and_route(page):
 
 
 def winter(page, quality):
-    weather(page, "downpour")
+    weather(page, "downpour", "night")
     assert page.evaluate("""()=>!!stage.kit.root.getObjectByName('rain-through-stair-channel')
       && !!stage.kit.root.getObjectByName('overturned-umbrella')
       && !stage.kit.root.getObjectByName('settled-snow')""")
@@ -194,8 +195,8 @@ def winter(page, quality):
         "shelter":[7.15,10.81], "indoors":[-2.52,-3.67], "roof":[.61,-2.12],
     }
     previous = {}
-    for season in ("snowdawn","snownight"):
-        weather(page, season)
+    for season in ("day","dusk","night"):
+        weather(page,"snow",season)
         assert page.evaluate("""()=>!stage.kit.root.getObjectByName('rain-through-stair-channel')
           && !stage.kit.root.getObjectByName('overturned-umbrella')
           && !stage.kit.root.getObjectByName('pane-runnels')""")
@@ -210,7 +211,7 @@ def winter(page, quality):
         assert not h["pool"] and not h["shelter"], h
         assert all(y>5.74 for y in h["indoors"]) and h["roof"][-1]>5.88, h
         if previous:
-            assert h["lee"][-1]>previous["lee"][-1]+.040, h
+            assert h["lee"][-1]>previous["lee"][-1]+.024, h
         previous=h
 
         motion="""()=>[...stage.kit.root.getObjectByName('spindrift-at-eave')
@@ -229,7 +230,7 @@ def winter(page, quality):
         page.evaluate("stage.kit.tick(-.8)")
         assert hanging!=page.evaluate(motion)
         triangles=page.evaluate("stage.kit.root.getObjectByName('settled-snow').geometry.index.count/3")
-        print(f"{quality} {season}: {triangles:,} snow triangles, imprint {(h['uncrossed'][-1]-h['print'][-1])*100:.1f} cm,"
+        print(f"{quality} snow/{season}: {triangles:,} snow triangles, imprint {(h['uncrossed'][-1]-h['print'][-1])*100:.1f} cm,"
               f" leeward stair {(h['lee'][-1]-.64)*100:.1f} cm", flush=True)
 
 
@@ -357,6 +358,56 @@ def inspect_garden_route(page):
     paint(page,7)
 
 
+def inspect_environments(page):
+    pairs=[("clear","day"),("clear","dusk"),("after_rain","day"),("downpour","night"),
+           ("snow","day"),("snow","dusk"),("snow","night")]
+    actual=page.evaluate("ConverterWorld.environments.map(e=>[e.weather,e.timeOfDay])")
+    assert actual==[list(pair) for pair in pairs], actual
+    frames={}
+    for name,period in pairs:
+        weather(page,name,period)
+        info=page.evaluate("""()=>{
+          const s=stage,c=s.kit.climate,f=s.weatherFx;
+          const im=document.querySelector('#opening'),cv=document.createElement('canvas');
+          cv.width=48;cv.height=68;const ctx=cv.getContext('2d');ctx.drawImage(im,0,0,48,68);
+          const pix=ctx.getImageData(0,0,48,68).data,rgb=[];
+          for(let i=0;i<pix.length;i+=4) rgb.push(pix[i],pix[i+1],pix[i+2]);
+          return {rgb,wet:c.wet,lamps:c.lamps,snow:c.snow,wind:c.wind,direct:s.sun.position.toArray(),
+            streaks:f.rain.visible,beads:!!s.kit.root.getObjectByName('pane-runnels'),
+            eave:!!s.kit.root.getObjectByName('last-eave-drop'),snowfall:f.specks.visible && f.specks.material.uniforms.kind.value===1,
+            flash:f.flashOffset!==null,near:!!f.near,count:f.meta.length,low:s.low};
+        }""")
+        assert info["streaks"]==info["near"]==info["flash"]==(name=="downpour"), (name,period,info.keys())
+        assert info["beads"]==(name in ("after_rain","downpour")) and info["eave"]==(name=="after_rain")
+        assert info["snowfall"]==(name=="snow") and (info["snow"]>0)==(name=="snow")
+        if name=="downpour":
+            assert info["count"]==(540 if info["low"] else 1920)
+            samples=page.evaluate("""()=>{const s=stage,fx=s.weatherFx;
+              const positions=()=>[...fx.near.geometry.attributes.position.array.slice(0,24),...fx.drops.slice(150,168)];
+              paintAt(.38);const early=positions();paintAt(1.02);const moving=positions();
+              paintAt(7);const held=positions();paintAt(10);const later=positions();
+              ConverterWorld.draw(s,{w:390,h:844,d:1,azimuth:0,elevation:0,clock:7,environment:-.82,world:0,solid:.2,ghost:0});
+              const resumed=positions();paintAt(7);return [early,moving,held,later,resumed]}""")
+            assert samples[0]!=samples[1] and samples[2]==samples[3] and samples[4]!=samples[2]
+        frames[(name,period)]=info
+    for i,first in enumerate(pairs):
+        for second in pairs[i+1:]:
+            delta=sum(abs(a-b) for a,b in zip(frames[first]["rgb"],frames[second]["rgb"]))/len(frames[first]["rgb"])
+            assert delta>1.1, (first,second,delta)
+    for name in ("clear","snow"):
+        assert frames[(name,"dusk")]["lamps"]>frames[(name,"day")]["lamps"]
+        assert frames[(name,"dusk")]["direct"][1]<frames[(name,"day")]["direct"][1]
+    assert frames[("after_rain","day")]["wet"]>frames[("clear","day")]["wet"]+.50
+    # Illegal pairs cannot evict an active stage or reset its camera.
+    assert page.evaluate("""async()=>{const before=stage,g=InfoSETGift.current;
+      for(const [weather,timeOfDay] of [['clear','night'],['after_rain','dusk'],['after_rain','night'],['downpour','day'],['downpour','dusk'],['gale','day'],['thunder','night']]){
+        InfoSETGift.open({...g,weather,timeOfDay});
+        try{await ConverterWorld.load({...g,weather,timeOfDay});return false}catch(e){if(!(e instanceof RangeError))return false}
+      }
+      return stage===before && phase==='inspect' && InfoSETGift.current.timeOfDay===g.timeOfDay}""")
+    weather(page,"downpour","night")
+
+
 def inspect_pergola_rain(page):
     # A terrace is open from the sides. A drop underneath may enter at an
     # edge, but tracing it back up must never lead straight through the glass.
@@ -469,9 +520,10 @@ def releases_on_switch(page):
       window.previousRaf=window.requestAnimationFrame;window.requestAnimationFrame=()=>0}""")
     baseline=None
     try:
-        for name in ("dawn","downpour","snowdawn","downpour","snownight","downpour"):
+        for name,period in (("clear","day"),("downpour","night"),("after_rain","day"),("clear","dusk"),
+                            ("snow","day"),("snow","dusk"),("downpour","night"),("snow","night"),("downpour","night")):
             page.evaluate(watch)
-            weather(page,name)
+            weather(page,name,period)
             counts=page.evaluate("releaseCounts")
             assert counts["all"]==counts["released"], (name,counts)
             page.evaluate("()=>[.1,3.3,5.8,7].forEach(paintAt)")
@@ -494,7 +546,7 @@ def run(preview, executable):
     assert label and f"InfoSET 转换器试玩 · {label[1]}</title>" in html
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(executable_path=executable, args=[
-            "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+            "--use-angle=swiftshader","--enable-unsafe-swiftshader","--disable-dev-shm-usage"])
         for quality in ("low","high"):
             page=browser.new_page(is_mobile=True,has_touch=True,viewport={"width":390,"height":844})
             errors=[]
@@ -506,6 +558,7 @@ def run(preview, executable):
             page.evaluate("""window.paintAt=t=>{cancelAnimationFrame(raf);start=performance.now()-1000*t;
                 frame(performance.now());cancelAnimationFrame(raf);raf=0}""")
             paint(page,7)
+            inspect_environments(page)
             inspect_room_and_route(page)
             inspect_court_and_hillside(page)
             inspect_pool_reflection(page)

@@ -245,7 +245,7 @@ function blownPowder(k) {
 }
 
 function wetStone(k) {
-  const rain=k.climate.rain;
+  const rain=k.climate.weather==="after_rain" ? .56 : k.climate.rain;
   if(rain<=0) return;
   k.materials.film=new T.MeshStandardMaterial({vertexColors:true,roughness:.15,metalness:.14,transparent:true,opacity:.40,depthWrite:false});
   for(const t of gardenTreads) {

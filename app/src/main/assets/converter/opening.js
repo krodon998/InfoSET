@@ -75,17 +75,6 @@ const places = {
   train: "夜车卧铺",
   roof: "旧城屋顶厨房",
 };
-const climates = {
-  sunbreak: ["太阳雨刚停的低晨光", "#597c89", "#f4dbab", 1.08, 0, 0, 0.26],
-  sunshower: ["太阳雨", "#6799ad", "#f7d8a0", 1.16, 0.37, 0, 0.3],
-  downpour: ["昏暗大雨", "#1d303c", "#79898a", 0.69, 1, 0, 0.59],
-  thunder: ["雷雨", "#1f273a", "#72768d", 0.65, 0.88, 0, 0.78],
-  dawn: ["晨光", "#8296a2", "#ffdfae", 1.17, 0, 0, 0.16],
-  dusk: ["暮光", "#5e5977", "#edaf93", 0.96, 0, 0, 0.22],
-  gale: ["乌云大风", "#414f5a", "#9ba4a0", 0.83, 0, 0, 1],
-  snowdawn: ["大雪初晨", "#91a6b7", "#e2dfd2", 1.1, 0, 0.89, 0.48],
-  snownight: ["雪夜", "#152038", "#677b98", 0.66, 0, 0.67, 0.39],
-};
 const traces = {
   draft: "摊开的设计稿",
   notes: "写了一半的手记",
@@ -99,6 +88,11 @@ try {
   previousScene = localStorage.getItem(previousSceneKey);
 } catch {}
 
+// Existing unpaired host selection belongs to the settings/strategy layer.
+// Preserve its public choose() result for those callers. Only the seven
+// explicit environments from ConverterWorld feed the renderer and its preview.
+const unpairedHostWeather=Object.freeze({sunbreak:true,sunshower:true,downpour:true,thunder:true,
+  dawn:true,dusk:true,gale:true,snowdawn:true,snownight:true});
 function chooseGift(input = {}) {
   const moods = {
     quiet: ["lodge", "sunbreak"],
@@ -117,20 +111,26 @@ function chooseGift(input = {}) {
   const scene = params.get("scene") || input.scene,
     weather = params.get("weather") || input.weather || input.realWeather,
     trace = params.get("trace") || input.trace;
+  const period=params.get("timeOfDay") || input.timeOfDay;
+  const pair=ConverterWorld.environmentFor(weather,period);
   return {
     scene: allowed(places, scene)
       ? scene
       : themed?.[0] || pick(Object.keys(places).filter((key) => key !== previousScene)),
-    weather: allowed(climates, weather)
+    ...(pair ? {weather:pair.weather,timeOfDay:pair.timeOfDay} : {weather:allowed(unpairedHostWeather, weather)
       ? weather
-      : themed?.[1] || pick(Object.keys(climates)),
+      : themed?.[1] || pick(Object.keys(unpairedHostWeather))}),
     trace: allowed(traces, trace) ? trace : pick(Object.keys(traces)),
   };
 }
-let gift = chooseGift(window.INFOSET_GIFT),
-  place = gift.scene,
-  weather = gift.weather,
-  sky = climates[weather];
+function sceneGift(selection) {
+  if(ConverterWorld.environmentFor(selection.weather,selection.timeOfDay)) return selection;
+  // A shell which has not supplied an environment yet can still show the
+  // authored sample. No stored selection is translated or rewritten here.
+  const sample=selection.scene==="villa" ? ConverterWorld.environmentFor("downpour","night") : ConverterWorld.environmentFor("clear","day");
+  return {...selection,weather:sample.weather,timeOfDay:sample.timeOfDay};
+}
+let gift=sceneGift(chooseGift(window.INFOSET_GIFT)),place=gift.scene;
 try {
   localStorage.setItem(previousSceneKey, place);
 } catch {}
@@ -1904,7 +1904,7 @@ async function loadGift() {
       await plate.decode();
       if (id !== loadId) return;
     }
-    const next = await ConverterWorld.load(place, weather, gift.trace, plate);
+    const next = await ConverterWorld.load(gift, plate);
     if (!next || id !== loadId) return;
     stage = next;
     ConverterWorld.resize(stage, W, H, D);
@@ -1931,15 +1931,14 @@ addEventListener("pagehide", event => {
 // Retain the existing hidden fitting room and host API. Normal opens go straight to the gift.
 function changeGift(next) {
   if (!next) return;
+  const weather=next.weather ?? gift.weather, timeOfDay=next.timeOfDay ?? gift.timeOfDay;
+  if(!ConverterWorld.environmentFor(weather,timeOfDay)) return;
   clearTimeout(hold);
   touched = false;
-  const scene = allowed(places, next.scene) ? next.scene : place;
-  const climate = allowed(climates, next.weather) ? next.weather : weather;
-  const trace = allowed(traces, next.trace) ? next.trace : gift.trace;
-  gift = { scene, weather: climate, trace };
-  place = scene;
-  weather = climate;
-  sky = climates[climate];
+  const scene = allowed(places,next.scene) ? next.scene : place;
+  const trace = allowed(traces,next.trace) ? next.trace : gift.trace;
+  gift={scene,weather,timeOfDay,trace};
+  place=scene;
   route = "";
   phase = "loading";
   pathCache = null;
@@ -1969,7 +1968,7 @@ function openStudio() {
   dialog.append(form);
   for (const [key, label, items] of [
     ["scene", "地点", places],
-    ["weather", "天气", climates],
+    ["environment", "天气与时段", Object.fromEntries(ConverterWorld.environments.map(e=>[e.weather+"/"+e.timeOfDay,e.label]))],
     ["trace", "桌面痕迹", traces],
   ]) {
     const row = document.createElement("label"),
@@ -1982,7 +1981,7 @@ function openStudio() {
           Array.isArray(caption) ? caption[0] : caption,
           id,
           false,
-          id === gift[key],
+          id === (key==="environment" ? gift.weather+"/"+gift.timeOfDay : gift[key]),
         ),
       );
     row.append(select);
@@ -1998,7 +1997,9 @@ function openStudio() {
   form.append(cancel);
   form.onsubmit = (e) => {
     e.preventDefault();
-    changeGift(Object.fromEntries(new FormData(form)));
+    const {scene,environment,trace}=Object.fromEntries(new FormData(form));
+    const [weather,timeOfDay]=environment.split("/");
+    changeGift({scene,weather,timeOfDay,trace});
     dialog.close();
   };
   dialog.onclose = () => dialog.remove();

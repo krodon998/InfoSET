@@ -108,7 +108,11 @@ function plants(k,x,z,start,count) {
     const a=i*2.39996, f=fract(i*.713+.18), r=.56*Math.sqrt(f);
     const dx=r*Math.cos(a),dz=r*Math.sin(a);
     k.part("cone",[dx,.22+.19*f,dz],[.055,.48+.40*f,.046],i%3?"#617f5d":"#8a9b69","dry",clump,[.34*Math.sin(a),0,-.26-.39*Math.cos(a)]);
-    if(i%6===0) k.part("oval",[dx+.08,.62+.19*f,dz],[.053,.17,.055],"#a27b51","dry",clump);
+    if(i%6===0) {
+      k.part("oval",[dx+.08,.62+.19*f,dz],[.053,.17,.055],"#a27b51","dry",clump);
+      if(k.climate.weather==="after_rain") k.part("oval",[dx+.092,.548+.19*f,dz+.012],
+        [.039,.057,.036],"#c8e9ed","drop",clump);
+    }
   }
   k.motion(clump,(t,c)=>{clump.rotation.z=-.22*c.wind*gust(t);});
   return clump;
@@ -119,6 +123,17 @@ function rainChain(k,x,top,z,ground) {
   const count=Math.ceil((top-ground)/.16);
   for(let i=0;i<count;i++) k.part("ring",[0,-i*.16,0],[.13,.22,.13],brass,"metal",chain,[0,i%2*Math.PI/2,0]);
   k.motion(chain,(t,c)=>{chain.rotation.z=.026*c.wind*Math.sin(t*2.1);});
+  if(k.climate.weather==="after_rain") {
+    const last=k.group("last-eave-drop",[x,top,z]);
+    k.part("oval",[0,0,0],[.043,.077,.043],"#c6e4ee","drop",last);
+    k.motion(last,t=>{
+      const cycle=fract(t*.24+x*.27);
+      last.visible=cycle<.48;
+      const fall=Math.max(0,(cycle-.23)/.25);
+      last.position.y=top-(top-ground)*fall*fall;
+      last.scale.setScalar(.45+.55*Math.min(1,cycle/.23));
+    });
+  }
   if(k.climate.rain<=0) return;
   const beads=k.group("chain-beads",[x,ground,z]);
   for(let i=0;i<15;i++) k.part("oval",[.035*Math.cos(i),i*(top-ground)/16,.025*Math.sin(i)],

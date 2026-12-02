@@ -211,13 +211,9 @@ export function frameDiorama(st, clock, world, azimuth, elevation) {
   box.mount.visible = t > 0.005;
   box.base.material.uniforms.alpha.value = t;
   box.veil.material.uniforms.fade.value = t;
-  const sunbreak = ["sunbreak", "sunshower", "dawn", "dusk"].includes(
-    st.weather,
-  );
-  box.rays.material.uniforms.gain.value = sunbreak
-    ? (st.weather === "dawn" ? 0.13 : 0.093) * (0.34 + 0.66 * t)
-    : 0;
-  box.rays.visible = sunbreak && world < 0.99;
+  const after=st.weather==="after_rain", sunlit=after || st.weather==="clear";
+  box.rays.material.uniforms.gain.value = sunlit ? (after ? .13 : st.timeOfDay==="dusk" ? .098 : .057)*(.34+.66*t) : 0;
+  box.rays.visible = sunlit && world<.99;
   st.scene.fog.density = st.airDensity * (1 - 0.82 * t);
   box.cage.material.opacity = 0.37 * t;
   box.corners.material.opacity = 0.88 * t;

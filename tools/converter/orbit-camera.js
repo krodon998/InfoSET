@@ -1,6 +1,6 @@
 // The model exporter stores each material batch in set coordinates.
 // Build an index over the near architecture once, then check the camera's near plane on every orbit.
-import { Box3, DoubleSide, Matrix4, Ray, Vector3 } from "three";
+import { Box3, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from "three";
 import { MeshBVH, CENTER } from "three-mesh-bvh";
 
 const identity = new Matrix4();
@@ -13,11 +13,19 @@ export function cameraObstacles(model, shelter, target) {
       return;
     // BVH queries below are in world space. Nested carriage, roof and glazing
     // groups contribute in their authored position, not around the origin.
-    const geometry = mesh.matrixWorld.equals(identity) ? mesh.geometry :
-      mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-    geometry.computeBoundingBox();
-    bounds.copy(geometry.boundingBox);
-    if (bounds.distanceToPoint(target) > 24) return;
+    const source=mesh.geometry;
+    if(!source.boundingBox) source.computeBoundingBox();
+    bounds.copy(source.boundingBox).applyMatrix4(mesh.matrixWorld);
+    if(bounds.distanceToPoint(target)>24) return;
+    let geometry=source;
+    if(!mesh.matrixWorld.equals(identity)) {
+      // Rays need positions and indices only. Leave per-vertex colour, UVs
+      // and normals on the render mesh when indexing a transformed assembly.
+      geometry=new BufferGeometry();
+      geometry.setAttribute("position",source.attributes.position.clone().applyMatrix4(mesh.matrixWorld));
+      geometry.setIndex(source.index);
+      geometry.computeBoundingBox();
+    }
     geometry.userData.collisionMaterial = mesh.material.name;
     solids.push(
       new MeshBVH(geometry, {
@@ -41,6 +49,7 @@ function reach(solids, point, direction, maximum, near = 0.06) {
   ray.set(point, direction);
   let nearest = maximum;
   for (const tree of solids) {
+    if(!ray.intersectsBox(tree.geometry.boundingBox)) continue;
     const hit = tree.raycastFirst(ray, DoubleSide, near, nearest);
     if (hit) nearest = hit.distance;
   }

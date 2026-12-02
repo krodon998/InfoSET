@@ -1,0 +1,9 @@
+[
+  {"weather":"clear",      "timeOfDay":"day",   "label":"晴 · 白日",     "wind":0.18,"wet":0.06,"rain":0,"snow":0,   "lamps":0.13,"fog":0.014},
+  {"weather":"clear",      "timeOfDay":"dusk",  "label":"晴 · 黄昏",     "wind":0.29,"wet":0.08,"rain":0,"snow":0,   "lamps":0.73,"fog":0.022},
+  {"weather":"after_rain", "timeOfDay":"day",   "label":"雨后晴 · 白日", "wind":0.34,"wet":0.81,"rain":0,"snow":0,   "lamps":0.24,"fog":0.024},
+  {"weather":"downpour",   "timeOfDay":"night", "label":"大雨 · 夜晚",   "wind":0.96,"wet":1,   "rain":1,"snow":0,   "lamps":1,   "fog":0.048},
+  {"weather":"snow",       "timeOfDay":"day",   "label":"大雪 · 白日",   "wind":0.52,"wet":0.16,"rain":0,"snow":0.72,"lamps":0.37,"fog":0.032},
+  {"weather":"snow",       "timeOfDay":"dusk",  "label":"大雪 · 黄昏",   "wind":0.62,"wet":0.14,"rain":0,"snow":0.86,"lamps":0.79,"fog":0.037},
+  {"weather":"snow",       "timeOfDay":"night", "label":"大雪 · 夜晚",   "wind":0.44,"wet":0.12,"rain":0,"snow":1,   "lamps":1,   "fog":0.046}
+]

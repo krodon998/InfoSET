@@ -1,6 +1,5 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { conditionsFor } from "../weather.js";
 import { localClock } from "../atmosphere.js";
 
 export const wood = "#a27954", dark = "#39474b", stone = "#a2a398", cream = "#e4d9bd",
@@ -21,9 +20,9 @@ export const fract = (n) => n - Math.floor(n);
 // Bake geometry per moving assembly and finish. Colour lives on vertices, so
 // hundreds of boards, book spines or leaves need only a few mobile draw calls.
 export class Workshop {
-  constructor(weather, low) {
+  constructor(climate, low) {
     this.root = new T.Group();
-    this.climate = conditionsFor(weather);
+    this.climate = climate;
     this.low = low;
     this.batches = new Map();
     this.motions = [];

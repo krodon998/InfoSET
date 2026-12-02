@@ -1,7 +1,7 @@
 """Pack a single-place review from the same offline Android assets.
 
 Pass an output directory for a content-versioned filename, or a path for a fixed name.
-python tools/converter/preview.py villa downpour /tmp/
+python tools/converter/preview.py villa downpour night /tmp/
 """
 import argparse
 import base64
@@ -17,16 +17,17 @@ def data(path):
     return base64.b64encode(path.read_bytes()).decode("ascii")
 
 
-def build(scene, weather, destination):
+def build(scene, weather, time_of_day, destination):
     shell = (ASSETS / "index.html").read_text()
     opening = (ASSETS / "opening.js").read_text()
     if not re.search(r"^  " + re.escape(scene) + r': "', opening, re.M):
         raise ValueError("Unknown scene " + scene)
-    if not re.search(r"^  " + re.escape(weather) + r": \[", opening, re.M):
-        raise ValueError("Unknown weather " + weather)
+    environments = json.loads((Path(__file__).parent / "environments.json").read_text())
+    if not any(e["weather"] == weather and e["timeOfDay"] == time_of_day for e in environments):
+        raise ValueError(f"Unknown scene environment {weather} / {time_of_day}")
     # Embed the legacy plate/mesh only for a scene that still loads it.
     registry = (Path(__file__).parent / "places/index.js").read_text()
-    config = {"scene": scene, "weather": weather}
+    config = {"scene": scene, "weather": weather, "timeOfDay": time_of_day}
     boot = "window.INFOSET_GIFT=" + json.dumps(config) + ";\n"
     if scene == "lodge" or not re.search(r"import\s*\{\s*" + re.escape(scene) + r"\s*\}", registry):
         boot += "window.INFOSET_PREVIEW_MODELS=" + json.dumps({scene: data(ASSETS / "models" / (scene + ".bin"))}) + ";\n"
@@ -52,7 +53,7 @@ def build(scene, weather, destination):
                    lambda _: controls + "\n" + "\n".join("<script>" + js + "</script>" for js in sources), shell)
     edition = hashlib.sha256(shell.encode("utf-8")).hexdigest()[:8].upper()
     if destination.is_dir():
-        destination = destination / f"InfoSET-{scene.title()}-{weather.title()}-{edition}.html"
+        destination = destination / f"InfoSET-{scene.title()}-{weather.title()}-{time_of_day.title()}-{edition}.html"
     destination.write_text(shell.replace(marker, edition), encoding="utf-8")
     return destination
 
@@ -61,7 +62,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("scene")
     parser.add_argument("weather")
+    parser.add_argument("time_of_day")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(build(args.scene, args.weather, args.output))
+    print(build(args.scene, args.weather, args.time_of_day, args.output))
 

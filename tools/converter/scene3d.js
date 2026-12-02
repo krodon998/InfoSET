@@ -6,7 +6,7 @@ import * as T from "three";
 import { sceneRegistry } from "./places/index.js";
 import { Workshop } from "./places/workshop.js";
 import { surface, apparition, poolReflectionPose } from "./places/surfaces.js";
-import { lowQuality, conditionsFor } from "./weather.js";
+import { lowQuality, environments, environmentFor } from "./weather.js";
 import { cameraObstacles, orbitPosition } from "./orbit-camera.js";
 import { creekDetails } from "./creek-detail.js";
 import {
@@ -87,11 +87,15 @@ function disposeScene(stage) {
   stage.reflection.dispose();
   stage.photo.dispose();
   stage.sun.shadow.map?.dispose();
+  stage.collision.length=0;
+  stage.kit.motions.length=0;
+  stage.model.clear();
+  stage.scene.clear();
+  renderer?.renderLists.dispose();
 }
-function makeSky(weather) {
-  const night = ["snownight", "thunder"].includes(weather),
-    wet = ["downpour", "gale"].includes(weather),
-    dusk = weather === "dusk";
+function makeSky(climate) {
+  const night=climate.timeOfDay==="night", dusk=climate.timeOfDay==="dusk";
+  const snow=climate.snow>0, rain=climate.rain>0, after=climate.weather==="after_rain";
   return new T.Mesh(
     new T.SphereGeometry(125, 32, 16),
     new T.ShaderMaterial({
@@ -101,26 +105,27 @@ function makeSky(weather) {
       uniforms: {
         high: {
           value: new T.Color(
-            night ? "#162b4a" : wet ? "#293f50" : dusk ? "#62769e" : "#709bb7",
+            night ? "#142743" : dusk ? "#586686" : snow ? "#adc6da" : after ? "#6394b7" : "#6da2c5",
           ),
         },
         low: {
           value: new T.Color(
-            night ? "#687386" : wet ? "#758a98" : dusk ? "#ffccaa" : "#edddbd",
+            night ? (snow ? "#65748d" : "#46576e") : dusk ? (snow ? "#e0ada4" : "#ffbf94") : snow ? "#e4e9e9" : after ? "#f7dfb4" : "#dfedf2",
           ),
         },
-        sun: { value: V3(-0.16, 0.22, -1).normalize() },
+        sun: { value: V3(dusk ? 13 : -8, dusk ? 3.2 : after ? 8 : 15, -9).normalize() },
         caseLight: { value: 0 },
-        storm: { value: 0 },
-        winterNight: { value: 0 },
+        storm: { value: rain ? 1 : 0 },
+        lightning: { value: 0 },
+        winterNight: { value: snow && night ? 1 : 0 },
         skyTime: { value: 0 },
-        sunDisc: { value: night || wet || weather === "snowdawn" ? .04 : 1 },
+        sunDisc: { value: night || rain ? .025 : snow ? (dusk ? .46 : .18) : after ? .79 : 1 },
         caseCenter: { value: V3(0, 3, 0) },
-        sunColor: { value: new T.Color(night ? "#a8c6f3" : "#ffdda5") },
+        sunColor: { value: new T.Color(night ? "#a8c6f3" : dusk ? "#ffa777" : snow ? "#dcecff" : "#ffe4b2") },
       },
       vertexShader:
         "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc,storm,winterNight,skyTime;uniform vec3 caseCenter;
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc,storm,winterNight,skyTime,lightning;uniform vec3 caseCenter;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
@@ -134,6 +139,7 @@ function makeSky(weather) {
      vec3 cloud=mix(vec3(.025,.051,.105),vec3(.19,.34,.49),smoothstep(.24,.76,mantle));
      c=mix(c,cloud,storm*(.60+.40*smoothstep(-.23,.18,d.y)));
    }
+   c+=lightning*vec3(.30,.37,.54)*smoothstep(.28,.90,dot(d,normalize(vec3(-.65,.23,-1.))));
    float s=dot(d,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
    vec2 uv=gl_FragCoord.xy;
    float back=exp(-3.8*abs(d.y+.12));float glow=pow(max(0.,dot(d,normalize(vec3(-.46,-.08,-1.)))),12.);
@@ -740,70 +746,31 @@ function wetPaneDrops(stage) {
   stage.scene.add(drops);
   stage.windowBeads = { beads, drops, tmp };
 }
-function updateTheme(st, weather) {
-  const night = weather === "snownight" || weather === "thunder",
-    rain = weather === "downpour" || weather === "gale",
-    dusk = weather === "dusk";
-  st.sky.material.dispose();
-  const sky = makeSky(weather);
-  st.sky.material = sky.material;
-  if (st.diorama)
-    st.sky.material.uniforms.caseCenter.value.copy(st.diorama.center);
-  sky.geometry.dispose();
-  st.sun.intensity = night ? 0.32 : rain ? 0.67 : 2.65;
-  st.sun.color.set(
-    night ? "#a9c4ff" : rain ? "#d9e4e9" : dusk ? "#ffb294" : "#ffe0ae",
-  );
-  st.hemi.color.set(night ? "#91a1c2" : rain ? "#95b4cc" : "#e0edf7");
-  st.hemi.intensity = night ? 0.78 : rain ? 1.14 : 1.85;
-  st.scene.fog.color.set(
-    night ? "#46546a" : rain ? "#7993a4" : dusk ? "#d7b9b8" : "#c0c8c0",
-  );
-  st.scene.fog.density = night ? 0.031 : rain ? 0.039 : 0.017;
-  st.bakeWeight.value = night ? 0.25 : rain ? 0.51 : dusk ? 0.58 : 0.98;
-  if (st.water) {
-    st.water.material.uniforms.rainWet.value =
-      weather === "downpour" || weather === "thunder"
-        ? 1
-        : weather === "sunshower"
-          ? 0.64
-          : weather === "sunbreak"
-            ? 0.14
-            : 0;
-  }
-  st.sun.position.set(
-    dusk ? 8 : -8,
-    night ? 12 : rain ? 10 : weather === "sunbreak" ? 5.8 : 7.5,
-    -10,
-  );
-  if (weather === "snowdawn") {
-    st.hemi.color.set("#c3d9f3");
-    st.scene.fog.color.set("#c9d5dc");
-    st.bakeWeight.value = 0.62;
-  }
-  st.airDensity = conditionsFor(weather).fog;
-  if (st.spec?.framingFocus) {
-    // A wider site needs a longer visibility range. Keep the front glazing
-    // and warm lamps legible, and let the distant ridges dissolve in rain.
-    st.airDensity *= .51;
-    if (rain || night) st.scene.fog.color.set("#3d587b");
-    st.sky.material.uniforms.storm.value=st.kit.climate.rain;
-    st.sky.material.uniforms.winterNight.value=weather==="snownight"?1:0;
-    if(st.water) st.water.material.uniforms.rainWet.value=st.kit.climate.rain;
-    if (rain || night) {
-      st.hemi.color.set("#b1d6ff");st.hemi.intensity=night?1.03:1.51;
-      st.sun.color.set("#c2e0ff");st.sun.intensity=night?.69:1.24;
-    }
-  }
-  st.weather = weather;
+function updateTheme(st) {
+  const c=st.kit.climate, night=c.timeOfDay==="night", dusk=c.timeOfDay==="dusk";
+  const snow=c.snow>0,storm=c.rain>0,after=c.weather==="after_rain";
+  const light=st.sky.material.uniforms;
+  light.caseCenter.value.copy(st.diorama.center);
+  st.sun.position.copy(light.sun.value).multiplyScalar(18);
+  st.sun.color.set(night ? (storm ? "#bbd1fc" : "#a1bffa") : dusk ? "#ffa573" : snow ? "#e2efff" : "#fff1d3");
+  st.sun.intensity=night ? (storm ? .83 : .68) : dusk ? (snow ? 2.12 : 2.48) : snow ? 1.90 : 2.70;
+  st.weatherFx.baseSun=st.sun.intensity;
+  st.hemi.color.set(night ? "#adcdf9" : dusk ? "#a5b3d6" : snow ? "#d4e7ff" : "#d8ebff");
+  st.hemi.groundColor.set(night ? "#324055" : dusk ? "#897261" : snow ? "#b9cbdc" : "#8b8973");
+  st.hemi.intensity=night ? (storm ? 1.06 : .86) : dusk ? 1.08 : snow ? 1.68 : 1.84;
+  st.scene.fog.color.set(night ? (snow ? "#354465" : "#3b506c") : dusk ? (snow ? "#b596a2" : "#d9b29f") : snow ? "#c1d2e1" : after ? "#c0d4db" : "#c6d9e3");
+  st.airDensity=c.fog*(st.spec?.framingFocus ? .51 : 1);
+  st.scene.fog.density=st.airDensity;
+  st.bakeWeight.value=night ? .27 : dusk ? .56 : snow ? .64 : .95;
+  if(st.water) st.water.material.uniforms.rainWet.value=c.rain;
 }
-async function load(place, weather, trace, image) {
-  const id = ++serial,
-    r = makeRenderer();
-  const low = lowQuality();
-  if (active?.place === place && active.weather === weather && active.trace === trace && active.low === low)
+async function load({scene:place, weather, timeOfDay, trace},image) {
+  const climate=environmentFor(weather,timeOfDay);
+  if(!climate) throw new RangeError("Unknown scene environment: "+weather+" / "+timeOfDay);
+  const id=++serial,r=makeRenderer(),low=lowQuality();
+  if(active?.place===place && active.weather===weather && active.timeOfDay===timeOfDay && active.trace===trace && active.low===low)
     return active;
-  const kit = new Workshop(weather, low);
+  const kit=new Workshop(climate,low);
   const spec = sceneRegistry[place]?.(kit);
   const legacy = !spec || spec.legacy;
   let model = kit.root;
@@ -841,7 +808,7 @@ async function load(place, weather, trace, image) {
   photo.needsUpdate = Boolean(image);
   photo.minFilter = T.LinearFilter;
   photo.generateMipmaps = false;
-  const sky = makeSky(weather);
+  const sky = makeSky(climate);
   scene.add(model, sky);
   scene.fog = new T.FogExp2(0xb6c4c2, 0.017);
   const hemi = new T.HemisphereLight(0xc8e3f7, 0x7a634d, 1.9),
@@ -897,6 +864,7 @@ async function load(place, weather, trace, image) {
     model,
     place,
     weather,
+    timeOfDay,
     trace,
     camera,
     reference,
@@ -994,7 +962,7 @@ async function load(place, weather, trace, image) {
   st.images = (spec?.reflections || []).map(([pos,rot])=>apparition(st,pos,rot));
   if (spec?.glint) st.images.push(apparition(st,spec.glint));
   st.diorama = makeDiorama(st);
-  updateTheme(st, weather);
+  updateTheme(st);
   r.shadowMap.needsUpdate = true;
   active = st;
   return st;
@@ -1189,7 +1157,7 @@ function project(st, p) {
   ];
 }
 window.ConverterWorld = {
-  load,
+  load, environments, environmentFor,
   needsPlate(place) { return place === "lodge" || !Object.hasOwn(sceneRegistry,place); },
   invalidate() { ++serial; },
   release() { ++serial; disposeScene(active); active=null; renderer?.dispose(); renderer?.forceContextLoss(); renderer=null; },
