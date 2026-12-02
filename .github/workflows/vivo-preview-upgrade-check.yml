@@ -20,7 +20,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)" = "$CANDIDATE_SHA"
-          gh run download "$BASE_RUN" -R "$GITHUB_REPOSITORY" -n InfoSET-signed-preview -D base
+          for retry in {1..8}; do
+            if gh run download "$BASE_RUN" -R "$GITHUB_REPOSITORY" -n InfoSET-signed-preview -D base; then break; fi
+            sleep 5
+          done
+          test -s base/app-github-universal-preview.apk
           for attempt in {1..120}; do
             count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?name=InfoSET-arm64-signed-preview" --jq .total_count)
             if [[ "$count" -gt 0 ]]; then break; fi
@@ -28,7 +32,11 @@ jobs:
             test "$status" != completed || exit 1
             sleep 15
           done
-          gh run download "$CANDIDATE_RUN" -R "$GITHUB_REPOSITORY" -n InfoSET-arm64-signed-preview -D arm
+          for retry in {1..8}; do
+            if gh run download "$CANDIDATE_RUN" -R "$GITHUB_REPOSITORY" -n InfoSET-arm64-signed-preview -D arm; then break; fi
+            sleep 5
+          done
+          test -s arm/app-github-arm64-v8a-preview.apk
           test "$(sha256sum base/*.apk | cut -d' ' -f1)" = 73a9cc8676384438c66fe7ed5b527be27c02ca018d6666858c20143f5ef7bd0d
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           for variant in base arm; do
@@ -81,7 +89,11 @@ jobs:
             if [[ "$count" -gt 0 ]]; then break; fi
             sleep 12
           done
-          gh run download 46897804353 -R "$GITHUB_REPOSITORY" -n debug-instrumentation-apks -D device-apks
+          for retry in {1..8}; do
+            if gh run download 46897804353 -R "$GITHUB_REPOSITORY" -n debug-instrumentation-apks -D device-apks; then break; fi
+            sleep 5
+          done
+          test -s device-apks/app.apk && test -s device-apks/tests.apk
       - name: Prepare display and virtualization
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
