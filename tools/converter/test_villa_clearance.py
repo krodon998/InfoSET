@@ -68,7 +68,7 @@ def run(preview, executable):
             page.goto(preview.as_uri() + "?quality=" + quality)
             page.wait_for_function("typeof stage !== 'undefined' && stage && stage.diorama")
             page.evaluate("""window.paintAt=(t,angle=0)=>{
-              cancelAnimationFrame(raf); yaw=angle; pitch=0; start=performance.now()-1000*t;
+              cancelAnimationFrame(raf); yaw=-.53+angle; pitch=.44; start=performance.now()-1000*t;
               frame(performance.now()); cancelAnimationFrame(raf); raf=0;
             }""")
             worst = float("inf")

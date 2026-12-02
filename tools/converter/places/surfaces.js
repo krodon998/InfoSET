@@ -7,10 +7,11 @@ export function surface(stage, [x,y,z,w,d]) {
   const court = Boolean(stage.spec.builtFoundation);
   const uniforms={
     mirror:{value:stage.reflection.texture}, mirrorP:{value:new T.Matrix4()},
+    basin:{value:new T.Vector2(x+w/2,z-d/2)},
     time:{value:0}, rainWet:{value:stage.kit.climate.rain}, source:{value:stage.target},
     lampLevel:{value:stage.kit.climate.lamps}, cheap:{value:stage.low?1:0}, tint:{value:new T.Color(stage.kit.climate.snow?"#688794":"#477e80")},
   };
-  const material = new T.ShaderMaterial({uniforms,side:T.DoubleSide,defines:court?{RAIN_COURT:1}:{},
+  const material = new T.ShaderMaterial({uniforms,side:T.DoubleSide,transparent:court,depthWrite:!court,defines:court?{RAIN_COURT:1}:{},
     vertexShader:`varying vec3 wp;varying vec4 mv;uniform mat4 mirrorP;
     uniform float time,rainWet;uniform vec3 source;
     ${waveGLSL}
@@ -21,7 +22,7 @@ export function surface(stage, [x,y,z,w,d]) {
     w.y+=(.018+.034*rainWet)*swell;
     #endif
     wp=w.xyz;mv=mirrorP*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
-    fragmentShader:`varying vec3 wp;varying vec4 mv;uniform float time,rainWet,cheap,lampLevel;uniform vec3 source,tint;uniform sampler2D mirror;
+    fragmentShader:`varying vec3 wp;varying vec4 mv;uniform vec2 basin;uniform float time,rainWet,cheap,lampLevel;uniform vec3 source,tint;uniform sampler2D mirror;
     ${waveGLSL}
     void main(){float t=stopClock(time,distance(wp,source));vec2 q=wp.xz;
       float a=sin(q.x*4.+q.y*6.+t*2.6+sin(q.y*2.2)),b=sin(q.y*10.-t*2.+q.x);
@@ -48,7 +49,15 @@ export function surface(stage, [x,y,z,w,d]) {
       c+=vec3(.055,.33,.62)*blue*broken*exp(-.16*max(0.,along));
       #endif
       c+=waveEdge(time,distance(wp,source))*.23;
-      gl_FragColor=vec4(c,1.);
+      float opacity=1.;
+      #ifdef RAIN_COURT
+      float facing=abs(normalize(cameraPosition-wp).y);
+      float bank=smoothstep(0.,1.45,basin.x-wp.x);
+      // At the entry the liner, underwater rungs and their wall spacers are
+      // visible. Grazing angles retain more of the reflected sky.
+      opacity=mix(.39,.72,bank)+.16*(1.-facing);
+      #endif
+      gl_FragColor=vec4(c,opacity);
       #include <colorspace_fragment>
     }`});
   const mesh=new T.Mesh(new T.PlaneGeometry(w,d,court?(stage.low?22:52):1,court?(stage.low?26:60):1),material);

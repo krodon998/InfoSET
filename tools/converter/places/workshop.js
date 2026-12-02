@@ -53,7 +53,7 @@ export class Workshop {
     return this.materials[finish] = new T.MeshStandardMaterial(opts);
   }
   part(shape, at, size, color, finish="dry", parent=this.root, rotation=[0,0,0]) {
-    const source = (this.compact && this.low ? mobileShapes : shapes)[shape];
+    const source = typeof shape === "string" ? (this.compact && this.low ? mobileShapes : shapes)[shape] : shape;
     const geo = source.index ? source.toNonIndexed() : source.clone();
     geo.deleteAttribute("uv");
     const quat = rotation.isQuaternion ? rotation : new T.Quaternion().setFromEuler(new T.Euler(...rotation));
@@ -134,13 +134,13 @@ export function cup(k,x,y,z,parent=k.root) {
   k.part("tube",[x,y+.201,z],[.143,.008,.143],"#71513a","wet",parent);
   k.part("ring",[x+.101,y+.116,z],[.10,.13,.09],cream,"dry",parent);
 }
-export function panes(k,at,w,h,angle=0,parent=k.root,glassColor="#9acdd2") {
+export function panes(k,at,w,h,angle=0,parent=k.root,glassColor="#9acdd2", runnels=true) {
   const g=k.group("glazing",at,parent); g.rotation.y=angle;
   k.box([0,h/2,0],[w,h,.025],glassColor,"glass",g);
   const count=Math.ceil(w/1.35);
   for(let i=0;i<=count;i++) k.box([-w/2+w*i/count,h/2,0],[.045,h+.04,.07],dark,"metal",g);
   for(const y of [0,h]) k.box([0,y,0],[w,.055,.07],dark,"metal",g);
-  if(k.climate.wet>.3 || k.climate.snow) {
+  if(runnels && (k.climate.wet>.3 || k.climate.snow)) {
     const streaks=k.group("pane-runnels",[0,0,.026],g);
     const n=Math.ceil(w*(k.low?3:8)*(.4+k.climate.wet));
     for(let i=0;i<n;i++) {
@@ -163,17 +163,18 @@ export function tree(k,at,h,seed=0) {
   }
   k.motion(bough,(t,c)=>{bough.rotation.z=-c.wind*(.11+.07*Math.sin(t*2.7+seed)); bough.rotation.x=.04*Math.sin(t*1.9+seed);});
 }
-export function cloth(k,name,at,w,h,color,parent=k.root) {
+export function cloth(k,name,at,w,h,color,parent=k.root,exposure=1) {
   const geo=new T.PlaneGeometry(w,h,k.low?6:12,8);
   geo.translate(0,-h/2,0);
   const p=geo.attributes.position, rest=p.array.slice();
   const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color,roughness:.91,side:T.DoubleSide}));
   mesh.name=name;mesh.position.fromArray(at);parent.add(mesh);
   k.motion(mesh,(t,c)=>{
+    const wind=c.wind*exposure;
     for(let i=0;i<p.count;i++){
       const x=rest[i*3],y=rest[i*3+1],v=-y/h;
-      p.setXYZ(i,x+.09*c.wind*v*v,y+.08*v*c.wind,
-        .055*Math.cos(x*27)+c.wind*v*(.24+.15*Math.sin(t*2.8+x*4-v*2))+.12*c.wind*Math.sin(Math.PI*v));
+      p.setXYZ(i,x+.09*wind*v*v,y+.08*v*wind,
+        .055*Math.cos(x*27)+wind*v*(.24+.15*Math.sin(t*2.8+x*4-v*2))+.12*wind*Math.sin(Math.PI*v));
     }
     p.needsUpdate=true; geo.computeVertexNormals();
   });
