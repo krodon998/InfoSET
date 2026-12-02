@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.data.model.StyleProfile
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
@@ -121,6 +122,7 @@ private val SAMPLE = Settings(
     infoOsSettings = InfoOsSettings(boldText = true),
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
     habitatSetting = HabitatSetting(compactObjectLabels = true),
+    styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
     displaySetting = DisplaySetting(userNickname = "me"),
     networkSetting = NetworkSetting(userAgent = "agent"),
     favoriteModels = listOf(id(30)),
@@ -241,5 +243,6 @@ private val STORED_KEYS = setOf(
     "quick_messages",
     "backup_reminder_config",
     "autonomous_activity_policy",
+    "style_profile",
     "sponsor_alert_dismissed_at",
 )

@@ -61,6 +61,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.model.StyleProfile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -596,6 +597,54 @@ private fun MemorySettingsTab(
             }
         }
 
+        val style = settings.styleProfile
+        val styleDimensions = remember(style) {
+            listOf(
+                StyleDimension("温暖", style.warmth) { style.copy(warmth = it) },
+                StyleDimension("直接", style.directness) { style.copy(directness = it) },
+                StyleDimension("热情", style.enthusiasm) { style.copy(enthusiasm = it) },
+                StyleDimension("正式", style.formality) { style.copy(formality = it) },
+                StyleDimension("幽默", style.humor) { style.copy(humor = it) },
+                StyleDimension("Emoji 频率", style.emojiFrequency) { style.copy(emojiFrequency = it) },
+                StyleDimension("详细度", style.verbosity) { style.copy(verbosity = it) },
+                StyleDimension("Markdown 密度", style.markdownDensity) { style.copy(markdownDensity = it) },
+            )
+        }
+        CardGroup(
+            title = { Text("Style Profile · 用户默认") },
+        ) {
+            styleDimensions.forEach { dimension ->
+                formItem(
+                    headlineContent = { Text(dimension.label) },
+                    trailingContent = { CardGroupValue("${(dimension.value * 100).roundToInt()}%") },
+                ) {
+                    Slider(
+                        value = dimension.value,
+                        onValueChange = { raw ->
+                            val value = (raw * 20).roundToInt() / 20f
+                            onUpdateSettings(settings.copy(styleProfile = dimension.update(value)))
+                        },
+                        valueRange = 0f..1f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            formItem(
+                headlineContent = { Text("关系语气") },
+                supportingContent = { Text("仅控制表达方式，不改变事实、权限、工具与记忆") },
+            ) {
+                TextField(
+                    value = style.relationshipTone,
+                    onValueChange = {
+                        onUpdateSettings(settings.copy(styleProfile = style.copy(relationshipTone = it.take(80))))
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
         CardGroup {
             switchItem(
                 checked = assistant.enableTimeReminder,
@@ -632,6 +681,12 @@ private fun MemorySettingsTab(
         }
     }
 }
+
+private data class StyleDimension(
+    val label: String,
+    val value: Float,
+    val update: (Float) -> StyleProfile,
+)
 
 @Composable
 private fun MemoryFilesTab(
