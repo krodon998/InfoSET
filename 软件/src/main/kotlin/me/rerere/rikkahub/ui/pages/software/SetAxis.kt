@@ -327,7 +327,7 @@ private fun armillaryDestinations(
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
     ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { open(Screen.Habitat) },
-    ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { switch(SetAxis.CORE) },
+    ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { open(Screen.DaddyHome) },
     ArmillaryDestination("armillary", "万象", listOf("总导航", "directory", "万象")) { current() },
 )
 
@@ -398,7 +398,7 @@ private fun ArmillaryInstrument(
             drawCircle(accent, 3.dp.toPx(), Offset(center.x, interpolate(cy, height * .04f).toPx()))
         }
         val nodes = listOf(
-            OrbitNode("core", "星核 / Daddy Home", "星核", 0, -.72f, false, projection.core) { switch(SetAxis.CORE) },
+            OrbitNode("core", "星核 / Daddy Home", "星核", 0, -.72f, false, projection.core) { open(Screen.DaddyHome) },
             OrbitNode("runtime", "设置 / Runtime", "运行", 0, .82f, false, projection.runtime) { open(Screen.Setting) },
             OrbitNode("chat", "叙说", "叙说", 1, -2.18f, true, projection.chat) { switch(SetAxis.CHAT) },
             OrbitNode("memory", "记忆之宇", "忆脉", 1, .82f, false, projection.memory) { switch(SetAxis.MEMORY) },
