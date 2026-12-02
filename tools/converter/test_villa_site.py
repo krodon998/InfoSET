@@ -4,6 +4,7 @@ Build the preview with preview.py. The probes intersect rendered triangles so
 they also exercise the low-tier mesh batching and the cut in the upper floor.
 """
 import argparse
+import colorsys
 import re
 from pathlib import Path
 
@@ -151,23 +152,26 @@ def inspect_room_and_route(page):
     at_height(mounting["wall"],5.49)
     at_height(mounting["case"],3.32+2.0545)
     furniture=page.evaluate(SURFACES,{"name":None,"samples":{
-        "round_table":[-2.30,-.70],"rocker":[-3.21,-.84],"bedside":[-1.43,-3.78],
+        "round_table":[-2.30,-.70],"rocker":[-3.21,-.84],"second_rocker":[-1.35,-.78],
+        "window_aisle":[-.43,-1.56],"bedside":[-1.43,-3.78],
         "rug":[-2.58,-1.37],"door_mat":[.35,-3.60],"wardrobe_front":[-.53,-3.68]}})
-    for name,h in (("round_table",.4925),("rocker",.4565),("bedside",.433),
+    for name,h in (("round_table",.4925),("rocker",.4565),("second_rocker",.4565),("bedside",.433),
                    ("rug",.016),("door_mat",.011)):
         at_height(furniture[name],3.32+h)
     walkable(furniture["wardrobe_front"],3.32)
+    walkable(furniture["window_aisle"],3.32)
     # Check the sewn headers and the entire billowing fabric against both
     # actual glazing planes throughout the gust, including the held pose.
     curtains=page.evaluate("""()=>{
       const meshes=['upstairs-drape','bedroom-side-drape'].map(n=>stage.kit.root.getObjectByName(n));
-      let min=99,maxHeader=0,maxHem=0;
+      let min=99,maxHeader=0,maxHem=0,frontLeft=Infinity,frontRight=-Infinity;
       for(const t of [.1,.7,2.8,4.6,7]){
         stage.kit.tick(t);stage.kit.root.updateMatrixWorld(true);
         meshes.forEach((m,i)=>{
           const p=m.geometry.attributes.position,v=stage.target.clone();
           for(let j=0;j<p.count;j++){
             m.localToWorld(v.fromBufferAttribute(p,j));
+            if(i===0){frontLeft=Math.min(frontLeft,v.x);frontRight=Math.max(frontRight,v.x)}
             const gap=i?v.x+3.99:.08-v.z;
             min=Math.min(min,gap);
             if(p.getY(j)>-.01)maxHeader=Math.max(maxHeader,gap);
@@ -175,8 +179,9 @@ def inspect_room_and_route(page):
           }
         });
       }
-      return [min,maxHeader,maxHem]}""")
+      return [min,maxHeader,maxHem,frontLeft,frontRight]}""")
     assert .025<curtains[0]<.10 and curtains[1]<.17 and curtains[2]>curtains[1],curtains
+    assert -3.94<curtains[3]<curtains[4]<-3.43 and curtains[4]-curtains[3]<.34,curtains
     for name in ("tea_chair_front","tea_chair_back"):
         at_height(hits[name], .80+.4685)
     for name in ("landing_post_left","landing_post_right"):
@@ -405,10 +410,10 @@ def inspect_garden_route(page):
     paint(page,7)
 
 
-def inspect_sky(page, weather_name):
+def inspect_sky(page, weather_name, period):
     # Read the same patch of the production opening canvas before and
     # after the pullback. Use a quiet interval of the distant lightning.
-    start,end=page.evaluate("""()=>{
+    start,middle,end=page.evaluate("""()=>{
       const fx=stage.weatherFx,offset=fx.flashOffset;
       if(offset!==null)fx.flashOffset=20;
       const sky=t=>{
@@ -420,9 +425,16 @@ def inspect_sky(page, weather_name):
         for(let i=0;i<px.length;i+=4)for(let c=0;c<3;c++)out[c]+=px[i+c]/576;
         return out;
       };
-      try{return [sky(.33),sky(7)]}finally{fx.flashOffset=offset;paintAt(7)}
+      try{return [sky(.33),sky(5.54),sky(7)]}finally{fx.flashOffset=offset;paintAt(7)}
     }""")
-    assert max(abs(a-b) for a,b in zip(start,end))<(12 if weather_name=="downpour" else 4),(start,end)
+    if period=="dusk" or weather_name=="after_rain":
+        hsv=[colorsys.rgb_to_hsv(*(c/255 for c in rgb)) for rgb in (start,middle,end)]
+        hue_gap=abs(hsv[2][0]-hsv[0][0])
+        assert min(hue_gap,1-hue_gap)<.06, hsv
+        assert .30*hsv[0][1]<hsv[2][1]<.75*hsv[0][1], hsv
+        assert hsv[2][1]<hsv[1][1]<hsv[0][1] and hsv[2][2]<hsv[1][2]<hsv[0][2], hsv
+    else:
+        assert max(abs(a-b) for a,b in zip(start,end))<(12 if weather_name=="downpour" else 4),(start,end)
 
 
 def inspect_sunlight(page, period):
@@ -483,7 +495,7 @@ def inspect_environments(page):
               ConverterWorld.draw(s,{w:390,h:844,d:1,azimuth:0,elevation:0,clock:7,environment:-.82,world:0,solid:.2,ghost:0});
               const resumed=positions();paintAt(7);return [early,moving,held,later,resumed]}""")
             assert samples[0]!=samples[1] and samples[2]==samples[3] and samples[4]!=samples[2]
-        inspect_sky(page,name)
+        inspect_sky(page,name,period)
         if (name,period) in (("clear","dusk"),("after_rain","day")):
             inspect_sunlight(page,period)
         frames[(name,period)]=info

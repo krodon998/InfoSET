@@ -52,9 +52,9 @@ function curvedRunner() {
 }
 const rockerShoe=curvedRunner();
 
-export function windowReadingCorner(k) {
-  const chair=k.group("window-rocking-chair",[-3.21,bedroomY,-.84]);
-  chair.rotation.y=.32;
+function windowRocker(k,name,x,z,angle) {
+  const chair=k.group(name,[x,bedroomY,z]);
+  chair.rotation.y=angle;
   for(const x of [-.265,.265]) {
     k.part(rockerShoe,[x,0,0],[1,1,1],wood,"dry",chair);
     for(const sign of [-1,1])
@@ -67,6 +67,11 @@ export function windowReadingCorner(k) {
   k.part(padded,[0,.374,-.010],[.525,.065,.51],wood,"dry",chair);
   k.part(padded,[0,.419,.014],[.49,.075,.465],"#88a6ae","dry",chair);
   k.part(padded,[0,.644,-.244],[.488,.50,.086],"#7897a6","dry",chair,[-.22,0,0]);
+}
+
+export function windowReadingCorner(k) {
+  windowRocker(k,"window-rocking-chair",-3.21,-.84,.32);
+  windowRocker(k,"window-rocking-chair-right",-1.35,-.78,-.27);
   const stand=k.group("window-round-table",[-2.30,bedroomY,-.66]);
   k.part("tube",[0,.019,0],[.269,.038,.269],ink,"enamel",stand);
   k.part("tube",[0,.245,0],[.046,.422,.046],porcelain,"enamel",stand);

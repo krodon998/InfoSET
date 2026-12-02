@@ -276,18 +276,19 @@ export function residence(k) {
   // Each return tracks its own pane. Local +z points inside the room so
   // even the fullest gust pulls the hem away from the glass.
   const railY=bedroomY+upperHeight-.044;
-  for(const [name,at,angle,span,fold,width] of [
-    ["upstairs-drape",[-1.59,railY,upperFront-.103],Math.PI,4.55,1.77,.64],
-    ["bedroom-side-drape",[upperLeft+.105,railY,-.74],Math.PI/2,1.43,.48,.34],
+  for(const [name,at,angle,span,fold,width,gatheredWidth] of [
+    ["upstairs-drape",[-1.59,railY,upperFront-.103],Math.PI,4.55,2.04,.64,.28],
+    ["bedroom-side-drape",[upperLeft+.105,railY,-.74],Math.PI/2,1.43,.48,.34,.34],
   ]) {
     const rail=k.group(name+"-track",at);rail.rotation.y=angle;
     k.beam([-span/2,0,0],[span/2,0,0],.014,"#849ba9","metal",rail);
     for(const x of [-span*.42,span*.42]) k.beam([x,.044,-.07],[x,0,0],.012,porcelain,"enamel",rail);
     for(let i=0;i<5;i++) {
-      const x=fold+width*(i/4-.5);
+      const x=fold+gatheredWidth*(i/4-.5);
       k.beam([x,.005,0],[x,-.046,0],.009,porcelain,"enamel",rail);
     }
-    cloth(k,name,[fold,-.042,0],width,upperHeight-.171,"#bccfdd",rail,k.climate.snow?.11:.38);
+    const panel=cloth(k,name,[fold,-.042,0],width,upperHeight-.171,"#bccfdd",rail,k.climate.snow?.11:.38);
+    panel.scale.x=gatheredWidth/width;
   }
   eaves(k,[-.42,bedroomY-.36,1.49],8.11,2.14);
   eaves(k,[-1.59,bedroomRoofY-.16,.34],4.86,1.66);
