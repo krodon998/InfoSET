@@ -16,7 +16,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SOURCE: 43315ae588061981e9df977c43b7775006fc043c
-      QA_HEAD: ab816c78ec16eb9cb006f9f711f9e5d7b0e151ae
+      QA_HEAD: 2ce474ae13c42a0cdd6f69fd14e86b68d8db0bb4
       QA_BRANCH: qa/vivo-software-candidate-43315ae
       CERT: 41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774
     steps:
@@ -26,8 +26,8 @@ jobs:
       - name: Find this source's signed Android and device checks
         run: |
           set -euo pipefail
-          for attempt in {1..60}; do
-            run=$(gh api -X GET "repos/$GH_REPO/actions/runs" -f head_sha="$QA_HEAD" -f event=push --jq '[.workflow_runs[] | select(.name == "Vivo acceptance · software and paper mailbox")][0].id // empty') || true
+          for attempt in {1..120}; do
+            run=$(gh api "repos/$GH_REPO/actions/runs?per_page=60" | jq -r --arg sha "$QA_HEAD" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push" and .name == "Vivo acceptance · software and paper mailbox")][0].id // empty') || true
             [[ "$run" =~ ^[0-9]+$ ]] && break
             sleep 12
           done
