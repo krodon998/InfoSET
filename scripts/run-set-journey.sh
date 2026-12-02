@@ -13,6 +13,7 @@ case "$1" in
   moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
+  context-recall) class=ChatTimelineJourneyTest; method=switchProviderRecallArchiveAndOpenOriginal ;;
   archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
   assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
@@ -38,7 +39,14 @@ if [[ "$capture_video" == true && ( "$1" == axis || "$1" == wanxiang ) ]]; then
     ) &
     snapshot_pid=$!
 fi
-trap 'kill "$log_pid" ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
+fixture_pid=""
+trap 'kill "$log_pid" ${fixture_pid:+"$fixture_pid"} ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
+if [[ "$1" == context-recall ]]; then
+    python3 -u scripts/context-recall-fixture.py > journey-results/provider-fixture.log 2>&1 &
+    fixture_pid=$!
+    curl --retry 10 --retry-connrefused --retry-delay 1 --fail --silent http://127.0.0.1:18645/ready
+    adb reverse tcp:18645 tcp:18645
+fi
 adb shell cat /proc/meminfo > journey-results/guest-memory.txt
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard

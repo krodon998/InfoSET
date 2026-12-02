@@ -363,6 +363,7 @@ private fun ModelHoldPickerButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(buttonSize)
+            .testTag("chat.modelPicker")
             .clip(CircleShape)
             .pointerInput(reasoningEnabled, choices) {
                 awaitEachGesture {

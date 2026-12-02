@@ -32,6 +32,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.data.model.getChatModelOf
@@ -40,6 +42,7 @@ import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.service.ChatService
@@ -182,6 +185,82 @@ class ChatTimelineJourneyTest {
             awaitNode(originalInChat)
             compose.onNode(originalInChat).assertIsDisplayed()
             Log.i("ChatHistory", "Opened the older branch from Archive search outside the initial page")
+        }
+    }
+
+    @Test
+    fun switchProviderRecallArchiveAndOpenOriginal() {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val repository = koin.get<ConversationRepository>()
+        val oldSettings = runBlocking { store.awaitLoaded() }
+        val gpt = Model(modelId = "gpt-fixture", displayName = "GPT Responses fixture")
+        val deepSeek = Model(modelId = "deepseek-fixture", displayName = "DeepSeek Chat fixture")
+        val url = "http://127.0.0.1:18645/v1"
+        val providers = listOf(
+            ProviderSetting.OpenAI(name = "GPT", models = listOf(gpt), apiKey = "fixture", baseUrl = url, useResponseApi = true),
+            ProviderSetting.OpenAI(name = "DeepSeek", models = listOf(deepSeek), apiKey = "fixture", baseUrl = url),
+        )
+        val original = "VILLASPRIG: seven blue umbrellas rest by the pool."
+        val source = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
+            .copy(title = "旧聊天原文")
+            .updateCurrentMessages(listOf(UIMessage.user(original)) + (1..76).map { UIMessage.user("旧消息 $it") })
+        val chat = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
+            .copy(title = "模型切换验收", config = ConversationConfig(chatModelId = gpt.id))
+            .updateCurrentMessages(listOf(UIMessage.assistant("Ready for a question.")))
+        try {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(
+                        providers = providers, chatModelId = gpt.id, favoriteModels = emptyList(),
+                        enableAutoTitle = false, enableSuggestion = false, enableAutoCompress = false,
+                        assistants = settings.assistants.map { assistant ->
+                            if (assistant.id == chat.assistantId) assistant.copy(
+                                enableMemory = true, streamOutput = false, autoConsolidateMemory = false,
+                            ) else assistant
+                        },
+                    )
+                }
+                repository.insertConversation(source)
+            }
+            withPrimaryChat(chat) {
+                fun send(text: String) {
+                    val input = hasTestTag("chat_input")
+                    compose.waitUntil(25_000) {
+                        compose.onAllNodes(input, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNode(input, useUnmergedTree = true).performTextReplacement(text)
+                    compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                }
+                send("Find VILLASPRIG")
+                awaitNode(hasText("I found the earlier entry."))
+                compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true).performTouchInput { click() }
+                val model = hasText(deepSeek.displayName)
+                awaitNode(model)
+                compose.onNode(model).performClick()
+                compose.waitUntil(10_000) {
+                    runBlocking { repository.getConversationById(chat.id) }?.config?.chatModelId == deepSeek.id
+                }
+                send("VILLASPRIG?")
+                val reply = hasText("Original: seven blue umbrellas rest by the pool.")
+                awaitNode(reply)
+                compose.onNode(reply).performTouchInput { doubleClick() }
+                awaitNode(hasText("本轮上下文"))
+                val link = hasText("打开原聊天 · conversation_archive")
+                awaitNode(link)
+                compose.onNode(link).performScrollTo()
+                captureJourneyWindow("recall-inspector.png")
+                compose.onNode(link).performClick()
+                val archived = hasText(original) and hasAnyAncestor(hasTestTag("chat.node.${source.messageNodes.first().id}"))
+                awaitNode(archived)
+                compose.onNode(archived).assertIsDisplayed()
+                captureJourneyWindow("recall-original.png")
+            }
+        } finally {
+            runBlocking {
+                koin.get<ChatService>().deleteConversation(source.id)
+                store.update { oldSettings }
+            }
         }
     }
 
