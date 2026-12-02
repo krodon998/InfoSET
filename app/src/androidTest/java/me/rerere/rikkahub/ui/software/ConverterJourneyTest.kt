@@ -258,12 +258,20 @@ class ConverterJourneyTest {
         val path = "fixture-" + java.util.UUID.randomUUID() + ".md"
         val titleA = "Fixture A " + first.id
         val titleB = "Fixture B " + second.id
+        val sharedTitle = "Shared fixture " + second.id
+        val sharedLibrary = me.rerere.rikkahub.data.repository.MemoryRepository.GLOBAL_MEMORY_ID
         fun global(enabled: Boolean) = runBlocking {
             store.update { settings -> settings.copy(assistants = settings.assistants.map {
                 if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
             }) }
         }
         fun openFile(title: String) {
+            val overview = hasTestTag("memory.galaxy.overview")
+            val overviewTab = hasText(ctx.getString(R.string.memory_universe_overview))
+            awaitNode(overview or overviewTab)
+            if (compose.onAllNodes(overview).fetchSemanticsNodes().isEmpty()) {
+                compose.onNode(overviewTab).performClick()
+            }
             val settings = hasTestTag("memory.galaxy.settings")
             awaitNode(settings)
             compose.onNode(settings).performClick()
@@ -278,6 +286,7 @@ class ConverterJourneyTest {
                 store.update { it.copy(assistants = it.assistants + first + second, assistantId = first.id) }
                 files.writeFile(first.id.toString(), path, "---\ntitle: $titleA\n---\nBody A")
                 files.writeFile(second.id.toString(), path, "---\ntitle: $titleB\n---\nBody B")
+                files.writeFile(sharedLibrary, path, "---\ntitle: $sharedTitle\n---\nBody shared")
             }
             val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -309,7 +318,8 @@ class ConverterJourneyTest {
                 awaitNode(hasText("Body B", substring = true))
                 compose.onNode(hasText("Body A", substring = true)).assertDoesNotExist()
                 global(true)
-                awaitNode(hasTestTag("memory.galaxy.overview"))
+                openFile(sharedTitle)
+                awaitNode(hasText("Body shared", substring = true))
                 compose.onNode(hasText("Body B", substring = true)).assertDoesNotExist()
                 global(false)
                 openFile(titleB)
@@ -321,6 +331,7 @@ class ConverterJourneyTest {
                     assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
                 files.deleteFilesOfAssistant(first.id.toString())
                 files.deleteFilesOfAssistant(second.id.toString())
+                files.deleteFile(sharedLibrary, path)
             }
         }
     }

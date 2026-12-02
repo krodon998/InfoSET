@@ -187,7 +187,7 @@ class SoftwareVisualSettingsTest {
                 val menu = hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag("assistant." + target.id))
                 open(menu)
                 open(hasText(context.getString(R.string.assistant_page_delete)))
-                open(hasText(context.getString(R.string.delete)) and hasAnyAncestor(isDialog()))
+                open(hasText(context.getString(R.string.delete)) and hasClickAction() and hasAnyAncestor(isDialog()))
                 waitFor(hasTestTag("assistant." + target.id), visible = false)
                 val current = compose.onNode(hasTestTag("assistant." + anchor.id)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
                 org.junit.Assert.assertEquals(previous, current, 2f)
