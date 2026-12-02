@@ -1,0 +1,53 @@
+name: Publish verified vivo preview 361
+on:
+  push:
+    branches: [release-assets/preview-361]
+permissions:
+  contents: write
+  actions: read
+concurrency: publish-vivo-preview-361
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.1.0-preview.361
+      SOURCE: 8d69d66a890822615b95fb0dd00c3bdce96677b6
+      SIGNED_RUN: "46901216556"
+      APK: InfoSET-361-arm64-v8a.apk
+      GUIDE: InfoSET-361-playtest-guide.md
+      APK_SHA: c78c7768190906bd10d675b35064cf41794051ec8ca877a2741af8a4fe6684dc
+      GUIDE_SHA: df4f0c4c4081f00c3317ea13522e2d7f00116f73afb698d5feb6aa4698afddae
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve the signed APK that passed the Android 16 upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$SIGNED_RUN" --json conclusion --jq .conclusion)" = success
+          gh run download "$SIGNED_RUN" --name signed-preview-commit --dir origin-sha
+          grep -Fx "$SOURCE" origin-sha/preview-commit.txt
+          gh run download "$SIGNED_RUN" --name InfoSET-arm64-signed-preview --dir package
+          mv package/app-github-arm64-v8a-preview.apk "$APK"
+          cp "release-assets/$GUIDE" "$GUIDE"
+          printf '%s  %s\n' "$APK_SHA" "$APK" "$GUIDE_SHA" "$GUIDE" > expected.sha256
+          sha256sum --check expected.sha256
+      - name: Publish the APK and Chinese playtest guide as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$APK" "$GUIDE" \
+              --target "$SOURCE" --prerelease --latest=false \
+              --title "InfoSET #361 · 泳池别墅与忆脉（vivo 试玩）" --notes-file "$GUIDE"
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft == false) and .isPrerelease' | grep -Fx true
+          gh release download "$TAG" --pattern "$APK" --pattern "$GUIDE" --dir downloaded
+          cd downloaded
+          sha256sum --check ../expected.sha256
