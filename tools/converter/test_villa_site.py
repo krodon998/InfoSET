@@ -413,7 +413,7 @@ def inspect_garden_route(page):
 def inspect_sky(page, weather_name, period):
     # Read the same patch of the production opening canvas before and
     # after the pullback. Use a quiet interval of the distant lightning.
-    start,middle,end=page.evaluate("""()=>{
+    start,middle,end,unlightened=page.evaluate("""()=>{
       const fx=stage.weatherFx,offset=fx.flashOffset;
       if(offset!==null)fx.flashOffset=20;
       const sky=t=>{
@@ -425,8 +425,18 @@ def inspect_sky(page, weather_name, period):
         for(let i=0;i<px.length;i+=4)for(let c=0;c<3;c++)out[c]+=px[i+c]/576;
         return out;
       };
-      try{return [sky(.33),sky(5.54),sky(7)]}finally{fx.flashOffset=offset;paintAt(7)}
+      const white=stage.sky.material.uniforms.miniatureWhite, authored=white.value;
+      try{
+        const frames=[sky(.33),sky(5.54),sky(7)];
+        white.value=0;
+        return [...frames,sky(7)];
+      }finally{white.value=authored;fx.flashOffset=offset;paintAt(7)}
     }""")
+    lift=[a-b for a,b in zip(end,unlightened)]
+    if period=="dusk":
+        assert min(lift)>2 and max(lift)<17, (weather_name,lift)
+    else:
+        assert max(abs(delta) for delta in lift)<1, (weather_name,lift)
     if period=="dusk" or weather_name=="after_rain":
         hsv=[colorsys.rgb_to_hsv(*(c/255 for c in rgb)) for rgb in (start,middle,end)]
         hue_gap=abs(hsv[2][0]-hsv[0][0])
