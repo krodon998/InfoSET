@@ -67,7 +67,11 @@ jobs:
             sort == (["ChatTimelineJourneyTest","ConverterJourneyTest","SoftwareVisualSettingsTest"]
             | map("app/src/androidTest/java/me/rerere/rikkahub/ui/software/" + . + ".kt") | sort)'
           for attempt in {1..170}; do
-            gh api "repos/$GH_REPO/actions/runs/$TESTS_ONLY_RUN/jobs?per_page=100" --jq '.jobs' > fixed.json
+            if ! gh api "repos/$GH_REPO/actions/runs/$TESTS_ONLY_RUN/jobs?per_page=100" --jq '.jobs' > fixed-next.json; then
+              sleep 15
+              continue
+            fi
+            mv fixed-next.json fixed.json
             count=$(jq '[.[] | select(.name == "SET API 35 / vivo-long" or .name == "SET API 35 / assistant-delete" or .name == "SET API 35 / memory-library") | select(.status == "completed")] | length' fixed.json)
             if [[ "$count" == 3 ]]; then break; fi
             sleep 15
