@@ -1,0 +1,218 @@
+"""Probe finished surfaces, circulation and weather in the actual offline villa.
+
+Build the preview with preview.py. The probes intersect rendered triangles so
+they also exercise the low-tier mesh batching and the cut in the upper floor.
+"""
+import argparse
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+# Vertical intersections through the specified meshes, in world metres.
+# Only triangles whose x/z bounds contain the probe can contribute a hit.
+SURFACES = """({samples, name}) => {
+  const root=stage.kit.root, coordinates=Object.entries(samples);
+  const hits=Object.fromEntries(coordinates.map(([id])=>[id,[]]));
+  const a=stage.target.clone(), b=a.clone(), c=a.clone();
+  root.updateMatrixWorld(true);
+  root.traverse(m=>{
+    if(!m.isMesh || (name && m.name!==name)) return;
+    const g=m.geometry, pos=g.attributes.position, ids=g.index;
+    if(!g.boundingBox) g.computeBoundingBox();
+    const box=g.boundingBox.clone().applyMatrix4(m.matrixWorld);
+    const probes=coordinates.filter(([, [x,z]])=>
+      x>=box.min.x && x<=box.max.x && z>=box.min.z && z<=box.max.z);
+    if(!probes.length) return;
+    const vertex=(v,i)=>v.fromBufferAttribute(pos,ids?ids.getX(i):i).applyMatrix4(m.matrixWorld);
+    for(let i=0;i<(ids?ids.count:pos.count);i+=3) {
+      vertex(a,i);vertex(b,i+1);vertex(c,i+2);
+      const bx=b.x-a.x, bz=b.z-a.z, cx=c.x-a.x, cz=c.z-a.z;
+      const det=bx*cz-cx*bz;
+      if(Math.abs(det)<1e-10) continue;
+      const left=Math.min(a.x,b.x,c.x),right=Math.max(a.x,b.x,c.x);
+      const back=Math.min(a.z,b.z,c.z),front=Math.max(a.z,b.z,c.z);
+      for(const [id,[x,z]] of probes) {
+        if(x<left || x>right || z<back || z>front) continue;
+        const u=((x-a.x)*cz-(z-a.z)*cx)/det, v=(bx*(z-a.z)-bz*(x-a.x))/det;
+        if(u>=-1e-6 && v>=-1e-6 && u+v<=1.000001)
+          hits[id].push(Math.round((a.y+u*(b.y-a.y)+v*(c.y-a.y))*10000)/10000);
+      }
+    }
+  });
+  return Object.fromEntries(Object.entries(hits).map(([id,ys])=>[id,[...new Set(ys)].sort((a,b)=>a-b)]));
+}"""
+
+
+def paint(page, time):
+    page.evaluate("t=>paintAt(t)", time)
+
+
+def weather(page, name):
+    page.evaluate("(weather)=>InfoSETGift.open({scene:'villa',weather})", name)
+    page.wait_for_function("w=>stage?.weather===w", arg=name)
+    paint(page, 7)
+
+
+def at_height(hits, expected, tolerance=.006):
+    assert any(abs(y-expected)<tolerance for y in hits), (expected, hits)
+
+
+def walkable(hits, level):
+    at_height(hits, level)
+    assert not any(level+.055<h<level+1.90 for h in hits), (level, hits)
+
+
+def inspect_room_and_route(page):
+    samples = {
+        "pillow_left": [-2.90,-3.67], "pillow_right": [-2.14,-3.67],
+        "tabletop": [-.60,-1.48], "table_foot": [-.83,-1.25],
+        "landing": [2.29,-3.49], "bedroom_door": [.82,-3.58],
+        "veranda": [3.55,1.52], "passage1": [3.96,1.52],
+        "passage2": [4.55,1.52], "passage3": [5.17,1.52],
+        "porch": [6.78,1.82], "path": [6.82,3.57],
+        "rungs": [2.77,9.50], "socket_a": [3.47,9.22], "socket_b": [3.47,9.78],
+    }
+    levels = {"landing":3.32,"bedroom_door":3.32,"veranda":.60,
+              "passage1":.60,"passage2":.70,"passage3":.80,"porch":.80,"path":.16}
+    for i in range(14):
+        for j, offset in enumerate((-.27, .27)):
+            name = f"house_stair_{i}_{j}"
+            samples[name] = [2.29+offset, .56-(i+.5)*.27]
+            levels[name] = .60+(i+1)*(3.32-.60)/15
+    for i in range(3):
+        for j, x in enumerate((6.40, 7.10)):
+            name = f"garden_stair_{i}_{j}"
+            samples[name] = [x, 2.10+(i+.5)*.37]
+            levels[name] = .80-(i+1)*.16
+    hits = page.evaluate(SURFACES, {"samples":samples,"name":None})
+    for name, level in levels.items():
+        try:
+            walkable(hits[name], level)
+        except AssertionError as error:
+            raise AssertionError((name, error)) from error
+    for side in ("pillow_left", "pillow_right"):
+        for level in [3.32+.43, 3.32+.45, 3.32+.58]:
+            at_height(hits[side], level)
+    at_height(hits["tabletop"], .60+.74)
+    at_height(hits["table_foot"], .60)
+    at_height(hits["table_foot"], .60+.74-.045)
+    for i in range(4):
+        at_height(hits["rungs"], .16-.13-.25*i+.021)
+    for name in ("socket_a", "socket_b"):
+        at_height(hits[name], .16)
+        at_height(hits[name], .16+.034)
+    monitor = page.evaluate("""()=>{const m=stage.kit.root.getObjectByName('weather-monitor');
+        m.geometry.computeBoundingBox();return m.geometry.boundingBox.getSize(stage.target.clone()).toArray()}""")
+    assert abs(monitor[0]-.522)<.001 and abs(monitor[1]-.294)<.001, monitor
+
+
+def winter(page, quality):
+    weather(page, "downpour")
+    assert page.evaluate("""()=>!!stage.kit.root.getObjectByName('rain-through-stair-channel')
+      && !!stage.kit.root.getObjectByName('overturned-umbrella')
+      && !stage.kit.root.getObjectByName('settled-snow')""")
+    samples = {
+        "print":[6.884,2.325], "uncrossed":[6.39,2.325],
+        "lee":[7.98,2.325], "windward":[5.62,2.325],
+        "court":[5.16,6.1], "ladder":[3.16,9.4], "pool":[-.50,7.1],
+        "shelter":[7.15,10.81], "indoors":[-2.52,-3.67], "roof":[.61,-2.12],
+    }
+    previous = {}
+    for season in ("snowdawn","snownight"):
+        weather(page, season)
+        assert page.evaluate("""()=>!stage.kit.root.getObjectByName('rain-through-stair-channel')
+          && !stage.kit.root.getObjectByName('overturned-umbrella')
+          && !stage.kit.root.getObjectByName('pane-runnels')""")
+        h=page.evaluate(SURFACES,{"samples":samples,"name":"settled-snow"})
+        for key in ("print","uncrossed","lee","windward","court","ladder","roof"):
+            assert h[key], (season,key)
+        assert h["uncrossed"][-1]-h["print"][-1]>.022, h
+        assert h["lee"][-1]-h["windward"][-1]>.096, h
+        assert h["court"][-1]>h["ladder"][-1]+.023, h
+        assert not h["pool"] and not h["shelter"], h
+        assert all(y>5.74 for y in h["indoors"]) and h["roof"][-1]>5.88, h
+        if previous:
+            assert h["lee"][-1]>previous["lee"][-1]+.040, h
+        previous=h
+
+        motion="""()=>[...stage.kit.root.getObjectByName('spindrift-at-eave')
+          .children[0].geometry.attributes.position.array.slice(0,12),
+          stage.kit.root.getObjectByName('powder-deposit').children[0].morphTargetInfluences[0]]"""
+        paint(page,.4)
+        flying=page.evaluate(motion)
+        paint(page,1.1)
+        later=page.evaluate(motion)
+        assert flying[:-1]!=later[:-1] and flying[-1]<later[-1]
+        paint(page,7)
+        hanging=page.evaluate(motion)
+        paint(page,11)
+        assert hanging==page.evaluate(motion)
+        # Native mode entry feeds a negative elapsed clock back to the same motions.
+        page.evaluate("stage.kit.tick(-.8)")
+        assert hanging!=page.evaluate(motion)
+        triangles=page.evaluate("stage.kit.root.getObjectByName('settled-snow').geometry.index.count/3")
+        print(f"{quality} {season}: {triangles:,} snow triangles, imprint {(h['uncrossed'][-1]-h['print'][-1])*100:.1f} cm,"
+              f" leeward stair {(h['lee'][-1]-.64)*100:.1f} cm", flush=True)
+
+
+def releases_on_switch(page):
+    # Each previous scene must release its exact GPU owners, including the
+    # detached reflection targets, monitor texture and the new snow morph.
+    watch="""()=>{
+      const owned=new Map();
+      const count=(kind,obj)=>{
+        if(!obj || owned.has(obj)) return;
+        owned.set(obj,kind);
+      };
+      stage.scene.traverse(o=>{
+        count('geometry',o.geometry);
+        for(const m of [].concat(o.material||[])) {
+          count('material',m);count('texture',m.map);
+        }
+        if(o.isInstancedMesh) count('instances',o);
+      });
+      count('target',stage.depth);count('target',stage.reflection);
+      count('target',stage.sun.shadow.map);count('texture',stage.photo);
+      const all={},released={};
+      for(const [obj,kind] of owned) {
+        all[kind]=(all[kind]||0)+1;
+        obj.addEventListener('dispose',()=>{released[kind]=(released[kind]||0)+1});
+      }
+      window.releaseCounts={all,released};
+    }"""
+    for name in ("dawn","snowdawn","downpour","snownight","downpour"):
+        page.evaluate(watch)
+        weather(page,name)
+        counts=page.evaluate("releaseCounts")
+        assert counts["all"]==counts["released"], (name,counts)
+
+
+def run(preview, executable):
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(executable_path=executable, args=[
+            "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        for quality in ("low","high"):
+            page=browser.new_page(is_mobile=True,has_touch=True,viewport={"width":390,"height":844})
+            errors=[]
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type=="error" else None)
+            page.goto(preview.as_uri()+"?quality="+quality)
+            page.wait_for_function("typeof stage!=='undefined' && stage?.diorama")
+            page.evaluate("""window.paintAt=t=>{cancelAnimationFrame(raf);start=performance.now()-1000*t;
+                frame(performance.now());cancelAnimationFrame(raf);raf=0}""")
+            paint(page,7)
+            inspect_room_and_route(page)
+            winter(page,quality)
+            releases_on_switch(page)
+            assert not errors, errors
+            page.close()
+        browser.close()
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("preview",type=Path)
+    parser.add_argument("--chromium")
+    options=parser.parse_args()
+    run(options.preview.resolve(),options.chromium)
