@@ -55,17 +55,52 @@ internal class OrbitPlane(g: HeroGeometry, val orbit: HomeOrbit, initialRadius: 
     }
 }
 
-internal fun DrawScope.drawHomePlanet(planet: HomePlanet, gold: Boolean, palette: InfosetPalette, reveal: Float) {
+internal fun DrawScope.drawHomePlanet(planet: HomePlanet, orbit: HomeOrbit, palette: InfosetPalette, reveal: Float) {
     val center = planet.position
-    val color = if (gold) palette.gold else palette.accent
-    if (reveal < 1f) orbitNode(center, palette, color)
+    val color = when (orbit) {
+        HomeOrbit.Chat -> palette.accent
+        HomeOrbit.Memory -> if (palette.night) Color(0xFFABA1F0) else Color(0xFF7976BC)
+        HomeOrbit.Moment -> if (palette.night) Color(0xFF78BBD1) else Color(0xFF418DA8)
+        HomeOrbit.Mail -> lerp(palette.steel, palette.accent, if (palette.night) .48f else .24f)
+        HomeOrbit.Habitat -> palette.gold
+    }
+    if (reveal < 1f) orbitNode(center, palette, if (orbit == HomeOrbit.Habitat) palette.gold else palette.accent)
     if (reveal <= 0f) return
-    val radius = (if (gold) 7.5.dp else 5.4.dp).toPx() * (1f + .37f * planet.depth)
-    val light = lerp(color, Color.White, .75f)
-    val shadow = lerp(color, Color(0xFF16254B), .58f)
+
+    val size = if (orbit == HomeOrbit.Habitat) 7.5.dp else 6.dp
+    val radius = size.toPx() * (1f + .37f * planet.depth)
+    val light = lerp(color, Color.White, .76f)
+    val shadow = lerp(color, Color(0xFF16254B), .52f)
+    val stroke = Stroke(.95.dp.toPx())
+    if (orbit == HomeOrbit.Chat) {
+        // Let the chart paper show through the gap between the cobalt ring and its pearl.
+        drawCircle(palette.paper, radius, center, alpha = .83f * reveal)
+        drawCircle(color, radius, center, alpha = reveal, style = stroke)
+    }
+    val body = when (orbit) {
+        HomeOrbit.Chat -> radius * .47f
+        HomeOrbit.Memory -> radius * .78f
+        HomeOrbit.Moment -> radius * .74f
+        else -> radius
+    }
     drawCircle(Brush.radialGradient(
         0f to light, .34f to color, 1f to shadow,
-        center = center - Offset(radius * .32f, radius * .39f), radius = radius * 1.48f,
-    ), radius, center, alpha = reveal)
-    drawCircle(light, radius * .16f, center - Offset(radius * .33f, radius * .40f), alpha = reveal)
+        center = center - Offset(body * .32f, body * .39f), radius = body * 1.48f,
+    ), body, center, alpha = reveal)
+    when (orbit) {
+        HomeOrbit.Memory -> rotate(-25f, center) {
+            val corner = center - Offset(radius * 1.50f, radius * .53f)
+            val extent = Size(radius * 3f, radius * 1.06f)
+            // Only the exposed ends of the far side are visible behind the globe.
+            for (start in 180..320 step 140) {
+                drawArc(color, start.toFloat(), 40f, false, corner, extent, alpha = .8f * reveal, style = stroke)
+            }
+            drawArc(lerp(color, light, .40f), 0f, 180f, false, corner, extent, alpha = reveal, style = stroke)
+        }
+        HomeOrbit.Moment -> drawCircle(color, radius * .31f, center + Offset(radius * .89f, -radius * .74f), alpha = reveal)
+        HomeOrbit.Mail -> drawArc(light, 119f, 97f, false, center - Offset(body * .82f, body * .82f),
+            Size(body * 1.64f, body * 1.64f), alpha = .9f * reveal, style = stroke)
+        HomeOrbit.Habitat -> drawCircle(color, radius * 1.19f, center, alpha = .57f * reveal, style = Stroke(.7.dp.toPx()))
+        HomeOrbit.Chat -> Unit
+    }
 }

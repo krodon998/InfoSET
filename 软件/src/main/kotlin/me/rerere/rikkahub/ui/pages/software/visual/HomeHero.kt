@@ -179,7 +179,7 @@ fun HomeHero(
                     if (furniture < 1f) tickRing(g.center, g.farR, p, alpha = 1f - furniture)
                     planes.forEach { it.drawTrack(this, p, front = false) }
                     byDepth.filter { planets[it].depth < 0f }.forEach { i ->
-                        drawHomePlanet(planets[i], nodes[i].gold, p, furniture)
+                        drawHomePlanet(planets[i], nodes[i].orbit, p, furniture)
                     }
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = false)
                     drawOval(p.line2.copy(alpha = .5f), Offset(g.center.x - core * 1.84f, g.center.y - core * .71f),
@@ -193,7 +193,7 @@ fun HomeHero(
                         style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
                     planes.forEach { it.drawTrack(this, p, front = true) }
                     byDepth.filter { planets[it].depth >= 0f }.forEach { i ->
-                        drawHomePlanet(planets[i], nodes[i].gold, p, furniture)
+                        drawHomePlanet(planets[i], nodes[i].orbit, p, furniture)
                     }
                 }
                 Row(
@@ -263,7 +263,6 @@ internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        IText(n.number, t.number, color = if (n.gold) p.gold else p.accent)
         IText(n.label, t.label.copy(fontSize = 14.sp, color = p.ink, fontFamily = Infoset.fonts.serif),
             Modifier.background(p.base.copy(alpha = .92f), RoundedCornerShape(3.dp)).padding(horizontal = 2.dp))
         if (n.badgeCount > 0) {

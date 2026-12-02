@@ -63,7 +63,14 @@ internal fun HomeOrbitLabels(
     val centers = planets.map { it.position }
     val ink = Infoset.palette.line2
     Layout(content = {
-        nodes.forEach { Canvas(Modifier) { drawLine(ink, Offset.Zero, Offset(size.width, 0f), .7.dp.toPx()) } }
+        nodes.forEachIndexed { i, node ->
+            Canvas(Modifier) {
+                // The leader stops at the silhouette, including the ring around Memory and Habitat.
+                val clearance = if (node.orbit == HomeOrbit.Memory || node.gold) 10.dp else 7.5.dp
+                val start = clearance.toPx() * (1f + .37f * planets[i].depth)
+                if (size.width > start) drawLine(ink, Offset(start, 0f), Offset(size.width, 0f), .7.dp.toPx())
+            }
+        }
         nodes.forEach { NodeLabel(it) }
         // The moving disc and its displaced caption open the same destination. Only the caption
         // is a keyboard / accessibility stop.
