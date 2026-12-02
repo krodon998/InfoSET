@@ -475,6 +475,7 @@ fun InfoSetLockScreenPage(
                             ) {
                                 finishAuthentication()
                             } else {
+                                passcode = ""
                                 passcodeError = true
                             }
                         },

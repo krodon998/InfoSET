@@ -107,8 +107,8 @@ class SoftwareMomentJourneyTest {
         }
         awaitText("收信")
         compose.onNode(hasText("寄信")).performClick()
-        awaitText("写未来信")
-        compose.onNode(hasText("写未来信")).performClick()
+        awaitText("写信")
+        compose.onNode(hasText("写信")).performClick()
         compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
         compose.onNode(hasText("正式寄出")).performClick()
         val sentCard = hasText("已寄给 Aire ·", substring = true)

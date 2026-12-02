@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,6 +23,8 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +80,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private enum class DaddyHomeTab(val label: String) {
+    OVERVIEW("概览"), ACTIVITY("运行"), CONNECTIONS("连接"), PERMISSIONS("权限")
+}
 
 @Composable
 fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
@@ -145,6 +153,8 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
+    var selectedTab by rememberSaveable { mutableStateOf(DaddyHomeTab.OVERVIEW) }
+    val listStates = DaddyHomeTab.entries.map { rememberLazyListState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         topBar = {
@@ -157,482 +167,501 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item("capability-atlas") {
-                me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
-                    me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas(
-                        sectors = DaddyCapability.entries.map {
-                            me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector(
-                                label = it.label,
-                                active = grants.isActive(it),
-                                risky = it == DaddyCapability.GITHUB_DIRECT_MAIN || it == DaddyCapability.ARCHIVE_PURGE,
-                            )
-                        },
-                        identity = accountTitle(status),
-                        auditCount = audit.size,
-                    )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+                DaddyHomeTab.entries.forEach { tab ->
+                    Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
                 }
             }
-
-            item("identity") {
-                SectionTitle("身份")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Aire / Daddy", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "actor · " + me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        Text(
-                            "GitHub · " + accountTitle(status),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            "ChatGPT / Codex · " +
-                                if (chatGPTProvider?.credential != null) "已连接" else "未连接",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            "当前授权 · " + grants.count {
-                                it.revokedAt == null && (it.expiresAt == null || it.expiresAt > System.currentTimeMillis())
-                            } + " 项",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-
-            item("pending-operations") {
-                SectionTitle("待处理")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Row(
-                        Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                pendingOperations?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "正在读取…",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                "跨应用写入、移动等需要本人决定的操作都在这里审阅。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Button(onClick = { navController.navigate(Screen.CrossAppOperations) }) {
-                            Text("审阅")
-                        }
-                    }
-                }
-            }
-
-            item("runtime-status") {
-                SectionTitle("Runtime")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val task = currentRuntimeTask
-                        if (task == null) {
-                            Text("当前没有运行或等待恢复的 Runtime task", style = MaterialTheme.typography.titleMedium)
-                        } else {
-                            Text(
-                                task.operation.name + " · " + task.status.name,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text("task · " + task.taskId, style = MaterialTheme.typography.labelSmall)
-                            Text("step · " + task.currentStepKey, style = MaterialTheme.typography.bodySmall)
-                            currentRuntimeAttempt?.let { attempt ->
-                                Text(
-                                    "model · " + attempt.modelName +
-                                        " · provider · " + (currentRuntimeProvider ?: attempt.providerId),
-                                    style = MaterialTheme.typography.bodySmall,
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listStates[selectedTab.ordinal],
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (selectedTab) {
+                    DaddyHomeTab.OVERVIEW -> {
+                        item("capability-atlas") {
+                            me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
+                                me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas(
+                                    sectors = DaddyCapability.entries.map {
+                                        me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector(
+                                            label = it.label,
+                                            active = grants.isActive(it),
+                                            risky = it == DaddyCapability.GITHUB_DIRECT_MAIN || it == DaddyCapability.ARCHIVE_PURGE,
+                                        )
+                                    },
+                                    identity = accountTitle(status),
+                                    auditCount = audit.size,
                                 )
                             }
-                            task.waitingToolName?.let {
-                                Text("waitingTool · " + it, style = MaterialTheme.typography.bodySmall)
-                            }
-                            task.waitingReason?.takeIf { it.isNotBlank() }?.let {
-                                Text("waiting · " + it.take(220), style = MaterialTheme.typography.bodySmall)
-                            }
                         }
-                        Text(
-                            "running " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.RUNNING } +
-                                " · waitingModel " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_MODEL } +
-                                " · waitingTool " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_TOOL } +
-                                " · waitingPermission " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_PERMISSION } +
-                                " · readyToResume " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.READY_TO_RESUME },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { navController.navigate(Screen.RecoveryScheduler) }) {
-                                Text("恢复")
-                            }
-                            OutlinedButton(onClick = { navController.navigate(Screen.Stats) }) {
-                                Text("Usage")
-                            }
-                            OutlinedButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
-                                Text("模型调度")
-                            }
-                        }
-                        TextButton(onClick = { navController.navigate(Screen.Habitat) }) {
-                            Text("Activity / 栖所")
-                        }
-                        currentRuntimeTask?.let { task ->
-                            TextButton(onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }) {
-                                Text("Task Cost Detail")
-                            }
-                        }
-                    }
-                }
-            }
 
-            item("autonomous") {
-                SectionTitle("自主活动")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            when {
-                                !autonomousPolicy.enabled -> "关闭"
-                                autonomousPolicy.paused -> "已暂停"
-                                else -> "运行中"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "heartbeat · " + autonomousPolicy.heartbeatIntervalMinutes + " 分钟 · 每日上限 " +
-                                autonomousPolicy.maxActivitiesPerDay,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        latestAutonomousActivity?.let {
-                            Text(
-                                "最近 · " + it.title + " · " + formatTime(it.startedAt),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        OutlinedButton(onClick = { navController.navigate(Screen.AutonomousActivity) }) {
-                            Text("同一自主活动设置")
-                        }
-                        OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
-                            Text("去栖所看 Activity")
-                        }
-                    }
-                }
-            }
-
-            item("vault-status") {
-                SectionTitle("Private Vault")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val read = grants.isActive(DaddyCapability.PRIVATE_VAULT_READ)
-                        val organize = grants.isActive(DaddyCapability.PRIVATE_VAULT_ORGANIZE)
-                        val append = grants.isActive(DaddyCapability.PRIVATE_VAULT_APPEND)
-                        Text(
-                            if (read || organize || append) "受保护能力已授权" else "受保护能力未授权",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "read " + if (read) "on" else "off" +
-                                " · organize " + if (organize) "on" else "off" +
-                                " · append " + if (append) "on" else "off",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            "storage link · " + if (vaultTargetBound) "已绑定" else "未绑定",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            "星核只显示授权/存储高层状态；正文仍只在 ProtectedVaultReader / Vault Tool 内出现。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
-                            Text("去栖所保险箱")
-                        }
-                    }
-                }
-            }
-
-            item("memory-status") {
-                SectionTitle("记忆")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            (currentAssistant?.name?.ifBlank { "Aire" } ?: "Aire") +
-                                " · Memory " + if (currentAssistant?.enableMemory == true) "开启" else "关闭",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "Atoms · " + memoryAtoms.size + " · 最近 Recall traces · " + recallTraces.size,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedButton(
-                            onClick = { navController.navigate(Screen.AssistantMemory(appSettings.assistantId.toString())) }
-                        ) { Text("进入记忆之宇") }
-                    }
-                }
-            }
-
-            item("github-account") {
-                SectionTitle("GitHub 账号")
-                GitHubAccountCard(
-                    status = status,
-                    onLogin = { vm.startLogin(context) },
-                    onCancel = vm::cancelLogin,
-                    onLogout = vm::logout,
-                    onReconnect = { vm.reconnect(context) },
-                )
-                CardGroup(modifier = Modifier.padding(top = 8.dp)) {
-                    switchItem(
-                        checked = githubMcpEnabled,
-                        onCheckedChange = vm::setGitHubMcpEnabled,
-                        headlineContent = { Text("官方 GitHub MCP") },
-                        supportingContent = {
-                            Text("复用上方账号，密钥只在连接时从 Keystore 凭证仓注入")
-                        },
-                    )
-                }
-            }
-
-            item("capabilities") {
-                SectionTitle("Daddy 能力授权")
-                Text(
-                    "每项授权都能单独撤回；授权与撤回会写入审计轨迹。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                CardGroup {
-                    GENERAL_CAPABILITIES.forEach { capability ->
-                        switchItem(
-                            checked = grants.isActive(capability),
-                            onCheckedChange = { vm.setCapability(capability, it) },
-                            headlineContent = { Text(capability.label) },
-                            supportingContent = { Text(capability.description) },
-                        )
-                    }
-                }
-            }
-
-            item("chatgpt-account") {
-                val provider = chatGPTProvider
-                val loginStatus = provider?.let { providerLoginStatus[it.id] }
-                val signedIn = provider?.credential != null
-                SectionTitle("ChatGPT / Codex")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            if (signedIn) provider?.credential?.email ?: "ChatGPT 已连接" else "用 ChatGPT 账号登录",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "官方 Responses API · Codex 模型 · 凭证仅存 Keystore no-backup 区",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        when {
-                            signedIn -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    navController.navigate(Screen.SettingProviderDetail(provider!!.id.toString()))
-                                }) { Text("模型与设置") }
-                                TextButton(onClick = vm::logoutChatGPT) { Text("退出") }
-                            }
-
-                            loginStatus == AccountLoginStatus.Authorizing -> OutlinedButton(
-                                onClick = { provider?.let { vm.cancelProviderLogin(it.id) } },
-                            ) { Text("取消登录") }
-
-                            else -> Button(onClick = { vm.startChatGPTLogin(context) }) {
-                                Text("登录 ChatGPT")
-                            }
-                        }
-                    }
-                }
-            }
-
-            item("execution-organization") {
-                SectionTitle("执行组织")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("OpenAI Personal API Org", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "已有 API Key 可在提供商设置里连接和选择模型。此版本尚未开放组织与 Project 绑定。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = { navController.navigate(Screen.SettingProvider) }) {
-                            Text("打开提供商设置")
-                        }
-                    }
-                }
-            }
-
-            item("repository-form") {
-                SectionTitle("受控 GitHub 工作区")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = owner,
-                            onValueChange = { owner = it },
-                            label = { Text("Owner") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = repository,
-                            onValueChange = { repository = it },
-                            label = { Text("仓库") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = pathPrefix,
-                            onValueChange = { pathPrefix = it },
-                            label = { Text("限定目录（可空）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (workspaces.isNotEmpty()) {
-                            Text("关联工作区", style = MaterialTheme.typography.labelLarge)
-                            androidx.compose.foundation.layout.FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                        item("identity") {
+                            SectionTitle("身份")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
-                                workspaces.forEach { workspace ->
-                                    FilterChip(
-                                        selected = workspaceId == workspace.id,
-                                        onClick = {
-                                            workspaceId = if (workspaceId == workspace.id) null else workspace.id
-                                        },
-                                        label = { Text(workspace.name) },
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Aire / Daddy", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "actor · " + me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    Text(
+                                        "GitHub · " + accountTitle(status),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "ChatGPT / Codex · " +
+                                            if (chatGPTProvider?.credential != null) "已连接" else "未连接",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "当前授权 · " + grants.count {
+                                            it.revokedAt == null && (it.expiresAt == null || it.expiresAt > System.currentTimeMillis())
+                                        } + " 项",
+                                        style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
                             }
                         }
-                        Button(
-                            onClick = {
-                                vm.addRepository(
-                                    owner,
-                                    repository,
-                                    pathPrefix.takeIf(String::isNotBlank),
-                                    workspaceId,
+
+                        item("memory-status") {
+                            SectionTitle("记忆")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        (currentAssistant?.name?.ifBlank { "Aire" } ?: "Aire") +
+                                            " · Memory " + if (currentAssistant?.enableMemory == true) "开启" else "关闭",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "Atoms · " + memoryAtoms.size + " · 最近 Recall traces · " + recallTraces.size,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    OutlinedButton(
+                                        onClick = { navController.navigate(Screen.AssistantMemory(appSettings.assistantId.toString())) }
+                                    ) { Text("进入记忆之宇") }
+                                }
+                            }
+                        }
+
+                        item("journal-link") {
+                            CardGroup {
+                                item(
+                                    onClick = { navController.navigate(Screen.Habitat) },
+                                    leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
+                                    headlineContent = { Text("去栖所看活动记录") },
+                                    supportingContent = { Text("生活侧入口 · 同一份活动账本与详情") },
+                                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
                                 )
-                                repository = ""
-                                pathPrefix = ""
-                                workspaceId = null
-                            },
-                            enabled = status is GitHubAccountStatus.Connected,
-                        ) {
-                            Icon(HugeIcons.Link01, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("加入受控仓库", modifier = Modifier.padding(start = 8.dp))
+                            }
                         }
                     }
-                }
-            }
+                    DaddyHomeTab.ACTIVITY -> {
+                        item("pending-operations") {
+                            SectionTitle("待处理")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Row(
+                                    Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            pendingOperations?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "正在读取…",
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                        Text(
+                                            "跨应用写入、移动等需要本人决定的操作都在这里审阅。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Button(onClick = { navController.navigate(Screen.CrossAppOperations) }) {
+                                        Text("审阅")
+                                    }
+                                }
+                            }
+                        }
 
-            items(bindings, key = { "binding:${it.id}" }) { binding ->
-                RepositoryBindingCard(binding, grants, workspaces, vm)
-            }
+                        item("runtime-status") {
+                            SectionTitle("Runtime")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val task = currentRuntimeTask
+                                    if (task == null) {
+                                        Text("当前没有运行或等待恢复的 Runtime task", style = MaterialTheme.typography.titleMedium)
+                                    } else {
+                                        Text(
+                                            task.operation.name + " · " + task.status.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                        Text("task · " + task.taskId, style = MaterialTheme.typography.labelSmall)
+                                        Text("step · " + task.currentStepKey, style = MaterialTheme.typography.bodySmall)
+                                        currentRuntimeAttempt?.let { attempt ->
+                                            Text(
+                                                "model · " + attempt.modelName +
+                                                    " · provider · " + (currentRuntimeProvider ?: attempt.providerId),
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        task.waitingToolName?.let {
+                                            Text("waitingTool · " + it, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        task.waitingReason?.takeIf { it.isNotBlank() }?.let {
+                                            Text("waiting · " + it.take(220), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    Text(
+                                        "running " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.RUNNING } +
+                                            " · waitingModel " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_MODEL } +
+                                            " · waitingTool " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_TOOL } +
+                                            " · waitingPermission " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_PERMISSION } +
+                                            " · readyToResume " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.READY_TO_RESUME },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { navController.navigate(Screen.RecoveryScheduler) }) {
+                                            Text("恢复")
+                                        }
+                                        OutlinedButton(onClick = { navController.navigate(Screen.Stats) }) {
+                                            Text("Usage")
+                                        }
+                                        OutlinedButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
+                                            Text("模型调度")
+                                        }
+                                    }
+                                    TextButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                                        Text("Activity / 栖所")
+                                    }
+                                    currentRuntimeTask?.let { task ->
+                                        TextButton(onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }) {
+                                            Text("Task Cost Detail")
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
-            if (previewText != null) {
-                item("workspace-preview") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(previewTitle.orEmpty(), style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                previewText.orEmpty().take(12_000),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        item("autonomous") {
+                            SectionTitle("自主活动")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        when {
+                                            !autonomousPolicy.enabled -> "关闭"
+                                            autonomousPolicy.paused -> "已暂停"
+                                            else -> "运行中"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "heartbeat · " + autonomousPolicy.heartbeatIntervalMinutes + " 分钟 · 每日上限 " +
+                                            autonomousPolicy.maxActivitiesPerDay,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    latestAutonomousActivity?.let {
+                                        Text(
+                                            "最近 · " + it.title + " · " + formatTime(it.startedAt),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    OutlinedButton(onClick = { navController.navigate(Screen.AutonomousActivity) }) {
+                                        Text("同一自主活动设置")
+                                    }
+                                    OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                                        Text("去栖所看 Activity")
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
+                    DaddyHomeTab.CONNECTIONS -> {
+                        item("execution-organization") {
+                            SectionTitle("执行组织")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("已配置的模型提供商", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "这里沿用提供商里的 API Key 和模型。点名称可查看或刷新模型，模型调度可选择任务的候选模型。组织和 Project 绑定尚未开放。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    appSettings.providers.filter { it.enabled && it.models.isNotEmpty() }.forEach { provider ->
+                                        TextButton(onClick = { navController.navigate(Screen.SettingProviderDetail(provider.id.toString())) }) {
+                                            Text(provider.name + " · " + provider.models.size + " 个模型")
+                                        }
+                                    }
+                                    TextButton(onClick = { navController.navigate(Screen.SettingProvider) }) { Text("管理提供商") }
+                                    TextButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) { Text("模型调度") }
+                                }
+                            }
+                        }
 
-            item("journal-link") {
-                CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.Habitat) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
-                        headlineContent = { Text("去栖所看活动记录") },
-                        supportingContent = { Text("生活侧入口 · 同一份活动账本与详情") },
-                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                    )
-                }
-            }
+                        item("chatgpt-account") {
+                            val provider = chatGPTProvider
+                            val loginStatus = provider?.let { providerLoginStatus[it.id] }
+                            val signedIn = provider?.credential != null
+                            SectionTitle("ChatGPT / Codex")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        if (signedIn) provider?.credential?.email ?: "ChatGPT 已连接" else "用 ChatGPT 账号登录",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "官方 Responses API · Codex 模型 · 凭证仅存 Keystore no-backup 区",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    when {
+                                        signedIn -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                navController.navigate(Screen.SettingProviderDetail(provider!!.id.toString()))
+                                            }) { Text("模型与设置") }
+                                            TextButton(onClick = vm::logoutChatGPT) { Text("退出") }
+                                        }
 
-            if (audit.isNotEmpty()) {
-                item("audit-title") { SectionTitle("最近审计") }
-                items(audit.take(20), key = { "audit:${it.id}" }) { event ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                "${auditActionLabel(event.action)} · ${auditResultLabel(event.result)}",
-                                fontWeight = FontWeight.SemiBold,
+                                        loginStatus == AccountLoginStatus.Authorizing -> OutlinedButton(
+                                            onClick = { provider?.let { vm.cancelProviderLogin(it.id) } },
+                                        ) { Text("取消登录") }
+
+                                        else -> Button(onClick = { vm.startChatGPTLogin(context) }) {
+                                            Text("登录 ChatGPT")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item("github-account") {
+                            SectionTitle("GitHub 账号")
+                            GitHubAccountCard(
+                                status = status,
+                                onLogin = { vm.startLogin(context) },
+                                onCancel = vm::cancelLogin,
+                                onLogout = vm::logout,
+                                onReconnect = { vm.reconnect(context) },
                             )
+                            CardGroup(modifier = Modifier.padding(top = 8.dp)) {
+                                switchItem(
+                                    checked = githubMcpEnabled,
+                                    onCheckedChange = vm::setGitHubMcpEnabled,
+                                    headlineContent = { Text("官方 GitHub MCP") },
+                                    supportingContent = {
+                                        Text("复用上方账号，密钥只在连接时从 Keystore 凭证仓注入")
+                                    },
+                                )
+                            }
+                        }
+
+                        item("repository-form") {
+                            SectionTitle("受控 GitHub 工作区")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = owner,
+                                        onValueChange = { owner = it },
+                                        label = { Text("Owner") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = repository,
+                                        onValueChange = { repository = it },
+                                        label = { Text("仓库") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = pathPrefix,
+                                        onValueChange = { pathPrefix = it },
+                                        label = { Text("限定目录（可空）") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (workspaces.isNotEmpty()) {
+                                        Text("关联工作区", style = MaterialTheme.typography.labelLarge)
+                                        androidx.compose.foundation.layout.FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            workspaces.forEach { workspace ->
+                                                FilterChip(
+                                                    selected = workspaceId == workspace.id,
+                                                    onClick = {
+                                                        workspaceId = if (workspaceId == workspace.id) null else workspace.id
+                                                    },
+                                                    label = { Text(workspace.name) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            vm.addRepository(
+                                                owner,
+                                                repository,
+                                                pathPrefix.takeIf(String::isNotBlank),
+                                                workspaceId,
+                                            )
+                                            repository = ""
+                                            pathPrefix = ""
+                                            workspaceId = null
+                                        },
+                                        enabled = status is GitHubAccountStatus.Connected,
+                                    ) {
+                                        Icon(HugeIcons.Link01, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text("加入受控仓库", modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        items(bindings, key = { "binding:${it.id}" }) { binding ->
+                            RepositoryBindingCard(binding, grants, workspaces, vm)
+                        }
+
+                        if (previewText != null) {
+                            item("workspace-preview") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                ) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(previewTitle.orEmpty(), style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            previewText.orEmpty().take(12_000),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    DaddyHomeTab.PERMISSIONS -> {
+                        item("capabilities") {
+                            SectionTitle("Daddy 能力授权")
                             Text(
-                                listOfNotNull(
-                                    "actor=" + event.actorId,
-                                    event.capability?.let(::auditCapabilityLabel),
-                                    "source=" + event.executionSource,
-                                    event.targetRef?.let { "target=" + it },
-                                    event.sourceRef?.let { "ref=" + it },
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
+                                "每项授权都能单独撤回；授权与撤回会写入审计轨迹。",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 8.dp),
                             )
-                            Text(formatTime(event.occurredAt), style = MaterialTheme.typography.labelSmall)
+                            CardGroup {
+                                GENERAL_CAPABILITIES.forEach { capability ->
+                                    switchItem(
+                                        checked = grants.isActive(capability),
+                                        onCheckedChange = { vm.setCapability(capability, it) },
+                                        headlineContent = { Text(capability.label) },
+                                        supportingContent = { Text(capability.description) },
+                                    )
+                                }
+                            }
+                        }
+
+                        item("vault-status") {
+                            SectionTitle("Private Vault")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val read = grants.isActive(DaddyCapability.PRIVATE_VAULT_READ)
+                                    val organize = grants.isActive(DaddyCapability.PRIVATE_VAULT_ORGANIZE)
+                                    val append = grants.isActive(DaddyCapability.PRIVATE_VAULT_APPEND)
+                                    Text(
+                                        if (read || organize || append) "受保护能力已授权" else "受保护能力未授权",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "read " + if (read) "on" else "off" +
+                                            " · organize " + if (organize) "on" else "off" +
+                                            " · append " + if (append) "on" else "off",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "storage link · " + if (vaultTargetBound) "已绑定" else "未绑定",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "星核只显示授权/存储高层状态；正文仍只在 ProtectedVaultReader / Vault Tool 内出现。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                                        Text("去栖所保险箱")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (audit.isNotEmpty()) {
+                            item("audit-title") { SectionTitle("最近审计") }
+                            items(audit.take(20), key = { "audit:${it.id}" }) { event ->
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "${auditActionLabel(event.action)} · ${auditResultLabel(event.result)}",
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            listOfNotNull(
+                                                "actor=" + event.actorId,
+                                                event.capability?.let(::auditCapabilityLabel),
+                                                "source=" + event.executionSource,
+                                                event.targetRef?.let { "target=" + it },
+                                                event.sourceRef?.let { "ref=" + it },
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(formatTime(event.occurredAt), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

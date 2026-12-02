@@ -20,7 +20,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /** Hairline glyphs built from the orbit grammar's basic shapes (circle, arc, dot, star, fold). */
-enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow }
+enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Search, Import, Pen }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp, filled: Boolean = false) {
@@ -32,6 +32,31 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
     val k = Stroke(1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     when (glyph) {
+        Glyph.Menu -> {
+            for (y in listOf(.25f, .5f, .75f)) drawLine(color, p(.13f, y), p(.87f, y), k.width, StrokeCap.Round)
+        }
+        Glyph.Search -> {
+            drawCircle(color, .28f * s, p(.42f, .41f), style = k)
+            drawLine(color, p(.64f, .63f), p(.88f, .87f), k.width, StrokeCap.Round)
+        }
+        Glyph.Import -> {
+            drawLine(color, p(.5f, .1f), p(.5f, .66f), k.width, StrokeCap.Round)
+            drawLine(color, p(.28f, .46f), p(.5f, .68f), k.width, StrokeCap.Round)
+            drawLine(color, p(.5f, .68f), p(.72f, .46f), k.width, StrokeCap.Round)
+            drawLine(color, p(.14f, .86f), p(.86f, .86f), k.width, StrokeCap.Round)
+        }
+        Glyph.Pen -> {
+            val nib = Path().apply {
+                moveTo(.12f * s, .88f * s)
+                lineTo(.2f * s, .63f * s)
+                lineTo(.69f * s, .14f * s)
+                quadraticTo(.77f * s, .07f * s, .86f * s, .17f * s)
+                quadraticTo(.92f * s, .25f * s, .83f * s, .33f * s)
+                lineTo(.35f * s, .81f * s)
+                close()
+            }
+            drawPath(nib, color, style = k)
+        }
         Glyph.Heart -> {
             val path = Path().apply {
                 moveTo(.5f * s, .84f * s)

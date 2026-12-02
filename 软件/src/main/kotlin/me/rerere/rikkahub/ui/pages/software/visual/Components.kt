@@ -92,29 +92,12 @@ fun Modifier.pressSink(source: MutableInteractionSource): Modifier {
     }
 }
 
-/** "← 此间" glass pill used by every detail page; the destination name is always spelled out. */
+/** A named return keeps the origin visible beside the same circular control used in the mailbox. */
 @Composable
 fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier
-            .heightIn(min = 40.dp)
-            .pressSink(source)
-            .focusRing(focused, shape)
-            .hairlineGlass(shape, p, elevation = 4.dp)
-            .clip(shape)
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .spokenAs("返回$label")
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        GlyphIcon(Glyph.Back, p.ink, size = 14.dp)
-        IText(label, t.title.copy(color = p.ink), Modifier.clearAndSetSemantics { })
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        RoundBack(onClick, "返回$label")
+        IText(label, Infoset.type.label.copy(color = Infoset.palette.ink2), Modifier.clickable(onClick = onClick))
     }
 }
 

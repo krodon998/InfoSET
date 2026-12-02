@@ -86,7 +86,7 @@ class SoftwareRestartJourneyTest {
                 restore("此间", timeline)
                 for ((axis, marker) in listOf(
                     "chat" to hasSetTextAction(),
-                    "memory" to hasText(context.getString(R.string.memory_universe_documents)),
+                    "memory" to hasTestTag("memory.galaxy.overview"),
                     "core" to hasText("星核 · Daddy Home"),
                 )) {
                     open(hasTestTag("software.axis.$axis"))

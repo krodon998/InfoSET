@@ -137,7 +137,7 @@ val now0 = 1_796_014_800_000L
 @Composable
 fun MailboxSample(tab: MailboxTab) {
     MailboxScreen(
-        tab, {},
+        tab,
         ready = listOf(EnvelopeUi("a", "给十二月的你", "写在初雪前一天", now0)),
         upcoming = listOf(EnvelopeUi("b", null, null, now0 + 86_400_000L * 24), EnvelopeUi("c", null, null, now0 + 86_400_000L * 61)),
         archive = listOf(EnvelopeUi("d", "第一封信", "那天下雨", now0 - 86_400_000L * 40), EnvelopeUi("e", "关于那本书", null, now0 - 86_400_000L * 90)),
