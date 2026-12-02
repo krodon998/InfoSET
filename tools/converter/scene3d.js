@@ -150,7 +150,7 @@ function makeSky(climate) {
    float altitude=smoothstep(-.72,.62,d.y);
    vec3 haze=mix(c,high,.06+.20*altitude);
    float luminance=dot(haze,vec3(.2126,.7152,.0722));
-   vec3 backdrop=mix(vec3(luminance),haze,.58)*.77;
+   vec3 backdrop=mix(vec3(luminance),haze,.78)*.77;
    c=mix(c,backdrop,miniatureHaze);
    gl_FragColor=vec4(c,1.);
    #include <colorspace_fragment>

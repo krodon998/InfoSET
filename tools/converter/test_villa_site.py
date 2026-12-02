@@ -431,7 +431,7 @@ def inspect_sky(page, weather_name, period):
         hsv=[colorsys.rgb_to_hsv(*(c/255 for c in rgb)) for rgb in (start,middle,end)]
         hue_gap=abs(hsv[2][0]-hsv[0][0])
         assert min(hue_gap,1-hue_gap)<.06, hsv
-        assert .30*hsv[0][1]<hsv[2][1]<.75*hsv[0][1], hsv
+        assert .50*hsv[0][1]<hsv[2][1]<.84*hsv[0][1], hsv
         assert hsv[2][1]<hsv[1][1]<hsv[0][1] and hsv[2][2]<hsv[1][2]<hsv[0][2], hsv
     else:
         assert max(abs(a-b) for a,b in zip(start,end))<(12 if weather_name=="downpour" else 4),(start,end)
