@@ -91,23 +91,15 @@ const traces = {
   notes: "写了一半的手记",
   scraps: "散开的废纸",
 };
-const day = new Date(),
-  dateKey = [day.getFullYear(), day.getMonth() + 1, day.getDate()].join("-");
-function dayHash(text) {
-  let h = 2166136261;
-  for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return h >>> 0;
-}
-const pick = (list, n) => list[n % list.length],
-  allowed = (o, k) => Object.hasOwn(o, k);
+const allowed = (options, key) => Object.hasOwn(options, key);
+const pick = (choices) => choices[Math.floor(Math.random() * choices.length)];
+const previousSceneKey = "infoset.last-opening-scene";
+let previousScene;
+try {
+  previousScene = localStorage.getItem(previousSceneKey);
+} catch {}
+
 function chooseGift(input = {}) {
-  let firstDay = dateKey;
-  try {
-    firstDay = localStorage.getItem("infoset.first-gift") || dateKey;
-    localStorage.setItem("infoset.first-gift", firstDay);
-  } catch {}
-  const n = dayHash(dateKey + "|Aire"),
-    first = firstDay === dateKey;
   const moods = {
     quiet: ["lodge", "sunbreak"],
     curious: ["glass", "sunshower"],
@@ -128,22 +120,20 @@ function chooseGift(input = {}) {
   return {
     scene: allowed(places, scene)
       ? scene
-      : themed?.[0] || (first ? "lodge" : pick(Object.keys(places), n)),
+      : themed?.[0] || pick(Object.keys(places).filter((key) => key !== previousScene)),
     weather: allowed(climates, weather)
       ? weather
-      : themed?.[1] ||
-        (first ? "sunbreak" : pick(Object.keys(climates), n >>> 10)),
-    trace: allowed(traces, trace)
-      ? trace
-      : first
-        ? "draft"
-        : pick(Object.keys(traces), n >>> 19),
+      : themed?.[1] || pick(Object.keys(climates)),
+    trace: allowed(traces, trace) ? trace : pick(Object.keys(traces)),
   };
 }
 let gift = chooseGift(window.INFOSET_GIFT),
   place = gift.scene,
   weather = gift.weather,
   sky = climates[weather];
+try {
+  localStorage.setItem(previousSceneKey, place);
+} catch {}
 let seed = 30611;
 function random() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
