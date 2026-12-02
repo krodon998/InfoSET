@@ -24,7 +24,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // WebGL line width is one pixel on Android. One batched strip mesh gives
 // the nearest rain physical width, while the finer rain stays a single draw.
-function nearRain(count) {
+function nearRain(count,bearing) {
   const g=new T.BufferGeometry(),p=new Float32Array(count*12),uv=[],indices=[];
   for(let i=0;i<count;i++) {
     uv.push(-1,0,1,0,-1,1,1,1);
@@ -32,16 +32,17 @@ function nearRain(count) {
   }
   g.setAttribute("position",new T.BufferAttribute(p,3).setUsage(T.DynamicDrawUsage));
   g.setAttribute("uv",new T.Float32BufferAttribute(uv,2));g.setIndex(indices);
-  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,
-    vertexShader:`varying vec2 across;void main(){across=uv;
+  const mat=new T.ShaderMaterial({uniforms:{fall:{value:new T.Vector3(.28*bearing.x,-1,.28*bearing.z)},opacity:{value:.5}},
+    transparent:true,depthWrite:false,side:T.DoubleSide,
+    vertexShader:`uniform vec3 fall;varying vec2 across;void main(){across=uv;
       vec4 v=modelViewMatrix*vec4(position,1.);
-      vec2 axis=(mat3(modelViewMatrix)*vec3(-.30,1.,0.)).xy;
+      vec2 axis=(mat3(modelViewMatrix)*fall).xy;
       vec2 side=vec2(-axis.y,axis.x)/max(.01,length(axis));
-      v.xy+=side*uv.x*mix(.0085,.024,uv.y);
+      v.xy+=side*uv.x*mix(.0045,.013,uv.y);
       gl_Position=projectionMatrix*v;}`,
-    fragmentShader:`varying vec2 across;void main(){
+    fragmentShader:`uniform float opacity;varying vec2 across;void main(){
       float rim=1.-smoothstep(.24,1.,abs(across.x));
-      float alpha=rim*(.23+.49*across.y)*(1.-smoothstep(.90,1.,across.y));
+      float alpha=opacity*rim*smoothstep(0.,.68,across.y)*(1.-smoothstep(.86,1.,across.y));
       gl_FragColor=vec4(vec3(.66,.84,1.),alpha);
       #include <colorspace_fragment>
       }`});
@@ -52,7 +53,8 @@ export function makeAtmosphere(stage) {
   const courtRain=stage.spec?.builtFoundation && stage.weather==="downpour";
   const count=courtRain ? (stage.low ? 540 : 1920) : (stage.low ? 144 : 720);
   const meta=[],drops=new Float32Array(count*6),flecks=new Float32Array(count*3);
-  const near=courtRain ? nearRain(Math.ceil(count/5)) : null;
+  const bearing=stage.spec?.rainBearing;
+  const near=courtRain ? nearRain(Math.ceil(count/5),bearing) : null;
   if(near) stage.scene.add(near);
   for(let i=0;i<count;i++) {
     const spread=stage.spec?.builtFoundation ? 1.38 : 1;
@@ -63,15 +65,16 @@ export function makeAtmosphere(stage) {
       x=stage.target.x+Math.cos(angle)*radius;z=stage.target.z+Math.sin(angle)*radius;
     }
     const seed=rand(i,3),tilt=courtRain ? .18+.20*seed : 0;
+    const tiltX=courtRain?tilt*bearing.x:0,tiltZ=courtRain?tilt*bearing.z:0;
     const top=courtRain ? stage.target.y+stage.spec.frame[3] : 16;
-    const floor=courtRain ? slantedRainFloor(stage.collision,x,z,top,tilt) : rainFloor(stage.collision,x,z);
+    const floor=courtRain ? slantedRainFloor(stage.collision,x,z,top,tiltX,tiltZ) : rainFloor(stage.collision,x,z);
     const band=i%5;
     const ceiling=band===0 ? 10.5 : band===1 ? 15 : band===4 ? 13 : top;
     meta.push({
       x,
       z,
       floor,
-      seed, tilt, ceiling:Math.max(floor+1,ceiling),
+      seed, tiltX, tiltZ, ceiling:Math.max(floor+1,ceiling),
       rate: 0.74 + rand(i, 4) * 0.48,
       radius: Math.hypot(
         x - stage.target.x,
@@ -97,6 +100,13 @@ export function makeAtmosphere(stage) {
       depthWrite: false,
     }),
   );
+  if(near) {
+    // A near streak has its own tapered mesh. Drawing a line along its
+    // centre as well would make it much more opaque than the other rain.
+    const fine=[];
+    for(let i=0;i<count;i++) if(i%5!==0) fine.push(2*i,2*i+1);
+    rain.geometry.setIndex(fine);
+  }
   const specks = new T.Points(
     geo(flecks),
     new T.ShaderMaterial({
@@ -230,8 +240,8 @@ export function animateAir(st, time) {
   const count=meta.length,nRain=residual ? st.weatherFx.eaves.length : count;
   const nSpecks=Math.min(count,snow ? (st.low ? 120 : 285) : 36);
   if (rain.visible) {
-    rain.geometry.setDrawRange(0, nRain * 2);
-    rain.material.opacity = residual ? .53 : near ? .70 : .58;
+    rain.geometry.setDrawRange(0, near ? rain.geometry.index.count : nRain*2);
+    rain.material.opacity = residual ? .53 : .50;
   }
   if (specks.visible) {
     specks.geometry.setDrawRange(0, nSpecks);
@@ -260,14 +270,15 @@ export function animateAir(st, time) {
       const slant = after ? 0 : storm ? (.08+.14*seed)*gust : 0.027,
         len = residual ? .052 : (.17+.39*seed)*(near ? gust*(i%5===0 ? 1.38 : 1) : 1);
       const endY=Math.max(floor+.045,y-len);
-      const x0=source.tilt ? x-y*source.tilt : x+(1-v)*slant*4;
-      const x1=source.tilt ? x-endY*source.tilt : x0+slant;
+      const x0=near ? x-y*source.tiltX : x+(1-v)*slant*4;
+      const x1=near ? x-endY*source.tiltX : x0+slant;
+      const z0=near ? z-y*source.tiltZ : z,z1=near ? z-endY*source.tiltZ : z;
       const at=i*6;
-      drops[at]=x0;drops[at+1]=y;drops[at+2]=z;
-      drops[at+3]=x1;drops[at+4]=endY;drops[at+5]=z;
+      drops[at]=x0;drops[at+1]=y;drops[at+2]=z0;
+      drops[at+3]=x1;drops[at+4]=endY;drops[at+5]=z1;
       if(near && i%5===0) {
         const p=near.geometry.attributes.position,o=(i/5)*4;
-        p.setXYZ(o,x0,y,z);p.setXYZ(o+1,x0,y,z);p.setXYZ(o+2,x1,endY,z);p.setXYZ(o+3,x1,endY,z);
+        p.setXYZ(o,x0,y,z0);p.setXYZ(o+1,x0,y,z0);p.setXYZ(o+2,x1,endY,z1);p.setXYZ(o+3,x1,endY,z1);
       }
     }
     if (specks.visible && i < nSpecks) {

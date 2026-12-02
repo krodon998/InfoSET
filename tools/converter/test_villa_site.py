@@ -455,17 +455,35 @@ def inspect_pergola_rain(page):
         const fx=stage.weatherFx,a=fx.drops;
         for(let i=0;i<fx.meta.length;i++){
           const n=6*i,x=a[n],y=a[n+1],z=a[n+2];
-          if(z<9.65 || z>11.87)continue;
-          const roof=2.89-.04*(z-10.76),tilt=fx.meta[i].tilt;
-          if(x>5.94 && x<8.44 && y>=roof)above++;
-          const crossing=x-(roof-y)*tilt;
-          if(y<roof-.025 && crossing>5.94 && crossing<8.44)pierced++;
-          if(y<1.6 && x>6.29 && x<7.91 && z>10.21 && z<11.33)wetTable++;
+          const roof=2.89-.04*(z-10.76),{tiltX,tiltZ}=fx.meta[i];
+          if(x>5.94 && x<8.44 && z>9.65 && z<11.87 && y>=roof)above++;
+          const rise=(roof-y)/(1-.04*tiltZ),cx=x-rise*tiltX,cz=z-rise*tiltZ;
+          if(rise>.025 && cx>5.94 && cx<8.44 && cz>9.65 && cz<11.87)pierced++;
+          if(y<1.6 && x>6.76 && x<7.91 && z>10.56 && z<11.33)wetTable++;
         }
       }
       paintAt(7);return {above,pierced,wetTable};
     }""")
     assert result["above"]>0 and result["pierced"]==0 and result["wetTable"]==0, result
+    driven=page.evaluate("""()=>{
+      const fx=stage.weatherFx,umbrella=stage.kit.root.getObjectByName('overturned-umbrella');
+      const pose=t=>{stage.kit.tick(t);return [...umbrella.position.toArray(),...umbrella.quaternion.toArray()]};
+      const initial=pose(.18),held=pose(7),later=pose(12),resumed=pose(-.43);
+      const d=fx.drops[1]-fx.drops[4];
+      return {initial,held,later,resumed,rain:[(fx.drops[3]-fx.drops[0])/d,(fx.drops[5]-fx.drops[2])/d],
+        bearing:stage.spec.rainBearing,alpha:fx.rain.material.opacity,nearAlpha:fx.near.material.uniforms.opacity.value,
+        fine:fx.rain.geometry.drawRange.count/2,wide:fx.near.geometry.index.count/6,total:fx.meta.length};
+    }""")
+    delta=[driven["held"][i]-driven["initial"][i] for i in (0,2)]
+    vx,vz=driven["bearing"]["x"],driven["bearing"]["z"]
+    assert min(delta)>1. and abs(delta[0]*vz-delta[1]*vx)<.001, driven
+    rx,rz=driven["rain"]
+    assert min(rx,rz)>0 and abs(rx*vz-rz*vx)<.0001, driven
+    assert driven["held"]==driven["later"]!=driven["resumed"], driven
+    assert driven["alpha"]==driven["nearAlpha"]==.5, driven
+    assert driven["wide"]+driven["fine"]==driven["total"] in (540,1920),driven
+    paint(page,7)
+
 
 
 

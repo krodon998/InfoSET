@@ -7,7 +7,7 @@ import {libraryDrain} from "./villa-weather.js";
 import {studyTeaTable} from "./villa-rooms.js";
 import {poolLoungers, gardenWalk, pergola} from "./villa-terrace.js";
 import {boxBesideCellar} from "./villa-cellar.js";
-import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY} from "./villa-plan.js";
+import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY, courtWind} from "./villa-plan.js";
 
 const slate = ["#697f9c", "#879cb6", "#a1b8cc", "#748eaa"];
 const amber = "#ffb259";
@@ -75,12 +75,16 @@ export function cedar(k,x,y,z,height,seed) {
   const g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(pos,3));g.setAttribute("color",new T.Float32BufferAttribute(col,3));g.computeVertexNormals();
   const needles=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   needles.castShadow=true;crown.add(needles);
-  k.motion(crown,(t,c)=>{crown.rotation.z=-.12*c.wind*(gust(t)+.17*Math.sin(t*3+seed));});
+  k.motion(crown,(t,c)=>{
+    const bend=.12*c.wind*(gust(t)+.17*Math.sin(t*3+seed));
+    crown.rotation.z=-courtWind.x*bend;crown.rotation.x=courtWind.z*bend;
+  });
 }
 
-function umbrella(k,at,parent) {
-  const ribs=9, pivot=k.group("overturned-umbrella",at,parent);
-  const umbrella=k.group("umbrella-canopy",[-.52,-.25,0],pivot);
+function umbrella(k) {
+  const startX=bench.x+.82,startZ=bench.z+.04;
+  const ribs=9, pivot=k.group("overturned-umbrella",[startX,pavingY,startZ]);
+  const umbrella=k.group("umbrella-canopy",[0,0,0],pivot);
   pivot.rotation.order="YXZ";
   const petals=[], canopy=new T.Color("#277de1");
   for(let i=0;i<ribs;i++){
@@ -96,10 +100,22 @@ function umbrella(k,at,parent) {
   umbrella.add(new T.Mesh(g,new T.MeshStandardMaterial({color:canopy,roughness:.32,side:T.DoubleSide})));
   k.beam([0,0,0],[0,.76,0],.026,dark,"metal",umbrella);
   k.part("ring",[.047,.77,0],[.13,.17,.10],wood,"dry",umbrella);
+  // The canopy rolls off the downwind end of the bench. Its ribs rock
+  // on the stone between gusts, short of the first pergola post.
+  const bearing=Math.atan2(courtWind.x,courtWind.z);
   k.motion(pivot,(t,c)=>{
-    pivot.rotation.z=-.78-.24*c.wind*gust(t);
-    pivot.rotation.y=1.16+.10*c.wind*Math.sin(t*2.18);
-    pivot.rotation.x=.08*Math.sin(3*t);
+    const u=T.MathUtils.smoothstep(t,.64,7.1),distance=2.40*u;
+    const angle=.91+.28*gust(t),lift=Math.max(0,Math.sin(t*2.37-.34));
+    pivot.rotation.set(-angle,bearing,0,"YXZ");
+    umbrella.rotation.y=distance*2.1+.16*Math.sin(2.9*t);
+    // Lowest rib of the rotating nine-sided canopy, not its bounding box.
+    let contact=0;
+    for(let i=0;i<ribs;i++) {
+      const theta=i*tau/ribs-umbrella.rotation.y;
+      contact=Math.max(contact,-.52*Math.sin(theta)*Math.sin(angle)-.25*Math.cos(angle));
+    }
+    pivot.position.set(startX+courtWind.x*distance,pavingY+contact+.018+.27*c.wind*lift**2,
+      startZ+courtWind.z*distance);
   });
 }
 function plants(k,x,z,start,count) {
@@ -279,9 +295,7 @@ function courtBench(k) {
   for(const [y,z] of [[.67,-.295],[.81,-.328]])
     k.box([0,y,z],[1.60,.102,.067],wood,"dry",seat,[-.20,0,0]);
   if(k.climate.wind>.75 || k.climate.rain>.22) {
-    // An inverted rib is caught on the bench crossbar. Its local tip remains
-    // exactly on that contact while the wind lifts the opposite canopy edge.
-    umbrella(k,[-.43,rail,edge+.021],seat);
+    umbrella(k);
   } else {
     k.part("tube",[.68,.17,.36],[.19,.34,.19],ink,"enamel",seat);
     k.part("cone",[.68,.45,.36],[.19,.65,.19],cobalt,"enamel",seat,[Math.PI,0,0]);
@@ -315,7 +329,7 @@ export function rainCourt(k) {
       if(k.climate.snow)
         k.part("oval",[x,.090,z+.19],[width*.86,.055*k.climate.snow,.78],"#d5e4e7","dry");
     }
-    if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,11.27,.195,i?z:-2.91,.58); }
+    if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,11.27,.20,i?z:-1.88,.58); }
   }
   for(let i=0;i<6;i++){
     const x=-10.06+i*3.74;

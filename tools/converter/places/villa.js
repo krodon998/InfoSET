@@ -5,7 +5,7 @@ import {residence} from "./villa-interior.js";
 import {carport} from "./villa-carport.js";
 import {weatherOnVilla} from "./villa-weather.js";
 import {gardenBank} from "./villa-bank.js";
-import {pool, caseHalf} from "./villa-plan.js";
+import {pool, caseHalf, courtWind} from "./villa-plan.js";
 import {fract} from "./workshop.js";
 
 // Continuous ridgelines surround the house, including the reverse view.
@@ -94,6 +94,6 @@ export function villa(k) {
     framingFocus:[.12,2.65,3.25], eye:[6.5,12.4,26.6],
     water:[(pool.west+pool.east)/2,pool.water,(pool.back+pool.front)/2,pool.east-pool.west,pool.front-pool.back],
     sectionBed:pool.bed,waterEcho:[.35,pool.water+1.18,4.63],
-    builtFoundation:true, trace,
+    builtFoundation:true, rainBearing:courtWind, trace,
   };
 }

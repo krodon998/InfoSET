@@ -2,7 +2,7 @@ import * as T from "three";
 import {wood, brass, cream} from "./workshop.js";
 import {porcelain, cobalt, ink} from "./villa-shell.js";
 import {padded} from "./villa-rooms.js";
-import {pavingY, loungers, eastWalk, courtBridge, arrival} from "./villa-plan.js";
+import {pavingY, loungers, eastWalk, courtBridge, arrival, pergolaCenter} from "./villa-plan.js";
 
 export function poolLoungers(k) {
   for(const [i,z] of loungers.z.entries()) {
@@ -120,7 +120,7 @@ function refreshmentTables(k) {
 }
 
 export function pergola(k) {
-  const x=7.19,z=10.76,lift=.24;
+  const {x,z}=pergolaCenter,lift=.24;
   const roof=k.group("pergola-roof",[0,lift,0]);
   for(const dx of [-1.06,1.06]) for(const dz of [-.92,.92])
     k.box([x+dx,(pavingY+2.48+lift)/2,z+dz],[.15,2.48+lift-pavingY,.16],porcelain,"enamel");
