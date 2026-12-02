@@ -5,7 +5,7 @@ import { makeDiorama, frameDiorama } from "./diorama.js";
 import * as T from "three";
 import { sceneRegistry } from "./places/index.js";
 import { Workshop } from "./places/workshop.js";
-import { surface, apparition } from "./places/surfaces.js";
+import { surface, apparition, poolReflectionPose } from "./places/surfaces.js";
 import { lowQuality, conditionsFor } from "./weather.js";
 import { cameraObstacles, orbitPosition } from "./orbit-camera.js";
 import { creekDetails } from "./creek-detail.js";
@@ -1119,6 +1119,7 @@ function draw(
     st.prism.children.forEach((o) => (o.material.opacity = a));
   };
   if (st.water) st.water.material.uniforms.time.value = environment;
+  const echoPose=poolReflectionPose(st,clock,ghost);
   if (st.water && !st.low) {
     const level = st.water.position.y;
     const mc = st.mirrorCamera;
@@ -1156,12 +1157,21 @@ function draw(
     if(st.water.material.uniforms.ghost) st.water.material.uniforms.ghost.value = ghost;
     st.water.visible = false;
     opacity(ghost);
+    if(echoPose) {
+      st.prism.matrixAutoUpdate=false;
+      st.prism.matrix.copy(echoPose);
+      st.prism.updateMatrixWorld(true);
+    }
     r.clippingPlanes = [new T.Plane(V3(0, 1, 0), -level+.002)];
     r.setRenderTarget(st.reflection);
     r.render(st.scene, mc);
     r.setRenderTarget(null);
     r.clippingPlanes = [];
     st.water.visible = true;
+    if(echoPose) {
+      st.prism.matrixAutoUpdate=true;
+      st.prism.updateMatrixWorld(true);
+    }
   } else if (st.floorGlint) st.floorGlint.material.opacity = ghost * 0.5;
   opacity(solid);
   r.render(st.scene, camera);

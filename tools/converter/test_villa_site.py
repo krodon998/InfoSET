@@ -256,6 +256,45 @@ def inspect_court_and_hillside(page):
     assert direction[0]<-.99
 
 
+def inspect_pool_reflection(page):
+    # Compare rendered pixels with the optical source on/off. Locate the
+    # reflection by intersecting the eye-to-virtual-image line with the water.
+    # This catches an inert white decal in both the mirror and cheaper tiers.
+    result=page.evaluate("""()=>{
+      const st=stage,w=390,h=844;
+      if(st.images.length) throw new Error('A surface decal remains in the villa');
+      const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+      ctx.canvas.width=w;ctx.canvas.height=h;
+      function draw(t,yaw,pitch,gain){
+        const image=ConverterWorld.draw(st,{w,h,d:1,azimuth:yaw,elevation:pitch,
+          clock:t,environment:t,world:0,solid:t<2.98?0:ConverterWorld.opacity,ghost:gain});
+        ctx.drawImage(image,0,0,w,h);return ctx.getImageData(0,0,w,h).data;
+      }
+      function sample(t,yaw,pitch){
+        const on=draw(t,yaw,pitch,1),off=draw(t,yaw,pitch,0),eye=st.camera.position;
+        const pose=st.water.userData.echo.position,virtual=pose.clone();
+        virtual.y=2*st.water.position.y-virtual.y;
+        const hit=eye.clone().lerp(virtual,(eye.y-st.water.position.y)/(eye.y-virtual.y));
+        const screen=hit.clone().project(st.camera),x=(1+screen.x)*w/2,y=(1-screen.y)*h/2;
+        let count=0,mass=0,sx=0,sy=0;
+        for(let j=0;j<w*h;j++) {
+          const i=j*4,delta=Math.abs(on[i]-off[i])+Math.abs(on[i+1]-off[i+1])+Math.abs(on[i+2]-off[i+2]);
+          if(delta<4) continue;
+          count++;mass+=delta;sx+=(j%w)*delta;sy+=Math.floor(j/w)*delta;
+        }
+        return {count,mass,miss:Math.hypot(sx/mass-x,sy/mass-y),x:hit.x,z:hit.z,
+          realGap:pose.distanceTo(st.prism.position)};
+      }
+      return [sample(1,0,0),sample(1,1.03,.23),sample(7,-.12,1.1),sample(1,0,0)];
+    }""")
+    early,turned,frozen,replayed=result
+    for frame in result:
+        assert frame["count"]>70 and frame["miss"]<8, frame
+    assert abs(turned["x"]-early["x"])+abs(turned["z"]-early["z"])>1.5, result
+    assert early["realGap"]>5 and frozen["realGap"]<.001, result
+    assert replayed==early, result
+
+
 def releases_on_switch(page):
     # Each previous scene must release its exact GPU owners, including the
     # detached reflection targets, monitor texture and both settled and airborne snow meshes.
@@ -326,6 +365,7 @@ def run(preview, executable):
             paint(page,7)
             inspect_room_and_route(page)
             inspect_court_and_hillside(page)
+            inspect_pool_reflection(page)
             releases_on_switch(page)
             winter(page,quality)
             assert not errors, errors

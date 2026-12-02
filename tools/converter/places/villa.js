@@ -118,7 +118,7 @@ export function villa(k) {
     target:center, frame:[...center,half], clearRadius:5.15, displayPitch:.18, displayAzimuth:-.55,
     framingFocus:[.12,2.65,3.25], eye:[6.5,12.4,26.6],
     water:[(pool.west+pool.east)/2,pool.water,(pool.back+pool.front)/2,pool.east-pool.west,pool.front-pool.back],
-    glint:[.35,pool.water+.085,4.63],
+    waterEcho:[.35,pool.water+1.18,4.63],
     builtFoundation:true, trace,
   };
 }

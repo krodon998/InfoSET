@@ -1,10 +1,53 @@
 import * as T from "three";
-import {waveGLSL} from "../atmosphere.js";
+import {lockTime, waveGLSL} from "../atmosphere.js";
+
+// Only the reflected image starts close to the water. It reaches the real
+// converter's pose as the object solidifies. No surface decal outlives it.
+export function poolReflectionPose(stage,clock,ghost) {
+  const water=stage.water, echo=water?.userData.echo;
+  if(!echo) return;
+  const blend=T.MathUtils.smoothstep(clock,2.70,lockTime);
+  echo.position.lerpVectors(echo.start,stage.prism.position,blend);
+  echo.scale.setScalar(T.MathUtils.lerp(.76,stage.prism.scale.x,blend));
+  echo.matrix.compose(echo.position,stage.prism.quaternion,echo.scale);
+  if(stage.low){
+    water.material.uniforms.echoInverse.value.copy(echo.matrix).invert();
+    water.material.uniforms.echoGain.value=ghost;
+  }
+  return echo.matrix;
+}
+
+// Clip a reflected ray against the actual five planes of the inverted
+// square pyramid. The low tier needs no reflection pass or extra draw call.
+const cheapEchoGLSL=`
+  uniform mat4 echoInverse;
+  uniform float echoGain;
+  void clipFace(vec3 n,float bound,vec3 o,vec3 d,inout vec2 span){
+    float speed=dot(n,d),gap=bound-dot(n,o);
+    if(abs(speed)<.00001){if(gap<0.)span.y=-1.;return;}
+    float hit=gap/speed;
+    if(speed<0.)span.x=max(span.x,hit);else span.y=min(span.y,hit);
+  }
+  float poolImage(vec3 at,vec3 eyeRay,vec3 normal){
+    vec3 o=(echoInverse*vec4(at,1.)).xyz;
+    vec3 d=mat3(echoInverse)*reflect(eyeRay,normal);
+    float slope=.99/1.56;
+    vec2 span=vec2(0.,10000.);
+    clipFace(vec3(0.,1.,0.),.52,o,d,span);
+    clipFace(vec3(1.,-slope,0.),1.04*slope,o,d,span);
+    clipFace(vec3(-1.,-slope,0.),1.04*slope,o,d,span);
+    clipFace(vec3(0.,-slope,1.),1.04*slope,o,d,span);
+    clipFace(vec3(0.,-slope,-1.),1.04*slope,o,d,span);
+    vec3 p=o+d*span.x;
+    float facet=abs(p.x)>abs(p.z)?.72:1.;
+    return facet*smoothstep(0.,.18,span.y-span.x);
+  }`;
 
 // The basin/station/shore selects an actual water footprint and elevation.
 // Disturbance follows the wave's local clock even when the camera moves.
 export function surface(stage, [x,y,z,w,d]) {
   const court = Boolean(stage.spec.builtFoundation);
+  const cheapEcho=stage.low && stage.spec.waterEcho;
   const uniforms={
     mirror:{value:stage.reflection.texture}, mirrorP:{value:new T.Matrix4()},
     basin:{value:new T.Vector2(x+w/2,z-d/2)}, westBank:{value:x-w/2},
@@ -12,6 +55,7 @@ export function surface(stage, [x,y,z,w,d]) {
     time:{value:0}, rainWet:{value:stage.kit.climate.rain}, source:{value:stage.target},
     lampLevel:{value:stage.kit.climate.lamps}, cheap:{value:stage.low?1:0}, tint:{value:new T.Color(stage.kit.climate.snow?"#688794":"#477e80")},
   };
+  if(cheapEcho) Object.assign(uniforms,{echoInverse:{value:new T.Matrix4()},echoGain:{value:0}});
   const material = new T.ShaderMaterial({uniforms,side:T.DoubleSide,transparent:court,depthWrite:!court,defines:court?{RAIN_COURT:1}:{},
     vertexShader:`varying vec3 wp;varying vec4 mv;uniform mat4 mirrorP;
     uniform float time,rainWet,wind,snow;uniform vec3 source;
@@ -25,6 +69,7 @@ export function surface(stage, [x,y,z,w,d]) {
     wp=w.xyz;mv=mirrorP*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
     fragmentShader:`varying vec3 wp;varying vec4 mv;uniform vec2 basin;uniform float time,rainWet,cheap,lampLevel,westBank,wind,snow;uniform vec3 source,tint;uniform sampler2D mirror;
     ${waveGLSL}
+    ${cheapEcho?cheapEchoGLSL:""}
     void main(){float t=stopClock(time,distance(wp,source));vec2 q=wp.xz;
       float a=sin(q.x*4.+q.y*6.+t*2.6+sin(q.y*2.2)),b=sin(q.y*10.-t*2.+q.x);
       float chop=1.;
@@ -52,6 +97,8 @@ export function surface(stage, [x,y,z,w,d]) {
       vec2 strip=q-vec2(3.04,1.3);
       float blue=exp(-pow((strip.x*axis.y-strip.y*axis.x)/(.30+.08*max(0.,along)),2.));
       c+=vec3(.055,.33,.62)*blue*mix(.11,broken,chop)*exp(-.16*max(0.,along));
+      ${cheapEcho?`float image=poolImage(wp,normalize(wp-cameraPosition),normalize(vec3(a*.024*chop,1.,b*.019*chop)));
+      c=mix(c,vec3(.61,.75,.81),image*echoGain*.34);`:""}
       // A shelf of marginal ice grows up the sheltered west and rear walls.
       // The pool stays clear at the return jets and on the ladder side.
       float margin=min(q.x-westBank,q.y-basin.y);
@@ -74,6 +121,8 @@ export function surface(stage, [x,y,z,w,d]) {
       #include <colorspace_fragment>
     }`});
   const mesh=new T.Mesh(new T.PlaneGeometry(w,d,court?(stage.low?22:52):1,court?(stage.low?26:60):1),material);
+  if(stage.spec.waterEcho) mesh.userData.echo={start:new T.Vector3(...stage.spec.waterEcho),
+    position:new T.Vector3(),scale:new T.Vector3(),matrix:new T.Matrix4()};
   mesh.rotation.x=-Math.PI/2; mesh.position.set(x,y,z); return mesh;
 }
 
