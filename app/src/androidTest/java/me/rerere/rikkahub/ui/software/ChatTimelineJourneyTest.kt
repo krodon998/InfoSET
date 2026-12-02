@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -228,7 +229,16 @@ class ChatTimelineJourneyTest {
                 val field = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
                 field.performTextReplacement("VIVO-CONTINUE")
                 compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
-                awaitNode(hasText("Long mode received in full."))
+                val receipt = "Long mode received in full."
+                val repository = GlobalContext.get().get<ConversationRepository>()
+                fun receiptNode() = runBlocking { repository.getConversationById(conversation.id) }
+                    ?.messageNodes?.lastOrNull { it.currentMessage.toText() == receipt }
+                compose.waitUntil(30_000) { receiptNode() != null }
+                compose.onNode(dialog).assertDoesNotExist()
+                // Reading history can keep the viewport anchored away from the reply.
+                compose.onNode(timeline).performScrollToKey(requireNotNull(receiptNode()).id)
+                awaitNode(hasText(receipt))
+                compose.onNode(hasText(receipt)).assertIsDisplayed()
                 compose.onNode(dialog).assertDoesNotExist()
                 Log.i("ChatHistory", "Saved and reopened " + content.length + " characters; HTTP fixture validated the whole rule after 224 messages")
             }
