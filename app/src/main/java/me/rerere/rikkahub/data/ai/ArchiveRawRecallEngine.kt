@@ -82,6 +82,8 @@ class ArchiveRawRecallEngine(
                 layer = ContextLayerKind.RETRIEVED_EVIDENCE,
                 contentKind = ContextContentKind.RAW,
                 source = "conversation_archive_fts",
+                content = rawText,
+                sourceTimestamp = message.contextTimestamp(),
                 selectionReason = "mechanical archive match; verbatim source retained",
                 provenance = ContextProvenance(
                     sourceType = "conversation_archive",

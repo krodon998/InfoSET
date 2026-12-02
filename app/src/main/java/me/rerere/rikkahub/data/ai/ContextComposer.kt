@@ -4,6 +4,11 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+
+internal fun UIMessage.contextTimestamp() = (finishedAt ?: createdAt)
+    .toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds()
 
 /** Provider-independent layers in their canonical insertion order. */
 enum class ContextLayerKind(val insertionOrder: Int, val retentionPriority: Int) {
@@ -56,7 +61,16 @@ data class ContextItem(
     val relevance: Float? = null,
     val required: Boolean = false,
     val messages: List<UIMessage> = emptyList(),
-)
+    /** Logical payload, without the transport wrapper. Structured media and tool calls keep their identity. */
+    val content: String = contextText(messages),
+    val semanticKey: String = contextSemanticKey(content, provenance),
+    val sourceTimestamp: Long? = null,
+) {
+    val sourceType get() = provenance.sourceType
+    val sourceId get() = provenance.sourceId
+    val type get() = contentKind
+    val tokenEstimate get() = estimatedTokens
+}
 
 data class ContextLayer(
     val kind: ContextLayerKind,
@@ -80,6 +94,7 @@ data class CompiledContext(
     val layers: List<ContextLayer>,
     val droppedCandidates: List<DroppedContextItem>,
     val tokenBudget: Int,
+    val resolutions: List<ContextResolution> = emptyList(),
 ) {
     val selectedItems: List<ContextItem> = layers
         .sortedBy(ContextLayer::insertionOrder)
@@ -107,7 +122,7 @@ object ContextComposer {
     ): CompiledContext {
         val budget = totalTokenBudget.coerceAtLeast(0)
         val dropped = mutableListOf<DroppedContextItem>()
-        val unique = linkedMapOf<String, ContextItem>()
+        val eligible = mutableListOf<ContextItem>()
 
         layers.sortedBy(ContextLayer::insertionOrder).forEach { layer ->
             layer.items.sortedBy(ContextItem::insertionOrder).forEach { item ->
@@ -116,28 +131,30 @@ object ContextComposer {
                     !item.enabled -> dropped += DroppedContextItem(item, "item_disabled")
                     item.estimatedTokens <= 0 && item.messages.none { it.hasContextContent() } ->
                         dropped += DroppedContextItem(item, "empty")
-                    unique.putIfAbsent(item.id, item) != null ->
-                        dropped += DroppedContextItem(item, "duplicate_candidate")
+                    else -> eligible += item
                 }
             }
         }
 
-        val layerEligible = linkedSetOf<String>()
+        val resolutions = resolveContextItems(eligible)
+        val winners = resolutions.filter { it.status == ContextResolutionStatus.KEPT }.map { it.original }
+        val winnersByLayer = winners.groupBy(ContextItem::layer)
+        val layerEligible = mutableListOf<ContextItem>()
         layers.filter(ContextLayer::enabled).forEach { layer ->
-            val candidates = layer.items.mapNotNull { unique[it.id] }
+            val candidates = winnersByLayer[layer.kind].orEmpty()
             val layerBudget = layer.tokenBudget
             if (layerBudget == null) {
-                layerEligible += candidates.map(ContextItem::id)
+                layerEligible += candidates
                 return@forEach
             }
             var layerUsed = 0
             candidates.filter(ContextItem::required).sortedWith(candidateRetentionOrder()).forEach { item ->
-                layerEligible += item.id
+                layerEligible += item
                 layerUsed += item.estimatedTokens
             }
             candidates.filterNot(ContextItem::required).sortedWith(candidateRetentionOrder()).forEach { item ->
                 if (layerUsed + item.estimatedTokens <= layerBudget.coerceAtLeast(0)) {
-                    layerEligible += item.id
+                    layerEligible += item
                     layerUsed += item.estimatedTokens
                 } else {
                     dropped += DroppedContextItem(item, "layer_token_budget")
@@ -145,21 +162,20 @@ object ContextComposer {
             }
         }
 
-        val selected = linkedSetOf<String>()
+        val selected = mutableSetOf<Pair<ContextLayerKind, String>>()
         var used = 0
-        val candidates = unique.values.filter { it.id in layerEligible }
-        candidates.filter(ContextItem::required)
+        layerEligible.filter(ContextItem::required)
             .sortedWith(candidateRetentionOrder())
             .forEach { item ->
-                selected += item.id
+                selected += item.layer to item.id
                 used += item.estimatedTokens
             }
 
-        candidates.filterNot(ContextItem::required)
+        layerEligible.filterNot(ContextItem::required)
             .sortedWith(candidateRetentionOrder())
             .forEach { item ->
                 if (used + item.estimatedTokens <= budget) {
-                    selected += item.id
+                    selected += item.layer to item.id
                     used += item.estimatedTokens
                 } else {
                     dropped += DroppedContextItem(item, "token_budget")
@@ -167,7 +183,8 @@ object ContextComposer {
             }
 
         val compiledLayers = layers.sortedBy(ContextLayer::insertionOrder).map { layer ->
-            layer.copy(items = layer.items.filter { it.id in selected }.sortedBy(ContextItem::insertionOrder))
+            val items = winnersByLayer[layer.kind].orEmpty().filter { (it.layer to it.id) in selected }
+            layer.copy(items = items.sortedBy(ContextItem::insertionOrder))
         }
         return CompiledContext(
             layers = compiledLayers,
@@ -176,6 +193,7 @@ object ContextComposer {
                     .thenBy { it.item.insertionOrder }
             ),
             tokenBudget = budget,
+            resolutions = resolutions,
         )
     }
 
@@ -193,6 +211,9 @@ object ContextComposer {
         required: Boolean = false,
         enabled: Boolean = true,
         estimatedTokens: Int = estimateTokens(messages),
+        content: String = contextText(messages),
+        semanticKey: String = contextSemanticKey(content, provenance),
+        sourceTimestamp: Long? = null,
     ) = ContextItem(
         id = id,
         layer = layer,
@@ -207,6 +228,9 @@ object ContextComposer {
         relevance = relevance,
         required = required,
         messages = messages,
+        content = content,
+        semanticKey = semanticKey,
+        sourceTimestamp = sourceTimestamp,
     )
 
     /** Split persisted history into checkpoint, complete earlier turns, and the active user turn. */
@@ -245,6 +269,7 @@ object ContextComposer {
                     messageId = checkpoint.id.toString(),
                 ),
                 messages = listOf(checkpoint),
+                sourceTimestamp = checkpoint.contextTimestamp(),
             )
         }
         val recentItems = chunks.mapIndexed { index, chunk ->
@@ -267,6 +292,8 @@ object ContextComposer {
                     messageId = chunk.firstOrNull()?.id?.toString(),
                 ),
                 messages = chunk,
+                content = contextText(chunk.take(1)),
+                sourceTimestamp = chunk.firstOrNull()?.contextTimestamp(),
                 priority = if (required) 950 else ContextLayerKind.RECENT_RAW.retentionPriority,
                 insertionOrder = index,
                 required = required,
@@ -287,6 +314,8 @@ object ContextComposer {
                     messageId = user.id.toString(),
                 ),
                 messages = turn,
+                content = contextText(listOf(user)),
+                sourceTimestamp = user.contextTimestamp(),
                 required = true,
             )
         }

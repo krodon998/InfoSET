@@ -319,6 +319,18 @@ data class ContextBlockSnapshot(
     val tokenBudget: Int? = null,
     val items: List<ContextItemSnapshot> = emptyList(),
     val droppedCandidates: List<ContextDroppedItemSnapshot> = emptyList(),
+    val resolutions: List<ContextResolutionSnapshot> = emptyList(),
+)
+
+@Serializable
+data class ContextResolutionSnapshot(
+    val status: String,
+    val semanticKey: String,
+    val source: ContextProvenanceSnapshot,
+    val retainedSource: ContextProvenanceSnapshot,
+    val reason: String,
+    val savedTokens: Int,
+    val retainedInRequest: Boolean,
 )
 
 @Serializable

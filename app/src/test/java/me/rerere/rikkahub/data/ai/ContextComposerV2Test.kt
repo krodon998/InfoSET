@@ -9,6 +9,106 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContextComposerV2Test {
+    private fun claim(
+        id: String, kind: ContextLayerKind, text: String, priority: Int = 100,
+        time: Long? = null, key: String? = null, required: Boolean = false,
+    ): ContextItem {
+        val provenance = ContextProvenance(
+            when (kind) {
+                ContextLayerKind.RETRIEVED_EVIDENCE -> "conversation_archive"
+                ContextLayerKind.USER_PROFILE -> "memory_file"
+                else -> kind.name
+            }, id,
+        )
+        val type = when (kind) {
+            ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CURRENT_USER_MESSAGE -> ContextContentKind.RAW
+            ContextLayerKind.CHECKPOINT, ContextLayerKind.USER_PROFILE -> ContextContentKind.SUMMARY
+            ContextLayerKind.RUNTIME_STATE -> ContextContentKind.RUNTIME
+            ContextLayerKind.TOOL_CONTRACT -> ContextContentKind.TOOL
+            else -> ContextContentKind.RULE
+        }
+        val message = if (kind == ContextLayerKind.CURRENT_USER_MESSAGE) UIMessage.user(text) else UIMessage.system(text)
+        return ContextComposer.item(id = id, layer = kind, contentKind = type, source = id, selectionReason = "test",
+            provenance = provenance, messages = listOf(message), estimatedTokens = 10, content = text,
+            semanticKey = key ?: contextSemanticKey(text, provenance), priority = priority,
+            sourceTimestamp = time, required = required)
+    }
+
+    private fun compileClaims(items: List<ContextItem>, budget: Int = 200) = ContextComposer.compile(
+        items.groupBy { it.layer }.map { (kind, members) -> layer(kind, *members.toTypedArray()) }, budget,
+    )
+
+    @Test
+    fun `source authority and archive freshness precede retrieval score and transient input`() {
+        val current = claim("user", ContextLayerKind.CURRENT_USER_MESSAGE, "门牌：蓝", required = true)
+        val project = claim("project", ContextLayerKind.PROJECT_CONTEXT, "门牌：绿")
+        val newer = claim("new", ContextLayerKind.RETRIEVED_EVIDENCE, "门牌：红", time = 20)
+        val older = claim("old", ContextLayerKind.RETRIEVED_EVIDENCE, "门牌：橙", priority = 900, time = 10)
+        val stable = claim("profile", ContextLayerKind.USER_PROFILE, "门牌：白")
+        val summary = claim("checkpoint", ContextLayerKind.CHECKPOINT, "门牌：黑")
+        val runtime = claim("runtime", ContextLayerKind.RUNTIME_STATE, "门牌：灰", priority = 9999)
+        val tool = claim("tool", ContextLayerKind.TOOL_CONTRACT, "门牌：紫", priority = 9998)
+        val ordered = listOf(current, project, newer, older, stable, summary, runtime, tool)
+        for (i in 0..5) {
+            val candidates = ordered.drop(i)
+            for (input in listOf(candidates, candidates.reversed())) {
+                val result = compileClaims(input)
+                assertEquals(candidates.first().id, result.selectedItems.single().id)
+                assertEquals(10 * (candidates.size - 1), result.resolutions.sumOf { it.savedTokens })
+                assertTrue(result.resolutions.all { it.retained.id == candidates.first().id })
+                assertEquals(candidates.size - 1, result.resolutions.count { it.status == ContextResolutionStatus.DROPPED_CONFLICT })
+            }
+        }
+    }
+
+    @Test
+    fun `exact content merges once per source before budgeting and keeps style separate`() {
+        val rule = claim("project", ContextLayerKind.PROJECT_CONTEXT, "使用短句", key = "rule:a")
+        val copy = claim("memo", ContextLayerKind.USER_PROFILE, "使用短句", key = "memo:b")
+        val style = claim("style", ContextLayerKind.STYLE_PROFILE, "使用短句", key = "rule:a")
+        val another = claim("other", ContextLayerKind.USER_PROFILE, "留下独立事实")
+        val result = compileClaims(listOf(copy, rule, rule, style, another), budget = 30)
+        assertEquals(setOf("project", "style", "other"), result.selectedItems.map { it.id }.toSet())
+        assertEquals(3, result.selectedItems.size)
+        assertEquals(1, result.resolutions.count { it.status == ContextResolutionStatus.MERGED })
+        assertEquals(1, result.resolutions.count { it.status == ContextResolutionStatus.DROPPED_DUPLICATE })
+        assertEquals(20, result.resolutions.sumOf { it.savedTokens })
+        val trace = result.toSnapshots(emptyMap()).flatMap { it.resolutions }
+        assertEquals("project", trace.single { it.status == "merged" }.retainedSource.sourceId)
+        assertEquals("memo:b", trace.single { it.status == "merged" }.semanticKey)
+        assertTrue(trace.all { it.retainedInRequest })
+        assertFalse(trace.toString().contains("使用短句"))
+    }
+
+    @Test
+    fun `budgeted winners are distinguished from semantic decisions and disabled layers cannot win`() {
+        val high = claim("disabled", ContextLayerKind.PROJECT_CONTEXT, "key=one")
+        val active = claim("enabled", ContextLayerKind.USER_PROFILE, "key=two")
+        val result = ContextComposer.compile(listOf(layer(high.layer, high).copy(enabled = false),
+            layer(active.layer, active)), totalTokenBudget = 0)
+        assertEquals("enabled", result.resolutions.single().retained.id)
+        assertFalse(result.toSnapshots(emptyMap()).flatMap { it.resolutions }.single().retainedInRequest)
+        assertEquals(setOf("layer_disabled", "token_budget"), result.droppedCandidates.map { it.reason }.toSet())
+    }
+
+    @Test
+    fun `unrelated prose and questions preserve separate real turns and distinct tools`() {
+        val history = ContextComposer.historyLayers(listOf(UIMessage.user("继续"), UIMessage.assistant("好"),
+            UIMessage.user("继续")), minimumRecentTurns = 2)
+        val items = history.recentRaw.items + history.currentUserMessage.items
+        val result = compileClaims(items)
+        assertEquals(3, result.selectedItems.sumOf { it.messages.size })
+        val source = ContextProvenance("chat", "1")
+        assertEquals("fact:我的暗号", contextSemanticKey("我的暗号是蓝伞。", source))
+        assertFalse(contextSemanticKey("我的暗号是什么？", source).startsWith("fact:"))
+        assertFalse(contextSemanticKey("first=one\nsecond=two", source).startsWith("fact:"))
+        assertFalse(contextSemanticKey("https://example.com", source).startsWith("fact:"))
+        val tools = listOf("calendar", "email").map { name ->
+            claim(name, ContextLayerKind.TOOL_CONTRACT, "$name schema", key = "tool:$name")
+        }
+        assertEquals(2, compileClaims(tools).selectedItems.size)
+    }
+
     @Test
     fun `budget order keeps current raw core project tools evidence checkpoint then summary`() {
         val current = item("current", ContextLayerKind.CURRENT_USER_MESSAGE, 10, required = true)

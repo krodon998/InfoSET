@@ -469,6 +469,7 @@ class ChatRequestFactory(
                         layer = ContextLayerKind.CORE_BOND,
                         contentKind = ContextContentKind.SUMMARY,
                         source = "shared_state",
+                        content = turn.currentSharedState,
                         selectionReason = "active durable relationship state",
                         provenance = ContextProvenance("shared_state", assistant.id.toString()),
                         messages = listOf(message),
@@ -491,6 +492,8 @@ class ChatRequestFactory(
                         layer = ContextLayerKind.USER_PROFILE,
                         contentKind = ContextContentKind.SUMMARY,
                         source = "memory_file",
+                        content = file.content,
+                        sourceTimestamp = file.updatedAt,
                         selectionReason = "persisted user profile",
                         provenance = ContextProvenance(
                             sourceType = "memory_file",
@@ -523,6 +526,8 @@ class ChatRequestFactory(
                         layer = ContextLayerKind.STYLE_PROFILE,
                         contentKind = ContextContentKind.SUMMARY,
                         source = "memory/preferences.md",
+                            content = file.content,
+                            sourceTimestamp = file.updatedAt,
                         selectionReason = "persisted expression preferences",
                         provenance = ContextProvenance(
                             sourceType = "memory_file",
@@ -583,7 +588,7 @@ class ChatRequestFactory(
                     )
                 )
             }
-            activeProjectContext?.asContextText()?.takeIf(String::isNotBlank)?.let { projectPrompt ->
+            activeProjectContext?.copy(instructions = "")?.asContextText()?.takeIf(String::isNotBlank)?.let { projectPrompt ->
                 add(
                     ContextComposer.item(
                         id = "project:${activeProjectContext.projectId}",
@@ -597,6 +602,22 @@ class ChatRequestFactory(
                             conversationId = turn.conversationId.toString(),
                         ),
                         messages = listOf(UIMessage.system(projectPrompt).copy(isSynthetic = true)),
+                        insertionOrder = size,
+                    )
+                )
+            }
+            activeProjectContext?.instructions?.takeIf(String::isNotBlank)?.let { instructions ->
+                add(
+                    ContextComposer.item(
+                        id = "project-instructions:${activeProjectContext.projectId}",
+                        layer = ContextLayerKind.PROJECT_CONTEXT,
+                        contentKind = ContextContentKind.RULE,
+                        source = "conversation.projectContext.instructions",
+                        selectionReason = "active project instructions",
+                        provenance = ContextProvenance("project_instructions", activeProjectContext.projectId,
+                            conversationId = turn.conversationId.toString()),
+                        content = instructions,
+                        messages = listOf(UIMessage.system("<project_instructions>\n$instructions\n</project_instructions>").copy(isSynthetic = true)),
                         insertionOrder = size,
                     )
                 )
@@ -729,6 +750,8 @@ class ChatRequestFactory(
                         add(
                             ContextComposer.item(
                                 id = "atomic:${atom.id}",
+                                content = atom.statement,
+                                sourceTimestamp = atom.updatedAt,
                                 layer = ContextLayerKind.RETRIEVED_EVIDENCE,
                                 contentKind = ContextContentKind.SUMMARY,
                                 source = "memory_atom_recall",
@@ -776,6 +799,8 @@ class ChatRequestFactory(
             val relevance = toolRelevance(tool, currentQuery, turn.projectContext != null)
             ContextComposer.item(
                 id = "tool:${tool.name}",
+                semanticKey = "tool:${tool.name}",
+                content = schemaText + "\n" + prompt,
                 layer = ContextLayerKind.TOOL_CONTRACT,
                 contentKind = ContextContentKind.TOOL,
                 source = "active_tool_registry",

@@ -203,9 +203,14 @@ class ChatTimelineJourneyTest {
             ProviderSetting.OpenAI(name = "DeepSeek", models = listOf(deepSeek), apiKey = "fixture", baseUrl = url),
         )
         val original = "VILLASPRIG: seven blue umbrellas rest by the pool."
+        fun fact(text: String, day: Int) = UIMessage.user(text).copy(
+            createdAt = kotlinx.datetime.LocalDateTime(2025, 1, day, 12, 0),
+        )
         val source = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
             .copy(title = "旧聊天原文")
-            .updateCurrentMessages(listOf(UIMessage.user(original)) + (1..76).map { UIMessage.user("旧消息 $it") })
+            .updateCurrentMessages(listOf(
+                fact(original, 3), fact(original, 2), fact("VILLASPRIG: the old red scarf.", 1),
+            ) + (1..76).map { UIMessage.user("旧消息 $it") })
         val chat = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
             .copy(title = "模型切换验收", config = ConversationConfig(chatModelId = gpt.id))
             .updateCurrentMessages(listOf(UIMessage.assistant("Ready for a question.")))
@@ -247,6 +252,11 @@ class ChatTimelineJourneyTest {
                 awaitNode(reply)
                 compose.onNode(reply).performTouchInput { doubleClick() }
                 awaitNode(hasText("本轮上下文"))
+                val decisions = hasTestTag("context.resolutions.RETRIEVED_EVIDENCE")
+                compose.onNode(decisions).performScrollTo().performClick()
+                awaitNode(hasText("merged"))
+                awaitNode(hasText("dropped_conflict"))
+                compose.onNode(decisions).performClick()
                 val link = hasText("打开原聊天 · conversation_archive")
                 awaitNode(link)
                 compose.onNode(link).performScrollTo()

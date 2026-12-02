@@ -66,6 +66,9 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
+            --tests '*Context*Test' \
+            --tests '*Memory*Test' \
+            --tests '*Provider*Test' \
             --tests me.rerere.rikkahub.data.opening.OpeningSceneResolverTest \
             --tests me.rerere.rikkahub.data.datastore.SettingsStoreTest.openingPreferencesSurviveRestartAndOlderDataKeepsItsOtherFields \
             --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
@@ -117,6 +120,8 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigureConvertToTest \
             --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest
           ./gradlew :ai:testDebugUnitTest \
+            --tests '*Context*Test' \
+            --tests '*Provider*Test' \
             --tests me.rerere.ai.agent.AgentLoopTest \
             --tests me.rerere.ai.core.UsageCostTest \
             --tests me.rerere.ai.ui.UIMessageSerializationTest \

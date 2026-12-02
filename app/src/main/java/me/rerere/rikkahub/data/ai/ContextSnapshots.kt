@@ -4,9 +4,12 @@ import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.ai.ui.ContextDroppedItemSnapshot
 import me.rerere.ai.ui.ContextItemSnapshot
 import me.rerere.ai.ui.ContextProvenanceSnapshot
+import me.rerere.ai.ui.ContextResolutionSnapshot
 
-internal fun CompiledContext.toSnapshots(providerMappings: Map<String, String>): List<ContextBlockSnapshot> =
-    layers.sortedBy(ContextLayer::insertionOrder).map { layer ->
+internal fun CompiledContext.toSnapshots(providerMappings: Map<String, String>): List<ContextBlockSnapshot> {
+    val selected = selectedItems.mapTo(hashSetOf()) { it.layer to it.id }
+    val decisions = resolutions.groupBy { it.original.layer }
+    return layers.sortedBy(ContextLayer::insertionOrder).map { layer ->
         val dropped = droppedCandidates.filter { it.item.layer == layer.kind }
         ContextBlockSnapshot(
             kind = layer.kind.name,
@@ -18,6 +21,17 @@ internal fun CompiledContext.toSnapshots(providerMappings: Map<String, String>):
             enabled = layer.enabled,
             selectionReason = layer.selectionReason,
             tokenBudget = layer.tokenBudget,
+            resolutions = decisions[layer.kind].orEmpty().map { decision ->
+                ContextResolutionSnapshot(
+                    status = decision.status.label,
+                    semanticKey = decision.original.semanticKey,
+                    source = decision.original.provenance.toSnapshot(),
+                    retainedSource = decision.retained.provenance.toSnapshot(),
+                    reason = decision.reason,
+                    savedTokens = decision.savedTokens,
+                    retainedInRequest = (decision.retained.layer to decision.retained.id) in selected,
+                )
+            },
             items = layer.items.map { item ->
                 ContextItemSnapshot(
                     id = item.id,
@@ -46,6 +60,7 @@ internal fun CompiledContext.toSnapshots(providerMappings: Map<String, String>):
             },
         )
     }
+}
 
 private fun ContextProvenance.toSnapshot() = ContextProvenanceSnapshot(
     sourceType = sourceType,

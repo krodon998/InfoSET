@@ -38,8 +38,9 @@ class ProviderFixture(BaseHTTPRequestHandler):
         # Neither question nor the first reply contains the answer.
         match = re.search(r"<retrieved_archive_evidence>[^<]*source_message=[^\n]+[^<]*"
                           r"verbatim_excerpt:\nVILLASPRIG: ([^\n]+)\n</retrieved_archive_evidence>", prefix)
-        if not match:
-            return self.send_json({"error": "missing sourced archive excerpt"}, 422)
+        if (not match or prefix.count("verbatim_excerpt:\nVILLASPRIG:") != 1
+                or "the old red scarf" in prefix):
+            return self.send_json({"error": "expected exactly one current, sourced archive excerpt"}, 422)
         print(f"{self.path} {model}: sourced archive excerpt present")
         if model == "gpt-fixture":
             message = {"type": "message", "role": "assistant",

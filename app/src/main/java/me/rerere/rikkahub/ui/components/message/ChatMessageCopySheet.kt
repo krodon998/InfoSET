@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -264,6 +265,20 @@ internal fun ChatMessageCopySheet(
                                 navController.navigate(Screen.MemoryFile(memoryId, path))
                             },
                         )
+                    }
+                    if (block.resolutions.isNotEmpty()) {
+                        var expanded by remember(message.id, block.kind) { mutableStateOf(false) }
+                        val savedTokens = block.resolutions.sumOf { it.savedTokens }
+                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("context.resolutions.${block.kind}")) {
+                            Text("语义裁决 · ${block.resolutions.size} 项 · 预计节省 $savedTokens token")
+                        }
+                        if (expanded) block.resolutions.forEach { decision ->
+                            MessageDetailRow(decision.status, decision.semanticKey)
+                            MessageDetailRow("原来源", "${decision.source.sourceType} · ${decision.source.sourceId}")
+                            MessageDetailRow("保留来源", "${decision.retainedSource.sourceType} · ${decision.retainedSource.sourceId}")
+                            val sent = if (decision.retainedInRequest) "入选本轮" else "随后被预算裁剪"
+                            MessageDetailRow("裁决原因", "${decision.reason} · $sent · 预计节省 ${decision.savedTokens} token")
+                        }
                     }
                 }
 
