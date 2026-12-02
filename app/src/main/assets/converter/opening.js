@@ -900,12 +900,11 @@ function focusPass(source, clock, transfer) {
 const ORBIT_FRACTIONS = [-1, 0, 1, 2, 3, 4].map((n) => (0.4 + 0.3 * 2 ** n) / 5.2);
 const HOME_NODES = [
   // ring, angle (deg), gold — same order and values as SoftwareHomePage.kt homeNodes()
-  [4, -140, false],
-  [4, -40, false],
-  [4, 150, false],
-  [4, 30, false],
-  [5, 128, false],
-  [5, 52, true],
+  [4, -118, false],
+  [5, -38, true],
+  [3, 147, false],
+  [1, 22, false],
+  [2, -155, false],
 ];
 const REST_SPIN = 0.44,
   REST_BINARY = 0.62;

@@ -88,13 +88,10 @@ data class HomeNode(
     val orbit: HomeOrbit,
     val angleDeg: Float,
     val glyph: Glyph,
-    val gold: Boolean = false,
     val badgeCount: Int = 0,
     val onClick: () -> Unit,
-)
-
-enum class HomeOrbit(val radius: Float, val periodSeconds: Float) {
-    Chat(.43f, 66f), Memory(.57f, 88f), Moment(.71f, 112f), Mail(.85f, 144f), Habitat(1f, 180f),
+) {
+    val gold get() = orbit == HomeOrbit.Habitat
 }
 
 @Composable
@@ -151,17 +148,13 @@ fun HomeHero(
         val binary = HomeHeroSpec.RestBinary + clock * TAU / 160f
         val breath = sin(clock * TAU / 6f)
         val core = g.core * mix(1f, 1.63f, furniture) * (1f - (if (env.reducedMotion) 0f else .055f) * pressure)
-        val radii = remember(g.farR, furniture) {
-            val start = g.radii
-            listOf(start.first()) + HomeOrbit.entries.mapIndexed { i, orbit ->
-                mix(start[i + 1], g.farR * orbit.radius, furniture)
-            }
+        val planes = remember(g, furniture) {
+            HomeOrbit.entries.mapIndexed { i, orbit -> OrbitPlane(g, orbit, g.radii[i + 1], furniture) }
         }
-        val habitat = remember(nodes) { nodes.filter { it.orbit == HomeOrbit.Habitat }.sortedBy { it.angleDeg } }
-        val centers = nodes.map { node ->
-            val angle = node.angleDeg / 360f + (clock % node.orbit.periodSeconds) / node.orbit.periodSeconds
-            g.center.polar(radii[node.orbit.ordinal + 1], angle * TAU)
+        val planets = nodes.map { node ->
+            planes[node.orbit.ordinal].planet(node.angleDeg, clock)
         }
+        val byDepth = planets.indices.sortedBy { planets[it].depth }
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().height(heroTop + heroH)
                 .onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
@@ -183,20 +176,10 @@ fun HomeHero(
                     drawLine(faint, Offset(size.width - 22.dp.toPx(), heroTopPx), Offset(size.width - 22.dp.toPx(), size.height), .7.dp.toPx())
                     drawLine(p.lineFaint, Offset(g.center.x, colTop), Offset(g.center.x, g.bottom), .8.dp.toPx())
                     drawLine(p.lineFaint, Offset(0f, heroTopPx), Offset(size.width, heroTopPx), .8.dp.toPx())
-                    orbits(g, p, radii = radii, ink = mix(1f, .43f, furniture))
-                    tickRing(g.center, g.farR, p, micro = false)
-                    if (habitat.size == 2) {
-                        val radius = radii.last()
-                        val start = habitat.first().angleDeg
-                        val phase = (clock % HomeOrbit.Habitat.periodSeconds) * 360f / HomeOrbit.Habitat.periodSeconds
-                        drawArc(p.gold.copy(alpha = .42f * furniture), start + phase, habitat.last().angleDeg - start,
-                            false, Offset(g.center.x - radius, g.center.y - radius), Size(radius * 2, radius * 2),
-                            style = Stroke(1.dp.toPx()))
-                    }
-                    // orbit nodes
-                    nodes.forEachIndexed { i, node ->
-                        orbitNode(centers[i], p, if (node.gold) p.gold else p.accent, lit = 0f,
-                            size = if (node.gold) 4f else 4.8f)
+                    if (furniture < 1f) tickRing(g.center, g.farR, p, alpha = 1f - furniture)
+                    planes.forEach { it.drawTrack(this, p, front = false) }
+                    byDepth.filter { planets[it].depth < 0f }.forEach { i ->
+                        drawHomePlanet(planets[i], nodes[i].gold, p, furniture)
                     }
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = false)
                     drawOval(p.line2.copy(alpha = .5f), Offset(g.center.x - core * 1.84f, g.center.y - core * .71f),
@@ -208,6 +191,10 @@ fun HomeHero(
                         128f + pressure * 32f, false, Offset(g.center.x - rim, g.center.y - rim),
                         Size(2f * rim, 2f * rim),
                         style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
+                    planes.forEach { it.drawTrack(this, p, front = true) }
+                    byDepth.filter { planets[it].depth >= 0f }.forEach { i ->
+                        drawHomePlanet(planets[i], nodes[i].gold, p, furniture)
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().offset(y = statusInset).padding(horizontal = 22.dp, vertical = 4.dp)
@@ -235,7 +222,7 @@ fun HomeHero(
                         .semantics { contentDescription = "Aire 的核心 · 与 Aire 聊天" }
                 )
                 if (!large && furniture > 0f) {
-                    HomeOrbitLabels(nodes, centers, g.center, coreDp, heroTop, furniture)
+                    HomeOrbitLabels(nodes, planets, g.center, core, coreDp, heroTop, furniture)
                 }
             }
             if (large) {
@@ -323,7 +310,6 @@ private fun categoryOf(label: String) = when (label) {
     "信箱" -> "MAILBOX · 未来信"
     "栖所" -> "HABITAT · 生活痕迹"
     "记忆之宇" -> "UNIVERSE · 记忆"
-    "Daddy Home" -> "栖所地下 · DADDY HOME"
     "此刻" -> "MOMENT · 动态"
     else -> label
 }

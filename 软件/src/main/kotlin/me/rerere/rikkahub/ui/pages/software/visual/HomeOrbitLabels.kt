@@ -58,8 +58,9 @@ internal fun orbitLabelBounds(
 
 @Composable
 internal fun HomeOrbitLabels(
-    nodes: List<HomeNode>, centers: List<Offset>, core: Offset, coreDiameter: Dp, top: Dp, reveal: Float,
+    nodes: List<HomeNode>, planets: List<HomePlanet>, core: Offset, coreRadius: Float, coreDiameter: Dp, top: Dp, reveal: Float,
 ) {
+    val centers = planets.map { it.position }
     val ink = Infoset.palette.line2
     Layout(content = {
         nodes.forEach { Canvas(Modifier) { drawLine(ink, Offset.Zero, Offset(size.width, 0f), .7.dp.toPx()) } }
@@ -105,7 +106,10 @@ internal fun HomeOrbitLabels(
                         alpha = visibility
                         translationY = (1f - visibility) * 7.dp.toPx()
                     }
-                    dots[i].place((dot.x - dots[i].width / 2).roundToInt(), (dot.y - dots[i].height / 2).roundToInt(), zIndex = 1f)
+                    if (planets[i].depth >= 0f || (dot - core).getDistance() > coreRadius) {
+                        dots[i].place((dot.x - dots[i].width / 2).roundToInt(),
+                            (dot.y - dots[i].height / 2).roundToInt(), zIndex = 2f + planets[i].depth)
+                    }
                 }
             }
         }

@@ -58,7 +58,6 @@ fun HomeSample(moments: List<MomentUi> = sampleMoments, composing: Boolean = fal
         HomeNode("03", "此刻", HomeOrbit.Moment, 147f, Glyph.Moment) {},
         HomeNode("04", "叙说", HomeOrbit.Chat, 22f, Glyph.River) {},
         HomeNode("05", "记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral) {},
-        HomeNode("06", "Daddy Home", HomeOrbit.Habitat, 35f, Glyph.Core, gold = true) {},
     )
     InfosetHomeScreen(
         list = list,
@@ -72,7 +71,6 @@ fun HomeSample(moments: List<MomentUi> = sampleMoments, composing: Boolean = fal
             Triple(nodes[2], "今天 2 条", "最近 · 隐 · 08:17"),
             Triple(nodes[3], "主线时间河", "继续上次的对话"),
             Triple(nodes[4], "星系与原子记忆", null),
-            Triple(nodes[5], "身份 · 能力 · 执行", "3 项授权有效"),
         ),
         caption = "AIRE · ACTIVE · SINCE 08:31",
         moments = moments,
