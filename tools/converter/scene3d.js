@@ -111,18 +111,28 @@ function makeSky(weather) {
         },
         sun: { value: V3(-0.16, 0.22, -1).normalize() },
         caseLight: { value: 0 },
+        storm: { value: 0 },
+        skyTime: { value: 0 },
         sunDisc: { value: night || wet || weather === "snowdawn" ? .04 : 1 },
         caseCenter: { value: V3(0, 3, 0) },
         sunColor: { value: new T.Color(night ? "#a8c6f3" : "#ffdda5") },
       },
       vertexShader:
         "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc;uniform vec3 caseCenter;
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc,storm,skyTime;uniform vec3 caseCenter;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
    float clouds=noise(p)*.56+noise(p*2.2)*.25+noise(p*5.)*.12+noise(p*11.)*.07;
    vec3 c=mix(low,high,smoothstep(-.05,.76,d.y));c=mix(c,low*1.13,.38*smoothstep(.45,.75,clouds));
+   if(storm>0.) {
+     vec2 drift=vec2(skyTime*.019,skyTime*.007);
+     vec2 layer=d.xz/(.28+max(-.08,d.y))*1.6+drift;
+     float warp=noise(layer*.73);
+     float mantle=.55*noise(layer+warp)+.29*noise(2.13*layer+warp)+.16*noise(4.67*layer);
+     vec3 cloud=mix(vec3(.025,.051,.105),vec3(.19,.34,.49),smoothstep(.24,.76,mantle));
+     c=mix(c,cloud,storm*(.60+.40*smoothstep(-.23,.18,d.y)));
+   }
    float s=dot(d,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
    vec2 uv=gl_FragCoord.xy;
    float back=exp(-3.8*abs(d.y+.12));float glow=pow(max(0.,dot(d,normalize(vec3(-.46,-.08,-1.)))),12.);
@@ -130,6 +140,7 @@ function makeSky(weather) {
    vec3 ray=normalize(direction-cameraPosition),aim=normalize(caseCenter-cameraPosition);
    float h0=exp(-16.*max(0.,1.-dot(ray,aim)));
    gallery=mix(vec3(.010,.023,.035),gallery,.44+.34*h0)+vec3(.11,.16,.15)*h0*h0;
+   gallery=mix(gallery,gallery*vec3(.48,.76,1.26)+vec3(.003,.006,.026),storm*.85);
    gallery+=clouds*.012+(hash(uv)-.5)*.005;
    gl_FragColor=vec4(mix(c,gallery,caseLight),1.);
    #include <colorspace_fragment>
@@ -769,6 +780,17 @@ function updateTheme(st, weather) {
     st.bakeWeight.value = 0.62;
   }
   st.airDensity = conditionsFor(weather).fog;
+  if (st.spec?.framingFocus) {
+    // A wider site needs a longer visibility range. Keep the front glazing
+    // and warm lamps legible, and let the distant ridges dissolve in rain.
+    st.airDensity *= .51;
+    if (rain || night) st.scene.fog.color.set("#3d587b");
+    st.sky.material.uniforms.storm.value=conditionsFor(weather).rain;
+    if (rain || night) {
+      st.hemi.color.set("#b1d6ff");st.hemi.intensity=night?1.03:1.51;
+      st.sun.color.set("#c2e0ff");st.sun.intensity=night?.69:1.24;
+    }
+  }
   st.weather = weather;
 }
 async function load(place, weather, trace, image) {
@@ -889,6 +911,9 @@ async function load(place, weather, trace, image) {
     screenW: 0,
     screenH: 0,
     spec, legacy, low, kit,
+    focus: spec?.framingFocus ? V3(...spec.framingFocus) : target,
+    // Bound the physical prism at every aspect ratio, including the close view.
+    maxScale: spec?.clearRadius ? spec.clearRadius / Math.hypot(.99,.52,.99) : Infinity,
     collision: cameraObstacles(model, shelter, target),
   };
   if (place === "lodge" && !low) creekDetails(st);
@@ -1002,8 +1027,8 @@ function resize(st, w, h, d) {
         .project(st.camera).x,
   );
   scale *= 0.46 / (Math.max(...scaled) - Math.min(...scaled));
-  st.scale = scale;
-  st.prism.scale.setScalar(scale);
+  st.scale = Math.min(scale,st.maxScale);
+  st.prism.scale.setScalar(st.scale);
   st.prism.updateMatrixWorld(true);
   if (!st.low && st.water) st.reflection.setSize(
     Math.min(384, Math.round(w * 0.72)),
@@ -1042,9 +1067,9 @@ function draw(
     Math.abs(azimuth) < 1e-5 && Math.abs(elevation) < 1e-5 && world === 0,
   );
   camera.lookAt(
-    target.x,
-    target.y - world * 0.1,
-    target.z - world * 0.75 - bend * 0.5,
+    st.focus.x,
+    st.focus.y - world * 0.1,
+    st.focus.z - world * 0.75 - bend * 0.5,
   );
   camera.updateMatrixWorld(true);
   frameDiorama(st, clock, world, azimuth, elevation);
@@ -1058,6 +1083,7 @@ function draw(
   pos.needsUpdate = true;
   st.paper.geometry.computeVertexNormals();
   st.waveTime.value = clock;
+  st.sky.material.uniforms.skyTime.value=localClock(environment,24);
   animateAir(st, environment);
   st.kit.tick(environment);
   for(const image of st.images) image.material.opacity = ghost * .52;

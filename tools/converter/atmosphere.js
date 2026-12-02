@@ -28,8 +28,9 @@ export function makeAtmosphere(stage) {
     drops = new Float32Array(count * 6),
     flecks = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
-    let x = stage.target.x + (rand(i, 1) - 0.5) * 17,
-      z = stage.target.z + (rand(i, 2) - 0.48) * 19;
+    const spread = stage.spec?.builtFoundation ? 1.38 : 1;
+    let x = stage.target.x + (rand(i, 1) - 0.5) * 17 * spread,
+      z = stage.target.z + (rand(i, 2) - 0.48) * 19 * spread;
     const floor = rainFloor(stage.collision, x, z);
     meta.push({
       x,
@@ -231,11 +232,12 @@ export function animateAir(st, time) {
             ? 3.75 - floor
             : after
               ? 2.25
-              : 6.9,
+              : st.spec?.builtFoundation ? Math.max(1,st.target.y + st.spec.frame[3] - floor) : 6.9,
         fall = after ? 1.65 : storm ? 5.2 : 3.6;
       const v = (seed + 10 - (((t * fall * rate) / height) % 1)) % 1,
         y = floor + 0.09 + v * height;
-      const slant = after ? 0 : storm ? 0.08+.14*seed : 0.027,
+      const gust = st.spec?.builtFoundation ? 1.13+.29*Math.sin(1.88*t-.4)+.17*Math.sin(3.71*t+.6) : 1;
+      const slant = after ? 0 : storm ? (.08+.14*seed)*gust : 0.027,
         len = after ? 0.052 : storm ? .15+.38*seed : 0.17;
       drops.set(
         [
@@ -259,7 +261,7 @@ export function animateAir(st, time) {
           x +
             Math.sin(t * (wind ? 1.8 : 0.75) + i) * drift +
             (wind ? Math.sin(t * 0.6 + i) * 1.15 : 0),
-          floor + 0.16 + v * (snow ? 4.5 : wind ? 2.4 : 2.1),
+          floor + 0.16 + v * (snow && st.spec?.builtFoundation ? st.target.y + st.spec.frame[3] - floor : snow ? 4.5 : wind ? 2.4 : 2.1),
           z + Math.cos(t * 0.61 + i) * drift,
         ],
         i * 3,

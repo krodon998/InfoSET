@@ -58,7 +58,7 @@ export function makeDiorama(st) {
   const mount = new T.Group();
   st.scene.add(mount);
   // The exposed section follows local geology instead of closing the case with a flat box.
-  const bottom = st.spec && !st.legacy ? -.66 : center.y - half,
+  const bottom = st.spec?.builtFoundation ? center.y - half : st.spec && !st.legacy ? -.66 : center.y - half,
     top = Math.max(bottom + 0.17, -0.16),
     h = top - bottom;
   const base = new T.Mesh(
@@ -82,6 +82,7 @@ export function makeDiorama(st) {
     }),
   );
   base.position.set(center.x, bottom + h / 2 - 0.012, center.z);
+  base.visible = !st.spec?.builtFoundation;
   mount.add(base);
   const edges = new T.EdgesGeometry(
     new T.BoxGeometry(half * 2, half * 2, half * 2),
@@ -229,8 +230,8 @@ export function frameDiorama(st, clock, world, azimuth, elevation) {
   box.pivot.lerpVectors(st.target, center, t);
   st.prism.position.copy(box.pivot);
   if (t > 0) {
-    const theta = 0.48 - azimuth,
-      pitch = Math.max(0.07, Math.min(1.22, 0.47 + elevation));
+    const theta = (st.spec?.displayAzimuth ?? 0.48) - azimuth,
+      pitch = Math.max(0.07, Math.min(1.22, (st.spec?.displayPitch ?? 0.47) + elevation));
     const aspect = st.camera.aspect,
       tang = Math.tan((st.camera.fov * Math.PI) / 360);
     const dist = half * (1.6 + 1.33 / Math.min(tang, tang * aspect));
@@ -243,7 +244,7 @@ export function frameDiorama(st, clock, world, azimuth, elevation) {
       .multiplyScalar(dist)
       .add(center);
     st.camera.position.lerp(box.eye, t);
-    st.camera.lookAt(box.pivot);
+    st.camera.lookAt(box.eye.lerpVectors(st.focus, center, t));
     st.camera.updateMatrixWorld(true);
     // The display angle changes, but the selectable object keeps its product size.
     const v = box.eye
@@ -251,7 +252,7 @@ export function frameDiorama(st, clock, world, azimuth, elevation) {
       .applyMatrix4(st.camera.matrixWorldInverse);
     const width = 2 * Math.abs(v.z) * tang * aspect;
     const extent = 2 * 0.99 * (Math.cos(0.05) + Math.sin(0.05));
-    const desired = Math.min((width * 0.223) / extent, half * 0.52);
+    const desired = Math.min((width * 0.223) / extent, half * 0.52, st.maxScale);
     st.prism.scale.setScalar(T.MathUtils.lerp(st.scale, desired, t));
   } else st.prism.scale.setScalar(st.scale);
   st.prism.updateMatrixWorld(true);

@@ -10,6 +10,10 @@ const shapes = {
   rock: new T.DodecahedronGeometry(.5), tube: new T.CylinderGeometry(.5,.5,1,12),
   cone: new T.ConeGeometry(.5,1,10), ring: new T.TorusGeometry(.45,.055,6,20),
 };
+const mobileShapes = {
+  ...shapes, oval:new T.SphereGeometry(.5,7,4), tube:new T.CylinderGeometry(.5,.5,1,7),
+  cone:new T.ConeGeometry(.5,1,6), ring:new T.TorusGeometry(.45,.055,4,10),
+};
 const up = new T.Vector3(0,1,0);
 export const v = (a) => new T.Vector3(...a);
 export const fract = (n) => n - Math.floor(n);
@@ -49,7 +53,8 @@ export class Workshop {
     return this.materials[finish] = new T.MeshStandardMaterial(opts);
   }
   part(shape, at, size, color, finish="dry", parent=this.root, rotation=[0,0,0]) {
-    const geo = shapes[shape].index ? shapes[shape].toNonIndexed() : shapes[shape].clone();
+    const source = (this.compact && this.low ? mobileShapes : shapes)[shape];
+    const geo = source.index ? source.toNonIndexed() : source.clone();
     geo.deleteAttribute("uv");
     const quat = rotation.isQuaternion ? rotation : new T.Quaternion().setFromEuler(new T.Euler(...rotation));
     geo.applyMatrix4(new T.Matrix4().compose(v(at),quat,v(size)));
@@ -79,6 +84,25 @@ export class Workshop {
     light.position.fromArray(at); this.root.add(light); this.lights.push(light);
   }
   finish(target) {
+    if (this.compact && this.low) {
+      const moving=new Set(this.motions.map(m=>m.node));
+      this.root.updateMatrixWorld(true);
+      const fixed=this.batches.get(this.root) || new Map();
+      this.batches.set(this.root,fixed);
+      // Bake the static frames of nested glazing into the house. Their child
+      // rain streaks, and every assembly with a moving ancestor, keep local space.
+      for(const [parent,batches] of this.batches) {
+        if(parent===this.root) continue;
+        let ancestor=parent;
+        while(ancestor && !moving.has(ancestor)) ancestor=ancestor.parent;
+        if(ancestor) continue;
+        for(const [finish,parts] of batches) {
+          if(!fixed.has(finish)) fixed.set(finish,[]);
+          for(const g of parts) fixed.get(finish).push(g.applyMatrix4(parent.matrixWorld));
+        }
+        this.batches.delete(parent);
+      }
+    }
     for(const [parent,batches] of this.batches) for(const [kind,parts] of batches) {
       const geo=mergeGeometries(parts);
       const mesh=new T.Mesh(geo,this.material(kind));
@@ -110,9 +134,9 @@ export function cup(k,x,y,z,parent=k.root) {
   k.part("tube",[x,y+.201,z],[.143,.008,.143],"#71513a","wet",parent);
   k.part("ring",[x+.101,y+.116,z],[.10,.13,.09],cream,"dry",parent);
 }
-export function panes(k,at,w,h,angle=0,parent=k.root) {
+export function panes(k,at,w,h,angle=0,parent=k.root,glassColor="#9acdd2") {
   const g=k.group("glazing",at,parent); g.rotation.y=angle;
-  k.box([0,h/2,0],[w,h,.025],"#9acdd2","glass",g);
+  k.box([0,h/2,0],[w,h,.025],glassColor,"glass",g);
   const count=Math.ceil(w/1.35);
   for(let i=0;i<=count;i++) k.box([-w/2+w*i/count,h/2,0],[.045,h+.04,.07],dark,"metal",g);
   for(const y of [0,h]) k.box([0,y,0],[w,.055,.07],dark,"metal",g);
@@ -159,9 +183,10 @@ export function eaves(k,at,w,h,angle=0) {
   if(k.climate.rain===0) return;
   const rail=k.group("runoff",at); rail.rotation.y=angle;
   const n=Math.max(4,Math.round(w*(k.low?4:9)*k.climate.rain));
-  for(let band=0;band<3;band++){
+  const bands=k.compact && k.low ? 1 : 3;
+  for(let band=0;band<bands;band++){
     const flow=k.group("falling-water",[0,0,0],rail);
-    for(let i=band;i<n;i+=3) {
+    for(let i=band;i<n;i+=bands) {
       const x=w*((i+.5)/n-.5),length=(.2+.65*fract(i*.683+.24))*h*k.climate.rain;
       k.part("oval",[x,-length*.5,0],[.022+.013*fract(i*.44),length,.021],"#afd3db","drop",flow);
       k.part("oval",[x,-length-.13,0],[.031,.075,.031],"#d1e2df","drop",flow);
