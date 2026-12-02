@@ -211,6 +211,29 @@ class ConversationConfigTest {
     }
 
     @Test
+    fun `style mode is snapshotted and project scope stays conversation local`() {
+        val style = StyleProfileOverride(warmth = 0.9f, verbosity = 0.2f)
+        val project = ProjectContext(
+            projectId = "infoset",
+            instructions = "Only active in this project",
+            taskStyleOverride = StyleProfileOverride(directness = 1f),
+        )
+        val styledAssistant = assistant.copy(styleProfileOverride = style)
+        val started = conversation(styledAssistant).bindConfig(settings(styledAssistant))
+        val projectConversation = started.copy(config = started.config?.copy(projectContext = project))
+
+        val updated = projectConversation.withAssistantUpdate(
+            settings(styledAssistant).getAssistantOf(projectConversation).copy(reasoningLevel = ReasoningLevel.LOW),
+            settings(styledAssistant),
+        )
+        val ordinaryConversation = conversation(styledAssistant).bindConfig(settings(styledAssistant))
+
+        assertEquals(style, updated.config?.styleProfileOverride)
+        assertEquals(project, updated.config?.projectContext)
+        assertNull(ordinaryConversation.config?.projectContext)
+    }
+
+    @Test
     fun `switching model follows the new model's built-in search`() {
         val bound = conversation().bindConfig(settings())
         val updated = settings().getAssistantOf(bound).copy(chatModelId = modelB.id)

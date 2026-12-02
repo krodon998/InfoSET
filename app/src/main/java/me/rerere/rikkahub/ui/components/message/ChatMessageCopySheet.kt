@@ -41,13 +41,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
@@ -62,6 +65,7 @@ internal fun ChatMessageCopySheet(
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
+    val navController = LocalNavController.current
     val settings = LocalSettings.current
     val modelName = remember(settings.providers, message.modelId, message.modelSnapshot) {
         settings.findModelById(message.modelId)?.let { it.displayName.ifBlank { it.modelId } }
@@ -197,8 +201,70 @@ internal fun ChatMessageCopySheet(
                 details.estimatedCostMicros?.let {
                     MessageDetailRow("估算费用", "$" + "%.6f".format(Locale.US, it / 1_000_000.0).trimEnd('0').trimEnd('.'))
                 }
-                details.contextBlocks.forEach { block ->
-                    MessageDetailRow("Context · ${block.kind}", "${block.estimatedTokens} token · ${block.messageCount} 条")
+                if (details.contextBlocks.isNotEmpty()) {
+                    Text("本轮上下文", style = MaterialTheme.typography.titleMedium)
+                }
+                details.contextBlocks.sortedBy { it.insertionOrder }.forEach { block ->
+                    MessageDetailRow(
+                        "#${block.insertionOrder} · ${block.kind}",
+                        "${block.estimatedTokens} token · ${block.source.ifBlank { "legacy" }} · ${if (block.enabled) "启用" else "停用"}",
+                    )
+                    if (block.selectionReason.isNotBlank()) {
+                        MessageDetailRow("入选原因", block.selectionReason)
+                    }
+                    block.items.forEach { item ->
+                        MessageDetailRow(
+                            "↳ ${item.contentKind} · #${item.insertionOrder}",
+                            buildString {
+                                append("${item.estimatedTokens} token · ${item.source}")
+                                item.relevance?.let { append(" · relevance ${"%.2f".format(Locale.US, it)}") }
+                                item.providerTarget?.let { append(" · $it") }
+                            },
+                        )
+                        MessageDetailRow("为什么", item.selectionReason)
+                        ContextSourceButton(
+                            provenance = item.provenance,
+                            onOpenChat = { source ->
+                                onDismissRequest()
+                                navController.replaceAppSurface(
+                                    Screen.Chat(
+                                        id = source.conversationId.orEmpty(),
+                                        nodeId = source.nodeId,
+                                        messageId = source.messageId,
+                                        partId = source.partId,
+                                    )
+                                )
+                            },
+                            onOpenFile = { memoryId, path ->
+                                onDismissRequest()
+                                navController.navigate(Screen.MemoryFile(memoryId, path))
+                            },
+                        )
+                    }
+                    block.droppedCandidates.forEach { dropped ->
+                        MessageDetailRow(
+                            "裁剪 · ${dropped.layer}",
+                            "${dropped.estimatedTokens} token · ${dropped.reason} · ${dropped.source}",
+                        )
+                        ContextSourceButton(
+                            provenance = dropped.provenance,
+                            onOpenChat = { source ->
+                                onDismissRequest()
+                                navController.replaceAppSurface(
+                                    Screen.Chat(
+                                        id = source.conversationId.orEmpty(),
+                                        nodeId = source.nodeId,
+                                        messageId = source.messageId,
+                                        partId = source.partId,
+                                    )
+                                )
+                            },
+                            onOpenFile = { memoryId, path ->
+                                onDismissRequest()
+                                navController.navigate(Screen.MemoryFile(memoryId, path))
+                            },
+                        )
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
@@ -232,6 +298,31 @@ internal fun ChatMessageCopySheet(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextSourceButton(
+    provenance: ContextProvenanceSnapshot,
+    onOpenChat: (ContextProvenanceSnapshot) -> Unit,
+    onOpenFile: (memoryId: String, path: String) -> Unit,
+) {
+    val fileRef = provenance.fileRef
+    when {
+        !provenance.conversationId.isNullOrBlank() -> {
+            TextButton(onClick = { onOpenChat(provenance) }) {
+                Text("打开原聊天 · ${provenance.sourceType}")
+            }
+        }
+        !fileRef.isNullOrBlank() && '|' in fileRef -> {
+            TextButton(
+                onClick = {
+                    onOpenFile(fileRef.substringBefore('|'), fileRef.substringAfter('|'))
+                },
+            ) {
+                Text("打开原文件 · ${fileRef.substringAfter('|')}")
             }
         }
     }
