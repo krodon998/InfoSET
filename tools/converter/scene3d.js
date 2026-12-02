@@ -998,6 +998,7 @@ async function load(place, weather, trace, image) {
 function resize(st, w, h, d) {
   const r = renderer;
   if (!st || (st.screenW === w && st.screenH === h && st.dpr === d)) return;
+  if (st.camera.view?.enabled) st.camera.clearViewOffset();
   st.screenW = w;
   st.screenH = h;
   st.dpr = d;
@@ -1037,7 +1038,7 @@ function resize(st, w, h, d) {
 }
 function draw(
   st,
-  { w, h, d, azimuth, elevation, clock, environment = clock, world, solid, ghost, point },
+  { w, h, d, azimuth, elevation, inspectView, clock, environment = clock, world, solid, ghost, point },
 ) {
   resize(st, w, h, d);
   const r = renderer,
@@ -1073,6 +1074,12 @@ function draw(
   );
   camera.updateMatrixWorld(true);
   frameDiorama(st, clock, world, azimuth, elevation);
+  // Crop the perspective frustum, keeping the physical prism and the safe
+  // orbit fixed. Hit testing projects through this same camera after drawing.
+  if (inspectView?.zoom > 1 && world < 1) {
+    const blend=1-world, span=1-blend*(1-1/inspectView.zoom);
+    camera.setViewOffset(w,h,w*inspectView.left*blend,h*inspectView.top*blend,w*span,h*span);
+  } else if (camera.view?.enabled) camera.clearViewOffset();
   const pos = st.paper.geometry.attributes.position;
   const lift = 0.13 * smooth((clock - 0.62) / 0.86);
   for (let i = 0; i < pos.count; i++) {

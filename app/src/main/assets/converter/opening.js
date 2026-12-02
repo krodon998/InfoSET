@@ -364,6 +364,7 @@ let worldYaw = 0,
   shot = null,
   stage = null,
   loadId = 0;
+const inspectView = { zoom: 1, left: 0, top: 0 };
 
 const seeds = Array.from({ length: 185 }, () => [
   random(),
@@ -1539,6 +1540,7 @@ function frame(ms) {
       w: W,
       h: H,
       d: D,
+      inspectView,
       azimuth: yaw + 0.53 + worldYaw * world,
       elevation: pitch - 0.44 + worldPitch * world,
       clock,
@@ -1686,6 +1688,19 @@ const pointers = new Map();
 let drag = null,
   lastTap = null,
   hold = 0;
+// The image coordinate beneath the starting midpoint follows the fingers.
+function pinchStart() {
+  const [a, b] = [...pointers.values()];
+  const view = inspectView;
+  drag = {
+    pinch: true, length: Math.max(1, dist(a,b)), zoom: view.zoom,
+    anchorX: view.left + (a[0]+b[0]) / (2*W*view.zoom),
+    anchorY: view.top + (a[1]+b[1]) / (2*H*view.zoom),
+  };
+  lastTap = null;
+  edgeScrub = 0;
+  wake();
+}
 function contactDown(e) {
   touched = true;
   if (phase === "landing") {
@@ -1693,18 +1708,14 @@ function contactDown(e) {
     drag = { world: true, x: e.clientX, y: e.clientY };
     return;
   }
-  if (phase !== "inspect") return;
+  if (phase !== "inspect" && phase !== "birth") return;
   const p = [e.clientX, e.clientY];
   pointers.set(e.pointerId, p);
-  if (pointers.size === 2) {
-    const [a, b] = [...pointers.values()];
-    drag = {
-      pinch: true,
-      length: dist(a, b),
-      face: pointOnFace((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
-    };
+  if (pointers.size >= 2) {
+    if (pointers.size === 2) pinchStart();
     return;
   }
+  if (phase === "birth") return;
   drag = { start: p, prev: p, geo: nearGeometry(...p), type: "" };
 }
 function contactMove(e) {
@@ -1725,24 +1736,27 @@ function contactMove(e) {
   pointers.set(e.pointerId, p);
   if (drag.pinch) {
     const [a, b] = [...pointers.values()];
-    if (
-      a &&
-      b &&
-      drag.face !== undefined &&
-      dist(a, b) > drag.length * 1.18 + 4
-    )
-      begin("face", drag.face);
+    if (a && b) {
+      const zoom = clamp(drag.zoom * dist(a,b) / drag.length, 1, 5);
+      const limit = 1 - 1/zoom;
+      inspectView.zoom = zoom;
+      inspectView.left = clamp(drag.anchorX - (a[0]+b[0])/(2*W*zoom), 0, limit);
+      inspectView.top = clamp(drag.anchorY - (a[1]+b[1])/(2*H*zoom), 0, limit);
+      wake();
+    }
     return;
   }
   const dx = p[0] - drag.start[0],
     dy = p[1] - drag.start[1],
     len = Math.hypot(dx, dy),
     edge = drag.geo.edge;
-  if (!drag.type && len > 5)
+  if (!drag.type && len > 5) {
+    lastTap = null;
     drag.type =
       edge && Math.abs(dx * edge.ax + dy * edge.ay) > len * 0.83
         ? "edge"
         : "orbit";
+  }
   if (drag.type === "edge") {
     const v = dx * edge.ax + dy * edge.ay;
     slideForward = v >= 0;
@@ -1758,6 +1772,17 @@ function contactMove(e) {
 }
 function contactUp(e) {
   clearTimeout(hold);
+  if (drag?.pinch) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (pointers.size >= 2) pinchStart();
+    else {
+      const next = pointers.values().next().value;
+      // A remaining finger can orbit immediately. Its lift is never a tap.
+      drag = next && phase === "inspect"
+        ? { start:next, prev:next, geo:{}, type:"orbit" } : null;
+    }
+    return;
+  }
   // Android can coalesce the last moves. The release carries the actual end
   // position, including the final distance along the edge selected on down.
   if (phase === "inspect" && pointers.has(e.pointerId) && drag?.geo?.edge &&
@@ -1792,6 +1817,7 @@ function cancelContacts() {
   clearTimeout(hold);
   drag = null;
   pointers.clear();
+  lastTap = null;
   edgeScrub = 0;
   wake();
 }
@@ -1853,6 +1879,7 @@ addEventListener("visibilitychange", () => {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     clearTimeout(hold);
+    lastTap = null;
     drag = null;
     pointers.clear();
     edgeScrub = 0;
@@ -1922,6 +1949,7 @@ function changeGift(next) {
   lastTap = null;
   yaw = -0.53;
   pitch = 0.44;
+  Object.assign(inspectView, {zoom:1, left:0, top:0});
   worldYaw = worldPitch = edgeScrub = 0;
   pointers.clear();
   void loadGift();
