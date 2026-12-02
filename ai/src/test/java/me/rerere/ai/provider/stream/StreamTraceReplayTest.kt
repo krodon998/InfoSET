@@ -497,6 +497,16 @@ class StreamTraceReplayTest {
                         put("title", annotation.title)
                         put("url", annotation.url)
                     })
+                    is UIMessageAnnotation.MessageLifecycle -> add(buildJsonObject {
+                        put("type", "message_lifecycle")
+                        put("state", annotation.state.name)
+                    })
+                    is UIMessageAnnotation.MessageRevision -> add(buildJsonObject {
+                        put("type", "message_revision")
+                        put("originalPartCount", annotation.originalParts.size)
+                        put("previousDisplayCount", annotation.previousDisplayParts.size)
+                        put("revisedAtEpochMillis", annotation.revisedAtEpochMillis)
+                    })
                     is UIMessageAnnotation.ReplyReference -> add(buildJsonObject {
                         put("type", "reply_reference")
                         put("targetMessageId", annotation.targetMessageId.toString())

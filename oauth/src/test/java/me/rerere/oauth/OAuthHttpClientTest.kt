@@ -201,9 +201,9 @@ class OAuthHttpClientTest {
     }
 
     @Test
-    fun `device token exposes GitHub error description returned with http 200`() = runTest {
+    fun `device token reports a denial without echoing a private error description`() = runTest {
         val client = deviceTokenClient(
-            200 to """{"error":"access_denied","error_description":"The user cancelled"}""",
+            200 to """{"error":"access_denied","error_description":"fixture-private-response"}""",
             requests = mutableListOf(),
         )
 
@@ -212,7 +212,7 @@ class OAuthHttpClientTest {
         }.exceptionOrNull() as OAuthHttpClient.DeviceAuthorizationException
 
         assertEquals("access_denied", error.error)
-        assertEquals("The user cancelled", error.message)
+        assertEquals("Authorization was denied", error.message)
     }
 
     @Test

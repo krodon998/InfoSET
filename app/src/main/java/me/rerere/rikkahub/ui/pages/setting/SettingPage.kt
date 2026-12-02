@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
@@ -136,7 +137,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 colors = CustomColors.topBarColors
             )
         },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.testTag("settings.root").nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor
     ) { innerPadding ->
         LazyColumn(
@@ -531,6 +532,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.AUTONOMOUS_ACTIVITY -> Screen.AutonomousActivity
         SettingDestination.APPS_SERVICES -> Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
         SettingDestination.DISPLAY_BRIGHTNESS -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
+        SettingDestination.OPENING_SCENE -> Screen.InfoOsSetting(InfoOsSettingSection.OPENING_SCENE.name)
         SettingDestination.FONT -> Screen.InfoOsSetting(InfoOsSettingSection.FONT.name)
         SettingDestination.HOME_DOCK -> Screen.InfoOsSetting(InfoOsSettingSection.HOME_DOCK.name)
         SettingDestination.DESKTOP_FOLDERS -> Screen.InfoOsSetting(InfoOsSettingSection.DESKTOP_FOLDERS.name)

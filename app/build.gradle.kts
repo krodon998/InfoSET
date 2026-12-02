@@ -316,6 +316,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.room.paging)
     baselineProfile(project(":app:baselineprofile"))
+    implementation(libs.zip4j)
     ksp(libs.androidx.room.compiler)
 
     // Paging3

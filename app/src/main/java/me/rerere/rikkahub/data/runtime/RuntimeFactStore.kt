@@ -70,6 +70,10 @@ data class RuntimeTaskCostSummary(
     val hasUnknownCost: Boolean,
 )
 
+fun interface RuntimeUsageLink {
+    suspend fun linkUsage(attemptId: String, usageRecordId: Long, estimatedCostMicros: Long?, billingSource: RuntimeBillingSource)
+}
+
 /**
  * Durable safe call facts. No prompts, tool arguments, credentials or Vault bodies are written here.
  * The auxiliary table lives in the same SQLite file as UsageRecord, so normal DB backup keeps both
@@ -78,7 +82,7 @@ data class RuntimeTaskCostSummary(
 class RuntimeFactStore(
     private val database: AppDatabase,
     private val usageDao: UsageRecordDAO,
-) {
+) : RuntimeUsageLink {
     suspend fun recordAttemptStarted(
         task: RuntimeTaskExecution,
         attempt: ModelAttemptFact,
@@ -126,7 +130,7 @@ class RuntimeFactStore(
         )
     }
 
-    suspend fun linkUsage(
+    override suspend fun linkUsage(
         attemptId: String,
         usageRecordId: Long,
         estimatedCostMicros: Long?,

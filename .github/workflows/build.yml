@@ -11,7 +11,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main]
+    branches: [main, set/software-integration]
   workflow_dispatch:
     inputs:
       tests_only:
@@ -66,7 +66,11 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.opening.OpeningSceneResolverTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsStoreTest.openingPreferencesSurviveRestartAndOlderDataKeepsItsOtherFields \
             --tests me.rerere.rikkahub.data.files.MomentVideoStorageTest \
+            --tests me.rerere.rikkahub.data.sync.ProtectedBackupArchiveTest \
+            --tests me.rerere.rikkahub.data.sync.BackupSettingsProjectionTest \
             --tests me.rerere.rikkahub.data.sync.BackupScopeTest \
             --tests me.rerere.rikkahub.ui.context.NavigatorTest \
             --tests me.rerere.rikkahub.ui.context.CrossAppNavigationTest \
@@ -132,19 +136,42 @@ jobs:
           path: device-apks
           retention-days: 1
 
+      - name: Verify arm64 acceptance APK
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/software-acceptance-v1'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/github/debug/*arm64-v8a*.apk)
+          test "${#apks[@]}" -eq 1
+          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --verbose --print-certs "${apks[0]}"
+          "$build_tools/aapt" dump badging "${apks[0]}" > "$RUNNER_TEMP/infoset-arm64-badging.txt"
+          grep -F "package: name='com.infoset.app.debug'" "$RUNNER_TEMP/infoset-arm64-badging.txt"
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/infoset-arm64-badging.txt"
+          sha256sum "${apks[0]}"
+
+      - name: Upload arm64 acceptance APK
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/software-acceptance-v1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-arm64-debug
+          path: app/build/outputs/apk/github/debug/*arm64-v8a*.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
         with:
-          name: room-schema-v50
-          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/50.json
+          name: room-schema-v52
+          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[12].json
           if-no-files-found: error
           retention-days: 3
 
       - name: Verify Room schema
         run: |
-          schema=app/schemas/me.rerere.rikkahub.data.db.AppDatabase/50.json
-          test -f "$schema"
-          test -z "$(git status --porcelain -- "$schema")"
+          schemas=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
+          git ls-files --error-unmatch "$schemas/51.json" "$schemas/52.json"
+          test -z "$(git status --porcelain -- "$schemas")"
 
 
       - name: Build APK
@@ -240,13 +267,8 @@ jobs:
             adb shell input keyevent KEYCODE_WAKEUP
             adb shell wm dismiss-keyguard
             adb shell settings put system screen_off_timeout 1800000
-            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
             timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-photo.png app/build/outputs/software-preview/InfoSET-Moment-photo.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-missing.png app/build/outputs/software-preview/InfoSET-Moment-missing.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png app/build/outputs/software-preview/InfoSET-Mail-sent.png
-            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png app/build/outputs/software-preview/InfoSET-Mail-inbox.png
             test ! -e "$RUNNER_TEMP/memory-suite-failed"
 
       - name: Verify memory instrumentation result
@@ -261,10 +283,6 @@ jobs:
               raise SystemExit("memory instrumentation produced no XML report")
 
           cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
-          if not any(case.get("classname", "").endswith(".SoftwareMomentJourneyTest")
-                     and case.get("name", "").startswith("replyReturnsToSameTimelineItemWithUpdatedCount") for case in cases):
-              raise SystemExit("software Moment return journey was not executed")
-
           vault_cases = {case.get("name", "").split("[")[0] for case in cases
                          if case.get("classname", "").endswith(".MessageFtsManagerTest")}
           if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
@@ -284,7 +302,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 77, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 85, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
@@ -303,13 +321,15 @@ jobs:
 
   set-journey:
     name: SET API 35 / ${{ matrix.journey }}
+    env:
+      CAPTURE_JOURNEY_VIDEO: ${{ github.event_name == 'pull_request' && 'false' || 'true' }}
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, branch-set, branch-os, assistant-edit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -321,16 +341,35 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Start Mesa display for navigation, media and timeline UI journeys
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit'
+        run: |
+          set -euo pipefail
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
+          display_pid=$!
+          for attempt in {1..30}; do
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/journey-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
+            sleep 1
+          done
+          test -S /tmp/.X11-unix/X97
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+          echo "JOURNEY_GPU=host" >> "$GITHUB_ENV"
       - uses: ReactiveCircus/android-emulator-runner@v2
         with:
+          # Keep the API 35 graphics stack reproducible across runner-image upgrades.
+          emulator-build: 13610412 # Android Emulator 35.6.11 stable
           api-level: 35
-          target: ${{ (startsWith(matrix.journey, 'video') || matrix.journey == 'wanxiang') && 'default' || 'google_apis' }}
+          target: default
           arch: x86_64
           profile: pixel_6
           cores: 2
-          ram-size: 3072M
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          ram-size: 4096
+          disable-animations: ${{ !startsWith(matrix.journey, 'branch-') }}
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu ${{ env.JOURNEY_GPU || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4
         if: always()

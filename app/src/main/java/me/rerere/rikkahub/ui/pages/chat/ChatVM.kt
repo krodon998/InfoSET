@@ -14,6 +14,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.analytics.FirebaseAnalytics
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import me.rerere.rikkahub.data.model.bindConfig
+import me.rerere.rikkahub.data.repository.ChatTimelineWindow
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +69,8 @@ private const val TAG = "ChatVM"
 
 class ChatVM(
     id: String,
+    private val pagedTimeline: Boolean,
+    private val conversationRepo: ConversationRepository,
     private val context: Application,
     private val settingsStore: SettingsStore,
     private val chatService: ChatService,
@@ -72,11 +81,55 @@ class ChatVM(
     private val backgroundShellManager: BackgroundShellManager,
 ) : ViewModel() {
     private val _conversationId: Uuid = Uuid.parse(id)
-    val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
+    private val live = chatService.getConversationFlow(_conversationId)
+    val sessionReady = chatService.getSessionInitializedFlow(_conversationId)
+    private val window = MutableStateFlow<ChatTimelineWindow?>(null)
+    private val pageMutex = Mutex()
+    val conversation: StateFlow<Conversation> = combine(live, sessionReady, window) { current, ready, page ->
+        if (ready) current else page?.display ?: current
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, live.value)
+
+    fun showsLiveConversation(value: Conversation): Boolean = sessionReady.value && value == live.value
+
+    suspend fun fullConversation(): Conversation {
+        chatService.initializeConversation(_conversationId)
+        return live.value
+    }
+
+    var failedHistoryPage by mutableStateOf<Uuid?>(null)
+        private set
+
+    suspend fun prependHistory(retryAt: Uuid? = null) {
+        if (!pageMutex.tryLock()) return
+        try {
+            val current = window.value ?: return
+            val before = current.oldestNodeId ?: return
+            if (sessionReady.value || failedHistoryPage != retryAt || (retryAt != null && before != retryAt)) return
+            val older = try {
+                conversationRepo.readTimelinePage(_conversationId, before)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!sessionReady.value) failedHistoryPage = before
+                return
+            }
+            if (!sessionReady.value) {
+                window.value = ChatTimelineWindow(
+                    current.display.copy(messageNodes = older.nodes + current.display.messageNodes),
+                    older.oldestNodeId,
+                )
+                failedHistoryPage = null
+            }
+        } finally {
+            pageMutex.unlock()
+        }
+    }
+
     var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
-    val inputState = ChatInputState()
+    var inputState = ChatInputState()
+        internal set
 
     val voiceSession = VoiceSessionController(viewModelScope, context::getString) {
         chatService.enqueueVoiceMessage(_conversationId, it)
@@ -110,7 +163,24 @@ class ChatVM(
 
         // 初始化对话
         viewModelScope.launch {
-            chatService.initializeConversation(_conversationId)
+            val first = try {
+                if (pagedTimeline && !sessionReady.value) conversationRepo.readTimelineStart(_conversationId) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                chatService.addError(e, _conversationId)
+                return@launch
+            }
+            if (first == null || sessionReady.value) {
+                fullConversation()
+            } else {
+                val display = first.display.bindConfig(settingsStore.awaitLoaded())
+                settingsStore.selectAssistant(display.assistantId)
+                window.value = first.copy(display = display)
+                sessionReady.first { it }
+                failedHistoryPage = null
+                window.value = null
+            }
         }
 
         // 记住对话ID, 方便下次启动恢复
@@ -496,6 +566,7 @@ class ChatVM(
 
     fun toggleMessageFavorite(node: MessageNode) {
         viewModelScope.launch {
+            fullConversation()
             val currentlyFavorited = favoriteRepository.isNodeFavorited(_conversationId, node.id)
             if (currentlyFavorited) {
                 favoriteRepository.removeNodeFavorite(_conversationId, node.id)

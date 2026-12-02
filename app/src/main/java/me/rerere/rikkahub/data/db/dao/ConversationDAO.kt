@@ -10,8 +10,18 @@ import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.repository.LightConversationEntity
 
+data class BranchConfigRow(val id: String, val title: String, val config: String)
+
 @Dao
 interface ConversationDAO {
+    @Query("""SELECT id, title, CASE WHEN instr(config, '"forkOrigin"') > 0 THEN config ELSE '' END AS config
+        FROM conversationentity WHERE assistant_id = :assistantId""")
+    fun observeBranchConfigs(assistantId: String): Flow<List<BranchConfigRow>>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
+        WHERE n.id = :nodeId AND c.id = :conversationId AND c.assistant_id = :assistantId)""")
+    suspend fun hasBranchTarget(assistantId: String, conversationId: String, nodeId: String): Boolean
+
     @Query("SELECT * FROM conversationentity ORDER BY is_pinned DESC, update_at DESC")
     fun getAll(): Flow<List<ConversationEntity>>
 
@@ -84,6 +94,9 @@ interface ConversationDAO {
 
     @Query("SELECT EXISTS(SELECT 1 FROM conversationentity WHERE id = :id)")
     suspend fun existsById(id: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM conversationentity WHERE id = :id AND assistant_id = :assistantId)")
+    suspend fun belongsToAssistant(id: String, assistantId: String): Boolean
 
     @Insert
     suspend fun insert(conversation: ConversationEntity)

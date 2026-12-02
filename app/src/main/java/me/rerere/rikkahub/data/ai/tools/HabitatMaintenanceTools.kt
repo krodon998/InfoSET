@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -41,7 +42,7 @@ fun buildHabitatMaintenanceTools(
             val obj = args.jsonObject
             when (obj["action"]?.jsonPrimitive?.contentOrNull) {
                 "list" -> {
-                    val rows = repository.listIncidents()
+                    val rows = repository.observeIncidents().first()
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("status", "ok")
                         put("incidents", buildJsonArray {

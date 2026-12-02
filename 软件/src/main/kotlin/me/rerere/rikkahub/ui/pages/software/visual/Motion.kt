@@ -8,7 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import kotlin.math.max
 import kotlin.math.min
 
@@ -62,7 +62,7 @@ fun rememberAmbientSeconds(restPhase: Float = 0f): State<Float> {
         val origin = clock.floatValue
         var start = -1L
         while (true) {
-            withFrameNanos { now ->
+            withInfiniteAnimationFrameNanos { now ->
                 if (start < 0) start = now
                 clock.floatValue = origin + (now - start) / 1_000_000_000f
             }

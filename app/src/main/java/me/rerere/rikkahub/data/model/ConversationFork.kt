@@ -33,6 +33,7 @@ internal fun Conversation.fork(
     val targetPartIndex = throughPartId?.let { partId ->
         targetMessage.parts.indexOfFirst { it.partId == partId }.takeIf { it >= 0 } ?: return null
     }
+    val forkNodeId = Uuid.random()
     return Conversation(
         id = Uuid.random(),
         assistantId = assistantId,
@@ -44,7 +45,7 @@ internal fun Conversation.fork(
                 )
                 val retainedPartIds = retained.parts.mapNotNullTo(HashSet()) { it.partId }
                 node.copy(
-                    id = Uuid.random(),
+                    id = forkNodeId,
                     messages = listOf(retained),
                     selectIndex = 0,
                     reactions = node.reactions.filter {
@@ -53,7 +54,7 @@ internal fun Conversation.fork(
                 )
             } else {
                 node.copy(
-                    id = Uuid.random(),
+                    id = if (index == nodeIndex) forkNodeId else Uuid.random(),
                     messages = node.messages.map { message ->
                         message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
                     },
@@ -63,7 +64,7 @@ internal fun Conversation.fork(
         customSystemPrompt = customSystemPrompt,
         modeInjectionIds = modeInjectionIds,
         lorebookIds = lorebookIds,
-        config = config,
+        config = config?.copy(forkOrigin = ConversationForkOrigin(id, targetNode.id, forkNodeId, throughPartId)),
         workspaceCwd = workspaceCwd,
         folderId = folderId,
     )

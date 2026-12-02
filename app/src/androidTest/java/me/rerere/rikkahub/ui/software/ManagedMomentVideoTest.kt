@@ -24,7 +24,6 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipFile
 import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -32,6 +31,9 @@ import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.DynamicPostObjectDraft
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.sync.BackupManager
+import me.rerere.rikkahub.data.sync.BackupRecoveryCode
+import me.rerere.rikkahub.data.sync.BackupRecoveryKeyStore
+import me.rerere.rikkahub.data.sync.ProtectedBackupArchive
 import me.rerere.rikkahub.data.sync.BackupSelection
 import me.rerere.rikkahub.data.sync.BackupCategory
 import me.rerere.rikkahub.utils.JsonInstant
@@ -101,7 +103,7 @@ class ManagedMomentVideoUiTest {
                 // A synthetic blue H.264 baseline clip; only the instrumentation APK contains this fixture.
                 val bytes = syntheticClip()
                 source.writeBytes(bytes)
-                compose.setContent {
+                compose.setJourneyContent {
                     if (active.value) CompositionLocalProvider(LocalMomentFiles provides files, LocalActivityResultRegistryOwner provides registryOwner) {
                         val id = detailId.value
                         if (id == null) SoftwareHomePage("合成作者", {}, { detailId.value = it }, {}, {}, vm = home, videoPublishingEnabled = true)
@@ -141,7 +143,7 @@ class ManagedMomentVideoUiTest {
                 compose.onNodeWithText("播放视频").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isNotEmpty() }
             } finally {
-                compose.runOnIdle { active.value = false }
+                compose.runOnUiThread { active.value = false }
                 compose.waitForIdle()
                 home.viewModelScope.cancel()
                 detail?.viewModelScope?.cancel()
@@ -180,8 +182,10 @@ class ManagedMomentVideoTest {
                 posts.restoreArchive(post.id, INFOSET_USER_ACTOR_ID)
                 val backup = BackupManager(context, db, GlobalContext.get().get<SettingsStore>(), JsonInstant)
                 val selection = BackupSelection(categories = listOf(BackupCategory.APP_DATA, BackupCategory.FILES))
+                val keys = BackupRecoveryKeyStore(context)
+                keys.save(BackupRecoveryCode.generate())
                 val archive = backup.createBackup(selection)
-                ZipFile(archive).use { zip ->
+                ProtectedBackupArchive.read(archive, context.cacheDir, keys::read) { zip ->
                     assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(row.relativePath)).use { it.readBytes() })
                 }
                 assertTrue(files.getFile(row).delete())

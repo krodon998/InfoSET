@@ -72,6 +72,7 @@ enum class InfoSetBackupApp(
             "activity_journal",
             "reminder_schedule",
             "reminder_delivery_event",
+            "scheduler_checkpoint",
             "scheduler_dependency",
             "cross_app_operation",
             "cross_app_operation_attempt",
@@ -136,6 +137,14 @@ data class InfoSetBackupManifest(
     val databaseSchemaVersion: Int?,
     val selection: BackupSelection,
 ) {
+    // Before Habitat joined the selection in v52, a complete export listed seven apps.
+    internal fun restoresWholeDatabase(requested: BackupSelection): Boolean {
+        if (!requested.isAllApps) return false
+        if (selection.isAllApps) return true
+        val preHabitatIds = InfoSetBackupApp.allIds.toSet() - InfoSetBackupApp.HABITAT.appId
+        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 && selection.appIds.toSet() == preHabitatIds
+    }
+
     init {
         require(format == FORMAT) { "Unsupported backup format" }
         require(version == VERSION) { "Unsupported backup manifest version: $version" }

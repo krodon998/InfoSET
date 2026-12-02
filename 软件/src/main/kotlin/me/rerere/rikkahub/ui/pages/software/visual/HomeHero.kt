@@ -56,6 +56,12 @@ object HomeHeroSpec {
     fun heroHeight(width: Dp): Dp = (width * 1.0f).coerceIn(300.dp, 430.dp)
     /** Far orbit radius as a fraction of min(width·.41, height·.45). */
     fun farR(widthPx: Float, heroHeightPx: Float) = minOf(widthPx * .41f, heroHeightPx * .45f)
+    internal fun nodeChipLeft(requestedX: Float, layoutWidth: Int, chipWidth: Int, margin: Float): Int {
+        val freeWidth = (layoutWidth - chipWidth).coerceAtLeast(0).toFloat()
+        val inset = minOf(margin, freeWidth / 2f)
+        return requestedX.coerceIn(inset, freeWidth - inset).roundToInt()
+    }
+
     const val CenterY = .5f
     /** Rest phases for reduced motion: the binary star split across the core, meridians at 25°. */
     const val RestBinary = .62f
@@ -233,9 +239,9 @@ private fun NodeChip(n: HomeNode, pos: Offset, widthPx: Float) {
             else -> pos.x - gap - placeable.width
         }
         val y = if (below) pos.y + 3.dp.toPx() else pos.y - placeable.height / 2f
-        val clampedX = x.coerceIn(margin, widthPx - placeable.width - margin)
+        val clampedX = HomeHeroSpec.nodeChipLeft(x, constraints.maxWidth, placeable.width, margin)
         layout(constraints.maxWidth, constraints.maxHeight) {
-            placeable.place(clampedX.roundToInt(), y.roundToInt())
+            placeable.place(clampedX, y.roundToInt())
         }
     }
 }

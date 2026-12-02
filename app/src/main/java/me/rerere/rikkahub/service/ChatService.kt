@@ -368,6 +368,8 @@ class ChatService(
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> =
         sessionManager.getConversationFlow(conversationId)
 
+    fun getSessionInitializedFlow(id: Uuid): StateFlow<Boolean> = sessionManager.getOrCreate(id).initialized
+
     /** 会话的最新内容：已加载的以内存为准，否则读数据库 */
     suspend fun getConversation(conversationId: Uuid): Conversation? =
         sessionManager.get(conversationId)?.takeIf { it.isInitialized }?.state?.value
@@ -682,6 +684,24 @@ class ChatService(
     private fun dispatchInbox(conversationId: Uuid): Job? {
         val session = sessionManager.get(conversationId) ?: return null
         synchronized(session) {
+            // A paged screen may never have opened the writable session. Resolve pending
+            // tool approvals against the full archive before taking anything out of its inbox.
+            if (!session.isInitialized && session.inbox.state.value.messages.isNotEmpty()) {
+                return sessionManager.launchWithSession(conversationId) { held ->
+                    if (held !== session) return@launchWithSession
+                    try {
+                        ensureInitialized(held)
+                        if (held.state.value.isAwaitingToolApproval) {
+                            held.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
+                        } else {
+                            dispatchInbox(conversationId)
+                        }
+                    } catch (e: Exception) {
+                        reportFailure(held, e, R.string.error_title_generation)
+                        held.inbox.failReplyWaiters(context.getString(R.string.error_title_generation))
+                    }
+                }
+            }
             if (!session.canStartNextTurn) return null
             return when (val next = session.inbox.takeNext() ?: return null) {
                 is InboxTurn.Message -> {
@@ -751,7 +771,7 @@ class ChatService(
                 if (queued.reply == null) _generationDoneFlow.emit(conversationId)
             } catch (e: Exception) {
                 queued.reply?.completeExceptionally(e)
-                e.printStackTrace()
+                Log.w(TAG, "Chat operation failed (${e.javaClass.simpleName})")
                 reportFailure(session, e, R.string.error_title_send_message)
             }
         }
@@ -1115,7 +1135,7 @@ class ChatService(
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
-            e.printStackTrace()
+            Log.w(TAG, "Chat operation failed (${e.javaClass.simpleName})")
             addError(e, conversationId, title = context.getString(R.string.error_title_generation))
             Logging.log(TAG, "runTurn: $e")
             Logging.log(TAG, e.stackTraceToString())
@@ -1158,8 +1178,7 @@ class ChatService(
     private fun logRetry(attempt: RetryAttempt) {
         Log.w(
             TAG,
-            "Provider connection failed, retrying in ${attempt.delay} (${attempt.retry}/${attempt.maxRetries})",
-            attempt.cause,
+            "Provider connection failed, retrying in ${attempt.delay} (${attempt.retry}/${attempt.maxRetries}, ${attempt.cause.javaClass.simpleName})",
         )
     }
 
@@ -1207,7 +1226,7 @@ class ChatService(
                     )
                 }
             }.onFailure {
-                it.printStackTrace()
+                Log.w(TAG, "Chat operation failed (${it.javaClass.simpleName})")
                 addError(
                     error = it,
                     conversationId = conversationId,
@@ -1237,7 +1256,7 @@ class ChatService(
                     )
                 }
             }.onFailure {
-                it.printStackTrace()
+                Log.w(TAG, "Chat operation failed (${it.javaClass.simpleName})")
             }
         }
     }
@@ -1307,7 +1326,7 @@ class ChatService(
                 clearSuggestions = false,
             ) { result ->
                 result.onFailure { e ->
-                    Log.w(TAG, "Auto compression failed", e)
+                    Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
                     // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
                     addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
                 }
@@ -1389,7 +1408,7 @@ class ChatService(
             true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.w(TAG, "Mid-turn compression failed", e)
+            Log.w(TAG, "Mid-turn compression failed (${e.javaClass.simpleName})")
             addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
             false
         } finally {
@@ -1639,6 +1658,10 @@ class ChatService(
      * 还没开始的新会话跟随抽屉里选中的文件夹，首次落库时归入；已经落库的会话不受影响，移动走 [moveConversationToFolder]。
      */
     suspend fun updateDraftConversationFolder(conversationId: Uuid, folderId: Uuid?) {
+        // Opening a persisted timeline must not hydrate its history just to set a draft folder.
+        val existing = sessionManager.get(conversationId)
+        if (existing?.existsInDatabase == true ||
+            (existing?.isInitialized != true && conversationRepo.existsConversationById(conversationId))) return
         val folder = folderId?.let { folderRepository.getFolderById(it) }
         withLoadedSession(conversationId) { session ->
             session.updateDraft { latest ->
@@ -1797,7 +1820,7 @@ class ChatService(
     ): Conversation {
         val source = withLoadedSession(conversationId) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.fork(messageId, existingTitles, throughPartId, copyFile = ::copyChatFile)
+        val fork = source.bindConfig(settingsStore.awaitLoaded()).fork(messageId, existingTitles, throughPartId, copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
@@ -1819,7 +1842,7 @@ class ChatService(
         val source = withLoadedSession(conversationId) { it.state.value }
         val settings = settingsStore.awaitLoaded()
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.fork(messageId, existingTitles, copyFile = ::copyChatFile)
+        val fork = source.bindConfig(settings).fork(messageId, existingTitles, copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         val edited = fork.editMessageAsBranch(
             messageId = messageId,

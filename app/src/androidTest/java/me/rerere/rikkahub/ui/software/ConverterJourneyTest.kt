@@ -7,14 +7,20 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -148,6 +154,10 @@ class ConverterJourneyTest {
 
     /** Keep a device recording only for the opt-in preview CI invocation. */
     private fun recordEntry(name: String = "Entry", block: () -> Unit) {
+        if (InstrumentationRegistry.getArguments().getString("captureJourneyVideo") == "false") {
+            block()
+            return
+        }
         val folder = "/sdcard/Download/InfoSET-native-preview"
         shell("mkdir -p $folder")
         fun recorderPids() = shell("pidof screenrecord").split(" ").mapNotNull(String::toIntOrNull).toSet()
@@ -388,10 +398,12 @@ class ConverterJourneyTest {
                 shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Axis-$name.png")
             }
             fun mailboxReturn(state: String) {
+                android.util.Log.i("ConverterJourney", "open mailbox from $state")
                 compose.onNode(hasText("信箱")).performClick()
                 awaitNode(hasText("收信"))
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 awaitNode(androidx.compose.ui.test.hasStateDescription(state))
+                android.util.Log.i("ConverterJourney", "returned to $state")
             }
             capture("home")
             val original = shell("settings get global animator_duration_scale")
@@ -413,6 +425,7 @@ class ConverterJourneyTest {
                 }
                 instrument.performTouchInput { swipeUp() }
                 mailboxReturn("分离圆环")
+                android.util.Log.i("ConverterJourney", "resize to navigation rail")
                 shell("wm size 2000x1560")
                 awaitNode(hasTestTag("software.axis.rail"))
                 awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
@@ -465,6 +478,40 @@ class ConverterJourneyTest {
             awaitNode(hasText("Atelier"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+            val directorySearch = hasTestTag("software.armillary.search")
+            compose.onNode(directorySearch).performTextInput("runtime")
+            compose.onNode(directorySearch).performImeAction()
+            compose.onNode(hasText("设置 / Provider / Runtime", substring = true)).performClick()
+            awaitNode(hasTestTag("settings.root"))
+            val intelligence = hasText(ctx.getString(R.string.infoos_settings_aire_intelligence))
+            val providerRow = hasText(ctx.getString(R.string.setting_page_providers))
+            compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("settings.root")))
+                .performScrollToNode(intelligence)
+            compose.onNode(intelligence).performClick()
+            awaitNode(providerRow)
+            compose.onNode(providerRow).performScrollTo().performClick()
+            awaitNode(hasTestTag("settings.providers"))
+            back()
+            awaitNode(providerRow)
+            back()
+            awaitNode(hasTestTag("settings.root"))
+            back()
+            awaitNode(directorySearch)
+            compose.onNode(directorySearch).performTextClearance()
+            compose.onNode(directorySearch).performImeAction()
+            awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+            val momentLabel = compose.onNode(hasText("此刻"))
+            val momentBounds = momentLabel.fetchSemanticsNode().boundsInRoot
+            val habitatBounds = compose.onNode(hasText("栖所")).fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertFalse(
+                "此刻 $momentBounds overlaps 栖所 $habitatBounds",
+                momentBounds.overlaps(habitatBounds),
+            )
+            momentLabel.performTouchInput { click() }
+            awaitNode(hasText("写一条"))
+            android.util.Log.i("ConverterJourney", "axis: Moment composer entry visible after tapping the concentric label")
+            back()
+            awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             instrument.performTouchInput { swipeLeft() }
             instrument.assert(androidx.compose.ui.test.hasStateDescription("同心圆"))
             recordEntry("Wanxiang") {
@@ -481,7 +528,7 @@ class ConverterJourneyTest {
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
             compose.onNode(axis("core")).performClick()
-            awaitNode(hasText("查看能力与授权"))
+            awaitNode(hasText("星核 · Daddy Home"))
             capture("core")
             compose.onNode(axis("chat")).performClick()
             compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")
@@ -490,8 +537,10 @@ class ConverterJourneyTest {
             shell("input keyevent KEYCODE_BACK")
             awaitNode(axis("home"))
             compose.onNode(axis("memory")).performClick()
+            awaitNode(hasText(ctx.getString(R.string.memory_universe_documents)))
             compose.onNode(axis("chat")).performClick()
             awaitNode(hasText("Synthetic axis draft"))
+            android.util.Log.i("ConverterJourney", "axis: chat draft restored after switching to memory and back")
             capture("chat-restored")
             back()
             awaitNode(hasTestTag("software.timeline"))

@@ -26,6 +26,9 @@ interface FavoriteDAO {
     )
     suspend fun getFavoriteNodeIdsOfConversation(conversationId: String): List<String>
 
+    @Query("SELECT ref_key FROM favorites WHERE ref_key IN (:refKeys)")
+    suspend fun getExistingRefKeys(refKeys: List<String>): List<String>
+
     @Query("DELETE FROM favorites WHERE ref_key LIKE 'node:' || :conversationId || ':%'")
     suspend fun deleteNodeFavoritesOfConversation(conversationId: String): Int
 

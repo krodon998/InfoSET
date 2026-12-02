@@ -95,5 +95,35 @@ class MemoryAtomDAOTest {
         assertEquals("HELPFUL", dao.getTrace(activeTrace.id)!!.feedback)
         assertEquals(MemoryAccessMode.PASSIVE_SURFACE.name, dao.getTrace(passiveTrace.id)!!.mode)
         assertEquals(activeCandidate.statement, dao.getCandidates(activeTrace.id).single().statement)
+
+        // Reopen-time cleanup must also cover traces created by older app versions.
+        val db = database.openHelper.writableDatabase
+        dao.upsertAtom(recalled.copy(state = "TOMBSTONED", statement = "[removed]"))
+        me.rerere.rikkahub.data.db.installMemoryRecallPrivacy(db)
+        assertEquals("", dao.getTrace(activeTrace.id)!!.injectedContent)
+        assertEquals("", dao.getCandidates(activeTrace.id).single().statement)
+        assertEquals(0, dao.updateDormancy(atom.id, "ACTIVE", "COOLING", atom.updatedAt, 30L, 20L))
+        org.junit.Assert.assertTrue(dao.syncMarkdownAtoms(atom.memoryId, listOf(atom)).isEmpty())
+        assertEquals("[removed]", dao.getAtom(atom.id)!!.statement)
+
+        val late = activeTrace.copy(id = "late")
+        dao.recordAccess(late, listOf(activeCandidate.copy(traceId = late.id)), listOf(atom.id))
+        assertEquals("", dao.getTrace(late.id)!!.injectedContent)
+        assertNull(dao.getCandidates(late.id).single().sourceSummary)
+        assertEquals(listOf(atom.id), dao.deletedCandidateIds(late.id))
+
+        val live = atom.copy(id = "retained", statement = "retained body")
+        dao.upsertAtom(live)
+        val mixed = activeTrace.copy(id = "mixed", injectedContent = live.statement)
+        dao.recordAccess(mixed, listOf(
+            activeCandidate.copy(traceId = mixed.id, injected = false),
+            activeCandidate.copy(traceId = mixed.id, atomId = live.id, statement = live.statement),
+        ), listOf(live.id))
+        assertEquals(live.statement, dao.getTrace(mixed.id)!!.injectedContent)
+        dao.deleteAtom(live.id)
+        assertEquals("", dao.getTrace(mixed.id)!!.injectedContent)
+        assertEquals("", dao.getCandidates(mixed.id).single { it.atomId == live.id }.statement)
+        me.rerere.rikkahub.data.db.installMemoryRecallPrivacy(db)
+        assertEquals(0, dao.getTrace(mixed.id)!!.injectedTokens)
     }
 }

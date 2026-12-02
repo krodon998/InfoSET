@@ -148,7 +148,7 @@ class ConversationMessagesTest {
         val reply = UIMessage.assistant("old").copy(modelId = modelId)
         val conversation = conversationOf(reply.toMessageNode())
 
-        val node = conversation.editMessage(reply.id, listOf(UIMessagePart.Text("new"))).messageNodes.single()
+        val node = conversation.editMessageAsBranch(reply.id, listOf(UIMessagePart.Text("new"))).messageNodes.single()
 
         assertEquals(2, node.messages.size)
         assertEquals(1, node.selectIndex)
@@ -176,8 +176,10 @@ class ConversationMessagesTest {
 
         val edited = conversationOf(original.toMessageNode()).editMessage(original.id, parts).currentMessages.single()
 
-        assertEquals(parts, edited.parts)
-        assertEquals(listOf(reference), edited.annotations)
+        assertEquals(parts.map { it.text }, edited.parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
+        assertEquals(3, edited.parts.mapNotNull { it.partId }.distinct().size)
+        assertEquals(listOf(reference), edited.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>())
+        assertEquals("old", edited.asModelHistoryVersion().toText())
     }
 
     @Test
@@ -212,7 +214,7 @@ class ConversationMessagesTest {
         val editedParts = listOf((original.parts.single() as UIMessagePart.Text).copy(text = "new"))
 
         val edited = conversationOf(original.toMessageNode())
-            .editMessage(original.id, editedParts)
+            .editMessageAsBranch(original.id, editedParts)
             .fillPartIds()
             .currentMessages
             .single()

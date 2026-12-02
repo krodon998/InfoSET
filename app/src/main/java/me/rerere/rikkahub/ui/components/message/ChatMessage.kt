@@ -39,6 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.VerticalAlignmentLine
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.window.Dialog
@@ -101,7 +105,6 @@ import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
-import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.rikkahub.ui.components.ui.Favicon
@@ -409,6 +412,10 @@ private fun MessagePartsBlock(
     val hapticFeedback = LocalHapticFeedback.current
     val settings = LocalSettings.current
     val partsState by rememberUpdatedState(parts)
+    val forkAnchor = LocalForkBubble.current
+    val forkPart = remember(parts, forkAnchor) {
+        if (forkAnchor == null) -1 else parts.indexOfLast { it is UIMessagePart.Text && (forkAnchor.partId == null || it.partId == forkAnchor.partId) }
+    }
     val messageSegments = remember(
         message.id,
         parts,
@@ -524,93 +531,89 @@ private fun MessagePartsBlock(
                         val bubbleTarget = MessageBubbleTarget(partIndex = block.index)
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
-                        val textContent = @Composable {
-                            if (role == MessageRole.USER) {
-                                ChatMessageBubble(
-                                    role = role,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                    onLongClick = { onBubbleLongPress(bubbleTarget) },
-                                    onDoubleClick = { onBubbleDoubleClick(bubbleTarget) },
-                                    onSwipeReply = { onBubbleSwipeReply(bubbleTarget) },
-                                    // 用户气泡不占满整行，和助手的回复错开
-                                    modifier = Modifier
-                                        .padding(start = 24.dp)
-                                        .animateContentSize(),
+                        // 时间线长按打开气泡菜单；双击详情中可选择和复制原文。
+                        if (role == MessageRole.USER) {
+                            ChatMessageBubble(
+                                role = role,
+                                forkAnchor = block.index == forkPart,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                onLongClick = { onBubbleLongPress(bubbleTarget) },
+                                onDoubleClick = { onBubbleDoubleClick(bubbleTarget) },
+                                onSwipeReply = { onBubbleSwipeReply(bubbleTarget) },
+                                // 用户气泡不占满整行，和助手的回复错开
+                                modifier = Modifier
+                                    .padding(start = 24.dp)
+                                    .animateContentSize(),
+                            ) {
+                                MarkdownBlock(
+                                    content = part.text.replaceRegexes(
+                                        assistant = assistant,
+                                        scope = AssistantAffectScope.USER,
+                                        visual = true,
+                                    ),
+                                    onClickCitation = handleClickCitation
+                                )
+                            }
+                        } else {
+                            val segments = messageSegments.filter { it.sourcePartIndex == block.index }
+                            if (segments.isNotEmpty()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.semantics {
+                                        collectionInfo = CollectionInfo(messageSegments.size.coerceAtLeast(1), 1)
+                                    },
                                 ) {
-                                    MarkdownBlock(
-                                        content = part.text.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.USER,
-                                            visual = true,
-                                        ),
-                                        onClickCitation = handleClickCitation
-                                    )
-                                }
-                            } else {
-                                val segments = messageSegments.filter { it.sourcePartIndex == block.index }
-                                if (segments.isNotEmpty()) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.semantics {
-                                            collectionInfo = CollectionInfo(messageSegments.size.coerceAtLeast(1), 1)
-                                        },
-                                    ) {
-                                        segments.fastForEach { segment ->
-                                            key(segment.id) {
-                                                val segmentTarget = MessageBubbleTarget(
-                                                    partIndex = block.index,
-                                                    segmentIndex = segment.index,
+                                    segments.fastForEach { segment ->
+                                        key(segment.id) {
+                                            val segmentTarget = MessageBubbleTarget(
+                                                partIndex = block.index,
+                                                segmentIndex = segment.index,
+                                            )
+                                            ChatMessageBubble(
+                                                role = role,
+                                                forkAnchor = block.index == forkPart && segment == segments.last(),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                                onLongClick = { onBubbleLongPress(segmentTarget) },
+                                                onDoubleClick = { onBubbleDoubleClick(segmentTarget) },
+                                                onSwipeReply = { onBubbleSwipeReply(segmentTarget) },
+                                                modifier = Modifier
+                                                    .animateContentSize()
+                                                    .semantics {
+                                                        collectionItemInfo = CollectionItemInfo(
+                                                            rowIndex = segment.index,
+                                                            rowSpan = 1,
+                                                            columnIndex = 0,
+                                                            columnSpan = 1,
+                                                        )
+                                                        stateDescription = "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
+                                                    },
+                                            ) {
+                                                MarkdownBlock(
+                                                    content = segment.text.replaceRegexes(
+                                                        assistant = assistant,
+                                                        scope = AssistantAffectScope.ASSISTANT,
+                                                        visual = true,
+                                                    ),
+                                                    streaming = streamingText && segment.index == messageSegments.lastIndex,
+                                                    onClickCitation = handleClickCitation,
                                                 )
-                                                ChatMessageBubble(
-                                                    role = role,
-                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    onLongClick = { onBubbleLongPress(segmentTarget) },
-                                                    onDoubleClick = { onBubbleDoubleClick(segmentTarget) },
-                                                    onSwipeReply = { onBubbleSwipeReply(segmentTarget) },
-                                                    modifier = Modifier
-                                                        .animateContentSize()
-                                                        .semantics {
-                                                            collectionItemInfo = CollectionItemInfo(
-                                                                rowIndex = segment.index,
-                                                                rowSpan = 1,
-                                                                columnIndex = 0,
-                                                                columnSpan = 1,
-                                                            )
-                                                            stateDescription = "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
-                                                        },
-                                                ) {
-                                                    MarkdownBlock(
-                                                        content = segment.text.replaceRegexes(
-                                                            assistant = assistant,
-                                                            scope = AssistantAffectScope.ASSISTANT,
-                                                            visual = true,
-                                                        ),
-                                                        streaming = streamingText && segment.index == messageSegments.lastIndex,
-                                                        onClickCitation = handleClickCitation,
-                                                    )
-                                                }
                                             }
                                         }
                                     }
-                                } else {
-                                    MarkdownBlock(
-                                        content = segments.joinToString("\n\n") { it.text }.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.ASSISTANT,
-                                            visual = true,
-                                        ),
-                                        streaming = streamingText,
-                                        onClickCitation = handleClickCitation,
-                                        modifier = Modifier
-                                            .animateContentSize()
-                                    )
                                 }
+                            } else {
+                                MarkdownBlock(
+                                    content = segments.joinToString("\n\n") { it.text }.replaceRegexes(
+                                        assistant = assistant,
+                                        scope = AssistantAffectScope.ASSISTANT,
+                                        visual = true,
+                                    ),
+                                    streaming = streamingText,
+                                    onClickCitation = handleClickCitation,
+                                    modifier = Modifier
+                                        .animateContentSize()
+                                )
                             }
-                        }
-
-                        // Markdown 由 BetterText 渲染，要用它自己的选择容器；生成中也可以选择
-                        SelectableContent {
-                            textContent()
                         }
                     }
 
@@ -729,9 +732,31 @@ private fun ChatReplyReferenceBlock(
     }
 }
 
+internal class ForkBubbleAnchor(val partId: kotlin.uuid.Uuid?)
+internal val LocalForkBubble = androidx.compose.runtime.staticCompositionLocalOf<ForkBubbleAnchor?> { null }
+internal val ForkLeft = VerticalAlignmentLine(::minOf)
+internal val ForkRight = VerticalAlignmentLine(::maxOf)
+internal val ForkTop = HorizontalAlignmentLine(::minOf)
+internal val ForkBottom = HorizontalAlignmentLine(::maxOf)
+
+// Alignment lines carry the resting bubble's bounds through its avatars, text and list padding.
+private fun Modifier.markForkBubble() = layout { measurable, constraints ->
+    val bubble = measurable.measure(constraints)
+    val labelSpace = 24.sp.roundToPx()
+    layout(bubble.width, bubble.height + labelSpace, mapOf(
+        ForkLeft to 0, ForkRight to bubble.width, ForkTop to labelSpace, ForkBottom to labelSpace + bubble.height,
+    )) { bubble.place(0, labelSpace) }
+}
+
 private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
+
+internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit.Dp = BubbleCorner) = if (role == MessageRole.USER) {
+        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
+    } else {
+        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
+    }
 
 /**
  * 消息气泡：大圆角，靠头像一侧的顶角收紧；可点击时按下其余圆角也跟着收紧
@@ -739,6 +764,7 @@ private val BubblePressedCorner = 12.dp
 @Composable
 private fun ChatMessageBubble(
     role: MessageRole,
+    forkAnchor: Boolean = false,
     color: Color,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
@@ -756,11 +782,7 @@ private fun ChatMessageBubble(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val corner = lerp(BubbleCorner, BubblePressedCorner, pressProgress)
-    val shape = if (role == MessageRole.USER) {
-        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
-    } else {
-        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
-    }
+    val shape = chatBubbleShape(role, corner)
     val contentColor = contentColorFor(color)
     Box(
         modifier = modifier
@@ -798,6 +820,7 @@ private fun ChatMessageBubble(
                     Modifier
                 },
             )
+            .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .clipDrawing(shape)
             .background(color)
             .then(

@@ -33,22 +33,23 @@ class HabitatRoomRepository(
     ): HabitatRoomLayoutEntity {
         requireMaintainer(actorId)
         dao.getLayout(HABITAT_PRIMARY_LAYOUT_ID)?.let { return it }
-        return HabitatRoomLayoutEntity(
+        val layout = HabitatRoomLayoutEntity(
             id = HABITAT_PRIMARY_LAYOUT_ID,
             ownerActorId = DADDY_ACTOR_ID,
             roomKey = HABITAT_PRIMARY_ROOM_KEY,
             label = "Aire 的房间",
             createdAt = now,
             updatedAt = now,
-        ).also(dao::upsertLayout)
+        )
+        dao.insertLayoutIfAbsent(layout)
+        return checkNotNull(dao.getLayout(layout.id))
     }
 
     suspend fun ensureStructuralVault(
         now: Long = System.currentTimeMillis(),
     ) {
         val layout = ensurePrimaryLayout(DADDY_ACTOR_ID, now)
-        if (dao.getObject(HABITAT_VAULT_OBJECT_ID) != null) return
-        dao.addObject(
+        dao.ensureFixedObject(
             row = HabitatRoomObjectEntity(
                 id = HABITAT_VAULT_OBJECT_ID,
                 ownerActorId = DADDY_ACTOR_ID,
@@ -66,7 +67,6 @@ class HabitatRoomRepository(
                 visible = true,
                 updatedAt = now,
             ),
-            link = null,
         )
     }
 
@@ -79,11 +79,16 @@ class HabitatRoomRepository(
 
     suspend fun bindVaultSource(entryId: String, now: Long = System.currentTimeMillis()) {
         ensureStructuralVault(now)
-        linkObject(
-            objectId = HABITAT_VAULT_OBJECT_ID,
-            source = ObjectRef(HABITAT_VAULT_SOURCE_APP, HABITAT_VAULT_SOURCE_TYPE, entryId),
-            actorId = DADDY_ACTOR_ID,
-            now = now,
+        dao.savePrimaryLink(
+            HabitatRoomObjectLinkEntity(
+                id = UUID.randomUUID().toString(),
+                objectId = HABITAT_VAULT_OBJECT_ID,
+                sourceAppId = HABITAT_VAULT_SOURCE_APP,
+                sourceObjectType = HABITAT_VAULT_SOURCE_TYPE,
+                sourceObjectId = entryId,
+                createdAt = now,
+                updatedAt = now,
+            )
         )
     }
 
@@ -172,21 +177,17 @@ class HabitatRoomRepository(
         requireMaintainer(actorId)
         val row = requireNotNull(dao.getObject(objectId)) { "room object not found" }
         check(row.ownerActorId == actorId) { "room object belongs to another actor" }
-        if (objectId == HABITAT_VAULT_OBJECT_ID) {
-            check(source.sourceAppId == HABITAT_VAULT_SOURCE_APP && source.objectType == HABITAT_VAULT_SOURCE_TYPE) {
-                "Structural Vault may only link a protected Vault entry"
-            }
-        }
-        val existing = dao.getLinks(objectId).firstOrNull { it.linkKind == "PRIMARY" }
-        return HabitatRoomObjectLinkEntity(
-            id = existing?.id ?: newLinkId,
+        check(objectId != HABITAT_VAULT_OBJECT_ID) { "Structural Vault link is managed by the protected reader" }
+        val link = HabitatRoomObjectLinkEntity(
+            id = newLinkId,
             objectId = objectId,
             sourceAppId = source.sourceAppId,
             sourceObjectType = source.objectType,
             sourceObjectId = source.objectId,
-            createdAt = existing?.createdAt ?: now,
+            createdAt = now,
             updatedAt = now,
-        ).also(dao::upsertLink)
+        )
+        return dao.savePrimaryLink(link)
     }
 
     suspend fun unlinkObject(objectId: String, linkId: String, actorId: String = DADDY_ACTOR_ID) {

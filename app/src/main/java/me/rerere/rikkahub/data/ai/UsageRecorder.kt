@@ -18,7 +18,7 @@ import me.rerere.ai.ui.estimatedCostMicros
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.runtime.RuntimeBillingSource
-import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeUsageLink
 import java.net.URI
 import kotlin.uuid.Uuid
 import kotlin.time.TimeSource
@@ -53,7 +53,7 @@ data class UsageTag(
 class UsageRecorder(
     private val dao: UsageRecordDAO,
     private val scope: CoroutineScope,
-    private val runtimeFacts: RuntimeFactStore,
+    private val runtimeFacts: RuntimeUsageLink,
 ) {
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)

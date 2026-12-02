@@ -1,8 +1,11 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.ai.ui.UIMessage
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -24,6 +28,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -32,14 +40,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
@@ -113,10 +126,12 @@ fun ChatPage(
     partId: Uuid? = null,
     momentOrigin: Uuid? = null,
     onMomentOriginHandled: () -> Unit = {},
+    pagedTimeline: Boolean = false,
+    branchOffset: Int? = null,
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
-            parametersOf(id.toString())
+            parametersOf(id.toString(), pagedTimeline && (nodeId == null || branchOffset != null) && messageId == null && momentOrigin == null)
         }
     )
     val filesManager: FilesManager = koinInject()
@@ -141,7 +156,13 @@ fun ChatPage(
 
     val startVoiceMode = rememberVoiceModeStarter(vm, setting)
 
-    val inputState = vm.inputState
+    val branchDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
+        viewModelStoreOwner = LocalContext.current as ComponentActivity,
+    )
+    val view = LocalView.current
+    val inputState = remember(vm) {
+        branchDrafts.enter(id, vm.inputState).also { vm.inputState = it }
+    }
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
     LaunchedEffect(files, text) {
@@ -172,9 +193,65 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
-    LaunchedEffect(momentOrigin, conversation.id, conversation.messageNodes.isNotEmpty()) {
+    val repository: ConversationRepository = koinInject()
+    val branches by remember(id, conversation.assistantId) {
+        repository.observeBranchSwitches(conversation.assistantId, id)
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
+    val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
+    var leaving by remember(id) { mutableStateOf(false) }
+    val branchUi = ChatBranchUi(branches, { slide.value }) { node, next ->
+        if (!leaving && arrived) {
+            leaving = true
+            scope.launch {
+                var switched = false
+                try {
+                    if (repository.hasBranchTarget(conversation.assistantId, next)) {
+                        val offset = chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node }?.offset ?: 0
+                        slide.animateTo(1f, tween(180))
+                        val resumeTyping = inputState.composerFocused &&
+                            ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                        switched = navController.switchChatBranch(id.toString(), Screen.Chat(
+                            id = next.conversationId.toString(), nodeId = next.nodeId.toString(), branchOffset = offset,
+                        ))
+                        if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
+                    }
+                } finally {
+                    if (!switched) {
+                        leaving = false
+                        slide.snapTo(0f)
+                    }
+                }
+            }
+        }
+    }
+    val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
+    LaunchedEffect(chatListState, vm, pagedTimeline) {
+        if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
+            vm.chatListInitialized && chatListState.isScrollInProgress && chatListState.firstVisibleItemIndex < 6
+        }.collect { nearTop -> if (nearTop) vm.prependHistory() }
+    }
+    var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
+    LaunchedEffect(pendingReply, conversation, sessionReady) {
+        val reference = pendingReply ?: return@LaunchedEffect
+        val location = conversation.locateReplyTarget(reference)
+        if (location == null) {
+            if (!sessionReady) vm.fullConversation()
+            else if (vm.showsLiveConversation(conversation)) pendingReply = null
+            return@LaunchedEffect
+        }
+        if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
+            if (!sessionReady) vm.fullConversation()
+            else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(location.nodeId, location.branchIndex)
+            return@LaunchedEffect
+        }
+        chatListState.animateScrollToItem(location.nodeIndex)
+        pendingReply = null
+    }
+    LaunchedEffect(momentOrigin, conversation, sessionReady) {
         val origin = momentOrigin ?: return@LaunchedEffect
-        if (conversation.id != id || conversation.messageNodes.isEmpty()) return@LaunchedEffect
+        if (!sessionReady) { vm.fullConversation(); return@LaunchedEffect }
+        if (!vm.showsLiveConversation(conversation) || conversation.id != id || conversation.messageNodes.isEmpty()) return@LaunchedEffect
         val location = conversation.locateMomentOrigin(id, origin)
         if (location == null) {
             vm.chatListInitialized = true
@@ -188,9 +265,20 @@ fun ChatPage(
         vm.chatListInitialized = true
         onMomentOriginHandled()
     }
-    LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size) {
+    LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady) {
         if (momentOrigin != null) return@LaunchedEffect
-        if (conversation.messageNodes.isEmpty()) return@LaunchedEffect
+        if (branchOffset != null && arrived && vm.chatListInitialized) return@LaunchedEffect
+        if ((messageId != null || nodeId != null) && !sessionReady) {
+            if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) return@LaunchedEffect
+            if (branchOffset == null || conversation.messageNodes.none { it.id == nodeId }) {
+                vm.fullConversation()
+                return@LaunchedEffect
+            }
+        }
+        if (conversation.messageNodes.isEmpty()) {
+            if (branchOffset != null && vm.showsLiveConversation(conversation)) { slide.snapTo(0f); arrived = true }
+            return@LaunchedEffect
+        }
         val hasExplicitTarget = messageId != null || nodeId != null
         if (hasExplicitTarget || !vm.chatListInitialized) {
             val target = when {
@@ -213,37 +301,45 @@ fun ChatPage(
                 }
                 // partIndexOf also resolves deterministic IDs for legacy messages that predate persisted part IDs.
                 partId?.let { node.messages[branchIndex].partIndexOf(it) }
-                chatListState.scrollToItem(index)
+                chatListState.scrollToItem(index, -(branchOffset ?: 0))
             } else if (!hasExplicitTarget) {
                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
             }
             vm.chatListInitialized = true
+            if (branchOffset != null && !arrived) {
+                slide.animateTo(0f, tween(220))
+                arrived = true
+            }
         }
     }
 
-    ChatPageContent(
-        onStartVoiceMode = startVoiceMode,
-        inputState = inputState,
-        loadingJob = loadingJob,
-        processingStatus = processingStatus,
-        activeRequestModel = activeRequestModel,
-        setting = setting,
-        conversation = conversation,
-        navController = navController,
-        vm = vm,
-        chatListState = chatListState,
-        assistant = assistant,
-        currentChatModel = currentChatModel,
-        errors = errors,
-        focusMessageId = messageId,
-        focusPartId = partId,
-        onDismissError = { vm.dismissError(it) },
-        onClearAllErrors = { vm.clearAllErrors() },
-    )
+    CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
+        ChatPageContent(
+            onOpenReplyReference = { pendingReply = it },
+            onStartVoiceMode = startVoiceMode,
+            inputState = inputState,
+            loadingJob = loadingJob,
+            processingStatus = processingStatus,
+            activeRequestModel = activeRequestModel,
+            setting = setting,
+            conversation = conversation,
+            navController = navController,
+            vm = vm,
+            chatListState = chatListState,
+            assistant = assistant,
+            currentChatModel = currentChatModel,
+            errors = errors,
+            focusMessageId = messageId,
+            focusPartId = partId,
+            onDismissError = { vm.dismissError(it) },
+            onClearAllErrors = { vm.clearAllErrors() },
+        )
+    }
 }
 
 @Composable
 private fun ChatPageContent(
+    onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onStartVoiceMode: () -> Unit,
     inputState: ChatInputState,
     loadingJob: Job?,
@@ -463,16 +559,16 @@ private fun ChatPageContent(
                         vm.stopGeneration()
                     },
                     onSendClick = {
-                        if (currentChatModel == null) {
-                            toaster.show("请先选择模型", type = ToastType.Error)
-                            return@ChatInput
-                        }
                         if (inputState.isEditing()) {
                             vm.handleMessageEdit(
                                 parts = inputState.getContents(),
                                 messageId = inputState.editingMessage!!,
                             )
                         } else {
+                            if (currentChatModel == null) {
+                                toaster.show("请先选择模型", type = ToastType.Error)
+                                return@ChatInput
+                            }
                             vm.handleMessageSend(
                                 content = inputState.getContents(),
                                 annotations = listOfNotNull(inputState.replyReference),
@@ -526,6 +622,7 @@ private fun ChatPageContent(
                     conversation = conversation,
                     state = chatListState,
                     selectionState = selectionState,
+                    fullConversation = vm::fullConversation,
                     loading = loadingJob != null,
                     compressing = sessionActivity == SessionActivity.Compressing,
                     processingStatus = processingStatus,
@@ -577,15 +674,7 @@ private fun ChatPageContent(
                         previewSnapshot = message.replyPreview(partIndex, segmentIndex),
                     )
                 },
-                onOpenReplyReference = { reference ->
-                    conversation.locateReplyTarget(reference)?.let { location ->
-                        val targetNode = conversation.messageNodes[location.nodeIndex]
-                        if (targetNode.selectIndex != location.branchIndex) {
-                            vm.selectMessageNode(location.nodeId, location.branchIndex)
-                        }
-                        scope.launch { chatListState.animateScrollToItem(location.nodeIndex) }
-                    }
-                },
+                onOpenReplyReference = onOpenReplyReference,
                 onUpdateMessage = { newNode ->
                     vm.selectMessageNode(newNode.id, newNode.selectIndex)
                 },
@@ -630,6 +719,16 @@ private fun ChatPageContent(
                     vm.updateConversationSystemPrompt(newPrompt)
                 },
                 )
+                vm.failedHistoryPage?.let { anchor ->
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = innerPadding.calculateTopPadding()),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        FilledTonalButton(onClick = { scope.launch { vm.prependHistory(retryAt = anchor) } }) {
+                            Text("加载旧消息失败，点此重试")
+                        }
+                    }
+                }
             }
         }
 
@@ -787,6 +886,7 @@ private fun TopBar(
         )
     }
     TopAppBar(
+        modifier = Modifier.testTag("chat.topbar"),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
             Column(Modifier.clickable { sharedStateOpen = true }) {

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub
 
+import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -35,6 +36,7 @@ import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -448,6 +450,7 @@ class RouteActivity : ComponentActivity() {
                                 var opening by rememberSaveable {
                                     mutableStateOf(intent.action == Intent.ACTION_MAIN || intent.action == null)
                                 }
+                                var openingEntry by rememberSaveable { mutableStateOf(0) }
                                 var requestSoftware by rememberSaveable { mutableStateOf(false) }
                                 // Keep the last rendered horizon above the gate while the existing
                                 // lock policy runs. A required PIN takes the foreground immediately.
@@ -463,6 +466,7 @@ class RouteActivity : ComponentActivity() {
                                         BackHandler {
                                             requestSoftware = false
                                             holdHorizon = false
+                                            openingEntry++
                                             opening = true
                                         }
                                         InfoSetLockScreenPage(
@@ -483,14 +487,18 @@ class RouteActivity : ComponentActivity() {
                                     } else if (!opening && !holdHorizon) {
                                         CircularProgressIndicator(Modifier.align(Alignment.Center))
                                     }
-                                    if (opening || holdHorizon) {
-                                        ConverterOpening(onChoose = { software ->
-                                            if (opening) {
-                                                holdHorizon = software
-                                                requestSoftware = software
-                                                opening = false
-                                            }
-                                        })
+                                    if ((opening || holdHorizon) && !settings.init) {
+                                        val resolver = koinInject<OpeningSceneResolver>()
+                                        val config = rememberSaveable(openingEntry) { resolver.resolve(settings.infoOsSettings.opening) }
+                                        key(openingEntry) {
+                                            ConverterOpening(config, onChoose = { software ->
+                                                if (opening) {
+                                                    holdHorizon = software
+                                                    requestSoftware = software
+                                                    opening = false
+                                                }
+                                            })
+                                        }
                                     }
                                 }
                             }
@@ -662,7 +670,7 @@ class RouteActivity : ComponentActivity() {
                                     val candidates = listOfNotNull(saved, initialChatScreen.id).distinct()
                                     val existing = candidates.firstOrNull { candidate ->
                                         val id = runCatching { Uuid.parse(candidate) }.getOrNull()
-                                        id != null && conversations.getConversationById(id)?.assistantId == owner
+                                        id != null && conversations.belongsToAssistant(id, owner)
                                     }
                                     val id = existing ?: conversations.getConversationsOfAssistantPage(owner, 0, 1)
                                         .items.firstOrNull()?.id?.toString() ?: Uuid.random().toString()
@@ -702,7 +710,11 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.Chat>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
+                                metadata = NavDisplay.transitionSpec {
+                                    if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null)
+                                        androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                                    else fadeIn() togetherWith fadeOut()
+                                }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
@@ -717,8 +729,10 @@ class RouteActivity : ComponentActivity() {
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
+                                        branchOffset = key.branchOffset,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
+                                        pagedTimeline = Screen.SoftwareHome in backStack,
                                         nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
@@ -1187,6 +1201,7 @@ sealed interface Screen : NavKey {
         val nodeId: String? = null,
         val messageId: String? = null,
         val partId: String? = null,
+        val branchOffset: Int? = null,
     ) : Screen
 
     @Serializable

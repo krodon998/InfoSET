@@ -6,17 +6,27 @@ case "$1" in
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
   video-ui) class=ManagedMomentVideoUiTest; method=pickerCancelPublishAndOpenPlayer ;;
+  moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
+  moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
+  moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
+  archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
+  assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
+  branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
+  branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
+  chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
+  surface-restart) class=SoftwareRestartJourneyTest; method=reopenNineSurfacesAfterProcessStop ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
   *) exit 2 ;;
 esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I MailJourney:I VideoJourney:I TestRunner:I AndroidRuntime:E WindowManager:W > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I ChatHistory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
-if [[ "$1" == axis || "$1" == wanxiang ]]; then
+capture_video=${CAPTURE_JOURNEY_VIDEO:-true}
+if [[ "$capture_video" == true && ( "$1" == axis || "$1" == wanxiang ) ]]; then
     (
         while sleep 3; do
             timeout 5s adb pull -a /sdcard/Download/InfoSET-native-preview/. journey-results/ >/dev/null 2>&1 || true
@@ -25,31 +35,49 @@ if [[ "$1" == axis || "$1" == wanxiang ]]; then
     snapshot_pid=$!
 fi
 trap 'kill "$log_pid" ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
+adb shell cat /proc/meminfo > journey-results/guest-memory.txt
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell wm size 720x1560
 adb shell wm density 280
-if [[ "$1" == axis || "$1" == wanxiang ]]; then adb shell settings put secure show_ime_with_hard_keyboard 1; fi
+case "$1" in
+    axis|wanxiang|branch-set|branch-os) adb shell settings put secure show_ime_with_hard_keyboard 1 ;;
+esac
 adb shell settings put system screen_off_timeout 1800000
 adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk
-# A boot-complete broadcast can precede a usable launcher. Probe the actual HOME
-# window before the converter starts, outside the timed return-and-swipe journey.
+# Physical gestures wait for the actual Activity's window focus inside the journey.
+# A cold emulator's launcher can ANR while resizing; dismiss that unrelated process before instrumentation.
 if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
-    home=$(timeout 10s adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
-    [[ "$home" == */* ]] || exit 1
-    timeout 15s adb shell am start -W -n "$home" > journey-results/launcher-start.txt
-    ready=false
-    for _ in {1..20}; do
-        timeout 5s adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
-        if grep -Fq " ${home%%/*}/" journey-results/launcher-focus.txt; then ready=true; break; fi
-        sleep 1
-    done
-    if [[ "$ready" != true ]]; then echo "Launcher failed to acquire foreground" >&2; exit 1; fi
+    home=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
+    if [[ "$home" == */* && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+        adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
+        if grep -Fq "Application Not Responding: ${home%%/*}" journey-results/launcher-focus.txt; then
+            adb shell am force-stop "${home%%/*}"
+        fi
+    fi
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
+extra_args=()
+if [[ "$1" == surface-restart ]]; then
+    fixture=$(cat /proc/sys/kernel/random/uuid)
+    extra_args=(-e restartFixture "$fixture")
+    timeout 2m adb shell am instrument -w -r -e class "$fqcn#publishBeforeProcessStop" "${extra_args[@]}" \
+        com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/before-restart.txt
+    grep -Fq 'OK (1 test)' journey-results/before-restart.txt
+    adb shell am force-stop com.infoset.app.debug
+fi
 status=0
-timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" -e captureSoftwareHome true com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
+timeout --kill-after=10s 9m adb shell am instrument -w -r -e class "$fqcn#$method" "${extra_args[@]}" -e captureSoftwareHome true -e captureJourneyVideo "$capture_video" com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/instrumentation.txt 2>&1 || status=$?
+if [[ "$status" != 0 ]] || ! grep -Fq "OK (1 test)" journey-results/instrumentation.txt; then
+    {
+        cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+        sudo -n journalctl -b -u systemd-oomd --since '15 minutes ago' --no-pager 2>/dev/null | tail -12 || true
+        find /tmp/android-runner -type f -name '*.dmp' -printf '%f %s bytes\n' 2>/dev/null || true
+    } > journey-results/host-exit.txt
+    timeout 6s adb logcat -b crash -d -t 150 > journey-results/crash.txt 2>/dev/null || true
+    sudo -n dmesg --level=err,warn 2>/dev/null | grep -Ei "out of memory|oom-kill|killed process|segfault|qemu-system" | tail -30 > journey-results/host-errors.txt || true
+fi
 timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/. journey-results/ || true
 timeout 5s adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' > journey-results/focus.txt || true
 python3 - "$fqcn" "$method" "$status" <<'CHECK'
@@ -77,3 +105,13 @@ ET.ElementTree(suite).write("journey-results/test.xml", encoding="utf-8", xml_de
 if not passed:
     sys.exit(f"Android runner status {status}, case events {events}; see instrumentation.txt")
 CHECK
+
+case "$1" in
+  mailbox) pictures=(Mail-sent Mail-inbox) ;;
+  moment-photo) pictures=(Moment-photo Moment-missing) ;;
+  moment-reply) pictures=(Home) ;;
+  *) pictures=() ;;
+esac
+for picture in "${pictures[@]}"; do
+    test -s "journey-results/InfoSET-$picture.png"
+done

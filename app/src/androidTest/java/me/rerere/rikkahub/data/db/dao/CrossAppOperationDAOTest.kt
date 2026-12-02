@@ -143,33 +143,24 @@ class CrossAppOperationDAOTest {
 
         val waiting = repository.submit(request("high_risk"), ACTOR)
         assertEquals(CrossAppOperationStatuses.WAITING_CONFIRMATION, waiting.operation.status)
-        assertEquals(2, waiting.confirmations.size)
+        val keys = listOf(
+            "delete_wallet_entry::irreversible-confirm-1",
+            "delete_wallet_entry::irreversible-confirm-2",
+            "delete_calendar_entry::irreversible-confirm-1",
+            "delete_calendar_entry::irreversible-confirm-2",
+        )
+        assertEquals(keys.toSet(), waiting.confirmations.map { it.stepKey }.toSet())
         assertEquals(1, repository.observeWaitingForHumanCount().first())
         assertThrows(IllegalStateException::class.java) {
-            runBlocking {
-                repository.decideConfirmation(
-                    waiting.operation.id,
-                    "delete_wallet_entry",
-                    true,
-                    ACTOR,
-                )
-            }
+            runBlocking { repository.decideConfirmation(waiting.operation.id, keys.first(), true, ACTOR) }
         }
-
-        val stillWaiting = repository.decideConfirmation(
-            waiting.operation.id,
-            "delete_wallet_entry",
-            true,
-            INFOSET_USER_ACTOR_ID,
-        )
-        assertEquals(CrossAppOperationStatuses.WAITING_CONFIRMATION, stillWaiting.operation.status)
-        assertEquals(1, repository.observeWaitingForHumanCount().first())
-        val failed = repository.decideConfirmation(
-            waiting.operation.id,
-            "delete_calendar_entry",
-            true,
-            INFOSET_USER_ACTOR_ID,
-        )
+        for (key in keys.dropLast(1)) {
+            val pending = repository.decideConfirmation(waiting.operation.id, key, true, INFOSET_USER_ACTOR_ID)
+            assertEquals(CrossAppOperationStatuses.WAITING_CONFIRMATION, pending.operation.status)
+            assertEquals(0, executions)
+            assertEquals(1, repository.observeWaitingForHumanCount().first())
+        }
+        val failed = repository.decideConfirmation(waiting.operation.id, keys.last(), true, INFOSET_USER_ACTOR_ID)
 
         assertEquals(CrossAppOperationStatuses.FAILED, failed.operation.status)
         assertEquals(1, failed.operation.attemptCount)
@@ -195,7 +186,7 @@ class CrossAppOperationDAOTest {
         val waiting = repository.submit(request("deny"), ACTOR)
         val denied = repository.decideConfirmation(
             waiting.operation.id,
-            "permanent_delete",
+            "permanent_delete::irreversible-confirm-1",
             false,
             INFOSET_USER_ACTOR_ID,
         )
@@ -241,7 +232,9 @@ class CrossAppOperationDAOTest {
         assertEquals(1, first.repaired)
         assertEquals(0, second.diagnosed)
         val incident = requireNotNull(database.crossAppOperationDao().getIncident(failed.operation.id))
-        assertEquals(MaintenanceIncidentStatuses.RESOLVED_REPAIRED, incident.status)
+        assertEquals(MaintenanceIncidentStatuses.NEEDS_VERIFICATION, incident.status)
+        val verified = repository.verifyIncidentResolved(incident.id, now = 5_000)
+        assertEquals(MaintenanceIncidentStatuses.RESOLVED_REPAIRED, verified.status)
         assertEquals(MaintenanceDiagnosticStatuses.STILL_PRESENT, incident.diagnosticStatus)
         assertEquals(1, incident.recoveryAttemptCount)
         val attempts = database.crossAppOperationDao().getAttempts(failed.operation.id)
@@ -284,7 +277,9 @@ class CrossAppOperationDAOTest {
         assertEquals(0, result.retried)
         assertEquals(2, executions)
         val incident = requireNotNull(database.crossAppOperationDao().getIncident(failed.operation.id))
-        assertEquals(MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED, incident.status)
+        assertEquals(MaintenanceIncidentStatuses.NEEDS_VERIFICATION, incident.status)
+        val verified = repository.verifyIncidentResolved(incident.id, now = 5_000)
+        assertEquals(MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED, verified.status)
         assertEquals(0, incident.recoveryAttemptCount)
     }
 
@@ -315,9 +310,13 @@ class CrossAppOperationDAOTest {
             }
         )
         val waiting = repository.submit(request("unsafe_restore"), ACTOR)
+        val first = repository.decideConfirmation(waiting.operation.id, "irreversible::irreversible-confirm-1",
+            true, INFOSET_USER_ACTOR_ID)
+        assertEquals(CrossAppOperationStatuses.WAITING_CONFIRMATION, first.operation.status)
+        assertEquals(0, executions)
         val failed = repository.decideConfirmation(
             waiting.operation.id,
-            "irreversible",
+            "irreversible::irreversible-confirm-2",
             true,
             INFOSET_USER_ACTOR_ID,
         )

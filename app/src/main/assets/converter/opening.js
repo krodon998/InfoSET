@@ -91,23 +91,15 @@ const traces = {
   notes: "写了一半的手记",
   scraps: "散开的废纸",
 };
-const day = new Date(),
-  dateKey = [day.getFullYear(), day.getMonth() + 1, day.getDate()].join("-");
-function dayHash(text) {
-  let h = 2166136261;
-  for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return h >>> 0;
-}
-const pick = (list, n) => list[n % list.length],
-  allowed = (o, k) => Object.hasOwn(o, k);
+const allowed = (options, key) => Object.hasOwn(options, key);
+const pick = (choices) => choices[Math.floor(Math.random() * choices.length)];
+const previousSceneKey = "infoset.last-opening-scene";
+let previousScene;
+try {
+  if (!nativeHost) previousScene = localStorage.getItem(previousSceneKey);
+} catch {}
+
 function chooseGift(input = {}) {
-  let firstDay = dateKey;
-  try {
-    firstDay = localStorage.getItem("infoset.first-gift") || dateKey;
-    localStorage.setItem("infoset.first-gift", firstDay);
-  } catch {}
-  const n = dayHash(dateKey + "|Aire"),
-    first = firstDay === dateKey;
   const moods = {
     quiet: ["lodge", "sunbreak"],
     curious: ["glass", "sunshower"],
@@ -128,22 +120,23 @@ function chooseGift(input = {}) {
   return {
     scene: allowed(places, scene)
       ? scene
-      : themed?.[0] || (first ? "lodge" : pick(Object.keys(places), n)),
+      : themed?.[0] || pick(Object.keys(places).filter((key) => key !== previousScene)),
     weather: allowed(climates, weather)
       ? weather
-      : themed?.[1] ||
-        (first ? "sunbreak" : pick(Object.keys(climates), n >>> 10)),
-    trace: allowed(traces, trace)
-      ? trace
-      : first
-        ? "draft"
-        : pick(Object.keys(traces), n >>> 19),
+      : themed?.[1] || pick(Object.keys(climates)),
+    trace: allowed(traces, trace) ? trace : pick(Object.keys(traces)),
   };
 }
-let gift = chooseGift(window.INFOSET_GIFT),
+// The native host supplies a fully resolved config. Studio-only choices stay in the preview.
+let gift = nativeHost
+    ? { scene: params.get("scene"), weather: params.get("weather"), trace: params.get("trace") }
+    : chooseGift(window.INFOSET_GIFT),
   place = gift.scene,
   weather = gift.weather,
   sky = climates[weather];
+try {
+  if (!nativeHost) localStorage.setItem(previousSceneKey, place);
+} catch {}
 let seed = 30611;
 function random() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -1938,8 +1931,7 @@ window.InfoSETGift = Object.freeze({
   get current() {
     return { ...gift };
   },
-  choose: chooseGift,
-  open: changeGift,
+  ...(!nativeHost && { choose: chooseGift, open: changeGift }),
 });
 function openStudio() {
   if (document.querySelector("dialog")) return;
@@ -1986,11 +1978,11 @@ function openStudio() {
   dialog.showModal();
 }
 addEventListener("keydown", (e) => {
-  if (e.shiftKey && e.code === "KeyG") {
+  if (!nativeHost && e.shiftKey && e.code === "KeyG") {
     e.preventDefault();
     openStudio();
   }
 });
-if (location.hash === "#studio") openStudio();
+if (!nativeHost && location.hash === "#studio") openStudio();
 resize();
 image.src = "scenes/" + place + ".webp";

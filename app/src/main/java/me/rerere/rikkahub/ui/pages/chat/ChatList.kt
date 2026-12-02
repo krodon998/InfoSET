@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -87,6 +88,7 @@ fun ChatList(
     conversation: Conversation,
     state: LazyListState,
     selectionState: ChatSelectionState,
+    fullConversation: suspend () -> Conversation = { conversation },
     loading: Boolean,
     compressing: Boolean = false,
     processingStatus: String? = null,
@@ -147,6 +149,7 @@ fun ChatList(
         onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
+        fullConversation = fullConversation,
     )
 }
 
@@ -202,6 +205,7 @@ private fun ChatListNormal(
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
+    fullConversation: suspend () -> Conversation,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -301,7 +305,7 @@ private fun ChatListNormal(
             LazyColumn(
                 state = state,
                 // 顶部留白放进 contentPadding，让消息可以滚动到透明标题栏下面
-                contentPadding = PaddingValues(16.dp) + PaddingValues(
+                contentPadding = PaddingValues(vertical = 16.dp) + PaddingValues(
                     top = innerPadding.calculateTopPadding(),
                     bottom = 32.dp + innerPadding.calculateBottomPadding(),
                 ),
@@ -309,6 +313,7 @@ private fun ChatListNormal(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("chat.timeline")
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
@@ -323,7 +328,10 @@ private fun ChatListNormal(
                 val deleted = current.isPermanentlyDeleted
 
                 if (!hidden || focused) {
-                    Column {
+                    ChatBranchFrame(
+                        node.id, current.role, settings.displaySetting.bubbleOpacity,
+                        showControl = !hidden && !deleted && !selectionState.selecting,
+                    ) {
                         val previousTime = conversation.messageNodes
                             .take(index)
                             .asReversed()
@@ -445,10 +453,11 @@ private fun ChatListNormal(
                                     },
                                     onOpenReplyReference = onOpenReplyReference,
                                     onShare = {
-                                        selectionState.start(
-                                            conversation.messageNodes.map { it.id }
-                                                .subList(0, conversation.messageNodes.indexOf(node) + 1)
-                                        )
+                                        scope.launch {
+                                            val ids = fullConversation().messageNodes.map { it.id }
+                                            val at = ids.indexOf(node.id)
+                                            if (at >= 0) selectionState.start(ids.take(at + 1))
+                                        }
                                     },
                                     onUpdate = onUpdateMessage,
                                     isFavorite = node.isFavorite,
@@ -471,10 +480,12 @@ private fun ChatListNormal(
 
             if (!loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null) {
                 item(key = "ConversationSystemPrompt") {
-                    ConversationSystemPromptButton(
-                        customSystemPrompt = conversation.customSystemPrompt,
-                        onSystemPromptChange = onConversationSystemPromptChange,
-                    )
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        ConversationSystemPromptButton(
+                            customSystemPrompt = conversation.customSystemPrompt,
+                            onSystemPromptChange = onConversationSystemPromptChange,
+                        )
+                    }
                 }
             }
 
@@ -505,7 +516,7 @@ private fun ChatListNormal(
             // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
             if (needsSetup) {
                 item(key = "QuickStartCard") {
-                    QuickStartCard(modifier = Modifier.animateItem())
+                    QuickStartCard(modifier = Modifier.animateItem().padding(horizontal = 16.dp))
                 }
             }
 

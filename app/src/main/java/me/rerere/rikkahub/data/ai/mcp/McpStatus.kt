@@ -10,15 +10,13 @@ sealed class McpStatus {
      * 连接/同步出错。
      *
      * @param message 简短摘要，用于列表内联展示
-     * @param detail 完整错误信息（含 cause 链与堆栈），用于展开查看与复制；无异常来源时为 null
+     * @param detail 仅记录异常类型，可安全展示和复制
      */
     data class Error(val message: String, val detail: String? = null) : McpStatus() {
         companion object {
             fun from(throwable: Throwable, fallbackMessage: String? = null): Error {
-                val summary = throwable.message?.takeIf { it.isNotBlank() }
-                    ?: fallbackMessage
-                    ?: throwable.javaClass.simpleName
-                return Error(message = summary, detail = throwable.stackTraceToString())
+                val summary = fallbackMessage ?: "MCP connection failed"
+                return Error(message = summary, detail = throwable.javaClass.simpleName)
             }
         }
     }

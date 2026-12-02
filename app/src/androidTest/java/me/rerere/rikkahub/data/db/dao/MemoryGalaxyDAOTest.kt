@@ -29,7 +29,7 @@ class MemoryGalaxyDAOTest {
             InstrumentationRegistry.getInstrumentation().targetContext,
             AppDatabase::class.java,
         ).allowMainThreadQueries().build()
-        atoms = AtomicMemoryRepository(database.memoryAtomDao()) { now++ }
+        atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao()) { now++ }
         galaxies = MemoryGalaxyRepository(database.memoryGalaxyDao(), database.memoryAtomDao()) { now++ }
     }
 

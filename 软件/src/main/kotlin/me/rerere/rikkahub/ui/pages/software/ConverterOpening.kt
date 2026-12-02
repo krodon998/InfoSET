@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
+import me.rerere.rikkahub.data.opening.OpeningSceneConfig
 import java.io.ByteArrayInputStream
 
 private const val openingHost = "opening.infoset.invalid"
@@ -38,7 +39,7 @@ private val assetPath = Regex("""/(?:index\.html|opening\.js|scene3d\.min\.js|sc
 /** Renders packaged artwork. Only the native lock screen can grant access to either shell. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
+fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -> Unit) {
     val choose by rememberUpdatedState(onChoose)
     val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
     val density = LocalDensity.current
@@ -129,6 +130,9 @@ fun ConverterOpening(onChoose: (software: Boolean) -> Unit) {
                 }
                 val reduced = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
                 loadUrl(Uri.Builder().scheme("https").authority(openingHost).path("/index.html")
+                    .appendQueryParameter("scene", config.scene)
+                    .appendQueryParameter("weather", config.weather)
+                    .appendQueryParameter("trace", config.trace)
                     .appendQueryParameter("palette", if (dark) "night" else "day")
                     .appendQueryParameter("statusInset", statusInset.toString())
                     .appendQueryParameter("native", "1").appendQueryParameter("reduce", if (reduced) "1" else "0").build().toString())

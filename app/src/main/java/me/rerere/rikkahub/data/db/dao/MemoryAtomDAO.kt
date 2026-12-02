@@ -47,11 +47,31 @@ interface MemoryAtomDAO {
         messageRef: String,
     ): List<MemoryAtomEntity>
 
+    @Query(
+        "UPDATE memory_atom SET state = :next WHERE id = :id AND state = :expected AND state != 'TOMBSTONED' " +
+            "AND pinned = 0 AND updated_at = :updatedAt AND last_recalled_at IS :recalledAt " +
+            "AND last_surfaced_at IS :surfacedAt"
+    )
+    suspend fun updateDormancy(
+        id: String, expected: String, next: String, updatedAt: Long, recalledAt: Long?, surfacedAt: Long?,
+    ): Int
+
     @Upsert
     suspend fun upsertAtom(atom: MemoryAtomEntity)
 
     @Upsert
     suspend fun upsertAtoms(atoms: List<MemoryAtomEntity>)
+
+    @Query("SELECT id FROM memory_atom WHERE memory_id = :memoryId AND state = 'TOMBSTONED'")
+    suspend fun tombstoneIds(memoryId: String): List<String>
+
+    @Transaction
+    suspend fun syncMarkdownAtoms(memoryId: String, incoming: List<MemoryAtomEntity>): List<MemoryAtomEntity> {
+        val deleted = tombstoneIds(memoryId).toSet()
+        val retained = incoming.filterNot { it.id in deleted }
+        if (retained.isNotEmpty()) upsertAtoms(retained)
+        return retained
+    }
 
     @Query("DELETE FROM memory_atom WHERE id = :id")
     suspend fun deleteAtom(id: String)
@@ -85,13 +105,13 @@ interface MemoryAtomDAO {
     @Query(
         "UPDATE memory_atom SET recall_count = recall_count + 1, last_recalled_at = :recalledAt, " +
             "activation = MIN(1.0, activation + 0.05), " +
-            "state = CASE WHEN state = 'DORMANT' THEN 'COOLING' ELSE state END WHERE id IN (:atomIds)"
+            "state = CASE WHEN state = 'DORMANT' THEN 'COOLING' ELSE state END WHERE state != 'TOMBSTONED' AND id IN (:atomIds)"
     )
     suspend fun markRecalled(atomIds: List<String>, recalledAt: Long)
 
     @Query(
         "UPDATE memory_atom SET surface_count = surface_count + 1, last_surfaced_at = :surfacedAt " +
-            "WHERE id IN (:atomIds)"
+            "WHERE state != 'TOMBSTONED' AND id IN (:atomIds)"
     )
     suspend fun markSurfaced(atomIds: List<String>, surfacedAt: Long)
 
@@ -114,6 +134,19 @@ interface MemoryAtomDAO {
     }
 
     @Transaction
+    suspend fun recordAndReadAccess(
+        trace: MemoryRecallTraceEntity,
+        candidates: List<MemoryRecallCandidateEntity>,
+        injectedAtomIds: List<String>,
+    ): Pair<MemoryRecallTraceEntity, Set<String>> {
+        val inserted = recordAccess(trace, candidates, injectedAtomIds)
+        val stored = checkNotNull(getTrace(trace.id))
+        val retained = if (inserted) candidates.map { it.atomId }.toSet() - deletedCandidateIds(trace.id).toSet()
+        else emptySet()
+        return stored to retained
+    }
+
+    @Transaction
     suspend fun recordRecall(
         trace: MemoryRecallTraceEntity,
         candidates: List<MemoryRecallCandidateEntity>,
@@ -128,6 +161,9 @@ interface MemoryAtomDAO {
 
     @Query("SELECT * FROM memory_recall_candidate WHERE trace_id = :traceId ORDER BY rank, atom_id")
     suspend fun getCandidates(traceId: String): List<MemoryRecallCandidateEntity>
+
+    @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND filtered_reason = 'SOURCE_DELETED'")
+    suspend fun deletedCandidateIds(traceId: String): List<String>
 
     @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND injected = 1")
     suspend fun getInjectedAtomIds(traceId: String): List<String>

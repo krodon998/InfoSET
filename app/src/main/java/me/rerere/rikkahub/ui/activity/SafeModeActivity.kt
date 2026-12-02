@@ -190,6 +190,7 @@ class SafeModeActivity : ComponentActivity() {
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        me.rerere.rikkahub.ui.pages.backup.components.BackupRecoveryControl(promptWhenMissing = false)
                         Text(
                             text = stringResource(R.string.safe_mode_description),
                             style = MaterialTheme.typography.bodyMedium,

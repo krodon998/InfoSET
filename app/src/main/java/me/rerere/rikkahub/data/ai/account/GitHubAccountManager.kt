@@ -65,7 +65,7 @@ class GitHubAccountManager(
                         ?: GitHubAccountStatus.Disconnected
                 }
                 .onFailure { error ->
-                    Log.e(GITHUB_TAG, "Unable to read GitHub credential", error)
+                    Log.e(GITHUB_TAG, "Unable to read GitHub credential (${error.javaClass.simpleName})")
                     _status.value = GitHubAccountStatus.Failed("Unable to read the GitHub sign-in")
                 }
         }
@@ -87,9 +87,9 @@ class GitHubAccountManager(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e(GITHUB_TAG, "GitHub sign-in failed", error)
+                Log.e(GITHUB_TAG, "GitHub sign-in failed (${error.javaClass.simpleName})")
                 _status.value = GitHubAccountStatus.Failed(
-                    error.message ?: "GitHub sign-in failed"
+                    (error as? OAuthHttpClient.DeviceAuthorizationException)?.message ?: "GitHub sign-in failed"
                 )
             }
         }.also { job -> job.invokeOnCompletion { if (loginJob === job) loginJob = null } }

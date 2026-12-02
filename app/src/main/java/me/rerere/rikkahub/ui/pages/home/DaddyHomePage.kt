@@ -2,6 +2,7 @@
 
 package me.rerere.rikkahub.ui.pages.home
 
+import me.rerere.rikkahub.data.repository.activityRange
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

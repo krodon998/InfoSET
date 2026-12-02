@@ -187,6 +187,7 @@ class SettingsStore internal constructor(
         val AUTONOMOUS_ACTIVITY_POLICY = stringPreferencesKey("autonomous_activity_policy")
 
         // InfoOS 系统设置
+        val HABITAT_SETTING = stringPreferencesKey("habitat_setting")
         val INFO_OS_SETTINGS = stringPreferencesKey("info_os_settings")
 
         // 统计

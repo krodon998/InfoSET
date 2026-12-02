@@ -12,6 +12,8 @@ import kotlin.uuid.Uuid
 
 class ChatInputState {
     val textContent = TextFieldState()
+    internal var composerFocused = false
+    internal var resumeTypingOnAttach = false
     var messageContent by mutableStateOf(listOf<UIMessagePart>())
     var editingMessage by mutableStateOf<Uuid?>(null)
     var replyReference by mutableStateOf<UIMessageAnnotation.ReplyReference?>(null)

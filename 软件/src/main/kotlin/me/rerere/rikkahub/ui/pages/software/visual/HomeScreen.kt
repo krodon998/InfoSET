@@ -22,9 +22,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Stable keys of the home list, in order. Used to restore the anchor after returning. */
-fun homeItemKeys(moments: List<MomentUi>?, demo: List<MomentUi>): List<String> = buildList {
+fun homeItemKeys(moments: List<MomentUi>?, demo: List<MomentUi>, momentsOnly: Boolean = false): List<String> = buildList {
     add("home")
-    add("life")
+    if (!momentsOnly) add("life")
     add("composer")
     if (moments.isNullOrEmpty()) add("empty") else {
         var day: String? = null

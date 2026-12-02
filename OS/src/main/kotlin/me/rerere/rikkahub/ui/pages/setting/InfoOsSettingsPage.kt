@@ -111,6 +111,7 @@ enum class InfoOsSettingSection {
     AIRE_INTELLIGENCE,
     APPS_SERVICES,
     DISPLAY_BRIGHTNESS,
+    OPENING_SCENE,
     FONT,
     HOME_DOCK,
     DESKTOP_FOLDERS,
@@ -668,6 +669,11 @@ fun InfoOsSettingsPage(
                             )
                         }
                         item(
+                            onClick = { navigate(InfoOsSettingSection.OPENING_SCENE) },
+                            headlineContent = { Text(stringResource(R.string.setting_opening_scene)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navigate(InfoOsSettingSection.FONT) },
                             headlineContent = { Text(stringResource(R.string.infoos_settings_font)) },
                             supportingContent = { Text(stringResource(R.string.infoos_settings_font_desc)) },
@@ -686,6 +692,12 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                     }
+                }
+
+                InfoOsSettingSection.OPENING_SCENE -> item {
+                    OpeningSceneSettings(prefs = info.opening, update = { transform ->
+                        updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
+                    })
                 }
 
                 InfoOsSettingSection.FONT -> item {
@@ -1404,6 +1416,7 @@ private fun InfoOsSettingSection.titleRes(detail: String): Int = when (this) {
     InfoOsSettingSection.AIRE_INTELLIGENCE -> R.string.infoos_settings_aire_intelligence
     InfoOsSettingSection.APPS_SERVICES -> R.string.infoos_settings_apps_services
     InfoOsSettingSection.DISPLAY_BRIGHTNESS -> R.string.infoos_settings_display_brightness
+    InfoOsSettingSection.OPENING_SCENE -> R.string.setting_opening_scene
     InfoOsSettingSection.FONT -> R.string.infoos_settings_font
     InfoOsSettingSection.HOME_DOCK -> R.string.infoos_settings_home_dock
     InfoOsSettingSection.DESKTOP_FOLDERS -> R.string.infoos_settings_desktop_folders
