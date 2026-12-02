@@ -213,9 +213,8 @@ internal fun HomeLifeHub(
         when {
             projection.loading && recent.isEmpty() -> IText("正在读取最近的生活痕迹…", Infoset.type.bodySmall)
             recent.isEmpty() -> IText("这里还没有最近记录。", Infoset.type.bodySmall)
-            else -> recent.forEachIndexed { index, item ->
+            else -> recent.forEach { item ->
                 Annotation(
-                    number = (index + 1).toString().padStart(2, '0'),
                     category = item.category,
                     title = item.title,
                     sub = listOfNotNull(item.detail, timeLabel(item.at)).joinToString(" · "),

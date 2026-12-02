@@ -242,11 +242,11 @@ internal fun homeNodes(
     memory: () -> Unit,
     momentBadge: Int = 0,
 ) = listOf(
-    HomeNode("01", "信箱", HomeOrbit.Mail, -118f, Glyph.Envelope, onClick = mailbox),
-    HomeNode("02", "栖所", HomeOrbit.Habitat, -38f, Glyph.Door, onClick = habitat),
-    HomeNode("03", "此刻", HomeOrbit.Moment, 147f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
-    HomeNode("04", "叙说", HomeOrbit.Chat, 22f, Glyph.River, onClick = chat),
-    HomeNode("05", "记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral, onClick = memory),
+    HomeNode("信箱", HomeOrbit.Mail, -118f, Glyph.Envelope, onClick = mailbox),
+    HomeNode("栖所", HomeOrbit.Habitat, -38f, Glyph.Door, onClick = habitat),
+    HomeNode("此刻", HomeOrbit.Moment, 147f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
+    HomeNode("叙说", HomeOrbit.Chat, 22f, Glyph.River, onClick = chat),
+    HomeNode("记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral, onClick = memory),
 )
 
 private val dayFmt = SimpleDateFormat("MM.dd", Locale.getDefault())

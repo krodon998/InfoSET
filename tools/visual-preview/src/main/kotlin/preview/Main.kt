@@ -53,11 +53,11 @@ fun HomeSample(moments: List<MomentUi> = sampleMoments, composing: Boolean = fal
     val keys = homeItemKeys(moments, DemoVisualSource.moments)
     val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = startKey?.let { keys.indexOf(it).coerceAtLeast(0) } ?: 0, initialFirstVisibleItemScrollOffset = if (startKey != null) -120 else 0)
     val nodes = listOf(
-        HomeNode("01", "信箱", HomeOrbit.Mail, -118f, Glyph.Envelope) {},
-        HomeNode("02", "栖所", HomeOrbit.Habitat, -38f, Glyph.Door) {},
-        HomeNode("03", "此刻", HomeOrbit.Moment, 147f, Glyph.Moment) {},
-        HomeNode("04", "叙说", HomeOrbit.Chat, 22f, Glyph.River) {},
-        HomeNode("05", "记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral) {},
+        HomeNode("信箱", HomeOrbit.Mail, -118f, Glyph.Envelope) {},
+        HomeNode("栖所", HomeOrbit.Habitat, -38f, Glyph.Door) {},
+        HomeNode("此刻", HomeOrbit.Moment, 147f, Glyph.Moment) {},
+        HomeNode("叙说", HomeOrbit.Chat, 22f, Glyph.River) {},
+        HomeNode("记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral) {},
     )
     InfosetHomeScreen(
         list = list,

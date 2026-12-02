@@ -20,45 +20,23 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
-private val labelOffsets = buildList {
-    for (ring in 1..12) {
-        for (x in -ring..ring) {
-            val y = (ring - kotlin.math.abs(x)).toFloat()
-            add(Offset(x.toFloat(), y))
-            if (y > 0f) add(Offset(x.toFloat(), -y))
-        }
+/** Stable slots around the chart. Only the leader and planet hit target follow the orbit. */
+internal fun orbitLabelBounds(orbit: HomeOrbit, width: Int, height: Int, field: Rect): Rect {
+    val slot = when (orbit) {
+        HomeOrbit.Mail -> Offset(.10f, .30f)
+        HomeOrbit.Memory -> Offset(.57f, .08f)
+        HomeOrbit.Habitat -> Offset(.97f, .52f)
+        HomeOrbit.Chat -> Offset(.80f, .79f)
+        HomeOrbit.Moment -> Offset(.16f, .86f)
     }
-}
-
-/** Fit the nearest label beside its planet, reserving the core, other labels and other planets. */
-internal fun orbitLabelBounds(
-    anchor: Offset, width: Int, height: Int, field: Rect, occupied: List<Rect>, step: Float,
-): Rect {
-    fun candidate(dx: Float, dy: Float): Rect {
-        val x = HomeHeroSpec.nodeChipLeft(anchor.x + dx - width / 2, field.right.roundToInt(), width, field.left)
-        val y = (anchor.y + dy - height / 2).coerceIn(field.top, maxOf(field.top, field.bottom - height))
-        return Rect(x.toFloat(), y, x + width.toFloat(), y + height)
-    }
-    fun overlap(box: Rect): Float = occupied.sumOf {
-        val r = box.intersect(it)
-        (r.width.coerceAtLeast(0f) * r.height.coerceAtLeast(0f)).toDouble()
-    }.toFloat()
-    var best = candidate(0f, height * .38f)
-    var least = overlap(best)
-    if (least == 0f) return best
-    // Search outwards only at conjunctions. Every candidate stays inside the visible chart.
-    for (offset in labelOffsets) {
-        val box = candidate(offset.x * step, height * .38f + offset.y * step)
-        val area = overlap(box)
-        if (area == 0f) return box
-        if (area < least) { best = box; least = area }
-    }
-    return best
+    val x = HomeHeroSpec.nodeChipLeft((field.right - width) * slot.x, field.right.roundToInt(), width, field.left)
+    val y = field.top + (field.height - height).coerceAtLeast(0f) * slot.y
+    return Rect(x.toFloat(), y, x + width.toFloat(), y + height)
 }
 
 @Composable
 internal fun HomeOrbitLabels(
-    nodes: List<HomeNode>, planets: List<HomePlanet>, core: Offset, coreRadius: Float, coreDiameter: Dp, top: Dp, reveal: Float,
+    nodes: List<HomeNode>, planets: List<HomePlanet>, core: Offset, coreRadius: Float, top: Dp, reveal: Float,
 ) {
     val centers = planets.map { it.position }
     val ink = Infoset.palette.line2
@@ -84,11 +62,8 @@ internal fun HomeOrbitLabels(
         val labels = children.subList(count, 2 * count).map { it.measure(loose) }
         val dots = children.drop(2 * count).map { it.measure(loose) }
         val field = Rect(5.dp.toPx(), top.toPx(), constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val reserved = mutableListOf(Rect(core, coreDiameter.toPx() / 2))
         val bounds = labels.mapIndexed { i, label ->
-            val obstacles = reserved + centers.mapIndexedNotNull { j, p -> if (i != j) Rect(p, 6.dp.toPx()) else null }
-            orbitLabelBounds(centers[i], label.width, label.height, field, obstacles, 8.dp.toPx())
-                .also { reserved.add(it) }
+            orbitLabelBounds(nodes[i].orbit, label.width, label.height, field)
         }
         val ends = bounds.mapIndexed { i, box ->
             val dot = centers[i]
@@ -111,7 +86,7 @@ internal fun HomeOrbitLabels(
                         rotationZ = Math.toDegrees(atan2(vector.y, vector.x).toDouble()).toFloat()
                         alpha = visibility
                     }
-                    labels[i].placeWithLayer(bounds[i].left.roundToInt(), bounds[i].top.roundToInt()) {
+                    labels[i].placeWithLayer(bounds[i].left.roundToInt(), bounds[i].top.roundToInt(), zIndex = 4f) {
                         alpha = visibility
                         translationY = (1f - visibility) * 7.dp.toPx()
                     }

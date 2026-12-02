@@ -181,7 +181,7 @@ fun PrimaryCapsule(label: String, onClick: () -> Unit, modifier: Modifier = Modi
 /** Four-layer annotation: number (mono cobalt) → category (mono grey) → title (宋) → sub. */
 @Composable
 fun Annotation(
-    number: String,
+    number: String? = null,
     category: String,
     title: String,
     sub: String?,
@@ -207,7 +207,7 @@ fun Annotation(
             .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent != Color.Unspecified) accent else p.accent)
+        if (number != null) IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent != Color.Unspecified) accent else p.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Mono(category, micro = true)
             IText(title, t.body.copy(fontSize = t.body.fontSize * .98f, lineHeight = t.body.lineHeight * .82f), maxLines = 2)

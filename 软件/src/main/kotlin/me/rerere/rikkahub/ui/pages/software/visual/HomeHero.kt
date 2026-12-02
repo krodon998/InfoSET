@@ -60,7 +60,7 @@ import kotlin.math.sin
 
 /*
  * 此间 hero. One core, six Titius–Bode orbits, a graduated ring, the abyss column falling from
- * the top of the screen into the core, a halftone moon fragment and numbered nodes for the
+ * the top of the screen into the core, a halftone moon fragment and named nodes for the
  * places one can go from home. The first frame of this composable (ambient clock at rest) is the
  * target the converter ribbon lands on; keep [HomeHeroSpec] in sync with opening.js homeFrame().
  */
@@ -85,7 +85,6 @@ object HomeHeroSpec {
 
 /** A place reachable from home, drawn as a node on one orbit and repeated as an annotation. */
 data class HomeNode(
-    val number: String,
     val label: String,
     val orbit: HomeOrbit,
     val angleDeg: Float,
@@ -137,7 +136,7 @@ fun HomeHero(
         if (constraints.maxWidth == 0) return@BoxWithConstraints
         val widthDp = maxWidth
         val heroH = HomeHeroSpec.heroHeight(widthDp)
-        val large = env.fontScale >= 1.3f
+        val large = env.fontScale >= 1.3f || widthDp < 300.dp
         val heroTop = statusInset + HomeHeroSpec.HeaderHeight + (if (large) 22.dp else 26.dp) * furniture
         val widthPx = with(density) { widthDp.toPx() }
         val heroHPx = with(density) { heroH.toPx() }
@@ -224,7 +223,7 @@ fun HomeHero(
                         .semantics { contentDescription = "Aire 的核心 · 与 Aire 聊天" }
                 )
                 if (!large && furniture > 0f) {
-                    HomeOrbitLabels(nodes, planets, g.center, core, coreDp, heroTop, furniture)
+                    HomeOrbitLabels(nodes, planets, g.center, core, heroTop, furniture)
                 }
             }
             if (large) {
@@ -267,7 +266,6 @@ internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val metal = if (n.gold) p.gold else p.accent
-        IText(n.number, t.micro, color = metal)
         val capsule = RoundedCornerShape(50)
         IText(n.label, t.label.copy(fontSize = 14.sp, color = p.ink, fontFamily = Infoset.fonts.serif),
             Modifier.background(Brush.horizontalGradient(listOf(p.paper.copy(alpha = .94f), p.base.copy(alpha = .82f))), capsule)
@@ -288,7 +286,7 @@ internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
     }
 }
 
-/** Numbered annotations under the hero, two columns on phones, one at large font scale. */
+/** Entry annotations under the hero, two columns on phones, one at large font scale. */
 @Composable
 fun HomeAnnotations(items: List<Triple<HomeNode, String, String?>>, modifier: Modifier = Modifier) {
     val env = Infoset.env
@@ -298,13 +296,11 @@ fun HomeAnnotations(items: List<Triple<HomeNode, String, String?>>, modifier: Mo
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 row.forEach { (node, title, sub) ->
                     Annotation(
-                        number = node.number,
                         category = node.label.let { categoryOf(it) },
                         title = title,
                         sub = sub,
                         modifier = Modifier.weight(1f),
                         onClick = node.onClick,
-                        accent = if (node.gold) Infoset.palette.gold else Color.Unspecified,
                     )
                 }
                 if (row.size < columns) Spacer(Modifier.weight(1f))
