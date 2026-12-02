@@ -1541,11 +1541,9 @@ function frame(ms) {
       d: D,
       azimuth: yaw + 0.53 + worldYaw * world,
       elevation: pitch - 0.44 + worldPitch * world,
-      clock:
-        clock +
-        (phase === "landing" && route === "face" && !reduce
-          ? (ms - entry) / 1000
-          : 0),
+      clock,
+      environment: route === "face" && !reduce && t >= 1
+        ? -Math.max(.00001, (ms-entry)/1000 - 1.45) : clock,
       world,
       solid,
       ghost,
@@ -1869,7 +1867,7 @@ addEventListener("visibilitychange", () => {
   }
 });
 image.onload = async () => {
-  const id = ++loadId;
+  const id = loadId;
   if (!stage) {
     const k = Math.max(W / image.width, H / image.height);
     pen.drawImage(
@@ -1904,6 +1902,10 @@ image.onerror = () => {
 // Retain the existing hidden fitting room and host API. Normal opens go straight to the gift.
 function changeGift(next) {
   if (!next) return;
+  ++loadId;
+  ConverterWorld.invalidate();
+  clearTimeout(hold);
+  touched = false;
   const scene = allowed(places, next.scene) ? next.scene : place;
   const climate = allowed(climates, next.weather) ? next.weather : weather;
   const trace = allowed(traces, next.trace) ? next.trace : gift.trace;

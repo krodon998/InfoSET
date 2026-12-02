@@ -7,12 +7,13 @@ export const lockTime = 4.35,
 const begin = lockTime,
   speed = 8.0;
 export function localClock(time, radius) {
+  if (time < 0) return localClock(settledTime, radius) - time;
   const stop = begin + Math.min(19, radius) / speed - 0.26;
   const u = Math.min(1, Math.max(0, (time - stop) / 0.26));
   return Math.min(time, stop) + 0.26 * (u - u * u * 0.5);
 }
 export const waveGLSL = `
-float stopClock(float t,float d){float stop=${lockTime}+min(19.,d)/8.-.26;float u=clamp((t-stop)/.26,0.,1.);return min(t,stop)+.26*(u-u*u*.5);}
+float stopClock(float t,float d){float stop=${lockTime}+min(19.,d)/8.-.26;float u=clamp((t-stop)/.26,0.,1.);if(t<0.)return stop+.13-t;return min(t,stop)+.26*(u-u*u*.5);}
 float waveEdge(float t,float d){float front=(t-${lockTime})*8.;return smoothstep(.0,.4,front)*(1.-smoothstep(.06,.59,abs(d-front)))*(1.-smoothstep(${settledTime - 0.45},${settledTime},t));}
 `;
 const rand = (i, k) => {
@@ -22,7 +23,7 @@ const rand = (i, k) => {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function makeAtmosphere(stage) {
-  const count = 244,
+  const count = stage.low ? 96 : 420,
     meta = [],
     drops = new Float32Array(count * 6),
     flecks = new Float32Array(count * 3);
@@ -107,12 +108,12 @@ export function makeAtmosphere(stage) {
     }
   }
   const wet =
-    stage.place === "lodge" ||
+    Boolean(stage.spec?.water) || stage.place === "lodge" ||
     stage.place === "glass" ||
     stage.place === "garden" ||
     stage.place === "coast" ||
     stage.place === "tide";
-  const mist = wet ? makeMist(stage) : null;
+  const mist = wet && !stage.low ? makeMist(stage) : null;
   const boundary = new T.Mesh(
     new T.SphereGeometry(1, 64, 32),
     new T.ShaderMaterial({
@@ -199,9 +200,9 @@ export function animateAir(st, time) {
         : after
           ? 15
           : shower
-            ? 110
+            ? Math.min(110,count)
             : count,
-    nSpecks = snow ? 170 : wind ? 64 : 44;
+    nSpecks = Math.min(count,snow ? 170 : wind ? 64 : 44);
   if (rain.visible) {
     rain.geometry.setDrawRange(0, nRain * 2);
     rain.material.opacity = after ? 0.56 : storm ? 0.58 : 0.43;
@@ -235,7 +236,7 @@ export function animateAir(st, time) {
       const v = (seed + 10 - (((t * fall * rate) / height) % 1)) % 1,
         y = floor + 0.09 + v * height;
       const slant = after ? 0 : storm ? 0.09 : 0.027,
-        len = after ? 0.052 : storm ? 0.29 : 0.17;
+        len = after ? 0.052 : storm ? .15+.38*seed : 0.17;
       drops.set(
         [
           x + (1 - v) * slant * 4,

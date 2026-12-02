@@ -3,6 +3,10 @@ import { makeDiorama, frameDiorama } from "./diorama.js";
 // The original camera's lighting plate is depth-projected onto visible surfaces.
 // All other views use the same meshes, their reverse faces, materials and lights.
 import * as T from "three";
+import { sceneRegistry } from "./places/index.js";
+import { Workshop } from "./places/workshop.js";
+import { surface, apparition } from "./places/surfaces.js";
+import { lowQuality, conditionsFor } from "./weather.js";
 import { cameraObstacles, orbitPosition } from "./orbit-camera.js";
 import { creekDetails } from "./creek-detail.js";
 import {
@@ -60,12 +64,12 @@ function makeRenderer() {
   renderer.shadowMap.autoUpdate = false;
   return renderer;
 }
-function disposeScene(stage) {
-  if (!stage) return;
+function releaseGraph(root) {
   const gs = new Set(),
     ms = new Set(),
     ts = new Set();
-  stage.scene.traverse((o) => {
+  root.traverse((o) => {
+    if (o.isInstancedMesh) o.dispose();
     if (o.geometry) gs.add(o.geometry);
     for (const m of [].concat(o.material || [])) {
       ms.add(m);
@@ -75,6 +79,10 @@ function disposeScene(stage) {
   gs.forEach((g) => g.dispose());
   ms.forEach((m) => m.dispose());
   ts.forEach((t) => t.dispose());
+}
+function disposeScene(stage) {
+  if (!stage) return;
+  releaseGraph(stage.scene);
   stage.depth.dispose();
   stage.reflection.dispose();
   stage.photo.dispose();
@@ -759,49 +767,38 @@ function updateTheme(st, weather) {
     st.scene.fog.color.set("#c9d5dc");
     st.bakeWeight.value = 0.62;
   }
-  st.airDensity = st.scene.fog.density;
+  st.airDensity = conditionsFor(weather).fog;
   st.weather = weather;
 }
 async function load(place, weather, trace, image) {
   const id = ++serial,
     r = makeRenderer();
-  if (active?.place === place) {
-    updateTheme(active, weather);
-    if (active.trace !== trace) {
-      const old = active.paper;
-      active.scene.remove(old);
-      old.geometry.dispose();
-      old.material.map.dispose();
-      old.material.dispose();
-      active.paper = paperMesh(active.anchor, trace);
-      active.paper.material.clippingPlanes = active.diorama.planes;
-      active.scene.add(active.paper);
-      active.trace = trace;
-    }
+  const low = lowQuality();
+  if (active?.place === place && active.weather === weather && active.trace === trace && active.low === low)
     return active;
+  const kit = new Workshop(weather, low);
+  const spec = sceneRegistry[place]?.(kit);
+  const legacy = !spec || spec.legacy;
+  let model = kit.root;
+  if (legacy) {
+    const packed = window.INFOSET_PREVIEW_MODELS?.[place];
+    let compressed;
+    if (packed) compressed = Uint8Array.from(atob(packed), ch => ch.charCodeAt(0));
+    else {
+      const res = await fetch("models/" + place + ".bin");
+      if (!res.ok) throw Error("场景模型载入失败 " + place);
+      compressed = new Uint8Array(await res.arrayBuffer());
+    }
+    const binary = compressed[0] === 31 ? gunzipSync(compressed) : compressed;
+    model = (await loader.parseAsync(binary.buffer.slice(binary.byteOffset, binary.byteOffset+binary.byteLength), "")).scene;
   }
-  const res = await fetch("models/" + place + ".bin");
-  if (!res.ok)
-    throw Error("场景模型载入失败 " + place + " (" + res.status + ")");
-  const compressed = new Uint8Array(await res.arrayBuffer());
-  const binary =
-    compressed[0] === 31 && compressed[1] === 139
-      ? gunzipSync(compressed)
-      : compressed;
-  const { scene: model } = await loader.parseAsync(
-    binary.buffer.slice(
-      binary.byteOffset,
-      binary.byteOffset + binary.byteLength,
-    ),
-    "",
-  );
-  if (id !== serial) return null;
+  if (id !== serial) {releaseGraph(model); if (legacy) releaseGraph(kit.root); return null;}
   disposeScene(active);
   active = null;
   const scene = new T.Scene(),
     reference = new T.PerspectiveCamera(fov, 0.6, 0.08, 150);
-  reference.position.copy(baseCamera);
-  reference.lookAt(baseCamera.clone().add(forward));
+  reference.position.copy(spec?.eye ? V3(...spec.eye) : baseCamera);
+  reference.lookAt(spec?.eye ? V3(...spec.target) : baseCamera.clone().add(forward));
   reference.updateMatrixWorld(true);
   const camera = reference.clone(),
     mirrorCamera = reference.clone();
@@ -824,7 +821,7 @@ async function load(place, weather, trace, image) {
     sun = new T.DirectionalLight(0xffdead, 2.7);
   sun.position.set(-8, 9, -10);
   sun.target.position.set(0, 0, 2);
-  sun.castShadow = true;
+  sun.castShadow = !low;
   Object.assign(sun.shadow.camera, {
     left: -11,
     right: 11,
@@ -833,7 +830,7 @@ async function load(place, weather, trace, image) {
     near: 0.1,
     far: 38,
   });
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(512, 512);
   sun.shadow.normalBias = 0.025;
   sun.shadow.bias = -0.0003;
   scene.add(hemi, sun, sun.target);
@@ -846,7 +843,7 @@ async function load(place, weather, trace, image) {
   });
   const extras = model.userData,
     instances = extras.trees || [];
-  if (["lodge", "garden", "glass", "train"].includes(place)) {
+  if (legacy && ["lodge", "garden", "glass", "train"].includes(place)) {
     for (let i = 0; i < 82; i++) {
       const x = (i % 2 ? 1 : -1) * (3.7 + ((i * 1.735) % 14)),
         y = -4 - ((i * 1.37) % 25),
@@ -859,11 +856,14 @@ async function load(place, weather, trace, image) {
     .clone()
     .addScaledVector(forward, place === "lodge" ? 9.4 : 5.2);
   target.y -= 0.067;
-  trees(scene, instances, target);
-  const shelter = surroundings(scene, place);
-  if (place === "lodge") alder(scene);
+  if(spec?.target) target.fromArray(spec.target);
+  kit.finish(target);
+  if(legacy) scene.add(kit.root);
+  trees(scene, low ? instances.filter((_,i)=>i%3===0) : instances, target);
+  const shelter = legacy ? surroundings(scene, place) : null;
+  if (place === "lodge" && !low) alder(scene);
   const porcelain = prismMesh(),
-    anchor = extras.paper || [0, 1.44, 6.0],
+    anchor = spec?.trace || extras.paper || [0, 1.44, 6.0],
     paper = paperMesh(anchor, trace);
   const st = {
     scene,
@@ -887,9 +887,13 @@ async function load(place, weather, trace, image) {
     scale: 1,
     screenW: 0,
     screenH: 0,
+    spec, legacy, low, kit,
     collision: cameraObstacles(model, shelter, target),
   };
-  if (place === "lodge") creekDetails(st);
+  if (place === "lodge" && !low) creekDetails(st);
+  st.bakeWeight = {value:0};
+  st.waveTime = {value:0};
+  if (legacy) {
   projectionMaterials(st);
   const hidden = [];
   scene.traverse((o) => {
@@ -911,14 +915,17 @@ async function load(place, weather, trace, image) {
   scene.overrideMaterial = null;
   depthMat.dispose();
   hidden.forEach((o) => (o.visible = true));
+  }
   scene.add(paper, porcelain);
   porcelain.position.copy(target);
   st.weatherFx = makeAtmosphere(st);
-  wetPaneDrops(st);
+  if(legacy && !low) wetPaneDrops(st);
   st.wet = ["lodge", "coast", "tide", "villa", "garden", "glass"].includes(
     place,
   );
-  if (st.wet) {
+  if (!legacy) {
+    if(spec.water) { st.water=surface(st,spec.water); scene.add(st.water); }
+  } else if (st.wet) {
     st.water = waterMesh(st, ["coast", "tide", "villa"].includes(place));
     scene.add(st.water);
   } else {
@@ -954,6 +961,8 @@ async function load(place, weather, trace, image) {
     st.floorGlint.material.map = new T.CanvasTexture(cv);
     scene.add(st.floorGlint);
   }
+  st.images = (spec?.reflections || []).map(([pos,rot])=>apparition(st,pos,rot));
+  if (spec?.glint) st.images.push(apparition(st,spec.glint));
   st.diorama = makeDiorama(st);
   updateTheme(st, weather);
   r.shadowMap.needsUpdate = true;
@@ -966,11 +975,11 @@ function resize(st, w, h, d) {
   st.screenW = w;
   st.screenH = h;
   st.dpr = d;
-  r.setPixelRatio(Math.min(d, 1.45));
+  r.setPixelRatio(Math.min(d, st.low ? 0.85 : 1.35));
   r.setSize(w, h, false);
   st.camera.aspect = w / h;
   st.camera.updateProjectionMatrix();
-  st.camera.position.copy(baseCamera);
+  st.camera.position.copy(st.reference.position);
   st.camera.lookAt(st.target);
   st.camera.updateMatrixWorld(true);
   st.prism.position.copy(st.target);
@@ -995,20 +1004,20 @@ function resize(st, w, h, d) {
   st.scale = scale;
   st.prism.scale.setScalar(scale);
   st.prism.updateMatrixWorld(true);
-  st.reflection.setSize(
+  if (!st.low && st.water) st.reflection.setSize(
     Math.min(384, Math.round(w * 0.72)),
     Math.min(640, Math.round(h * 0.72)),
   );
 }
 function draw(
   st,
-  { w, h, d, azimuth, elevation, clock, world, solid, ghost, point },
+  { w, h, d, azimuth, elevation, clock, environment = clock, world, solid, ghost, point },
 ) {
   resize(st, w, h, d);
   const r = renderer,
     target = st.target,
     camera = st.camera;
-  const base = baseCamera.clone().sub(target),
+  const base = st.reference.position.clone().sub(target),
     a0 = Math.atan2(base.x, base.z),
     e0 = Math.asin(base.y / base.length());
   const bend = Math.abs(Math.sin(azimuth * 0.5)),
@@ -1048,11 +1057,13 @@ function draw(
   pos.needsUpdate = true;
   st.paper.geometry.computeVertexNormals();
   st.waveTime.value = clock;
-  animateAir(st, clock);
+  animateAir(st, environment);
+  st.kit.tick(environment);
+  for(const image of st.images) image.material.opacity = ghost * .52;
   if (st.windowBeads) {
     const { beads, drops, tmp } = st.windowBeads;
     for (const b of beads) {
-      const t = localClock(clock, b.distance);
+      const t = localClock(environment, b.distance);
       tmp.position.copy(b.rest);
       tmp.position.y -= Math.min(
         0.115,
@@ -1069,13 +1080,15 @@ function draw(
     st.prism.visible = a > 0.001;
     st.prism.children.forEach((o) => (o.material.opacity = a));
   };
-  if (st.water) {
+  if (st.water) st.water.material.uniforms.time.value = environment;
+  if (st.water && !st.low) {
+    const level = st.water.position.y;
     const mc = st.mirrorCamera;
     mc.aspect = camera.aspect;
     mc.fov = camera.fov;
     mc.updateProjectionMatrix();
     mc.position.copy(camera.position);
-    mc.position.y = 0.024 - camera.position.y;
+    mc.position.y = 2*level - camera.position.y;
     const direction = camera.getWorldDirection(V3(0, 0, 0));
     direction.y *= -1;
     mc.up.set(0, -1, 0);
@@ -1096,17 +1109,16 @@ function draw(
       xmax = Math.max(...xs),
       ymin = Math.min(...ys),
       ymax = Math.max(...ys);
-    st.water.material.uniforms.mirrorBox.value.set(
+    st.water.material.uniforms.mirrorBox?.value.set(
       (xmin + xmax) * 0.5,
       (ymin + ymax) * 0.5,
       (xmax - xmin) * 0.5,
       (ymax - ymin) * 0.5,
     );
-    st.water.material.uniforms.ghost.value = ghost;
-    st.water.material.uniforms.time.value = clock;
+    if(st.water.material.uniforms.ghost) st.water.material.uniforms.ghost.value = ghost;
     st.water.visible = false;
     opacity(ghost);
-    r.clippingPlanes = [new T.Plane(V3(0, 1, 0), -0.001)];
+    r.clippingPlanes = [new T.Plane(V3(0, 1, 0), -level+.002)];
     r.setRenderTarget(st.reflection);
     r.render(st.scene, mc);
     r.setRenderTarget(null);
@@ -1130,6 +1142,9 @@ function project(st, p) {
 }
 window.ConverterWorld = {
   load,
+  invalidate() { ++serial; },
+  release() { ++serial; disposeScene(active); active=null; renderer?.dispose(); renderer?.forceContextLoss(); renderer=null; },
+  resources() { return {...renderer?.info.memory, programs: renderer?.info.programs.length, calls:renderer?.info.render.calls}; },
   draw,
   project,
   resize,

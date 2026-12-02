@@ -29,7 +29,7 @@ const framing = {
   roof: [0.1293, 4.056, 2.8264, 5.2],
 };
 export function makeDiorama(st) {
-  const [x, y, z, half] = framing[st.place];
+  const [x, y, z, half] = st.spec?.frame || framing[st.place];
   const center = new T.Vector3(x, y, z);
   const planes = axes.map((a) => new T.Plane(new T.Vector3(...a), 300));
   const seen = new Set();
@@ -58,7 +58,7 @@ export function makeDiorama(st) {
   const mount = new T.Group();
   st.scene.add(mount);
   // The exposed section follows local geology instead of closing the case with a flat box.
-  const bottom = center.y - half,
+  const bottom = st.spec && !st.legacy ? -.66 : center.y - half,
     top = Math.max(bottom + 0.17, -0.16),
     h = top - bottom;
   const base = new T.Mesh(
