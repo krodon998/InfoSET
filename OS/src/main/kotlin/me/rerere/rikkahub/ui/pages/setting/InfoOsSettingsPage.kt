@@ -492,7 +492,7 @@ fun InfoOsSettingsPage(
                             headlineContent = { Text(stringResource(R.string.aire_daddy_home)) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.ActivityJournal) },
+                            onClick = { navController.navigate(Screen.Habitat) },
                             supportingContent = { Text("日／周／月活动、工具、结果与产出") },
                             headlineContent = { Text(stringResource(R.string.aire_activity_journal)) },
                         )

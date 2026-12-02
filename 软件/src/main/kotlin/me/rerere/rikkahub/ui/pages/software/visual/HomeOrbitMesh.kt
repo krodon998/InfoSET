@@ -77,7 +77,8 @@ private fun orbitRail(orbit: HomeOrbit, economical: Boolean, strand: Int = 0): S
             if (u % (15 * step) == 0) .029f else .014f
         } else 0f
         val normal = SkyPoint(cos(a) * cos(section), sin(a) * cos(section), sin(section))
-        val r = 1f + braid + tick + tube * cos(section)
+        val wave = if (orbit == HomeOrbit.Memory) .012f * sin(8f * a) else 0f
+        val r = 1f + braid + wave + tick + tube * cos(section)
         SurfaceVertex(SkyPoint(r * cos(a), r * sin(a), lift + tube * normal.z), normal, tick * 8f)
     }
 }
@@ -196,6 +197,9 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
         val railAlpha = if (part.piece == Piece.Rail && part.orbit == HomeOrbit.Mail) {
             ((.76f + .17f * sin(phase(plane.seconds, 8f))) * 255).toInt() shl 24
         } else 0xff000000.toInt()
+        val tickLight = if (part.piece == Piece.Rail && part.orbit == HomeOrbit.Habitat) {
+            1f + .7f * sin(phase(plane.seconds, 5f))
+        } else 1f
         for (v in part.mesh.vertices) {
             val a = v.point
             val x = at.x + scale * (bx.x * a.x + by.x * a.y + bz.x * a.z)
@@ -211,7 +215,7 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             val nz = bx.z * n.x + by.z * n.y + bz.z * n.z
             val sun = -.44f * nx - .62f * ny + .65f * nz
             val light = if (part.piece == Piece.Rail) .47f - .26f * z + .25f * sun else .32f + .58f * sun
-            back.colors[vertex] = (part.ramp[((light + v.mark).coerceIn(0f, 1f) * 255).toInt()] and 0x00ffffff) or railAlpha
+            back.colors[vertex] = (part.ramp[((light + v.mark * tickLight).coerceIn(0f, 1f) * 255).toInt()] and 0x00ffffff) or railAlpha
             vertex++
         }
         val triangles = part.mesh.indices

@@ -91,6 +91,12 @@ import androidx.compose.ui.platform.LocalDensity
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import androidx.compose.ui.geometry.Rect
+import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeLook
+import me.rerere.rikkahub.ui.pages.software.visual.Ornament
+import me.rerere.rikkahub.ui.pages.software.visual.SealTone
+import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
+import me.rerere.rikkahub.ui.pages.software.visual.envelope
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -365,24 +371,39 @@ private fun WriteFutureLetter(dao: MailboxLetterDAO, recipientId: String, onDism
     val zone = ZoneId.systemDefault()
     var body by rememberSaveable(recipientId) { mutableStateOf("") }
     var date by rememberSaveable(recipientId) { mutableStateOf(java.time.LocalDate.now(zone).plusDays(1)) }
+    var sealing by rememberSaveable(recipientId) { mutableStateOf(false) }
+    val recipient = LocalSettings.current.assistants.firstOrNull { it.id.toString() == recipientId }?.name?.ifBlank { "Aire" } ?: "Aire"
+    val palette = Infoset.palette
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() }, containerColor = Infoset.palette.paper,
-        title = { IText("写给 Aire 的未来信", Infoset.type.title) },
-        text = { Column {
-            OutlinedTextField(body, { body = it }, enabled = !saving, label = { Text("正文") })
-            QuietAction("可拆日期 · $date", {
-                android.app.DatePickerDialog(context, { _, y, m, d -> date = java.time.LocalDate.of(y, m + 1, d) },
-                    date.year, date.monthValue - 1, date.dayOfMonth).apply {
-                    datePicker.minDate = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                }.show()
-            }, enabled = !saving)
+        onDismissRequest = { if (!saving) { if (sealing) sealing = false else onDismiss() } }, containerColor = Infoset.palette.paper,
+        title = { IText(if (sealing) "装信封" else "写给" + recipient + "的未来信", Infoset.type.title) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (sealing) {
+                Ornament(Modifier.fillMaxWidth().height(136.dp)) {
+                    val pad = 5.dp.toPx()
+                    envelope(Rect(pad, pad, size.width - pad, size.height - pad), EnvelopeLook(tone = SealTone.Sealed, printed = true),
+                        palette, archivePaper(palette))
+                }
+                IText("收件人 · " + recipient, Infoset.type.body)
+                IText("可拆日期 · " + date, Infoset.type.bodySmall)
+            } else {
+                OutlinedTextField(body, { body = it }, enabled = !saving, label = { Text("正文") })
+                QuietAction("可拆日期 · $date", {
+                    android.app.DatePickerDialog(context, { _, y, m, d -> date = java.time.LocalDate.of(y, m + 1, d) },
+                        date.year, date.monthValue - 1, date.dayOfMonth).apply {
+                        datePicker.minDate = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                    }.show()
+                }, enabled = !saving)
+            }
             IText("寄出后正文和可拆日期固定。", Infoset.type.bodySmall)
             if (failed) IText("未寄出，请检查日期后重试。", Infoset.type.bodySmall)
         } },
-        confirmButton = { QuietAction("正式寄出", {
-            if (!saving) {
+        confirmButton = { QuietAction(if (sealing) "确认寄出" else "装信封", {
+            if (!sealing) {
+                sealing = true
+            } else if (!saving) {
                 saving = true
                 val unlock = date.atStartOfDay(zone).toInstant().toEpochMilli()
                 scope.launch {
@@ -399,7 +420,7 @@ private fun WriteFutureLetter(dao: MailboxLetterDAO, recipientId: String, onDism
                 }
             }
         }, enabled = !saving && body.isNotBlank()) },
-        dismissButton = { QuietAction("取消", onDismiss, enabled = !saving) },
+        dismissButton = { QuietAction(if (sealing) "返回编辑" else "取消", { if (sealing) sealing = false else onDismiss() }, enabled = !saving) },
     )
 }
 

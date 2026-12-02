@@ -92,12 +92,30 @@ fun Modifier.pressSink(source: MutableInteractionSource): Modifier {
     }
 }
 
-/** A named return keeps the origin visible beside the same circular control used in the mailbox. */
+/** A named return keeps the origin visible beside the circular mailbox control. */
 @Composable
 fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        RoundBack(onClick, "返回$label")
-        IText(label, Infoset.type.label.copy(color = Infoset.palette.ink2), Modifier.clickable(onClick = onClick))
+    RoundBack(onClick, "返回$label", modifier, destination = label)
+}
+
+@Composable
+fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier = Modifier, destination: String? = null) {
+    val p = Infoset.palette
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).pressSink(source)
+            .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = onBack)
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        Box(Modifier.size(44.dp).focusRing(focused, shape).hairlineGlass(shape, p, elevation = 3.dp),
+            contentAlignment = Alignment.Center) {
+            GlyphIcon(Glyph.Back, p.ink, size = 16.dp)
+        }
+        if (destination != null) IText(destination, Infoset.type.label.copy(color = p.ink2), Modifier.clearAndSetSemantics { })
     }
 }
 

@@ -525,7 +525,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.SOFTWARE_UPDATE -> Screen.InfoOsSetting(InfoOsSettingSection.SOFTWARE_UPDATE.name)
         SettingDestination.AIRE_INTELLIGENCE -> Screen.InfoOsSetting(InfoOsSettingSection.AIRE_INTELLIGENCE.name)
         SettingDestination.DADDY_HOME -> Screen.DaddyHome
-        SettingDestination.ACTIVITY_JOURNAL -> Screen.ActivityJournal
+        SettingDestination.ACTIVITY_JOURNAL -> Screen.Habitat
         SettingDestination.AUTONOMOUS_ACTIVITY -> Screen.AutonomousActivity
         SettingDestination.APPS_SERVICES -> Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
         SettingDestination.DISPLAY_BRIGHTNESS -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)

@@ -116,7 +116,10 @@ class SoftwareMomentJourneyTest {
         awaitText("写信")
         compose.onNode(hasText("写信")).performClick()
         compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
-        compose.onNode(hasText("正式寄出")).performClick()
+        compose.onNode(hasText("装信封")).performClick()
+        awaitText("确认寄出")
+        check(runBlocking { mailbox.observeSentByUserTo("synthetic-recipient").first() }.isEmpty())
+        compose.onNode(hasText("确认寄出")).performClick()
         val sentCard = hasText("已寄给 Aire ·", substring = true)
         compose.waitUntil(10_000) { compose.onAllNodes(sentCard).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(sentCard).performClick()

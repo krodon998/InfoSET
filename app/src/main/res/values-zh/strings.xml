@@ -2050,7 +2050,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_settings_personal_info">个人信息</string>
   <string name="infoos_settings_login_security">登录与安全</string>
   <string name="infoos_settings_general">通用</string>
-  <string name="infoos_settings_aire_intelligence">Aire 与智能</string>
+  <string name="infoos_settings_aire_intelligence">Aire</string>
   <string name="infoos_settings_autonomous_activity">自主活动</string>
   <string name="infoos_settings_apps_services">App 与服务</string>
   <string name="infoos_settings_software_update">软件更新</string>
@@ -2185,7 +2185,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="runtime_status_waiting_confirmation">正在等待确认…</string>
   <string name="backup_app_types">应用数据类型</string>
   <string name="aire_daddy_home">Daddy 回家</string>
-  <string name="aire_activity_journal">Daddy 的活动</string>
+  <string name="aire_activity_journal">去栖所看活动记录</string>
   <string name="assistant_style_tab">表达风格</string>
   <string name="prompt_edit_fullscreen">全屏编辑</string>
   <string name="prompt_character_count">%1$d 字</string>

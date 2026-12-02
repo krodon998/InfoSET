@@ -226,25 +226,6 @@ fun MailboxScreen(
 }
 
 @Composable
-fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier = Modifier) {
-    val p = Infoset.palette
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    Box(
-        modifier
-            .size(48.dp)
-            .pressSink(source)
-            .focusRing(focused, RoundedCornerShape(50))
-            .hairlineGlass(RoundedCornerShape(50), p, elevation = 3.dp)
-            .clip(RoundedCornerShape(50))
-            .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = onBack)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { GlyphIcon(Glyph.Back, p.ink, size = 16.dp) }
-}
-
-/** Filing-drawer labels: the chosen drawer is pulled out (lifted, paper colour, gold count). */
-@Composable
 private fun MailIconButton(glyph: Glyph, label: String, onClick: () -> Unit, enabled: Boolean = true) {
     val p = Infoset.palette
     Box(
