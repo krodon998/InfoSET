@@ -1,1 +1,4 @@
-export const sceneRegistry = {};
+import {villa} from "./villa.js";
+
+export const sceneRegistry = {villa};
+
