@@ -7,6 +7,39 @@ import {livingY, bedroomY, bedroomRoofY, houseStair, stairwell} from "./villa-pl
 const padded = new RoundedBoxGeometry(1,1,1,2,.19);
 const linen = "#d6e2ec";
 
+// A pillowcase pinches together at its seam. The lower face is flattened
+// against the mattress; the top rises gently towards the centre.
+function pillowcase() {
+  const columns=12,rows=8,positions=[],faces=[];
+  for(const top of [true,false]) {
+    const offset=positions.length/3;
+    for(let j=0;j<=rows;j++) for(let i=0;i<=columns;i++) {
+      const u=2*i/columns-1,v=2*j/rows-1;
+      const crown=Math.sqrt(Math.max(0,(1-u*u)*(1-v*v)));
+      const x=.5*u*(1-.075*v**6),z=.5*v*(1-.10*u**6);
+      const hollow=.07*Math.cos(u*5)*Math.sin(v*3)*crown;
+      positions.push(x,top?-.18+.68*crown+hollow:-.24-.26*Math.min(1,crown*1.9),z);
+      if(i===columns || j===rows) continue;
+      const a=offset+j*(columns+1)+i,b=a+1,c=a+columns+1,d=c+1;
+      if(top) faces.push(a,c,b,b,c,d);else faces.push(a,b,c,b,d,c);
+    }
+  }
+  const layer=(columns+1)*(rows+1),rim=[];
+  for(let i=0;i<columns;i++) rim.push(i);
+  for(let j=0;j<rows;j++) rim.push(j*(columns+1)+columns);
+  for(let i=columns;i>0;i--) rim.push(rows*(columns+1)+i);
+  for(let j=rows;j>0;j--) rim.push(j*(columns+1));
+  for(let i=0;i<rim.length;i++) {
+    const a=rim[i],b=rim[(i+1)%rim.length];
+    faces.push(a,b,b+layer,a,b+layer,a+layer);
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute("position",new T.Float32BufferAttribute(positions,3));
+  g.setIndex(faces);g.computeVertexNormals();
+  return g;
+}
+const pillow = pillowcase();
+
 function bed(k) {
   const width=1.62, length=2.05, mattress=.22, plinth=.23;
   const top=plinth+mattress, bed=k.group("double-bed",[-2.52,bedroomY,-2.99]);
@@ -17,8 +50,7 @@ function bed(k) {
   // Both pillows compress slightly into the mattress at the head end.
   for (const side of [-1,1]) {
     const x=side*width*.235;
-    k.part(padded,[x,top+.055,-.68],[.68,.15,.42],"#eff3ee","dry",bed,[0,side*.055,0]);
-    k.part(padded,[x+side*.243,top+.123,-.68],[.015,.008,.25],"#b3c6d1","dry",bed,[0,side*.055,0]);
+    k.part(pillow,[x,top+.055,-.68],[.68,.15,.44],"#fff7e9","dry",bed,[0,side*.055,0]);
   }
   k.part(padded,[0,top+.045,.32],[width+.065,.15,1.43],"#6990b4","dry",bed);
   k.part(padded,[0,top+.103,-.27],[width+.038,.09,.24],"#abc8d9","dry",bed);
@@ -61,7 +93,7 @@ function workstation(k) {
   k.box([0,top-.098,-.27],[1.35,.11,.068],ink,"enamel",desk);
   const cx=.11, cz=-.18, bezelY=top+.331;
   k.part(padded,[cx,top+.012,cz],[.25,.024,.15],"#788992","metal",desk);
-  k.box([cx,top+.112,cz],[.04,.19,.04],ink,"metal",desk);
+  k.box([cx,top+.112,cz],[.058,.19,.035],"#859aa5","metal",desk);
   k.part(padded,[cx,bezelY,cz],[.55,.323,.033],"#243440","dry",desk);
   monitorFace(k,desk,[cx,bezelY,cz+.0175],.522,.294);
   k.part(padded,[.08,top+.009,.119],[.34,.018,.128],"#374b5d","dry",desk);
@@ -76,10 +108,15 @@ function workstation(k) {
   const chair=k.group("desk-chair",[.27,0,.81],desk);
   chair.rotation.y=-.24;
   k.part(padded,[0,.45,0],[.46,.066,.44],cobalt,"dry",chair);
-  for(const x of [-.18,.18]) for(const z of [-.15,.15])
-    k.box([x,.21,z],[.033,.42,.033],ink,"metal",chair);
-  for(const x of [-.16,.16]) k.beam([x,.43,.17],[x,.79,.24],.017,ink,"metal",chair);
-  k.part(padded,[0,.76,.21],[.43,.26,.058],"#7197ad","dry",chair,[-.14,0,0]);
+  k.part("tube",[0,.245,0],[.076,.35,.076],"#788f9b","metal",chair);
+  k.part("tube",[0,.094,0],[.12,.084,.12],ink,"enamel",chair);
+  for(let i=0;i<5;i++) {
+    const a=i*2*Math.PI/5,dx=.265*Math.sin(a),dz=.265*Math.cos(a);
+    k.beam([0,.096,0],[dx,.073,dz],.022,ink,"enamel",chair);
+    k.part("oval",[dx,.037,dz],[.066,.074,.078],"#475661","dry",chair);
+  }
+  for(const x of [-.16,.16]) k.beam([x,.43,.15],[x,.79,.22],.017,ink,"metal",chair);
+  k.part(padded,[0,.75,.195],[.43,.36,.067],"#7399b2","dry",chair,[-.14,0,0]);
   return [desk.position.x-.42,livingY+top+.004,desk.position.z+.12];
 }
 
@@ -109,13 +146,24 @@ function insideStair(k) {
   const rise=(bedroomY-livingY)/rises;
   const zAt=i=>footZ-(i+.5)*tread;
   const yAt=i=>livingY+(i+1)*rise;
+  const oak="#ab815a", handrail="#809bad", landingBack=-4.13, landingLeft=.74;
+  const right=x+width/2+.055;
+  // A full-width timber landing turns left across the top of the stairs
+  // to the actual bedroom jamb. Its front edge meets the cut in the slab.
+  k.box([(landingLeft+right)/2,bedroomY+.004,(landingZ+landingBack)/2],
+    [right-landingLeft,.008,landingZ-landingBack],oak,"dry");
+  for(let z=landingBack+.20;z<landingZ;z+=.20)
+    k.box([(landingLeft+right)/2,bedroomY+.0085,z],[right-landingLeft,.001,.007],"#8f694b","dry");
   for(const side of [-1,1]) {
     const sx=x+side*(width*.5-.075);
     k.beam([sx,livingY,footZ-.04],[sx,bedroomY-.085,landingZ],.064,ink,"enamel");
     for(const i of [0,3,6,9,12,rises-2])
       k.beam([sx,yAt(i),zAt(i)],[sx,yAt(i)+.87,zAt(i)],.022,porcelain,"enamel");
-    k.beam([sx,yAt(0)+.87,zAt(0)],[sx,yAt(rises-2)+.87,zAt(rises-2)],.032,brass,"metal");
-    k.beam([sx,yAt(rises-2)+.87,zAt(rises-2)],[sx,bedroomY+.87,landingZ-.13],.032,brass,"metal");
+    const first=zAt(0),last=zAt(rises-2),newelZ=landingZ-.14;
+    k.beam([sx,yAt(0)+.87,first],[sx,yAt(rises-2)+.87,last],.025,handrail,"metal");
+    k.beam([sx,yAt(rises-2)+.87,last],[sx,bedroomY+.87,newelZ],.025,handrail,"metal");
+    k.part("tube",[sx,bedroomY+.022,newelZ],[.106,.028,.106],ink,"enamel");
+    k.beam([sx,bedroomY+.008,newelZ],[sx,bedroomY+.87,newelZ],.025,handrail,"metal");
   }
   for(let i=0;i<rises-1;i++) {
     k.box([x,yAt(i)-.046,zAt(i)],[width,.092,tread+.016],wood,"dry");
@@ -154,9 +202,16 @@ export function residence(k) {
   blueGlass(k,[(upperLeft+upperRight)/2,bedroomY,upperFront],upperRight-upperLeft,upperHeight);
   // The east doorway opens directly onto the top landing.
   blueGlass(k,[upperRight,bedroomY,-1.48],3.08,upperHeight,Math.PI/2);
-  k.box([upperRight,bedroomY+upperHeight-.085,-3.65],[.14,.17,1.18],porcelain,"enamel");
+  k.box([upperRight,bedroomY+upperHeight-.085,-3.615],[.15,.17,1.23],wood,"dry");
   for(const z of [-4.18,-3.05])
-    k.box([upperRight,bedroomY+upperHeight/2,z],[.12,upperHeight,.075],ink,"enamel");
+    k.box([upperRight,bedroomY+upperHeight/2,z],[.15,upperHeight,.084],wood,"dry");
+  // The sliding leaf hangs beside the opening, clear of the walking line.
+  k.part(padded,[upperRight-.11,bedroomY+1.01,-2.50],[.044,1.98,1.00],"#7f9caa","enamel");
+  k.box([upperRight-.10,bedroomY+2.055,-3.04],[.084,.056,2.21],ink,"metal");
+  for(const z of [-2.88,-2.12])
+    k.box([upperRight-.11,bedroomY+2.013,z],[.032,.065,.071],"#8398a4","metal");
+  k.box([upperRight-.078,bedroomY+1.00,-2.90],[.027,.21,.048],ink,"metal");
+  k.box([upperRight+.064,bedroomY+upperHeight-.161,-3.615],[.032,.025,.88],lamp,"glow");
   flightDeck(k,-1.59,bedroomRoofY,-2.12,5.47,4.90);
   exoframe(k,-1.59,bedroomY,-2.10,4.95,upperHeight,4.30);
   weatherMast(k,-3.53,bedroomRoofY+.145,-2.62);

@@ -4,6 +4,7 @@ Build the preview with preview.py. The probes intersect rendered triangles so
 they also exercise the low-tier mesh batching and the cut in the upper floor.
 """
 import argparse
+import re
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -66,12 +67,16 @@ def walkable(hits, level):
 def inspect_room_and_route(page):
     samples = {
         "pillow_left": [-2.90,-3.67], "pillow_right": [-2.14,-3.67],
-        "tabletop": [-.60,-1.48], "table_foot": [-.83,-1.25],
+        "pillow_edge": [-2.65,-3.51],
+        "tabletop": [-.60,-1.48], "table_foot": [-.83,-1.25], "seat": [.09,-.74],
+        "landing_post_left": [1.80,-3.36], "landing_post_right": [2.78,-3.36],
         "landing": [2.29,-3.49], "bedroom_door": [.82,-3.58],
         "veranda": [3.55,1.52], "passage1": [3.96,1.52],
         "passage2": [4.55,1.52], "passage3": [5.17,1.52],
         "porch": [6.78,1.82], "path": [6.82,3.57],
-        "rungs": [2.77,9.50], "socket_a": [3.47,9.22], "socket_b": [3.47,9.78],
+        "rungs": [2.77,9.50], "rungs_a": [2.77,9.26], "rungs_b": [2.77,9.74],
+        "arch_a": [3.095,9.22], "arch_b": [3.095,9.78],
+        "socket_a": [3.47,9.22], "socket_b": [3.47,9.78],
     }
     levels = {"landing":3.32,"bedroom_door":3.32,"veranda":.60,
               "passage1":.60,"passage2":.70,"passage3":.80,"porch":.80,"path":.16}
@@ -94,11 +99,30 @@ def inspect_room_and_route(page):
     for side in ("pillow_left", "pillow_right"):
         for level in [3.32+.43, 3.32+.45, 3.32+.58]:
             at_height(hits[side], level)
+    edge=max(y for y in hits["pillow_edge"] if 3.75<y<3.91)
+    assert 3.78<edge<3.88, (edge,hits["pillow_edge"])
+    at_height(hits["seat"], .60+.45+.033)
     at_height(hits["tabletop"], .60+.74)
     at_height(hits["table_foot"], .60)
     at_height(hits["table_foot"], .60+.74-.045)
-    for i in range(4):
-        at_height(hits["rungs"], .16-.13-.25*i+.021)
+    for name in ("landing_post_left","landing_post_right"):
+        at_height(hits[name],3.32+.008)
+        at_height(hits[name],3.32+.87)
+    for name in ("arch_a","arch_b"):
+        assert any(.96<y<1.02 for y in hits[name]), (name,hits[name])
+    for name in ("rungs","rungs_a","rungs_b"):
+        for i in range(4):
+            at_height(hits[name], -.105-.225*i+.021)
+    # The sloping rails pass through the storey inside the actual floor cut.
+    rails={}
+    for i in range(14):
+        for side in (-1,1):
+            rails[f"{i}/{side}"]=[2.29+side*.49,.56-(i+.5)*.27]
+    shell=page.evaluate(SURFACES,{"samples":rails,"name":"folded-shell"})
+    for name,ys in shell.items():
+        i=int(name.split("/")[0])
+        rail=.60+(i+1)*(3.32-.60)/15+.87
+        assert all(abs(y-rail)>.03 for y in ys), (name,rail,ys)
     for name in ("socket_a", "socket_b"):
         at_height(hits[name], .16)
         at_height(hits[name], .16+.034)
@@ -203,6 +227,13 @@ def releases_on_switch(page):
 
 
 def run(preview, executable):
+    # Exercise the exact file handed to the reader, including the visible
+    # edition and the production engine embedded inside its offline page.
+    html=preview.read_text(encoding="utf-8")
+    bundled=Path(__file__).resolve().parents[2]/"app/src/main/assets/converter/scene3d.min.js"
+    assert re.sub(r"</script", r"<\\/script", bundled.read_text(), flags=re.I) in html
+    label=re.search(r'<small id="review-edition">试玩 ([0-9A-F]{8})</small>',html)
+    assert label and f"InfoSET 转换器试玩 · {label[1]}</title>" in html
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(executable_path=executable, args=[
             "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
@@ -213,6 +244,7 @@ def run(preview, executable):
             page.on("console", lambda msg: errors.append(msg.text) if msg.type=="error" else None)
             page.goto(preview.as_uri()+"?quality="+quality)
             page.wait_for_function("typeof stage!=='undefined' && stage?.diorama")
+            assert page.locator("#review-edition").inner_text()==f"试玩 {label[1]}"
             page.evaluate("""window.paintAt=t=>{cancelAnimationFrame(raf);start=performance.now()-1000*t;
                 frame(performance.now());cancelAnimationFrame(raf);raf=0}""")
             paint(page,7)

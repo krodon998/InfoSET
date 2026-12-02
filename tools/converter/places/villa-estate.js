@@ -158,23 +158,31 @@ function rainImpacts(k) {
 function poolAccess(k) {
   const {socketX,waterX,width,z}=ladder;
   const radius=(socketX-waterX)/2, midX=waterX+radius, shoulder=pavingY+.48;
-  const endY=pool.bed+.13;
+  const endY=pool.bed+.13, plateY=pavingY+.006;
+  // A slip-resistant stone at the pool lip puts both sockets visibly ashore.
+  // The return legs run down the inside of the tiled wall.
+  const lip=pool.east+.012, outer=socketX+.26;
+  k.box([(lip+outer)/2,pavingY+.003,z],[outer-lip,.006,width+.60],"#c6d7db","enamel");
+  for(const dz of [-.46,-.38,.38,.46])
+    k.box([(lip+outer)/2,plateY+.0008,z+dz],[outer-lip-.048,.0016,.012],"#78949f","dry");
   // The two rails bend perpendicular to the coping, with equal x on the
   // submerged side. Every tread spans those rails in z.
   for(const railZ of [z-width/2,z+width/2]) {
-    k.part("tube",[socketX,pavingY+.017,railZ],[.15,.034,.15],"#c4cfd0","enamel");
-    k.beam([socketX,pavingY,railZ],[socketX,shoulder,railZ],.033,"#bfd2d9","metal");
+    k.part("tube",[socketX,plateY+.014,railZ],[.16,.028,.16],"#8199a5","metal");
+    for(const dx of [-.058,.058])
+      k.part("tube",[socketX+dx,plateY+.031,railZ],[.017,.006,.017],porcelain,"enamel");
+    k.beam([socketX,plateY,railZ],[socketX,shoulder,railZ],.033,"#c7dcdf","enamel");
     let prev=[socketX,shoulder,railZ];
     for(let i=1;i<=12;i++) {
       const a=i*Math.PI/12, next=[midX+radius*Math.cos(a),shoulder+radius*Math.sin(a),railZ];
       k.beam(prev,next,.033,"#c1d8dc","metal");prev=next;
     }
-    k.beam(prev,[waterX,endY,railZ],.033,"#a9cad3","metal");
+    k.beam(prev,[waterX,endY,railZ],.033,"#cce1df","enamel");
     k.beam([waterX,endY+.04,railZ],[pool.east+.03,endY+.04,railZ],.023,"#92adb6","metal");
   }
   for(let i=0;i<4;i++) {
-    const y=pavingY-.13-.25*i;
-    k.box([waterX,y,z],[.124,.042,width+.04],"#c0d7d7","enamel");
+    const y=pool.water-.105-.225*i;
+    k.box([waterX,y,z],[.145,.042,width+.04],"#d5e5da","enamel");
     for(const dx of [-.033,0,.033])
       k.box([waterX+dx,y+.023,z],[.009,.005,width-.035],"#496d79","dry");
   }
@@ -185,8 +193,8 @@ function gardenStair(k) {
   const bottom=pavingY-.045;
   function platform(back,front,top) {
     k.box([x,(bottom+top)/2,(back+front)/2],[width,top-bottom,front-back],"#91a6b5","dry");
-    k.box([x,top-.020,(back+front)/2],[width+.02,.04,front-back],"#c1d3d4","dry");
-    k.box([x,top-.030,front+.004],[width-.10,.026,.014],"#627e90","enamel");
+    k.box([x,top-.020,(back+front)/2],[width+.02,.04,front-back],"#d4dcd6","dry");
+    k.box([x,top-.030,front+.004],[width-.10,.026,.014],"#8ba0a8","enamel");
   }
   platform(doorZ,lipZ,libraryY);
   for(const step of gardenTreads) platform(step.back,step.front,step.y);
@@ -237,12 +245,20 @@ export function rainCourt(k) {
   plinth(k,-7.57,14.525,1.96,2.75);
   plinth(k,6.17,14.525,6.16,2.75);
   flagstones(k,-7.57,14.52,1.89,2.69,pavingY-.0325,2,3);
+  // Alpine groundcover grows in two continuous soil borders beside the
+  // paths. Low creeping plants leave the view from the side door open.
+  for(const [x,width] of [[-9.26,.86],[11.72,.49]])
+    k.box([x,-.024,5.47],[width,.073,19.65],"#677b66","dry");
   for(let i=0;i<14;i++){
     const z=-3.83+i*1.41;
     k.slab([-10.58,.09,z],[.95,.16,1.32],"#718398");
     k.slab([10.63,.10,z],[1.62,.19,1.34],slate[i%4]);
-    for(const x of [-9.26,11.82]) {
-      k.part("rock",[x,.17,z+.28],[.76,.61+.30*fract(i*.68),1.1],basalt[i%4],"wet",k.root,[.14,i,.17]);
+    for(const [x,width] of [[-9.26,.63],[11.72,.39]]) {
+      const foliage=["#728d6c","#869876","#769181"][i%3];
+      k.part("oval",[x,.041,z+.19],[width,.116,.94],foliage,"dry");
+      k.part("oval",[x+.046,.048,z+.58],[width*.76,.108,.52],foliage,"dry");
+      if(k.climate.snow)
+        k.part("oval",[x,.090,z+.19],[width*.86,.055*k.climate.snow,.78],"#d5e4e7","dry");
     }
     if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,10.11,.17,z,.58); }
   }
@@ -301,7 +317,15 @@ export function hillsideStudio(k) {
   const x=6.62,z=-.67, floor=libraryY, top=libraryRoofY-.24, front=libraryPorch.doorZ;
   k.box([x,floor-.29,z],[4.37,.58,3.76],porcelain,"enamel");
   k.box([x,(top+floor)/2,z-1.77],[4.07,top-floor,.16],"#9caebe");
-  slidingFront(k,x-2.04,x+2.04,libraryPorch.x,1.14,floor,front,top-floor);
+  const door=libraryPorch.x,doorWidth=1.14;
+  slidingFront(k,x-2.04,x+2.04,door,doorWidth,floor,front,top-floor);
+  // From the bottom step the oak jamb and lit lintel identify the entrance.
+  for(const side of [-1,1])
+    k.box([door+side*(doorWidth/2+.047),(floor+top)/2,front+.037],
+      [.081,top-floor,.16],"#bd9165","dry");
+  k.box([door,top-.066,front+.04],[doorWidth+.18,.13,.17],"#bd9165","dry");
+  k.box([door,top-.136,front+.093],[doorWidth-.08,.013,.042],amber,"glow");
+  k.box([door,floor+.007,front-.35],[.86,.014,.45],"#7a6957","dry");
   blueGlass(k,[x-2.04,floor,z],3.36,top-floor,-Math.PI/2);
   blueGlass(k,[x+2.04,floor,z],3.36,top-floor,Math.PI/2);
   flightDeck(k,x,libraryRoofY,z,4.69,3.96);
