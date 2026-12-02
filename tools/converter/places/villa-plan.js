@@ -10,8 +10,10 @@ export const libraryRoofY = 3.28;
 export const pool = {west:-6.56, east:3.02, back:1.78, front:15.78, water:.00, bed:-.94};
 export const ladder = {z:9.50, width:.56, socketX:3.43, waterX:2.76};
 
-export const houseStair = {x:2.29, width:1.13, footZ:.56, tread:.27, rises:15};
-houseStair.landingZ = houseStair.footZ - (houseStair.rises-1)*houseStair.tread;
+// Keep the bedroom threshold fixed. Thirteen 24 cm goings and the upper
+// landing give fourteen equal rises and a cross-passage at the pool window.
+export const houseStair = {x:2.29, width:1.13, landingZ:-3.22, tread:.24, rises:14};
+houseStair.footZ = houseStair.landingZ + (houseStair.rises-1)*houseStair.tread;
 export const stairwell = {left:1.49, right:3.10, front:.63, back:houseStair.landingZ};
 export const libraryPorch = {x:6.78, width:2.58, doorZ:1.02, lipZ:2.10, tread:.37, rises:4};
 

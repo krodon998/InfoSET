@@ -71,14 +71,15 @@ def inspect_room_and_route(page):
         "tabletop": [-.60,-1.48], "table_foot": [-.83,-1.25], "seat": [-.45,-2.36],
         "sofa": [-3.278,-1.884], "coffee": [-2.61,-.74],
         "counter": [-3.20,-3.96], "basin": [-2.81,-4.05], "breakfast_bar": [-3.64,-3.45],
-        "cook_aisle": [-2.15,-3.15], "wardrobe": [.27,-1.48],
-        "closet_aisle": [-.55,-1.49], "bedroom_turn": [.34,-2.84],
+        "cook_aisle": [-2.15,-3.15], "wardrobe": [-.91,-3.85],
+        "closet_aisle": [-.70,-3.10], "east_window": [.28,-1.48], "bedroom_turn": [.34,-2.84],
+        "stair_planter":[3.237,-1.232], "window_passage":[2.30,.52],
         "tea_chair_front": [5.73,.09], "tea_chair_back": [5.88,-1.41],
         "study_aisle": [6.78,-.58],
         "landing_post_left": [1.80,-3.36], "landing_post_right": [2.78,-3.36],
         "landing": [2.29,-3.49], "bedroom_door": [.82,-3.58],
-        "rear_hall": [1.06,-3.85], "cellar_entry": [2.29,-3.47],
-        "cellar_landing": [2.29,-.80], "cellar_door": [2.29,-.37],
+        "rear_hall": [1.06,-3.85], "cellar_entry": [2.29,-3.70],
+        "cellar_landing": [2.29,-1.24], "cellar_door": [2.29,-.90],
         "veranda": [3.55,1.52], "passage1": [3.96,1.52],
         "passage2": [4.55,1.52], "passage3": [5.17,1.52],
         "porch": [6.78,1.82], "path": [6.82,3.57],
@@ -89,18 +90,18 @@ def inspect_room_and_route(page):
     levels = {"landing":3.32,"bedroom_door":3.32,"veranda":.60,
               "passage1":.60,"passage2":.70,"passage3":.80,"porch":.80,"path":.16,
               "cook_aisle":.60,"closet_aisle":3.32,"bedroom_turn":3.32,"study_aisle":.80,
-              "rear_hall":.60,"cellar_entry":.60,"cellar_landing":-.84}
-    for i in range(14):
+              "east_window":3.32,"window_passage":.60,"rear_hall":.60,"cellar_entry":.60,"cellar_landing":-.84}
+    for i in range(13):
         for j, offset in enumerate((-.27, .27)):
             name = f"house_stair_{i}_{j}"
-            samples[name] = [2.29+offset, .56-(i+.5)*.27]
-            levels[name] = .60+(i+1)*(3.32-.60)/15
+            samples[name] = [2.29+offset, -.10-(i+.5)*.24]
+            levels[name] = .60+(i+1)*(3.32-.60)/14
     # Walk down the opposite way in the same stairwell. A solid slab,
     # forgotten paver or low stringer anywhere in this path is a regression.
     for i in range(7):
         for j, offset in enumerate((-.32, 0, .32)):
             name = f"cellar_step_{i}_{j}"
-            samples[name] = [2.29+offset, -3.22+(i+.5)*.27]
+            samples[name] = [2.29+offset, -3.48+(i+.5)*.25]
             levels[name] = .60-(i+1)*.18
     for i in range(3):
         for j, x in enumerate((6.40, 7.10)):
@@ -135,6 +136,19 @@ def inspect_room_and_route(page):
     assert not any(1.40<y<1.52 for y in hits["basin"]), hits["basin"]
     at_height(hits["breakfast_bar"], .60+.988)
     at_height(hits["wardrobe"], 3.32+2.0545)
+    at_height(hits["stair_planter"], .60+.316)
+    # Probe across the entire approach, from the first nosing to the
+    # window track, and through the turn at the bedroom door.
+    circulation={f"foot{x}/{z}":[x,z] for x in (1.82,2.10,2.39,2.70) for z in (-.075,.10,.35,.59,.83,.90)}
+    circulation.update({f"bed{x}/{z}":[x,z] for x in (.12,.38,.58) for z in (-3.80,-3.53,-3.21)})
+    for name,ys in page.evaluate(SURFACES,{"samples":circulation,"name":None}).items():
+        try:
+            walkable(ys,3.32 if name.startswith("bed") else .60)
+        except AssertionError as error:
+            raise AssertionError((name,error)) from error
+    mounting=page.evaluate(SURFACES,{"samples":{"wall":[-.91,-4.24],"case":[-.91,-4.14]},"name":None})
+    at_height(mounting["wall"],5.49)
+    at_height(mounting["case"],3.32+2.0545)
     for name in ("tea_chair_front","tea_chair_back"):
         at_height(hits[name], .80+.4685)
     for name in ("landing_post_left","landing_post_right"):
@@ -147,13 +161,13 @@ def inspect_room_and_route(page):
             at_height(hits[name], -.105-.225*i+.021)
     # The sloping rails pass through the storey inside the actual floor cut.
     rails={}
-    for i in range(14):
+    for i in range(13):
         for side in (-1,1):
-            rails[f"{i}/{side}"]=[2.29+side*.49,.56-(i+.5)*.27]
+            rails[f"{i}/{side}"]=[2.29+side*.49,-.10-(i+.5)*.24]
     shell=page.evaluate(SURFACES,{"samples":rails,"name":"folded-shell"})
     for name,ys in shell.items():
         i=int(name.split("/")[0])
-        rail=.60+(i+1)*(3.32-.60)/15+.87
+        rail=.60+(i+1)*(3.32-.60)/14+.87
         assert all(abs(y-rail)>.03 for y in ys), (name,rail,ys)
     for name in ("socket_a", "socket_b"):
         at_height(hits[name], .16)

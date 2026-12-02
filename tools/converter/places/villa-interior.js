@@ -2,7 +2,7 @@ import * as T from "three";
 import {brass, cream, wood, lamp, table, cup, cloth, eaves, lampStand, panes} from "./workshop.js";
 import {porcelain, cobalt, ink, ice, blueGlass, slidingFront, flightDeck, exoframe, weatherMast} from "./villa-shell.js";
 import {livingY, bedroomY, bedroomRoofY, houseStair, stairwell} from "./villa-plan.js";
-import {padded, livingSofa, wardrobe, kitchen, landingFerns} from "./villa-rooms.js";
+import {padded, livingSofa, wardrobe, kitchen, landingFerns, stairGarden} from "./villa-rooms.js";
 import {boxBesideCellar, basementEntry} from "./villa-cellar.js";
 
 const linen = "#d6e2ec";
@@ -54,7 +54,7 @@ function bed(k) {
   }
   k.part(padded,[0,top+.045,.32],[width+.065,.15,1.43],"#6990b4","dry",bed);
   k.part(padded,[0,top+.103,-.27],[width+.038,.09,.24],"#abc8d9","dry",bed);
-  const sideX=1.12;
+  const sideX=-1.14;
   k.box([sideX,.21,-.72],[.42,.42,.47],wood,"dry",bed);
   k.box([sideX,.43,-.72],[.46,.035,.50],porcelain,"enamel",bed);
   k.part("tube",[sideX,.46,-.81],[.17,.025,.17],ink,"metal",bed);
@@ -243,6 +243,7 @@ export function residence(k) {
   weatherMast(k,-3.53,bedroomRoofY+.145,-2.62);
   insideStair(k);
   basementEntry(k);
+  stairGarden(k);
   bed(k);
   wardrobe(k);
   kitchen(k);

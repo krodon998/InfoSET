@@ -1,5 +1,5 @@
 import {RoundedBoxGeometry} from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import {OctahedronGeometry} from "three";
+import {BufferGeometry, Float32BufferAttribute, OctahedronGeometry, DoubleSide, Mesh, MeshLambertMaterial} from "three";
 import {brass, cream, wood, cup, table} from "./workshop.js";
 import {porcelain, ink, cobalt} from "./villa-shell.js";
 import {livingY, bedroomY} from "./villa-plan.js";
@@ -20,17 +20,44 @@ export function livingSofa(k, x, floor, z) {
 }
 
 export function wardrobe(k) {
-  // The front faces the foot of the bed. The bedroom slider travels behind
-  // the cabinet, and its entire doorway stays clear at the stair landing.
-  const cabinet=k.group("bedroom-wardrobe",[.27,bedroomY,-1.48]);
-  cabinet.rotation.y=-Math.PI/2;
-  k.box([0,.042,0],[1.51,.084,.50],ink,"dry",cabinet);
-  k.box([0,1.046,0],[1.62,1.93,.56],"#a07958","dry",cabinet);
+  // The cabinet backs onto the opaque headboard wall. Bypass doors open
+  // within its width, leaving the approach from the east slider clear.
+  const cabinet=k.group("bedroom-wardrobe",[-.91,bedroomY,-3.879]);
+  k.box([0,.042,0],[1.31,.084,.50],ink,"dry",cabinet);
+  k.box([0,1.046,0],[1.40,1.93,.56],"#a07958","dry",cabinet);
   for(const side of [-1,1]) {
-    k.box([side*.399,1.052,.284],[.789,1.87,.027],side===1?"#c7a888":"#c0a180","dry",cabinet);
-    k.box([side*.079,1.00,.305],[.018,.33,.025],ink,"metal",cabinet);
+    const z=side>0?.318:.285;
+    k.box([side*.342,1.052,z],[.705,1.87,.027],side===1?"#c7a888":"#c0a180","dry",cabinet);
+    k.box([side*.10,1.00,z+.015],[.021,.21,.006],ink,"metal",cabinet);
   }
-  k.box([0,2.033,0],[1.64,.043,.575],wood,"dry",cabinet);
+  k.box([0,2.033,.022],[1.42,.043,.621],wood,"dry",cabinet);
+}
+
+export function stairGarden(k) {
+  const garden=k.group("stair-window-garden",[3.235,livingY,-1.23]);
+  k.box([0,.045,0],[.315,.09,1.57],ink,"dry",garden);
+  k.part(padded,[0,.185,0],[.347,.24,1.62],"#b7cac3","enamel",garden);
+  k.box([0,.307,0],[.301,.018,1.55],"#504e42","dry",garden);
+  // Folded leaves share one small mesh. Each root stays in the trough;
+  // the broad blades lift into the light from the east window.
+  const vertices=[],colors=[];
+  function face(a,b,c,color){vertices.push(...a,...b,...c);for(let i=0;i<3;i++) colors.push(...color);}
+  for(let plant=0;plant<5;plant++) {
+    const z=(plant-2)*.295,leaves=k.low?6:10;
+    for(let j=0;j<leaves;j++) {
+      const a=j*2.4+plant*1.73,h=.30+.33*(.5+.5*Math.sin(j*2.81+plant));
+      const dx=.156*Math.cos(a),dz=.256*Math.sin(a),mid=[dx*.56,.317+h*.79,z+dz*.56];
+      const root=[dx*.19,.313,z+dz*.11],tip=[dx,.317+h,z+dz];
+      const l=[mid[0]-.052*Math.sin(a),mid[1]-.047,mid[2]+.052*Math.cos(a)];
+      const r=[mid[0]+.052*Math.sin(a),mid[1]-.047,mid[2]-.052*Math.cos(a)];
+      const green=j%3?[.069,.229,.133]:[.170,.326,.138],shade=green.map(v=>v*.72);
+      face(root,l,mid,green);face(mid,l,tip,green);face(root,mid,r,shade);face(r,mid,tip,shade);
+    }
+  }
+  const g=new BufferGeometry();
+  g.setAttribute("position",new Float32BufferAttribute(vertices,3));g.setAttribute("color",new Float32BufferAttribute(colors,3));g.computeVertexNormals();
+  const leaves=new Mesh(g,new MeshLambertMaterial({vertexColors:true,side:DoubleSide}));
+  leaves.name="stair-window-leaves";leaves.castShadow=leaves.receiveShadow=true;garden.add(leaves);
 }
 
 export function landingFerns(k) {

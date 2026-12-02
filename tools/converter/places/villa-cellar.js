@@ -5,9 +5,11 @@ import {livingY, houseStair} from "./villa-plan.js";
 
 // Seen from the back hall, the lower flight runs forwards under the upper
 // one. Its half-landing and plant-room door fit above the miniature's cut.
-const {x,tread,landingZ:entryZ}=houseStair;
-const rises=8, rise=.18, landingZ=entryZ+(rises-1)*tread;
-const halfWidth=.59, endZ=landingZ+1.03, lowerY=livingY-rises*rise;
+const {x}=houseStair;
+// The lower flight has its own pitch. Its door sits under the fourth
+// upstairs tread, leaving standing room all the way to the handwheel.
+const entryZ=-3.48,tread=.25,rises=8,rise=.18,landingZ=entryZ+(rises-1)*tread;
+const halfWidth=.59, endZ=landingZ+.90, lowerY=livingY-rises*rise;
 const windowBack=-2.16, windowFront=-.86, wellRight=4.40, outerSill=3.64;
 const stairsCut=[x-halfWidth,x+halfWidth,entryZ,endZ];
 const groundCuts=[stairsCut,[x+halfWidth,wellRight,windowBack,windowFront],[outerSill,wellRight,-4.48,windowBack]];
