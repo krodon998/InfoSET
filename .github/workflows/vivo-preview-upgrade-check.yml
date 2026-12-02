@@ -12,8 +12,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_RUN: "46863918721"
-      CANDIDATE_RUN: "46885838267"
-      CANDIDATE_SHA: dc90945c7e80039a3b8826501ceb733813889bd0
+      CANDIDATE_RUN: "46888985215"
+      CANDIDATE_SHA: dc757704ac65c544d791def0795aaccb735314ec
     steps:
       - uses: actions/checkout@v4
       - name: Retrieve the signed preview artifacts from the two pinned builds
@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)" = "$CANDIDATE_SHA"
           gh run download "$BASE_RUN" -R "$GITHUB_REPOSITORY" -n InfoSET-signed-preview -D base
-          for attempt in {1..60}; do
+          for attempt in {1..120}; do
             count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?name=InfoSET-arm64-signed-preview" --jq .total_count)
             if [[ "$count" -gt 0 ]]; then break; fi
             status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .status)
@@ -34,8 +34,8 @@ jobs:
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           for variant in base arm universal; do
             "$tools/apksigner" verify --verbose --print-certs "$variant/"*.apk > "$variant.cert"
-            sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$variant.cert" > "$variant.fingerprint"
-            test -s "$variant.fingerprint"
+            sed -nE 's/^.*certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$variant.cert" | sort -u > "$variant.fingerprint"
+            grep -Fx 41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774 "$variant.fingerprint"
             cmp base.fingerprint "$variant.fingerprint"
           done
       - name: Enable Android virtualization
@@ -61,4 +61,51 @@ jobs:
           path: |
             receipt.txt
             *.fingerprint
+          retention-days: 7
+
+  recall:
+    name: Verify the two API requests and the source link
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dc757704ac65c544d791def0795aaccb735314ec
+      - name: Retrieve the exact candidate test APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46888985215" --jq .head_sha)" = "$(git rev-parse HEAD)"
+          for attempt in {1..100}; do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46888985215/artifacts?name=debug-instrumentation-apks" --jq .total_count)
+            if [[ "$count" -gt 0 ]]; then break; fi
+            sleep 12
+          done
+          gh run download 46888985215 -R "$GITHUB_REPOSITORY" -n debug-instrumentation-apks -D device-apks
+      - name: Prepare display and virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/recall-xvfb.log" 2>&1 &
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-build: 13610412
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          disable-animations: true
+          script: bash scripts/run-set-journey.sh context-recall
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tested-cross-provider-journey
+          path: journey-results
           retention-days: 7
