@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
@@ -101,6 +102,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeUi
+import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeCard
 import me.rerere.rikkahub.ui.pages.software.visual.LetterScreen
 import me.rerere.rikkahub.ui.pages.software.visual.LetterUi
 import me.rerere.rikkahub.ui.pages.software.visual.MailboxScreen
@@ -327,11 +329,22 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
     var readingId by remember { mutableStateOf<String?>(null) }
     var original by remember(readingId) { mutableStateOf<MailboxLetterEntity?>(null) }
     LaunchedEffect(readingId) { original = readingId?.let { dao.getSentByUser(it, recipientId) } }
-    LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 76.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 76.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
         if (sent.isEmpty()) item { IText("还没有寄出的信。", Infoset.type.bodySmall) }
-        items(sent, key = { it.id }) { letter ->
+        itemsIndexed(sent, key = { _, letter -> letter.id }) { index, letter ->
             val unlock = Instant.ofEpochMilli(letter.unlockAt).atZone(zone).toLocalDate()
-            QuietAction("已寄给 $recipientLabel · ${unlock} 可拆", { readingId = letter.id })
+            EnvelopeCard(
+                e = EnvelopeUi(letter.id, "已寄给 $recipientLabel", null, letter.unlockAt),
+                index = index,
+                tone = SealTone.Sealed,
+                foot = "$unlock 可拆",
+                routingLabel = "寄出记录",
+                onClick = { readingId = letter.id },
+            )
         }
     }
     if (readingId != null) AlertDialog(

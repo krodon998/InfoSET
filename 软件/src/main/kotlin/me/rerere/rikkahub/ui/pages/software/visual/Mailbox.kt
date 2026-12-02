@@ -238,7 +238,14 @@ private fun MailIconButton(glyph: Glyph, label: String, onClick: () -> Unit, ena
 }
 
 @Composable
-private fun EnvelopeCard(e: EnvelopeUi, index: Int, tone: SealTone, foot: String, onClick: () -> Unit) {
+internal fun EnvelopeCard(
+    e: EnvelopeUi,
+    index: Int,
+    tone: SealTone,
+    foot: String,
+    routingLabel: String = "TO · 隐",
+    onClick: () -> Unit,
+) {
     val p = Infoset.palette
     val t = Infoset.type
     val paper = archivePaper(p)
@@ -267,7 +274,7 @@ private fun EnvelopeCard(e: EnvelopeUi, index: Int, tone: SealTone, foot: String
             IText(e.title.orEmpty(), t.title.copy(fontFamily = Infoset.fonts.serif, fontSize = t.title.fontSize * 1.12f, color = paper.ink), maxLines = 2)
             e.summary?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodySmall.copy(color = paper.ink.copy(alpha = .62f)), maxLines = 1) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Mono("TO · 隐", Modifier.weight(1f), micro = true)
+                Mono(routingLabel, Modifier.weight(1f), micro = true)
                 IText(foot, t.mono.copy(color = if (tone == SealTone.Ready) p.gold else p.ink3))
             }
         }
