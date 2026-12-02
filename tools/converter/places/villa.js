@@ -35,7 +35,7 @@ export function villa(k) {
   k.part("cone",[-.56,1.77,.14],[.21,.15,.21],lamp,"glow");
   k.point([-.36,1.94,-.07],11); k.point([-3.05,1.55,-.35],16);
   const top=-1.55;
-  k.slab([top,2.82,-1.22],[4.8,.21,2.7],wood,false);
+  k.slab([top,2.82,-1.22],[4.8,.21,2.7],wood,k.root,false);
   k.box([top,3.55,-2.51],[4.66,1.53,.13],wood);
   panes(k,[top,2.91,.03],4.62,1.46);
   panes(k,[.72,2.91,-1.23],2.5,1.46,Math.PI/2);
