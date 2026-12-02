@@ -82,8 +82,8 @@ fun SoftwareHomePage(
     val list = rememberLazyListState()
     var rowsShown by rememberSaveable { mutableStateOf(false) }
     val reveal = remember { Animatable(if (rowsShown || systemReducedMotion()) 1f else 0f) }
-    LaunchedEffect(posts != null) {
-        if (posts == null || rowsShown) return@LaunchedEffect
+    LaunchedEffect(momentsOnly && posts == null) {
+        if ((momentsOnly && posts == null) || rowsShown) return@LaunchedEffect
         if (!systemReducedMotion()) reveal.animateTo(1f, tween(460, delayMillis = 120)) else reveal.snapTo(1f)
         rowsShown = true
     }
@@ -168,7 +168,8 @@ fun SoftwareHomePage(
             bottomInset = navInset,
             nodes = nodes,
             annotations = annotations,
-            caption = "AIRE · 此间 · " + (projection.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
+            caption = projection.lastActivityAt?.let { "AIRE · 最近活动 · " + timeLabel(it) } ?: "AIRE · 此间",
+            activityTitle = projection.activities.maxByOrNull { it.startedAt }?.title,
             moments = moments,
             timelineFailed = vm.timelineFailed,
             demo = emptyList(),
