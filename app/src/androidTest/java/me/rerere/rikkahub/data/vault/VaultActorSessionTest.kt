@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.vaultActorTools
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -31,6 +34,12 @@ class VaultActorSessionTest {
     private val append = DaddyCapability.PRIVATE_VAULT_APPEND
     private val args = buildJsonObject { put("kind", "journal") }
 
+    private suspend fun Tool.receiptInChat(input: JsonObject): String {
+        val part = UIMessagePart.Tool("diary-call", name, input.toString(), execute(input))
+        val visible = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(part)).forOrdinaryChat()
+        return (visible.parts.single() as UIMessagePart.Text).text
+    }
+
     @Before fun prepare() {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         home = DaddyHomeRepository(db.daddyHomeDao())
@@ -54,8 +63,7 @@ class VaultActorSessionTest {
         var linked: PrivateVaultRef? = null
         grant { stored = it }
         val tool = vaultActorTools(home, brain(), { "synthetic context" }, { linked = it }).single { it.name == "infoset_vault_append" }
-        val result = tool.execute(args).single() as UIMessagePart.Text
-        assertEquals("已写入", result.text)
+        assertEquals("已写入", tool.receiptInChat(args))
         assertEquals(draft, stored)
         assertEquals(ref, linked)
         for (other in listOf(binding.copy(actor = Uuid.random()), binding.copy(chat = Uuid.random()),
@@ -79,7 +87,7 @@ class VaultActorSessionTest {
             val tools = vaultActorTools(home, model, { error("no context access") }, { error("no write") })
             val read = tools.single { it.name == "infoset_vault_read" }
             assertTrue("私密日记" in read.description)
-            assertEquals("私密操作暂不可用", (read.execute(JsonObject(emptyMap())).single() as UIMessagePart.Text).text)
+            assertEquals("私密操作暂不可用", read.receiptInChat(JsonObject(emptyMap())))
         }
     }
 
@@ -106,7 +114,7 @@ class VaultActorSessionTest {
         VaultActorSession.reading.value = VaultActorLease(binding, Long.MAX_VALUE, DaddyCapability.PRIVATE_VAULT_READ,
             checkNotNull(activeVaultGrants(home, DaddyCapability.PRIVATE_VAULT_READ)), read = grant, readIsCurrent = { true })
         val read = vaultActorTools(home, privateBrain, { "fixture" }, {}).first { it.name.endsWith("_read") }
-        assertEquals("已阅读", (read.execute(JsonObject(emptyMap())).single() as UIMessagePart.Text).text)
+        assertEquals("已阅读", read.receiptInChat(JsonObject(emptyMap())))
         assertEquals("已写入", (write.execute(options).single() as UIMessagePart.Text).text)
         assertEquals(draft, stored)
     }

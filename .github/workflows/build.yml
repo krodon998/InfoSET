@@ -338,6 +338,13 @@ jobs:
                   "unreadableExportHasSafeErrorAndLeavesNoPartialZip"} <= export_cases:
               raise SystemExit("vault export regression cases were not executed")
 
+          diary_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".VaultActorSessionTest")}
+          if not {"askingForDiaryWithNoGrantOrPrivateModelReturnsAnHonestReceipt",
+                  "toolWritesOnlyInPrivateSessionAndReturnsSafeStatus",
+                  "privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord"} <= diary_cases:
+              raise SystemExit("missing diary authorization and chat receipt coverage")
+
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
               root = ElementTree.parse(report).getroot()
@@ -345,7 +352,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 86, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 87, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
