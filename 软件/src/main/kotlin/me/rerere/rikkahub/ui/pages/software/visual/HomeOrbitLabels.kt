@@ -92,8 +92,10 @@ internal fun HomeOrbitLabels(
         }
         val ends = bounds.mapIndexed { i, box ->
             val dot = centers[i]
-            Offset(dot.x.coerceIn(box.left + 3.dp.toPx(), box.right - 3.dp.toPx()),
-                dot.y.coerceIn(box.top + 14.dp.toPx(), box.bottom - 14.dp.toPx()))
+            val insetX = minOf(3.dp.toPx(), box.width / 2f)
+            val insetY = minOf(14.dp.toPx(), box.height / 2f)
+            Offset(dot.x.coerceIn(box.left + insetX, box.right - insetX),
+                dot.y.coerceIn(box.top + insetY, box.bottom - insetY))
         }
         val lines = children.take(count).mapIndexed { i, line ->
             line.measure(Constraints.fixed((ends[i] - centers[i]).getDistance().roundToInt(), 1.dp.roundToPx()))

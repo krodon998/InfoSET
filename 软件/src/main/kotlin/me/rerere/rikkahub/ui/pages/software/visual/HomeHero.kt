@@ -131,6 +131,8 @@ fun HomeHero(
         else if (env.shaders != null) shaderIn.animateTo(1f, tween(1400, delayMillis = 700, easing = InfosetMotion.Std))
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Navigation lookahead can collapse the departing home to zero width for one frame.
+        if (constraints.maxWidth == 0) return@BoxWithConstraints
         val widthDp = maxWidth
         val heroH = HomeHeroSpec.heroHeight(widthDp)
         val large = env.fontScale >= 1.3f
