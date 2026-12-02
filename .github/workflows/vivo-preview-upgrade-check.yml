@@ -1,25 +1,108 @@
-name: "Verify the #345 signed preview upgrade"
+name: "Recover signed preview 361 and verify its Android 16 upgrade"
 on:
   push:
-    branches: [qa/vivo-preview-345-upgrade]
+    branches: [qa/vivo-361-package]
 permissions:
   actions: read
   contents: read
 jobs:
+  sign:
+    name: Produce the signed arm64 APK for the tested application commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8d69d66a890822615b95fb0dd00c3bdce96677b6
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Bind the version to the accepted build and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46897804353" --jq .head_sha)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46897804353" --jq .run_number)" = 361
+          echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
+          echo "INFOSET_VERSION_NAME=0.1.0-preview.361" >> "$GITHUB_ENV"
+          git rev-parse HEAD > preview-commit.txt
+          chmod +x gradlew
+      - name: Build APK
+
+        env:
+          INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+          INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+          INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+          INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          test -n "$INFOSET_KEYSTORE_BASE64"
+          printf '%s' "$INFOSET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/infoset-release.p12"
+          export INFOSET_KEYSTORE_PATH="$RUNNER_TEMP/infoset-release.p12"
+          ./gradlew assembleGithubPreview
+          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          for apk in app/build/outputs/apk/github/preview/*.apk; do
+            "$build_tools/apksigner" verify --verbose --print-certs "$apk"
+            "$build_tools/aapt" dump badging "$apk" \
+              | grep -F "package: name='com.infoset.app' versionCode='$INFOSET_VERSION_CODE'"
+          done
+          bash scripts/verify-preview-arm64.sh "$build_tools"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-arm64-signed-preview
+          path: app/build/outputs/apk/github/preview/*arm64-v8a*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-preview-commit
+          path: preview-commit.txt
+          if-no-files-found: error
+          retention-days: 7
+
   upgrade:
+    needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_RUN: "46863918721"
-      CANDIDATE_RUN: "46897804353"
+      CANDIDATE_RUN: ${{ github.run_id }}
       CANDIDATE_SHA: 8d69d66a890822615b95fb0dd00c3bdce96677b6
     steps:
       - uses: actions/checkout@v4
       - name: Retrieve the signed preview artifacts from the two pinned builds
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)" = "$CANDIDATE_SHA"
+          for retry in {1..8}; do
+            if gh run download "$CANDIDATE_RUN" -R "$GITHUB_REPOSITORY" -n signed-preview-commit -D source; then break; fi
+            sleep 5
+          done
+          grep -Fx "$CANDIDATE_SHA" source/preview-commit.txt
           for retry in {1..8}; do
             if gh run download "$BASE_RUN" -R "$GITHUB_REPOSITORY" -n InfoSET-signed-preview -D base; then break; fi
             sleep 5
@@ -70,8 +153,12 @@ jobs:
             *.fingerprint
           retention-days: 7
 
-  recall:
-    name: Verify the two API requests and the source link
+  visual:
+    name: Verify ${{ matrix.journey }} from the tested APKs
+    strategy:
+      fail-fast: false
+      matrix:
+        journey: [axis, converter]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -113,15 +200,10 @@ jobs:
           emulator-build: 13610412
           emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -feature -Vulkan
           disable-animations: true
-          script: |
-            bash scripts/run-set-journey.sh context-recall
-            adb shell pm clear com.infoset.app.debug
-            timeout 8m adb shell am instrument -w -r -e class me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -e captureSoftwareHome true com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/memory-suite.txt
-            grep -F 'OK (86 tests)' journey-results/memory-suite.txt
-            test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0' journey-results/memory-suite.txt)" = 86
+          script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tested-cross-provider-journey
+          name: set-journey-${{ matrix.journey }}
           path: journey-results
           retention-days: 7
