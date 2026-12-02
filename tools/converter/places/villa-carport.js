@@ -52,10 +52,12 @@ const body=bodywork();
 function windowPanel(k,car,a,b,c,d) {
   const g=new T.BufferGeometry();
   g.setAttribute("position",new T.Float32BufferAttribute([...a,...b,...c,...a,...c,...d],3));
-  g.computeVertexNormals();k.part(g,[0,0,0],[1,1,1],"#548597","glass",car);g.dispose();
+  g.computeVertexNormals();k.part(g,[0,0,0],[1,1,1],"#7499a6","carGlass",car);g.dispose();
 }
 function hatchback(k) {
   const car=k.group("parked-hatchback",[cx,floor,cz-.04]);
+  k.materials.carGlass=new T.MeshStandardMaterial({vertexColors:true,roughness:.20,metalness:.12,
+    transparent:true,opacity:.46,depthWrite:false,side:T.DoubleSide});
   k.part(body,[0,0,0],[1,1,1],bodyColor,"enamel",car);
   for(const side of [-1,1]) {
     const lowZ=side*.726, highZ=side*.612;
@@ -77,8 +79,12 @@ function hatchback(k) {
         k.beam([axle,.302,side*.830],[axle+.163*Math.cos(a),.302+.163*Math.sin(a),side*.830],.019,trim,"enamel",car);
       }
     }
-    k.box([-1.945,.585,side*.535],[.073,.073,.304],"#c6e6eb","enamel",car);
-    k.box([1.943,.704,side*.52],[.045,.083,.36],"#9e594f","enamel",car);
+    k.box([-1.973,.623,side*.554],[.085,.098,.332],trim,"enamel",car);
+    k.box([-2.018,.630,side*.554],[.010,.071,.303],"#d8e9ed","enamel",car);
+    k.box([-2.025,.623,side*.683],[.008,.049,.043],"#dca16a","enamel",car);
+    k.box([1.958,.709,side*.548],[.091,.111,.354],trim,"enamel",car);
+    k.box([2.008,.715,side*.548],[.015,.080,.336],"#b6574b","enamel",car);
+    k.beam([-1.801,.754,side*.542],[-1.13,.882,side*.525],.009,"#879ba4","enamel",car);
     k.part("oval",[.03,.962,side*.338],[.152,.346,.40],"#5d7278","dry",car,[0,0,-.13]);
     k.part("oval",[.083,1.154,side*.338],[.153,.188,.226],"#6f8285","dry",car);
   }
@@ -88,7 +94,14 @@ function hatchback(k) {
   k.box([-.77,.88,0],[.22,.067,1.25],trim,"dry",car);
   k.part("ring",[-.60,.976,.335],[.238,.238,.13],ink,"dry",car,[0,Math.PI/2,-.27]);
   k.box([.88,1.00,0],[.12,.28,1.03],"#667b81","dry",car);
-  k.box([-1.979,.514,0],[.019,.055,.63],trim,"dry",car);
+  for(const z of [-.31,.28])
+    k.beam([-1.019,.908,z-.19],[-.953,.978,z+.18],.012,trim,"dry",car);
+  k.box([-1.990,.525,0],[.056,.110,.78],trim,"dry",car);
+  for(let i=0;i<3;i++)
+    k.box([-2.020,.49+i*.033,0],[.010,.009,.73],"#7f969d","metal",car);
+  k.box([-1.970,.426,0],[.083,.075,1.36],trim,"enamel",car);
+  k.box([1.978,.527,0],[.066,.110,.394],"#c1d0cf","dry",car);
+  k.box([1.953,.431,0],[.092,.072,1.34],trim,"enamel",car);
 }
 
 export function carport(k) {

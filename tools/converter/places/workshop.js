@@ -106,7 +106,7 @@ export class Workshop {
     for(const [parent,batches] of this.batches) for(const [kind,parts] of batches) {
       const geo=mergeGeometries(parts);
       const mesh=new T.Mesh(geo,this.material(kind));
-      mesh.name=kind; mesh.castShadow=kind!=="glass" && kind!=="drop"; mesh.receiveShadow=true;
+      mesh.name=kind; mesh.castShadow=!mesh.material.transparent; mesh.receiveShadow=true;
       parent.add(mesh); parts.forEach(p=>p.dispose());
     }
     this.batches.clear();
