@@ -4,7 +4,6 @@ Build the preview with preview.py. The probes intersect rendered triangles so
 they also exercise the low-tier mesh batching and the cut in the upper floor.
 """
 import argparse
-import colorsys
 import re
 from pathlib import Path
 
@@ -413,38 +412,46 @@ def inspect_garden_route(page):
 def inspect_sky(page, weather_name, period):
     # Read the same patch of the production opening canvas before and
     # after the pullback. Use a quiet interval of the distant lightning.
-    start,middle,end,unlightened=page.evaluate("""()=>{
+    start,middle,end,horizon,rows=page.evaluate("""()=>{
       const fx=stage.weatherFx,offset=fx.flashOffset;
       if(offset!==null)fx.flashOffset=20;
-      const sky=t=>{
-        paintAt(t);
-        const im=document.querySelector('#opening'),cv=document.createElement('canvas');
-        cv.width=24;cv.height=24;const ctx=cv.getContext('2d');
-        ctx.drawImage(im,.05*im.width,.04*im.height,.14*im.width,.08*im.height,0,0,24,24);
+      const im=document.querySelector('#opening'),cv=document.createElement('canvas');
+      cv.width=24;cv.height=24;const ctx=cv.getContext('2d');
+      const sky=(x=.05,y=.04,w=.14,h=.08)=>{
+        ctx.drawImage(im,x*im.width,y*im.height,w*im.width,h*im.height,0,0,24,24);
         const px=ctx.getImageData(0,0,24,24).data,out=[0,0,0];
         for(let i=0;i<px.length;i+=4)for(let c=0;c<3;c++)out[c]+=px[i+c]/576;
         return out;
       };
-      const white=stage.sky.material.uniforms.miniatureWhite, authored=white.value;
       try{
-        const frames=[sky(.33),sky(5.54),sky(7)];
-        white.value=0;
-        return [...frames,sky(7)];
-      }finally{white.value=authored;fx.flashOffset=offset;paintAt(7)}
+        paintAt(.33);const start=sky();
+        paintAt(5.54);const middle=sky();
+        paintAt(7);
+        const rows=stage.timeOfDay==='dusk' ? [.08,.29,.50,.71,.92].map(y=>{
+          // In the middle rows the house and the prism cover the centre.
+          const columns=y>.32&&y<.82 ? [.045,.955] : [.045,.50,.955];
+          return [y,columns.map(x=>sky(x-.01,y-.008,.02,.016))];
+        }) : [];
+        return [start,middle,sky(),sky(.036,.42,.058,.06),rows];
+      }finally{fx.flashOffset=offset;paintAt(7)}
     }""")
-    lift=[a-b for a,b in zip(end,unlightened)]
     if period=="dusk":
-        assert min(lift)>2 and max(lift)<17, (weather_name,lift)
-    else:
-        assert max(abs(delta) for delta in lift)<1, (weather_name,lift)
-    if period=="dusk" or weather_name=="after_rain":
-        hsv=[colorsys.rgb_to_hsv(*(c/255 for c in rgb)) for rgb in (start,middle,end)]
-        hue_gap=abs(hsv[2][0]-hsv[0][0])
-        assert min(hue_gap,1-hue_gap)<.06, hsv
-        assert .50*hsv[0][1]<hsv[2][1]<.84*hsv[0][1], hsv
-        assert hsv[2][1]<hsv[1][1]<hsv[0][1] and hsv[2][2]<hsv[1][2]<hsv[0][2], hsv
+        top,bottom={"clear":((233,190,170),(243,227,218)),
+                    "snow":((217,185,177),(241,219,216))}[weather_name]
+        for y,patches in rows:
+            assert max(max(channel)-min(channel) for channel in zip(*patches))<1.2,(y,patches)
+            # The linear-light mix stays within three sRGB levels of this ramp.
+            expected=[(1-y)*a+y*b for a,b in zip(top,bottom)]
+            for rgb in patches:
+                assert max(abs(a-b) for a,b in zip(rgb,expected))<3,(y,rgb,expected)
+    elif weather_name=="after_rain":
+        assert max(abs(a-b) for a,b in zip(horizon,(241,232,218)))<2, horizon
+        assert .5<horizon[0]-end[0]<7, (horizon,end)
     else:
         assert max(abs(a-b) for a,b in zip(start,end))<(12 if weather_name=="downpour" else 4),(start,end)
+        return
+    remaining=sum(abs(a-b) for a,b in zip(middle,end))
+    assert 1<remaining<sum(abs(a-b) for a,b in zip(start,end)),(start,middle,end)
 
 
 def inspect_sunlight(page, period):

@@ -102,6 +102,7 @@ function makeSky(climate) {
       side: T.BackSide,
       depthWrite: false,
       fog: false,
+      defines: dusk ? { DUSK_GRADIENT: 1 } : {},
       uniforms: {
         high: {
           value: new T.Color(
@@ -116,7 +117,9 @@ function makeSky(climate) {
         sun: { value: V3(dusk ? 13 : -8, dusk ? 3.2 : after ? 8 : 15, -9).normalize() },
         skyOrientation: {value:new T.Matrix3()},
         miniatureHaze: { value: 0 },
-        miniatureWhite: { value: dusk ? .06 : 0 },
+        miniatureTint: { value: new T.Color(after ? "#f1e8da" : snow ? "#f1dbd8" : "#f3e3da") },
+        miniatureTop: { value: new T.Color(snow ? "#d9b9b1" : "#e9beaa") },
+        frameHeight: { value: 1 },
         storm: { value: rain ? 1 : 0 },
         lightning: { value: 0 },
         skyTime: { value: 0 },
@@ -129,7 +132,11 @@ function makeSky(climate) {
           vec4 clip=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
           gl_Position=clip.xyww;
         }`,
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform mat3 skyOrientation;uniform float sunDisc,storm,skyTime,lightning,miniatureHaze,miniatureWhite;
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor,miniatureTint;uniform mat3 skyOrientation;uniform float sunDisc,storm,skyTime,lightning,miniatureHaze;
+  #ifdef DUSK_GRADIENT
+  uniform vec3 miniatureTop;
+  uniform float frameHeight;
+  #endif
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   void main(){vec3 sight=normalize(direction),d=skyOrientation*sight;float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
@@ -146,16 +153,20 @@ function makeSky(climate) {
    }
    c+=lightning*vec3(.30,.37,.54)*smoothstep(.28,.90,dot(d,normalize(vec3(-.65,.23,-1.))));
    float s=dot(sight,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
-   // Once the mountains fall outside the miniature, their warm horizon fills
-   // the frame. Borrow a little zenith colour and keep a soft vertical falloff.
+   #ifdef DUSK_GRADIENT
+   // A screen-space ramp stays level across the frame as the camera orbits.
+   vec3 backdrop=mix(miniatureTint,miniatureTop,gl_FragCoord.y/frameHeight);
+   #else
    float altitude=smoothstep(-.72,.62,d.y);
-   vec3 haze=mix(c,high,.06+.20*altitude);
-   float luminance=dot(haze,vec3(.2126,.7152,.0722));
-   vec3 backdrop=mix(vec3(luminance),haze,.78)*.77;
-   backdrop=mix(backdrop,vec3(1.),miniatureWhite);
+   vec3 backdrop=miniatureTint+.10*(mix(c,high,.18*altitude)-low);
+   #endif
    c=mix(c,backdrop,miniatureHaze);
    gl_FragColor=vec4(c,1.);
    #include <colorspace_fragment>
+   #ifdef DUSK_GRADIENT
+   // A stationary half-code dither keeps the 8-bit pastel ramp smooth.
+   gl_FragColor.rgb+=(hash(gl_FragCoord.xy)-.5)*(miniatureHaze/255.);
+   #endif
   }`,
     }),
   );
@@ -926,6 +937,7 @@ function resize(st, w, h, d) {
   st.dpr = d;
   r.setPixelRatio(Math.min(d, st.low ? 0.85 : 1.35));
   r.setSize(w, h, false);
+  st.sky.material.uniforms.frameHeight.value = Math.max(1, r.domElement.height);
   st.camera.aspect = w / h;
   st.camera.updateProjectionMatrix();
   st.camera.position.copy(st.reference.position);
