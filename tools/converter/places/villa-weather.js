@@ -1,6 +1,6 @@
 import * as T from "three";
 import {fract} from "./workshop.js";
-import {pavingY, libraryY, bedroomY, bedroomRoofY, libraryRoofY, pool, ladder, libraryPorch, gardenTreads, stairFootZ, bench, loungers, eastWalk, courtBridge, arrival, drive, arrivalSnow} from "./villa-plan.js";
+import {pavingY, libraryY, bedroomY, bedroomRoofY, libraryRoofY, pool, ladder, libraryPorch, gardenTreads, stairFootZ, bench, loungers, eastWalk, courtBridge, arrival, drive, arrivalSnow, driveExposure, shelteredDriveStart} from "./villa-plan.js";
 
 const smooth=T.MathUtils.smoothstep;
 const mix=T.MathUtils.lerp;
@@ -170,11 +170,12 @@ function snowpack(k) {
     *smooth(Math.abs(z-courtBridge.z),courtBridge.width/2,courtBridge.width/2+.18));
   patch(11.45,11.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52));
   patch(arrival.left,arrival.right,arrival.back,arrival.front,eastWalk.y,arrivalSnow,false,.18);
-  patch(drive.bayEnd,drive.crest,drive.z-.04+1.36,arrival.back,drive.y,arrivalSnow,false,.17);
-  // The eave shields the parked side. Snow feathers out under the canopy
-  // and carries the compacted route around the corner at the same height.
-  patch(arrival.left,drive.bayEnd,-4.30,arrival.back,drive.y,
-    (x,z)=>arrivalSnow(x,z)*smooth(z,-4.30,-3.71),false,.17);
+  // The strip outside the tyre mesh and the sheltered corner beside it
+  // share its deposition profile all the way to the paved turn.
+  const trackEdge=drive.z-.04+1.36;
+  const sideSnow=(x,z)=>arrivalSnow(x,z)*driveExposure(x,z);
+  patch(arrival.left,drive.crest,trackEdge,arrival.back,drive.y,sideSnow,false,.17);
+  patch(arrival.left,shelteredDriveStart,-4.30,trackEdge,drive.y,sideSnow,false,.17);
   patch(eastWalk.x-eastWalk.width/2,eastWalk.x+eastWalk.width/2,eastWalk.back,eastWalk.front,eastWalk.y,
     (x,z)=>.012+.095*smooth(Math.abs(x-eastWalk.x+.04*Math.sin(z)*smooth(z,eastWalk.back,eastWalk.back+.65)),.28,.81)
       *smooth(Math.abs(z-courtBridge.z),.43,.91),false,.22);

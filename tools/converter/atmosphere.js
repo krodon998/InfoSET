@@ -50,10 +50,10 @@ function nearRain(count,bearing) {
   streaks.frustumCulled=false;return streaks;
 }
 export function makeAtmosphere(stage) {
-  const courtRain=stage.spec?.builtFoundation && stage.weather==="downpour";
+  const bearing=stage.spec?.rainBearing;
+  const courtRain=bearing && stage.weather==="downpour";
   const count=courtRain ? (stage.low ? 540 : 1920) : (stage.low ? 144 : 720);
   const meta=[],drops=new Float32Array(count*6),flecks=new Float32Array(count*3);
-  const bearing=stage.spec?.rainBearing;
   const near=courtRain ? nearRain(Math.ceil(count/5),bearing) : null;
   if(near) stage.scene.add(near);
   for(let i=0;i<count;i++) {

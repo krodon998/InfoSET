@@ -230,6 +230,16 @@ def winter(page, quality):
         h=page.evaluate(SURFACES,{"samples":samples,"name":"settled-snow"})
         tracks=page.evaluate(SURFACES,{"samples":{"tyre":[12.4,-5.98],"centre":[12.4,-5.25]},"name":"snow-on-drive"})
         assert tracks["centre"][-1]-tracks["tyre"][-1]>.035, (season,tracks)
+        seams=page.evaluate(SURFACES,{"name":"settled-snow","samples":{
+            "bay":[10.69,-3.611],"turn":[10.69,-3.571],"turn_exit":[10.69,-2.321],
+            "walk":[10.69,-2.279],"walked":[10.60,-3.27],"shoulder":[11.34,-3.27]}})
+        assert all(seams.values()),seams
+        for a,b in (("bay","turn"),("turn_exit","walk")):
+            assert abs(seams[a][-1]-seams[b][-1])<.007,(season,seams)
+        assert seams["shoulder"][-1]-seams["walked"][-1]>.046,seams
+        sheltered=page.evaluate(SURFACES,{"name":"snow-on-drive","samples":{
+            "sheltered":[9.76,-5.25],"outside":[10.76,-5.25]}})
+        assert sheltered["outside"][-1]-sheltered["sheltered"][-1]>.042,sheltered
         for key in ("print","uncrossed","lee","windward","court","ladder","roof"):
             assert h[key], (season,key)
         assert h["uncrossed"][-1]-h["print"][-1]>.022, h

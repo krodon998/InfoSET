@@ -5,6 +5,7 @@ import {porcelain, ink, cobalt} from "./villa-shell.js";
 import {livingY, bedroomY} from "./villa-plan.js";
 
 export const padded = new RoundedBoxGeometry(1,1,1,2,.19);
+const rugBinding=new RoundedBoxGeometry(1,1,1,1,.024);
 const leaflet = new OctahedronGeometry(.5);
 
 export function livingSofa(k, x, floor, z) {
@@ -32,7 +33,7 @@ export function wardrobe(k) {
   }
   k.box([0,2.033,.010],[1.19,.043,.422],"#e8e6d8","enamel",cabinet);
   k.box([0,1.996,.209],[1.12,.023,.024],ink,"enamel",cabinet);
-  k.box([0,1.995,.223],[1.08,.012,.005],"#84d7fb","signal",cabinet);
+  k.box([0,2.003,.232],[1.08,.019,.006],"#85dbff","signal",cabinet);
 }
 
 // The rocking shoes have a short flat contact at rest, rising at both ends.
@@ -77,13 +78,13 @@ export function windowReadingCorner(k) {
 
 export function bedsideRugs(k) {
   const foot=k.group("bed-foot-rug",[-2.36,bedroomY,-1.71]);
-  k.part(padded,[0,.008,0],[2.06,.016,1.02],"#879faa","dry",foot);
+  k.part(rugBinding,[0,.008,0],[2.06,.016,1.02],"#879faa","dry",foot);
   for(const end of [-1,1]) {
     for(const offset of [.028,.057,.114])
       k.box([end*(1.03-offset),.016,0],[.012,.002,.96],"#c8d4cd","dry",foot);
   }
   const mat=k.group("bedroom-door-mat",[.35,bedroomY,-3.60]);
-  k.part(padded,[0,.0055,0],[.69,.011,.85],"#88959d","dry",mat);
+  k.part(rugBinding,[0,.0055,0],[.69,.011,.85],"#88959d","dry",mat);
   for(const z of [-.345,-.311,.311,.345])
     k.box([0,.0115,z],[.61,.001,.012],"#cbd4c9","dry",mat);
 }

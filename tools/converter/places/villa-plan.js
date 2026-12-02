@@ -37,6 +37,12 @@ export const drive={bayEnd:10.40,crest:11.84,end:20.30,drop:1.03,y:.20,z:-5.21,w
 export const arrival={left:8.95,right:eastWalk.x+eastWalk.width/2,back:-3.59,front:eastWalk.back};
 export const driveHeight=x=>drive.y-drive.drop*Math.max(0,x-drive.crest)/(drive.end-drive.crest);
 
+export const shelteredDriveStart=drive.bayEnd-.68;
+export function driveExposure(x,z) {
+  const u=Math.min(1,Math.max(0,Math.max((x-shelteredDriveStart)/.93,(z+4.30)/.61)));
+  return u*u*(3-2*u);
+}
+
 // Snow thins along the L-shaped walk from the passenger side to the garden.
 export function arrivalSnow(x,z) {
   const stem=Math.hypot(x-eastWalk.x,Math.min(0,z+3.98));

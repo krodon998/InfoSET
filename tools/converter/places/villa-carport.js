@@ -1,7 +1,7 @@
 import * as T from "three";
 import {ink, porcelain, ice} from "./villa-shell.js";
 
-import {drive, driveHeight, arrival, arrivalSnow} from "./villa-plan.js";
+import {drive, driveHeight, arrival, arrivalSnow, driveExposure, shelteredDriveStart} from "./villa-plan.js";
 
 const floor=drive.y,cx=7.54,cz=drive.z,back=cz-1.64,front=cz+1.64;
 const roofY=z=>2.40+.105*(z-back);
@@ -12,7 +12,8 @@ const bodyColor="#d5e5e9", trim="#3e5360";
 function trackedSnow(k) {
   const offsets=[-1.36,-1.12,-.90,-.81,-.72,-.62,-.51,0,.51,.62,.72,.81,.90,1.12,1.36];
   const pos=[],colors=[],index=[],light=new T.Color("#e4eef1"),packed=new T.Color("#8caebf");
-  const xs=[drive.bayEnd,drive.bayEnd+.22,drive.crest,...Array.from({length:8},(_,i)=>
+  const stone=new T.Color("#899a9e");
+  const xs=[shelteredDriveStart,drive.bayEnd-.39,drive.bayEnd,drive.bayEnd+.25,drive.crest,...Array.from({length:8},(_,i)=>
     drive.crest+(i+1)*(drive.end-drive.crest)/8)];
   for(let i=0;i<xs.length;i++) {
     const x=xs[i];
@@ -20,9 +21,10 @@ function trackedSnow(k) {
       const dz=offsets[j],clear=T.MathUtils.smoothstep(Math.abs(Math.abs(dz)-.73),.055,.19);
       const z=cz-.04+dz,track=.009+.069*clear+.006*clear*Math.sin(i*1.17+dz*3.51);
       const cross=T.MathUtils.smoothstep(dz,.96,1.36)*(1-T.MathUtils.smoothstep(x,drive.crest,drive.crest+1.0));
-      const cover=T.MathUtils.lerp(track,arrivalSnow(x,z),cross);
+      const cover=T.MathUtils.lerp(track,arrivalSnow(x,z),cross)*driveExposure(x,z);
       pos.push(x,driveHeight(x)+.002+cover*k.climate.snow,z);
-      packed.clone().lerp(light,clear).toArray(colors,colors.length);
+      const tint=packed.clone().lerp(light,clear);
+      stone.clone().lerp(tint,Math.min(1,cover*120)).toArray(colors,colors.length);
       if(i<xs.length-1 && j<offsets.length-1) {
         const a=i*offsets.length+j,b=a+offsets.length;
         index.push(a,a+1,b,b,a+1,b+1);
