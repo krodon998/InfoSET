@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -200,6 +201,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("assistants.list")
                     .imePadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -423,7 +425,7 @@ private fun AssistantItem(
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag("assistant." + assistant.id),
         onClick = onEdit,
         shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(

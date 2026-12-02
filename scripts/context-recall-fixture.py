@@ -22,6 +22,21 @@ class ProviderFixture(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         model = payload.get("model")
+        if self.path == "/v1/chat/completions" and model == "vivo-long-mode":
+            text_parts = []
+            for item in payload.get("messages", []):
+                value = item.get("content", "")
+                if isinstance(value, str):
+                    text_parts.append(value)
+                elif isinstance(value, list):
+                    text_parts.extend(part.get("text", "") for part in value if isinstance(part, dict))
+            expected = "VIVO-RULE-BEGIN\n" + "每一段都保留原文。\n" * 1024 + "VIVO-RULE-END"
+            if not any(expected in part for part in text_parts) or "VIVO-CONTINUE" not in text_parts:
+                return self.send_json({"error": "current turn or complete saved mode missing"}, 422)
+            answer = {"role": "assistant", "content": "Long mode received in full."}
+            print("Validated the complete saved mode and the continued conversation")
+            return self.send_json({"id": "vivo_mode", "model": model,
+                                   "choices": [{"index": 0, "message": answer, "finish_reason": "stop"}]})
         if self.path == "/v1/responses" and model == "gpt-fixture":
             prefix = payload.get("instructions", "")
         elif self.path == "/v1/chat/completions" and model == "deepseek-fixture":

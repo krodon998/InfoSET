@@ -106,6 +106,12 @@ class SoftwareMomentJourneyTest {
             }
         }
         awaitText("收信")
+        compose.onNodeWithContentDescription("搜索").assertExists()
+        compose.onNodeWithContentDescription("信箱菜单").performClick()
+        awaitText("未到的信件")
+        compose.onNode(hasText("未到的信件")).performClick()
+        awaitText("未到的信件")
+        compose.onNode(hasText("收信")).performClick()
         compose.onNode(hasText("寄信")).performClick()
         awaitText("写信")
         compose.onNode(hasText("写信")).performClick()

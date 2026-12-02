@@ -292,6 +292,15 @@ class ConverterJourneyTest {
                 awaitNode(hasTestTag("software.timeline"))
                 val axis = hasTestTag("software.axis.memory")
                 compose.onNode(axis).performClick()
+                val canvas = hasTestTag("memory.galaxy.canvas")
+                awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
+                compose.onNode(canvas).performTouchInput { click(center) }
+                awaitNode(hasText("打开来源"))
+                compose.onNode(hasText("打开来源")).performScrollTo().performClick()
+                awaitNode(hasText("Body A", substring = true))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(hasText("返回星图"))
+                compose.onNode(hasText("返回星图")).performClick()
                 openFile(titleA)
                 awaitNode(hasText("Body A", substring = true))
                 runBlocking { store.selectAssistant(second.id) }
@@ -427,6 +436,36 @@ class ConverterJourneyTest {
                 }
                 instrument.performTouchInput { swipeUp() }
                 mailboxReturn("分离圆环")
+                val core = hasContentDescription("星核 / Daddy Home节点")
+                fun openDaddyHome() {
+                    compose.onNode(core).performClick()
+                    awaitNode(hasText("星核 · Daddy Home"))
+                }
+                openDaddyHome()
+                compose.onNode(hasText("连接")).performClick()
+                awaitNode(hasText("已配置的模型提供商"))
+                compose.onNode(hasContentDescription(ctx.getString(R.string.back))).performClick()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                compose.onNode(hasTestTag("software.timeline")).assertDoesNotExist()
+                openDaddyHome()
+                if (InstrumentationRegistry.getArguments().getString("systemBackGesture") == "true") {
+                    val size = IntArray(2)
+                    activity.onActivity { host ->
+                        size[0] = host.window.decorView.width
+                        size[1] = host.window.decorView.height
+                    }
+                    recordEntry("DaddyBack") {
+                        val y = size[1] / 2
+                        shell("input swipe 1 $y ${size[0] * 2 / 3} $y 480")
+                        awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                    }
+                } else {
+                    activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                }
+                compose.onNode(hasTestTag("software.timeline")).assertDoesNotExist()
+                capture("wanxiang-after-daddy")
+
                 compose.onNode(hasTestTag("software.axis.home")).performClick()
                 awaitNode(hasTestTag("software.timeline"))
                 compose.onNode(hasTestTag("software.axis.armillary")).performClick()

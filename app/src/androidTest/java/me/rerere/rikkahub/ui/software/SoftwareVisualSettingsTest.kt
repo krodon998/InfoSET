@@ -3,6 +3,10 @@ package me.rerere.rikkahub.ui.software
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsEnabled
+import me.rerere.rikkahub.data.ai.mcp.withOfficialGitHubMcp
+import me.rerere.rikkahub.data.ai.mcp.isOfficialGitHubMcp
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -98,6 +102,24 @@ class SoftwareVisualSettingsTest {
     @Test fun settingsTwo() = walkCatalog(1)
     @Test fun settingsThree() = walkCatalog(2)
 
+    private fun openSoftwareSetting(query: String, resultId: String) {
+        fun open(node: SemanticsMatcher) {
+            waitFor(node)
+            compose.onNode(node).performClick()
+        }
+        open(hasText("打开 Infoset 软件"))
+        open(hasTestTag("software.axis.armillary"))
+        val search = hasTestTag("software.armillary.search")
+        waitFor(search)
+        compose.onNode(search).performTextReplacement("runtime")
+        compose.onNode(search).performImeAction()
+        open(hasText("设置 / Provider / Runtime", substring = true))
+        val field = hasSetTextAction() and hasAnyAncestor(hasTestTag("settings.root"))
+        waitFor(field)
+        compose.onNode(field).performTextReplacement(query)
+        open(hasTestTag("settings.result." + resultId))
+    }
+
     @Test fun hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = GlobalContext.get().get<SettingsStore>()
@@ -114,19 +136,7 @@ class SoftwareVisualSettingsTest {
                     waitFor(matcher)
                     compose.onNode(matcher).performClick()
                 }
-                open(hasText("打开 Infoset 软件"))
-                open(hasTestTag("software.axis.armillary"))
-                val directory = hasTestTag("software.armillary.search")
-                waitFor(directory)
-                compose.onNode(directory).performTextReplacement("runtime")
-                compose.onNode(directory).performImeAction()
-                open(hasText("设置 / Provider / Runtime", substring = true))
-                val root = hasTestTag("settings.root")
-                waitFor(root)
-                val title = context.getString(R.string.setting_model_routing_title)
-                compose.onNode(hasSetTextAction() and hasAnyAncestor(root)).performTextReplacement(title)
-                val result = hasTestTag("settings.result.models.routing")
-                open(result)
+                openSoftwareSetting(context.getString(R.string.setting_model_routing_title), "models.routing")
                 open(hasText("Chat"))
                 val save = hasText(context.getString(R.string.setting_model_routing_save))
                 waitFor(save)
@@ -136,14 +146,86 @@ class SoftwareVisualSettingsTest {
                 open(hasText(models.last().displayName))
                 compose.onNode(save).assertIsDisplayed().performClick()
                 waitFor(list, visible = false)
-                val stored = runBlocking { store.awaitLoaded() }
-                org.junit.Assert.assertTrue(stored.modelRoutingPolicy.pools.any { pool ->
-                    pool.operation == me.rerere.rikkahub.data.datastore.ModelOperation.CHAT &&
-                        pool.allowedCandidates.any { it.providerId == provider.id && it.modelId == models.last().id }
-                })
+                compose.waitUntil(10_000) {
+                    runBlocking { store.awaitLoaded() }.modelRoutingPolicy.pools.any { pool ->
+                        pool.operation == me.rerere.rikkahub.data.datastore.ModelOperation.CHAT &&
+                            pool.allowedCandidates.any { it.providerId == provider.id && it.modelId == models.last().id }
+                    }
+                }
+                open(hasText("Chat"))
+                waitFor(list)
+                compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
+                compose.onNode(hasText(models.last().displayName)).assertIsOn()
+                compose.onNode(save).assertIsDisplayed()
             }
         } finally {
             runBlocking { store.update { it.copy(providers = initial.providers, modelRoutingPolicy = initial.modelRoutingPolicy) } }
+        }
+    }
+
+    @Test fun removingTheActiveAssistantKeepsTheVisibleListAnchor() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val before = runBlocking { store.awaitLoaded() }
+        val assistants = (1..45).map { me.rerere.rikkahub.data.model.Assistant(name = "Vivo assistant " + it) }
+        val target = assistants[34]
+        val anchor = assistants[33]
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        fun open(node: SemanticsMatcher) {
+            waitFor(node)
+            compose.onNode(node).performClick()
+        }
+        try {
+            runBlocking { store.update { it.copy(assistantId = target.id, assistants = it.assistants + assistants) } }
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                openSoftwareSetting(context.getString(R.string.setting_page_assistant), "assistants.page")
+                val list = hasTestTag("assistants.list")
+                waitFor(list)
+                compose.onNode(list).performScrollToKey(anchor.id)
+                val previous = compose.onNode(hasTestTag("assistant." + anchor.id)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                val menu = hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag("assistant." + target.id))
+                open(menu)
+                open(hasText(context.getString(R.string.assistant_page_delete)))
+                open(hasText(context.getString(R.string.delete)) and hasAnyAncestor(isDialog()))
+                waitFor(hasTestTag("assistant." + target.id), visible = false)
+                val current = compose.onNode(hasTestTag("assistant." + anchor.id)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                org.junit.Assert.assertEquals(previous, current, 2f)
+                org.junit.Assert.assertTrue(runBlocking { store.awaitLoaded() }.assistants.none { it.id == target.id })
+            }
+        } finally {
+            runBlocking { store.update { before } }
+        }
+    }
+
+    @Test fun officialGitHubMcpCanBeOpenedSavedAndReopened() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val stored = previous.withOfficialGitHubMcp(enabled = false).mcpServers.first { it.isOfficialGitHubMcp() }
+        val legacy = stored.clone(commonOptions = stored.commonOptions.copy(name = "GitHub · Daddy"))
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            runBlocking { store.update { it.copy(mcpServers = listOf(legacy)) } }
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                openSoftwareSetting(context.getString(R.string.setting_page_mcp), "mcp.page")
+                val name = hasText("GitHubDaddy")
+                waitFor(name)
+                compose.onNode(name).performClick()
+                val save = hasContentDescription(context.getString(R.string.setting_mcp_page_save))
+                waitFor(save)
+                compose.onNode(save).assertIsEnabled().performClick()
+                val options = runBlocking { store.awaitLoaded() }.mcpServers.single { it.id == stored.id }.commonOptions
+                org.junit.Assert.assertEquals("GitHubDaddy", options.name)
+                // The detail keeps its editor after saving.
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                waitFor(name)
+                compose.onNode(name).performClick()
+                waitFor(save)
+                compose.onNode(save).assertIsEnabled()
+            }
+        } finally {
+            runBlocking { store.update { previous } }
         }
     }
 

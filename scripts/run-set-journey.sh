@@ -2,6 +2,7 @@
 set -euo pipefail
 case "$1" in
   wanxiang) class=ConverterJourneyTest; method=wanxiangNodesReturnToTheSameOrbitOnPhoneAndRail ;;
+  github-mcp) class=SoftwareVisualSettingsTest; method=officialGitHubMcpCanBeOpenedSavedAndReopened ;;
   model-picker) class=SoftwareVisualSettingsTest; method=hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate ;;
   assistant-settings) class=SoftwareVisualSettingsTest; method=chatSettingsAndAssistant ;;
   settings-one) class=SoftwareVisualSettingsTest; method=settingsOne ;;
@@ -19,6 +20,9 @@ case "$1" in
   assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
   branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
+  memory-library) class=ConverterJourneyTest; method=memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle ;;
+  assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
+  vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
   surface-restart) class=SoftwareRestartJourneyTest; method=reopenNineSurfacesAfterProcessStop ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
@@ -42,7 +46,7 @@ if [[ "$capture_video" == true && ( "$1" == axis || "$1" == wanxiang ) ]]; then
 fi
 fixture_pid=""
 trap 'kill "$log_pid" ${fixture_pid:+"$fixture_pid"} ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
-if [[ "$1" == context-recall ]]; then
+if [[ "$1" == context-recall || "$1" == vivo-long ]]; then
     python3 -u scripts/context-recall-fixture.py > journey-results/provider-fixture.log 2>&1 &
     fixture_pid=$!
     curl --retry 10 --retry-connrefused --retry-delay 1 --fail --silent http://127.0.0.1:18645/ready
@@ -72,6 +76,11 @@ if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 extra_args=()
+if [[ "$1" == wanxiang ]]; then
+    adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
+    adb shell settings put global enable_back_animation 1
+    extra_args=(-e systemBackGesture true)
+fi
 if [[ "$1" == surface-restart ]]; then
     fixture=$(cat /proc/sys/kernel/random/uuid)
     extra_args=(-e restartFixture "$fixture")

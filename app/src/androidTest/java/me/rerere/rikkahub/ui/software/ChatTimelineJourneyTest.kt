@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -40,6 +41,8 @@ import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
@@ -152,6 +155,85 @@ class ChatTimelineJourneyTest {
             compose.onNode(row(0)).assertIsDisplayed()
             compose.onNode(hasText("历史消息 0")).assertIsDisplayed()
             Log.i("ChatHistory", "Opened quoted original outside both loaded pages")
+        }
+    }
+
+    @Test
+    fun longModeReopensAndReachesTheProviderFromALongConversation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val mode = PromptInjection.ModeInjection(name = "Vivo long-mode check")
+        val content = "VIVO-RULE-BEGIN\n" + "每一段都保留原文。\n".repeat(1024) + "VIVO-RULE-END"
+        val model = Model(modelId = "vivo-long-mode")
+        val provider = ProviderSetting.OpenAI(name = "Vivo test", models = listOf(model),
+            apiKey = "fixture", baseUrl = "http://127.0.0.1:18645/v1")
+        val history = (1..224).map { UIMessage.user("历史行 " + it) }
+        val conversation = Conversation.ofId(Uuid.random(), assistantId = previous.assistantId)
+            .copy(config = ConversationConfig(chatModelId = model.id), modeInjectionIds = setOf(mode.id))
+            .updateCurrentMessages(history)
+        fun clickNode(node: SemanticsMatcher) {
+            awaitNode(node)
+            compose.onNode(node).performClick()
+        }
+        try {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(providers = listOf(provider), chatModelId = model.id,
+                        modeInjections = settings.modeInjections + mode, enableAutoTitle = false, enableSuggestion = false,
+                        assistants = settings.assistants.map {
+                            if (it.id == previous.assistantId) it.copy(streamOutput = false, modeInjectionIds = setOf(mode.id),
+                                contextTokenBudgetOverride = 48_000) else it
+                        })
+                }
+            }
+            val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                clickNode(hasText("打开 Infoset 软件"))
+                clickNode(hasTestTag("software.axis.armillary"))
+                val search = hasTestTag("software.armillary.search")
+                awaitNode(search)
+                compose.onNode(search).performTextReplacement("runtime")
+                compose.onNode(search).performImeAction()
+                clickNode(hasText("设置 / Provider / Runtime", substring = true))
+                val input = hasSetTextAction() and hasAnyAncestor(hasTestTag("settings.root"))
+                awaitNode(input)
+                compose.onNode(input).performTextReplacement(context.getString(R.string.extensions_page_prompts))
+                clickNode(hasTestTag("settings.result.extensions.prompts"))
+                clickNode(hasText(context.getString(R.string.extensions_page_prompts)))
+                val fullscreen = hasText(context.getString(R.string.prompt_edit_fullscreen))
+                clickNode(hasText(mode.name))
+                clickNode(fullscreen)
+                val editor = hasTestTag("prompt.mode.content")
+                awaitNode(editor)
+                compose.onNode(editor).performTextReplacement(content)
+                clickNode(hasText(context.getString(R.string.prompt_page_confirm)))
+                compose.waitUntil(15_000) {
+                    runBlocking { store.awaitLoaded() }.modeInjections.first { it.id == mode.id }.content == content
+                }
+                clickNode(hasText(mode.name))
+                clickNode(fullscreen)
+                awaitNode(editor)
+                assertEquals(content, compose.onNode(editor).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            }
+            withPrimaryChat(conversation) {
+                val timeline = hasTestTag("chat.timeline")
+                val dialog = hasText(context.getString(R.string.chat_page_compress_context_title))
+                awaitNode(hasText("历史行 224"))
+                compose.onNode(dialog).assertDoesNotExist()
+                compose.onNode(timeline).performScrollToIndex(8)
+                compose.onNode(timeline).performTouchInput { swipeDown() }
+                compose.onNode(dialog).assertDoesNotExist()
+                val field = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
+                field.performTextReplacement("VIVO-CONTINUE")
+                compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                awaitNode(hasText("Long mode received in full."))
+                compose.onNode(dialog).assertDoesNotExist()
+                Log.i("ChatHistory", "Saved and reopened " + content.length + " characters; HTTP fixture validated the whole rule after 224 messages")
+            }
+        } finally {
+            runBlocking { store.update { previous } }
         }
     }
 
