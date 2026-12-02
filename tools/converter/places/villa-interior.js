@@ -2,7 +2,7 @@ import * as T from "three";
 import {brass, cream, wood, lamp, table, cup, cloth, eaves, lampStand, panes} from "./workshop.js";
 import {porcelain, cobalt, ink, ice, blueGlass, slidingFront, flightDeck, exoframe, weatherMast} from "./villa-shell.js";
 import {livingY, bedroomY, bedroomRoofY, houseStair, stairwell} from "./villa-plan.js";
-import {padded, livingSofa, wardrobe, kitchen} from "./villa-rooms.js";
+import {padded, livingSofa, wardrobe, kitchen, landingFerns} from "./villa-rooms.js";
 import {boxBesideCellar, basementEntry} from "./villa-cellar.js";
 
 const linen = "#d6e2ec";
@@ -124,8 +124,12 @@ function workstation(k) {
   return desk.localToWorld(new T.Vector3(-.42,top+.004,.12)).toArray();
 }
 
+const lantern={front:.65,rear:-4.47,frontY:3.94,rearY:5.75};
+function lanternHeight(z) {
+  return lantern.frontY+(lantern.front-z)*(lantern.rearY-lantern.frontY)/(lantern.front-lantern.rear);
+}
 function stairLantern(k) {
-  const front=.65, rear=-4.47, frontY=3.94, rearY=5.75;
+  const {front,rear,frontY,rearY}=lantern;
   const x1=.84, x2=3.38, width=x2-x1, pitch=Math.atan2(rearY-frontY,front-rear);
   const span=Math.hypot(front-rear,rearY-frontY);
   k.box([(x1+x2)/2,(frontY+rearY)/2,(front+rear)/2],[width,.048,span],"#749bb8","glass",k.root,[pitch,0,0]);
@@ -174,14 +178,24 @@ function insideStair(k) {
     if(i%3===0) k.box([x+.40,yAt(i)-.039,zAt(i)+tread/2+.011],[.158,.018,.012],ice,"signal");
   }
   // A landing crosses to the bedroom behind the well. Keep it flush with the cut lip.
+  // The glazed nose is too low to stand in. Follow its rake until a
+  // full-height guard fits, and stop short of the front window mullion.
+  const guardFront=stairwell.front-.18, guardTop=bedroomY+.90, reveal=.145;
+  const slope=(lantern.rearY-lantern.frontY)/(lantern.front-lantern.rear);
+  const bend=lantern.front-(guardTop+reveal-lantern.frontY)/slope;
+  const stations=[guardFront,bend,(bend+landingZ)/2,landingZ+.10];
+  const guard=k.group("upper-well-guard",[0,0,0]);
   for(const sx of [stairwell.left-.055,stairwell.right+.055]) {
-    k.beam([sx,bedroomY+.90,stairwell.front],[sx,bedroomY+.90,landingZ+.10],.022,ink,"metal");
-    for(let i=0;i<5;i++) {
-      const z=stairwell.front+(landingZ+.10-stairwell.front)*i/4;
-      k.beam([sx,bedroomY,z],[sx,bedroomY+.90,z],.018,ink,"metal");
+    let previous;
+    for(const z of stations) {
+      const p=[sx,Math.min(guardTop,lanternHeight(z)-reveal),z];
+      k.beam([sx,bedroomY,z],p,.018,ink,"metal",guard);
+      if(previous) k.beam(previous,p,.022,ink,"metal",guard);
+      previous=p;
     }
   }
   stairLantern(k);
+  landingFerns(k);
 }
 
 export function residence(k) {

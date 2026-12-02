@@ -12,7 +12,7 @@ function bootTrail() {
   const steps=[{x:libraryPorch.x,z:1.58}];
   for(const step of gardenTreads) steps.push({x:libraryPorch.x,z:(step.back+step.front)/2});
   const route=[[libraryPorch.x,stairFootZ+.22],[6.66,4.16],[5.88,5.26],[5.12,6.53],
-    [4.73,7.80],[4.15,8.74],[ladder.socketX+.11,ladder.z]];
+    [5.29,7.80],[4.96,8.60],[4.15,8.98],[ladder.socketX+.11,ladder.z]];
   let distance=0, stride=0;
   for(let i=1;i<route.length;i++) {
     const [x,z]=route[i-1],dx=route[i][0]-x,dz=route[i][1]-z,len=Math.hypot(dx,dz);
@@ -123,7 +123,7 @@ function snowpack(k) {
   function courtCover(x,z) {
     let depth=.075+.020*Math.sin(z*2.1+x*.77)+.21*lee(x,z);
     depth*=shelter(x,z,6.01,8.38,9.60,11.92);
-    depth*=shelter(x,z,bench.x-.82,bench.x+.82,bench.z-.28,bench.z+.31);
+    depth*=shelter(x,z,bench.x-.31,bench.x+.35,bench.z-.82,bench.z+.82);
     depth*=shelter(x,z,8.19,9.17,4.10,6.15);
     depth*=shelter(x,z,5.18,6.24,13.58,15.28)*shelter(x,z,6.54,7.54,13.58,15.28);
     // Thin windward coping, a cleared rim around the ladder's two sockets.
@@ -163,7 +163,7 @@ function snowpack(k) {
   roof(6.62,-.67,4.69,3.96,libraryRoofY);
   patch(8.3,9.08,4.27,5.99,pavingY+.215,(x,z,u,v)=>.038+.08*u+.02*Math.sin(4*z));
   patch(-8.47,-5.00,-3.88,1.50,.0575,(x,z,u)=>.072+.12*(1-u)**2+.02*Math.sin(z*2));
-  patch(9.30,11.81,-4.35,15.69,-.06,eastBank);
+  patch(9.30,11.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52));
   patch(-11.18,-8.66,-4.35,15.69,-.06,(x,z,u)=>.102+.075*(1-u)+.027*Math.cos(z*.8));
   const geometry=new T.BufferGeometry();
   geometry.setAttribute("position",new T.Float32BufferAttribute(positions,3));

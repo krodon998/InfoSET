@@ -1,9 +1,11 @@
 import {RoundedBoxGeometry} from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import {OctahedronGeometry} from "three";
 import {brass, cream, wood, cup, table} from "./workshop.js";
 import {porcelain, ink, cobalt} from "./villa-shell.js";
 import {livingY, bedroomY} from "./villa-plan.js";
 
 export const padded = new RoundedBoxGeometry(1,1,1,2,.19);
+const leaflet = new OctahedronGeometry(.5);
 
 export function livingSofa(k, x, floor, z) {
   const sofa=k.group("pool-facing-sofa",[x,floor,z]);
@@ -29,6 +31,29 @@ export function wardrobe(k) {
     k.box([side*.079,1.00,.305],[.018,.33,.025],ink,"metal",cabinet);
   }
   k.box([0,2.033,0],[1.64,.043,.575],wood,"dry",cabinet);
+}
+
+export function landingFerns(k) {
+  // The narrow strip between the bedroom glazing and stair opening gets
+  // a self-watering trough. Keep the turn at the upstairs door clear.
+  const x=1.12,z=-1.46,garden=k.group("landing-ferns",[x,bedroomY,z]);
+  k.box([0,.105,0],[.34,.21,1.86],"#75959d","enamel",garden);
+  k.box([0,.213,0],[.29,.016,1.79],"#534e3f","dry",garden);
+  for(let n=0;n<5;n++) {
+    const rootZ=(n-2)*.347;
+    for(let f=0;f<(k.low?4:7);f++) {
+      const angle=n*2.4+f*2.39;
+      const dx=.132*Math.cos(angle),dz=.155*Math.sin(angle);
+      const h=.14+.06*Math.cos(n*3+f);
+      k.beam([0,.22,rootZ],[dx,.22+h,rootZ+dz],.005,"#687858","dry",garden);
+      for(let j=1;j<=3;j++) {
+        const u=j/4;
+        for(const side of [-1,1])
+          k.part(leaflet,[dx*u+side*.035*Math.cos(angle+.8),.23+h*u,rootZ+dz*u],
+            [.056,.015,.092-j*.012],(j+n)%2?"#719572":"#4c806a","dry",garden,[.22,angle+side*.56,.18]);
+      }
+    }
+  }
 }
 
 export function kitchen(k) {

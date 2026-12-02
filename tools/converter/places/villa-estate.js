@@ -86,8 +86,8 @@ function rope(k,a,b,sag,parent) {
     last.copy(current);
   }
 }
-function umbrella(k,at) {
-  const ribs=9, pivot=k.group("overturned-umbrella",at);
+function umbrella(k,at,parent) {
+  const ribs=9, pivot=k.group("overturned-umbrella",at,parent);
   const umbrella=k.group("umbrella-canopy",[-.52,-.25,0],pivot);
   pivot.rotation.order="YXZ";
   const petals=[], canopy=new T.Color("#277de1");
@@ -219,23 +219,34 @@ function gardenStair(k) {
 }
 
 function courtBench(k) {
-  const {x,z,edgeZ,railY}=bench;
+  const seat=k.group("poolside-bench",[bench.x,pavingY,bench.z]);
+  seat.rotation.y=-Math.PI/2;
+  const edge=.32, rail=.25;
   for(const dx of [-.64,.64]) {
-    k.box([x+dx,pavingY+.19,z],[.13,.38,.60],ink,"enamel");
-    k.box([x+dx,pavingY+.02,z],[.22,.04,.66],porcelain,"enamel");
+    k.box([dx,.19,0],[.13,.38,.60],ink,"enamel",seat);
+    k.box([dx,.02,0],[.22,.04,.66],porcelain,"enamel",seat);
+    k.beam([dx,.38,-.23],[dx,.89,-.35],.034,porcelain,"enamel",seat);
+    k.beam([dx,.61,-.29],[dx,.61,.20],.025,porcelain,"enamel",seat);
+    k.beam([dx,.61,.20],[dx,.43,.20],.023,porcelain,"enamel",seat);
   }
-  k.beam([x-.70,railY,edgeZ],[x+.70,railY,edgeZ],.024,brass,"metal");
-  for(let i=0;i<4;i++) k.box([x,pavingY+.42,z-.224+i*.155],[1.61,.078,.138],wood);
+  k.beam([-.70,rail,edge],[.70,rail,edge],.024,brass,"metal",seat);
+  for(let i=0;i<4;i++) {
+    const z=-.224+i*.155;
+    k.box([0,.42,z],[1.61,.078,.138],wood,"dry",seat);
+    if(k.climate.snow)
+      k.box([-.043,.459+.018*k.climate.snow,z],[1.50,.036*k.climate.snow,.126],"#dce8ed","dry",seat);
+  }
+  for(const [y,z] of [[.67,-.295],[.81,-.328]])
+    k.box([0,y,z],[1.60,.102,.067],wood,"dry",seat,[-.20,0,0]);
   if(k.climate.wind>.75 || k.climate.rain>.22) {
     // An inverted rib is caught on the bench crossbar. Its local tip remains
     // exactly on that contact while the wind lifts the opposite canopy edge.
-    umbrella(k,[x-.43,railY,edgeZ+.021]);
+    umbrella(k,[-.43,rail,edge+.021],seat);
   } else {
-    const rackX=x+.65, rackZ=z+.36;
-    k.part("tube",[rackX,pavingY+.17,rackZ],[.19,.34,.19],ink,"enamel");
-    k.part("cone",[rackX,pavingY+.45,rackZ],[.19,.65,.19],cobalt,"enamel",k.root,[Math.PI,0,0]);
-    k.beam([rackX,pavingY+.67,rackZ],[rackX,pavingY+.90,rackZ],.017,brass,"metal");
-    k.part("ring",[rackX+.045,pavingY+.91,rackZ],[.11,.13,.05],wood);
+    k.part("tube",[.68,.17,.36],[.19,.34,.19],ink,"enamel",seat);
+    k.part("cone",[.68,.45,.36],[.19,.65,.19],cobalt,"enamel",seat,[Math.PI,0,0]);
+    k.beam([.68,.67,.36],[.68,.90,.36],.017,brass,"metal",seat);
+    k.part("ring",[.725,.91,.36],[.11,.13,.05],wood,"dry",seat);
   }
 }
 
@@ -257,7 +268,7 @@ export function rainCourt(k) {
   for(let i=0;i<14;i++){
     const z=-3.83+i*1.41;
     k.slab([-10.58,.09,z],[.95,.16,1.32],"#718398");
-    k.slab([10.63,.10,z],[1.62,.19,1.34],slate[i%4]);
+    if(i>0) k.slab([10.63,.10,z],[1.62,.19,1.34],slate[i%4]);
     for(const [x,width] of [[-9.26,.63],[11.72,.39]]) {
       const foliage=["#728d6c","#869876","#769181"][i%3];
       k.part("oval",[x,.041,z+.19],[width,.116,.94],foliage,"dry");
@@ -265,13 +276,14 @@ export function rainCourt(k) {
       if(k.climate.snow)
         k.part("oval",[x,.090,z+.19],[width*.86,.055*k.climate.snow,.78],"#d5e4e7","dry");
     }
-    if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,10.11,.17,z,.58); }
+    if(i%4===0) { plants(k,-9.62,z,.13,k.low?9:18);bollard(k,10.11,.17,i?z:-2.91,.58); }
   }
   for(let i=0;i<6;i++){
     const x=-10.06+i*3.74;
     // Leave a gap in the planting opposite the rear stair window.
-    cedar(k,x-(i===3?1.95:0),.05,-6.20+.26*Math.sin(i),3.46+.86*fract(i*.61+.2),i+.37);
-    k.slab([x,.07,-5.19],[3.5,.13,.82],"#677d87");
+    const z=i<4?-6.20+.26*Math.sin(i):-8.01;
+    cedar(k,x-(i===3?1.95:0),i<4?.05:-.30,z,3.46+.86*fract(i*.61+.2),i+.37);
+    if(i<4) k.slab([x,.07,-5.19],[3.5,.13,.82],"#677d87");
   }
   // Two recliners under the side gallery, over the exposed front water section.
   for(const x of [5.70,7.05]){

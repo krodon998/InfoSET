@@ -22,4 +22,4 @@ export const gardenTreads = Array.from({length:libraryPorch.rises-1}, (_,i) => (
   y: libraryY - (i+1)*(libraryY-pavingY)/libraryPorch.rises,
 }));
 export const stairFootZ = gardenTreads[gardenTreads.length-1].front;
-export const bench = {x:6.05, z:8.03, edgeZ:8.35, railY:pavingY+.25};
+export const bench = {x:4.22, z:7.45};

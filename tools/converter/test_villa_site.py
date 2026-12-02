@@ -186,6 +186,8 @@ def winter(page, quality):
           && !stage.kit.root.getObjectByName('overturned-umbrella')
           && !stage.kit.root.getObjectByName('pane-runnels')""")
         h=page.evaluate(SURFACES,{"samples":samples,"name":"settled-snow"})
+        tracks=page.evaluate(SURFACES,{"samples":{"tyre":[12.4,-5.98],"centre":[12.4,-5.25]},"name":"snow-on-drive"})
+        assert tracks["centre"][-1]-tracks["tyre"][-1]>.035, (season,tracks)
         for key in ("print","uncrossed","lee","windward","court","ladder","roof"):
             assert h[key], (season,key)
         assert h["uncrossed"][-1]-h["print"][-1]>.022, h
@@ -215,6 +217,43 @@ def winter(page, quality):
         triangles=page.evaluate("stage.kit.root.getObjectByName('settled-snow').geometry.index.count/3")
         print(f"{quality} {season}: {triangles:,} snow triangles, imprint {(h['uncrossed'][-1]-h['print'][-1])*100:.1f} cm,"
               f" leeward stair {(h['lee'][-1]-.64)*100:.1f} cm", flush=True)
+
+
+def inspect_court_and_hillside(page):
+    probes={"seat":[4.22,7.55], "foot":[4.22,8.09], "back":[4.55,7.55],
+            "well":[4.04,-1.29], "well_rear":[4.04,-3.02],
+            "door_aisle":[7.45,-4.08], "apron":[3.50,-5.06],
+            "drive":[11.45,-5.22]}
+    for axle in (6.36,8.72):
+        for side in (-1,1):
+            probes[f"wheel{axle}/{side}"]=[axle,-5.25+side*.73]
+    for index,z in enumerate((.39,.13,-.31,-.67,-.95,-1.60,-2.77)):
+        for side,x in enumerate((1.435,3.155)):
+            probes[f"guard{index}/{side}"]=[x,z]
+    h=page.evaluate(SURFACES,{"samples":probes,"name":None})
+    at_height(h["seat"],.16+.459)
+    at_height(h["foot"],.16)
+    assert any(.99<y<1.05 for y in h["back"]), h["back"]
+    for name in ("well","well_rear"):
+        at_height(h[name],-.69)
+        at_height(h[name],.142+.0145)
+        assert not any(-.68<y<.12 for y in h[name]), (name,h[name])
+    walkable(h["door_aisle"],.20)
+    walkable(h["apron"],.20)
+    at_height(h["drive"],.20-1.03*(11.45-10.40)/9.90)
+    for name,ys in h.items():
+        if name.startswith("wheel"):
+            at_height(ys,.20)
+            assert any(.20<=y<.24 for y in ys) and any(.76<y<.81 for y in ys), (name,ys)
+        if name.startswith("guard"):
+            z=probes[name][1]
+            roof=3.94+(.65-z)*1.81/5.12
+            guard=min(4.22,roof-.145)
+            assert any(guard-.01<y<guard+.035 for y in ys), (name,ys)
+            assert all(not (guard+.035<y<roof-.05) for y in ys), (name,ys)
+    direction=page.evaluate("""()=>{const b=stage.kit.root.getObjectByName('poolside-bench');
+        return b.getWorldDirection(stage.target.clone()).toArray()}""")
+    assert direction[0]<-.99
 
 
 def releases_on_switch(page):
@@ -286,6 +325,7 @@ def run(preview, executable):
                 frame(performance.now());cancelAnimationFrame(raf);raf=0}""")
             paint(page,7)
             inspect_room_and_route(page)
+            inspect_court_and_hillside(page)
             releases_on_switch(page)
             winter(page,quality)
             assert not errors, errors

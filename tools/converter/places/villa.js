@@ -2,6 +2,7 @@ import * as T from "three";
 import {shellFinishes} from "./villa-shell.js";
 import {rainCourt, hillsideStudio, serviceWall, cedar} from "./villa-estate.js";
 import {residence} from "./villa-interior.js";
+import {carport} from "./villa-carport.js";
 import {weatherOnVilla} from "./villa-weather.js";
 import {pool, caseHalf, siteHalf} from "./villa-plan.js";
 import {fract} from "./workshop.js";
@@ -95,18 +96,20 @@ export function villa(k) {
   // A clear service apron runs behind the house. Retaining walls and trees
   // start uphill of its back door, rather than inside the bedroom or landing.
   for(let i=0;i<3;i++) {
-    k.slab([0,.01+i*.17,-5.57-i*.58],[10.64,.27+i*.28,.57],"#738078");
+    k.slab([-1.06,.01+i*.17,-5.57-i*.58],[8.52,.27+i*.28,.57],"#738078");
   }
   k.box([.44,.39,-4.90],[1.26,.42,.57],"#91a0a7","dry");
   k.box([.44,.25,-5.31],[1.26,.25,.28],"#95a8ac","dry");
-  for(let i=0;i<9;i++) {
-    if(i>=4 && i<=6) continue;
+  for(let i=0;i<4;i++) {
     const x=-7.72+i*1.78,z=-5.49+.16*Math.sin(i*2.4);
     cedar(k,x,.37,z,2.65+1.50*fract(i*.61+.32),i);
   }
+  cedar(k,6.65,-.31,-8.82,3.28,7);
+  cedar(k,10.80,-.32,-8.47,3.74,8);
   cedar(k,-6.73,.19,-3.77,3.44,6);
   const trace=residence(k);
   serviceWall(k);
+  carport(k);
   weatherOnVilla(k);
   // The cube rests on the section cut. The full observation envelope is fixed
   // over the reflecting court, clear of both roof overhangs even on rotation.
