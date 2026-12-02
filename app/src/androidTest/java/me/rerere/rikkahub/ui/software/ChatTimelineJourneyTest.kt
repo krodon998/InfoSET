@@ -33,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.asModelHistoryVersion
@@ -195,7 +196,7 @@ class ChatTimelineJourneyTest {
         val repository = koin.get<ConversationRepository>()
         val oldSettings = runBlocking { store.awaitLoaded() }
         val gpt = Model(modelId = "gpt-fixture", displayName = "GPT Responses fixture")
-        val deepSeek = Model(modelId = "deepseek-fixture", displayName = "DeepSeek Chat fixture")
+        val deepSeek = Model(modelId = "deepseek-fixture", displayName = "DeepSeek Chat fixture", abilities = listOf(ModelAbility.TOOL))
         val url = "http://127.0.0.1:18645/v1"
         val providers = listOf(
             ProviderSetting.OpenAI(name = "GPT", models = listOf(gpt), apiKey = "fixture", baseUrl = url, useResponseApi = true),

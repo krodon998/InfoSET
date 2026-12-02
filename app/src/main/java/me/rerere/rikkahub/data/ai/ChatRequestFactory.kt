@@ -259,7 +259,7 @@ class ChatRequestFactory(
                     checkpointRef = runtimeCheckpointRef,
                     usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
                     preferredCandidate = ModelCandidateRef(turn.providerSetting.id, turn.model.id),
-                    requiredAbilities = if (turn.tools.isEmpty()) emptySet() else setOf(ModelAbility.TOOL),
+                    requiredAbilities = turn.toolRequirements(messages),
                     requiredInputModalities = if (messages.any { message ->
                             message.parts.any { it is UIMessagePart.Image }
                         }
@@ -383,18 +383,19 @@ class ChatRequestFactory(
         commit: suspend (String) -> Unit,
     ): String {
         val preferred = ModelCandidateRef(turn.providerSetting.id, turn.model.id)
+        val compressionMessages = messages + UIMessage.user(compressPrompt).copy(isSynthetic = true)
         return runtimeModelExecutor.executeSingleStep(
             taskId = runtimeCheckpointRef,
             operation = ModelOperation.COMPRESSION,
             checkpointRef = runtimeCheckpointRef,
             usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
             preferredCandidate = preferred,
-            requiredAbilities = if (turn.tools.isEmpty()) emptySet() else setOf(ModelAbility.TOOL),
+            requiredAbilities = turn.toolRequirements(compressionMessages),
             request = { prepared ->
                 val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
                 val (requestMessages, params) = buildStep(
                     turn = activeTurn,
-                    messages = messages + UIMessage.user(compressPrompt).copy(isSynthetic = true),
+                    messages = compressionMessages,
                     contextTokenBudgetOverride = prepared.model.contextLength.takeIf { it > 0 },
                 )
                 val requestParams = params.copy(maxTokens = null)
@@ -762,7 +763,7 @@ class ChatRequestFactory(
             items = retrievedItems,
         )
 
-        val usedToolNames = modelHistory.flatMap(UIMessage::getTools).mapTo(mutableSetOf()) { it.toolName }
+        val usedToolNames = modelHistory.activeTurnToolNames()
         val toolItems = turn.tools.mapIndexed { index, tool ->
             val prompt = tool.systemPrompt(turn.model, modelHistory).trim()
             val schemaText = buildString {
@@ -924,6 +925,18 @@ class ChatRequestFactory(
     }
 }
 
+private fun List<UIMessage>.activeTurnToolNames(): Set<String> =
+    asReversed().takeWhile { it.role != MessageRole.USER }
+        .flatMap(UIMessage::getTools).mapTo(mutableSetOf()) { it.toolName }
+
+private fun ChatTurnContext.toolRequirements(messages: List<UIMessage>): Set<ModelAbility> {
+    if (tools.isEmpty()) return emptySet()
+    val query = messages.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
+    val used = messages.activeTurnToolNames()
+    val usesTools = tools.any { it.name in used || toolRelevance(it, query, projectContext != null) > 0f }
+    return if (usesTools) setOf(ModelAbility.TOOL) else emptySet()
+}
+
 private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting) = ChatTurnContext(
     settings = settings,
     assistant = assistant,
@@ -936,7 +949,7 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     atomicMemoryActive = atomicMemoryActive,
     passiveSurface = passiveSurface,
     archiveRecall = archiveRecall,
-    tools = tools,
+    tools = if (ModelAbility.TOOL in model.abilities) tools else emptyList(),
     currentSharedState = currentSharedState,
     projectContext = projectContext,
     resolvedStyleProfile = resolvedStyleProfile,
