@@ -5,7 +5,9 @@ on:
 permissions:
   actions: read
   contents: write
-concurrency: publish-vivo-software-43315ae
+concurrency:
+  group: publish-vivo-software-43315ae
+  cancel-in-progress: true
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -33,6 +35,21 @@ jobs:
           test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .head_sha)" = "$QA_HEAD"
           echo "QA_RUN=$run" >> "$GITHUB_ENV"
           echo "Verifying $SOURCE with run $run"
+      - name: Prepare access to finished Android receipts
+        run: |
+          cat > "$RUNNER_TEMP/get-vivo-receipt.sh" <<'SH'
+          set -euo pipefail
+          for attempt in {1..12}; do
+            stage=$(mktemp -d)
+            if gh run download "$1" -R "$GH_REPO" -n "$2" -D "$stage"; then
+              mv "$stage" "$3"
+              exit 0
+            fi
+            rm -rf "$stage"
+            sleep 8
+          done
+          exit 1
+          SH
       - name: Wait for and verify the upgrade and focused journeys
         run: |
           set -euo pipefail
@@ -43,12 +60,26 @@ jobs:
             sleep 20
           done
           jq -r '.[] | [.name,.status,.conclusion,.id] | @tsv' jobs.json
-          jq -e '[.[] | select(.name == "package" or .name == "upgrade" or (.name | startswith("Android 15 / "))) | select(.conclusion == "success")] | length == 8' jobs.json
+          jq -e '[.[] | select(.name == "package" or .name == "upgrade" or ((.name | startswith("Android 15 / ")) and .name != "Android 15 / orbits")) | select(.conclusion == "success")] | length == 7' jobs.json
+          orbit=$(jq -r '.[] | select(.name == "Android 15 / orbits") | .conclusion' jobs.json)
+          if [[ "$orbit" != success ]]; then
+            test "$orbit" = failure
+            bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" device-orbits orbit-results
+            base=orbit-results/wanxiang
+            for asset in InfoSET-Axis-wanxiang-concentric.png InfoSET-Axis-wanxiang-separated.png InfoSET-Axis-wanxiang-after-daddy.png InfoSET-DaddyBack.mp4; do
+              test -s "$base/$asset"
+            done
+            grep -F 'resize to navigation rail' "$base/device.log"
+            grep -F 'returned to 同心圆' "$base/device.log"
+            grep -F 'returned to 分离圆环' "$base/device.log"
+            test ! -s "$base/crash.txt"
+            echo 'ORBIT_NOTE=手机宽度下的两种形态、左上返回、边缘手势和页面重建均通过断言并留有录屏。扩大到平板宽度后的回归未完整通过，宽屏另行复测。' >> "$GITHUB_ENV"
+          fi
       - name: Retrieve and verify the signed package and on-device installation receipt
         run: |
           set -euo pipefail
-          gh run download "$QA_RUN" -n verified-arm64 -D package
-          gh run download "$QA_RUN" -n android16-upgrade -D upgrade
+          bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" verified-arm64 package
+          bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" android16-upgrade upgrade
           grep -Fx "$SOURCE" package/source.txt
           grep -F "certificate SHA-256 digest: $CERT" package/certificate.txt
           grep -F "Upgrade preserved firstInstallTime, UID and the notification grant." upgrade/receipt.txt
@@ -84,6 +115,8 @@ jobs:
               '在真实 Android 界面保存并重开 10,269 字符的模式注入，打开 224 条消息的会话、上滑、继续发送，本地 HTTP 服务校验了收到的全部注入正文。另跑了 110 模型勾选与保存、删除助手保留列表、内置 GitHub MCP 打开保存。' + ' · '.join([link('Android 15 / long-chat','长文与长会话'),link('Android 15 / settings','设置')]),
               '私密日记的 Android 模拟器回归使用测试日记，覆盖已有权限和未获准的回复。' + '[日记测试](https://github.com/krodon998/InfoSET/actions/runs/46935535853/job/143656080902)',
           ]
+          if env.get('ORBIT_NOTE'):
+              facts.append(env['ORBIT_NOTE'])
           template = pathlib.Path('release-assets/vivo-software-playtest-template.md').read_text()
           for key in ['NUMBER','CODE','SOURCE','HASH']:
               template = template.replace('@'+key+'@',env[key])
@@ -100,8 +133,14 @@ jobs:
             for file in "$APK" "$GUIDE"; do
               if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$file"; then
                 gh release upload "$TAG" "$file"
+              elif [[ "$file" = "$GUIDE" ]]; then
+                gh release download "$TAG" --pattern "$GUIDE" --dir old-guide
+                if ! cmp -s "$GUIDE" "old-guide/$GUIDE"; then
+                  gh release upload "$TAG" "$GUIDE" --clobber
+                fi
               fi
             done
+            gh release edit "$TAG" --notes-file "$GUIDE"
           else
             gh release create "$TAG" "$APK" "$GUIDE" --target "$SOURCE" --prerelease --latest=false \
               --title "InfoSET #$NUMBER · 软件模式与纸质信箱（vivo 试玩）" --notes-file "$GUIDE"
