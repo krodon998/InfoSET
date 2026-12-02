@@ -229,7 +229,7 @@ object ContextComposer {
         required = required,
         messages = messages,
         content = content,
-        semanticKey = semanticKey,
+        semanticKey = semanticKey.ifBlank { contextSemanticKey(content, provenance) },
         sourceTimestamp = sourceTimestamp,
     )
 
@@ -292,7 +292,7 @@ object ContextComposer {
                     messageId = chunk.firstOrNull()?.id?.toString(),
                 ),
                 messages = chunk,
-                content = contextText(chunk.take(1)),
+                content = if (chunk.first().role == MessageRole.USER) contextText(chunk.take(1)) else contextText(chunk),
                 sourceTimestamp = chunk.firstOrNull()?.contextTimestamp(),
                 priority = if (required) 950 else ContextLayerKind.RECENT_RAW.retentionPriority,
                 insertionOrder = index,

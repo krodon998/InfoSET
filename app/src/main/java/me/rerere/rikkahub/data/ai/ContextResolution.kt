@@ -54,9 +54,12 @@ internal fun contextSemanticKey(content: String, provenance: ContextProvenance):
 private fun ContextItem.isTranscript() =
     layer == ContextLayerKind.CURRENT_USER_MESSAGE || layer == ContextLayerKind.RECENT_RAW
 
+private fun ContextItem.isStyle() = layer == ContextLayerKind.STYLE_PROFILE || sourceType == "style_profile"
+
 private fun ContextItem.authority(): Int = when {
-    layer == ContextLayerKind.STYLE_PROFILE -> 0 // A separate namespace.
-    layer == ContextLayerKind.TOOL_CONTRACT || layer == ContextLayerKind.RUNTIME_STATE -> 0
+    isStyle() -> 0
+    layer == ContextLayerKind.TOOL_CONTRACT || layer == ContextLayerKind.RUNTIME_STATE ||
+        type == ContextContentKind.TOOL || type == ContextContentKind.RUNTIME -> 0
     layer == ContextLayerKind.CURRENT_USER_MESSAGE -> 7
     layer == ContextLayerKind.RECENT_RAW && messages.any { it.role == MessageRole.USER } -> 6
     layer == ContextLayerKind.PROJECT_CONTEXT && sourceType == "conversation" -> 6
@@ -84,17 +87,18 @@ internal fun resolveContextItems(items: List<ContextItem>): List<ContextResoluti
             if (parent[i] != i) continue
             val item = items[i]
             val key = keyOf(item) ?: continue
-            val domainKey = (item.layer == ContextLayerKind.STYLE_PROFILE) to key
+            val domainKey = item.isStyle() to key
             val winner = best.putIfAbsent(domainKey, i) ?: continue
             val retained = items[winner]
             // A real exchange may carry paired tool calls or belong to the guaranteed recent window.
-            if (item.isTranscript() && retained.isTranscript() && item.id != retained.id &&
-                (item.required || item.messages.size != 1 || !item.semanticKey.startsWith("fact:"))) continue
+            if (item.isTranscript() && item.id != retained.id &&
+                (item.required || item.messages.size != 1 ||
+                    (retained.isTranscript() && !item.semanticKey.startsWith("fact:")))) continue
             parent[i] = winner
         }
     }
 
-    groupBy { it.semanticKey }
+    groupBy { it.semanticKey.takeIf(String::isNotBlank) }
     groupBy { "${it.layer}:${it.id}" }
     groupBy { it.content.takeIf(String::isNotBlank) }
 

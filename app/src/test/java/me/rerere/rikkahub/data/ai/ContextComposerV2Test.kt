@@ -110,6 +110,21 @@ class ContextComposerV2Test {
     }
 
     @Test
+    fun `a projected runtime item cannot supersede a fact or remove a whole historical exchange`() {
+        val fact = claim("stable", ContextLayerKind.USER_PROFILE, "color=blue")
+        val transient = claim("observation", ContextLayerKind.RETRIEVED_EVIDENCE, "color=red", priority = 9999)
+            .copy(contentKind = ContextContentKind.RUNTIME)
+        assertEquals("stable", compileClaims(listOf(transient, fact)).selectedItems.single().id)
+        val history = ContextComposer.historyLayers(
+            listOf(UIMessage.assistant("color=red"), UIMessage.assistant("a separate historical message"),
+                UIMessage.user("next question")), 1,
+        )
+        val rule = claim("rule", ContextLayerKind.PROJECT_CONTEXT, "color=blue")
+        val compiled = compileClaims(history.recentRaw.items + history.currentUserMessage.items + rule, 1_000)
+        assertTrue(compiled.selectedItems.flatMap { it.messages }.any { it.toText() == "a separate historical message" })
+    }
+
+    @Test
     fun `budget order keeps current raw core project tools evidence checkpoint then summary`() {
         val current = item("current", ContextLayerKind.CURRENT_USER_MESSAGE, 10, required = true)
         val recent = item("recent", ContextLayerKind.RECENT_RAW, 10, priority = 950, required = true)
