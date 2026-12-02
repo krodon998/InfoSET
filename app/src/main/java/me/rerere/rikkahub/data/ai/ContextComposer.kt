@@ -114,7 +114,7 @@ object ContextComposer {
                 when {
                     !layer.enabled -> dropped += DroppedContextItem(item, "layer_disabled")
                     !item.enabled -> dropped += DroppedContextItem(item, "item_disabled")
-                    item.estimatedTokens <= 0 && item.messages.none(UIMessage::hasContextContent) ->
+                    item.estimatedTokens <= 0 && item.messages.none { it.hasContextContent() } ->
                         dropped += DroppedContextItem(item, "empty")
                     unique.putIfAbsent(item.id, item) != null ->
                         dropped += DroppedContextItem(item, "duplicate_candidate")
@@ -397,14 +397,14 @@ object ContextComposer {
         minimumRecentTurns: Int,
         legacyMessageLimit: Int = 0,
     ): ComposedContext {
-        val core = coreBond?.takeIf(UIMessage::hasContextContent)?.let(::listOf).orEmpty()
-        val state = currentSharedState?.takeIf(UIMessage::hasContextContent)?.let(::listOf).orEmpty()
+        val core = coreBond?.takeIf { it.hasContextContent() }?.let(::listOf).orEmpty()
+        val state = currentSharedState?.takeIf { it.hasContextContent() }?.let(::listOf).orEmpty()
         val recall = optionalRecall
-            ?.takeIf(UIMessage::hasContextContent)
+            ?.takeIf { it.hasContextContent() }
             ?.trimmedToTokenBudget(recallTokenBudget)
             ?.let(::listOf)
             .orEmpty()
-        val tools = toolContract?.takeIf(UIMessage::hasContextContent)?.let(::listOf).orEmpty()
+        val tools = toolContract?.takeIf { it.hasContextContent() }?.let(::listOf).orEmpty()
         val fixed = core + state + recall + tools
         val recentBudget = (totalTokenBudget - estimateTokens(fixed)).coerceAtLeast(0)
         val recent = selectRecentRawLegacy(

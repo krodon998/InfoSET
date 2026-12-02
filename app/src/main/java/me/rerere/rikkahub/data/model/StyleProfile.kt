@@ -119,4 +119,3 @@ fun ResolvedStyleProfile.asContextText(): String = buildString {
 }
 
 private fun Float.contextValue(): String = "%.2f".format(java.util.Locale.ROOT, this)
-

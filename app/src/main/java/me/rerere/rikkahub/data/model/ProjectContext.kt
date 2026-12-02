@@ -14,4 +14,3 @@ data class ProjectContext(
     val styleOverride: StyleProfileOverride? = null,
     val taskStyleOverride: StyleProfileOverride? = null,
 )
-
