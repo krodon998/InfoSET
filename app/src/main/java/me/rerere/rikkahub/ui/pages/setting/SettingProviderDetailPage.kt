@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -1433,7 +1434,7 @@ private fun ModelCard(
     Card(
         onClick = { dialogState.open(model.copy()) },
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = CustomColors.listItemColors.containerColor
         ),
@@ -1595,7 +1596,7 @@ private fun ProviderOverrideSettings(
         if (providerOverride != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Column(

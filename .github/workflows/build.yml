@@ -407,7 +407,7 @@ jobs:
       fail-fast: false
       matrix:
         version: [before, after]
-        journey: [settings-one, settings-two, settings-three, assistant-edit, surface-restart]
+        journey: [settings-one, settings-two, settings-three, assistant-edit, surface-restart, branch-set, branch-os]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -438,7 +438,7 @@ jobs:
           profile: pixel_6
           cores: 2
           ram-size: 4096
-          disable-animations: true
+          disable-animations: ${{ !startsWith(matrix.journey, 'branch-') }}
           emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4

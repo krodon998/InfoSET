@@ -315,6 +315,7 @@ class ChatTimelineJourneyTest {
                         val a = rowX(destination.messageNodes.last())
                         u != null && a != null && u > userX + 1 && a < assistantX - 1 && rowX(source.messageNodes.first()) == null
                     }
+                    compose.captureJourneyFrame("CHAT-013-$mode-entering.png")
                     assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
                     assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 } finally {

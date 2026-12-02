@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -71,7 +78,18 @@ internal fun PagerTabs(
     ) {
         tabs.fastForEachIndexed { index, tab ->
             val selected = index == selectedIndex
-            ToggleButton(
+            if (LocalSoftwareSurface.current) {
+                val ink = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Box(Modifier.bringIntoViewRequester(requesters[index])
+                    .selectable(selected, role = Role.Tab) { scope.launch { pagerState.animateScrollToPage(index) } }
+                    .drawBehind {
+                        if (selected) drawLine(ink, Offset(0f, size.height - 1.dp.toPx()),
+                            Offset(size.width, size.height - 1.dp.toPx()), 1.5.dp.toPx())
+                    }
+                    .heightIn(min = 48.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                    Text(tab.label, style = MaterialTheme.typography.titleSmall, color = ink)
+                }
+            } else ToggleButton(
                 checked = selected,
                 onCheckedChange = {
                     if (!selected) scope.launch { pagerState.animateScrollToPage(index) }

@@ -751,6 +751,17 @@ private fun Modifier.markForkBubble() = layout { measurable, constraints ->
     )) { bubble.place(0, labelSpace) }
 }
 
+@Composable
+internal fun restingBubbleCorner() = if (LocalSoftwareSurface.current) 9.dp else 24.dp
+
+@Composable
+internal fun branchBubbleFill(role: MessageRole, opacity: Float): Color {
+    val paper = LocalSoftwareSurface.current
+    val color = if (role == MessageRole.USER) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh
+    return color.copy(alpha = if (paper && role == MessageRole.USER) opacity * .44f else opacity)
+}
+
 private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
@@ -786,12 +797,12 @@ private fun ChatMessageBubble(
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
     val user = role == MessageRole.USER
-    val corner = if (paper) lerp(9.dp, 6.dp, pressProgress) else lerp(BubbleCorner, BubblePressedCorner, pressProgress)
-    val shape = if (paper && !user) RectangleShape else chatBubbleShape(role, corner)
+    val corner = lerp(restingBubbleCorner(), if (paper) 6.dp else BubblePressedCorner, pressProgress)
+    val shape = if (paper && !user && !forkAnchor) RectangleShape else chatBubbleShape(role, corner)
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {
         !paper -> color
-        user -> color.copy(alpha = color.alpha * .44f)
+        user || forkAnchor -> branchBubbleFill(role, color.alpha)
         else -> Color.Transparent
     }
     Box(
@@ -833,7 +844,7 @@ private fun ChatMessageBubble(
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .clipDrawing(shape)
             .background(fill)
-            .then(if (paper && user) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
+            .then(if (paper && (user || forkAnchor)) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
             .then(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {
                     Modifier.combinedClickable(

@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,6 +54,7 @@ fun ItemActionMenu(
         }
         DropdownMenu(
             expanded = expanded,
+            border = if (LocalSoftwareSurface.current) BorderStroke(.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
             onDismissRequest = { expanded = false },
         ) {
             actions.forEach { action ->
