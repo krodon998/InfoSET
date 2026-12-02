@@ -137,7 +137,7 @@ jobs:
           retention-days: 1
 
       - name: Verify arm64 acceptance APK
-        if: github.event_name == 'pull_request' && github.head_ref == 'feature/software-acceptance-v1'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'feature/software-acceptance-v1' || github.head_ref == 'visual/software-continuity')
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -151,7 +151,7 @@ jobs:
           sha256sum "${apks[0]}"
 
       - name: Upload arm64 acceptance APK
-        if: github.event_name == 'pull_request' && github.head_ref == 'feature/software-acceptance-v1'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'feature/software-acceptance-v1' || github.head_ref == 'visual/software-continuity')
         uses: actions/upload-artifact@v4
         with:
           name: InfoSET-arm64-debug
@@ -438,7 +438,7 @@ jobs:
           profile: pixel_6
           cores: 2
           ram-size: 4096
-          disable-animations: ${{ !startsWith(matrix.journey, 'branch-') }}
+          disable-animations: ${{ !startsWith(matrix.journey, 'branch-') && matrix.journey != 'assistant-edit' }}
           emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4

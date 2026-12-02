@@ -215,6 +215,8 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText("展开")).performScrollTo().performClick()
                 awaitNode(hasText("收起"))
                 captureJourneyWindow("chat-details-expanded.png")
+                compose.onNode(hasText("收起")).performScrollTo().performClick()
+                awaitNode(hasText("展开"))
                 back()
                 openMenu()
                 captureJourneyWindow("chat-menu.png")

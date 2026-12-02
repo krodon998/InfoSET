@@ -1,11 +1,20 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -28,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessage
@@ -38,6 +48,9 @@ import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.utils.writeClipboardText
 import java.util.Locale
 
@@ -55,8 +68,9 @@ internal fun ChatMessageCopySheet(
             ?: message.modelSnapshot?.displayName
     }
     val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
-    var showRawStructure by remember { mutableStateOf(false) }
-    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
+    var showRawStructure by remember(message.id, target) { mutableStateOf(false) }
+    val paper = LocalSoftwareSurface.current
+    val animateDetails = paper && !systemReducedMotion()
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -80,11 +94,12 @@ internal fun ChatMessageCopySheet(
                         onDismissRequest()
                     }
                 ) {
-                    Icon(HugeIcons.Cancel01, null)
+                    Icon(HugeIcons.Cancel01, contentDescription = "关闭消息详情")
                 }
 
                 Text(
                     text = "消息详情",
+                    modifier = if (paper) Modifier.weight(1f).padding(start = 4.dp) else Modifier,
                     style = MaterialTheme.typography.headlineSmall,
                 )
 
@@ -115,43 +130,40 @@ internal fun ChatMessageCopySheet(
                 }
             }
 
-            // Content
-            val rawText = message.textForBubbleTarget(
-                target = target,
-                breaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
-                maxSegments = settings.displaySetting.messageBreakMaxSegments,
-            )
-            Text("原始内容", style = MaterialTheme.typography.titleMedium)
+            val original: @Composable () -> Unit = {
+                val rawText = message.textForBubbleTarget(
+                    target = target,
+                    breaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
+                    maxSegments = settings.displaySetting.messageBreakMaxSegments,
+                )
+                Text("原始内容", style = MaterialTheme.typography.titleMedium)
 
-            if (rawText.isBlank()) {
-                // No text content available
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.no_text_content_to_copy),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                SelectionContainer {
+                if (rawText.isBlank()) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 240.dp)
-                            .verticalScroll(rememberScrollState())
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Text(text = rawText, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = stringResource(R.string.no_text_content_to_copy),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    SelectionContainer {
+                        Text(text = rawText, style = MaterialTheme.typography.bodyMedium,
+                            modifier = if (paper) Modifier.fillMaxWidth() else Modifier.fillMaxWidth()
+                                .heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+                        )
                     }
                 }
-            }
 
-            HorizontalDivider()
+                HorizontalDivider()
+            }
+            if (!paper) original()
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -159,6 +171,7 @@ internal fun ChatMessageCopySheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (paper) original()
                 Text("调用详情", style = MaterialTheme.typography.titleMedium)
                 MessageDetailRow("消息 ID", details.messageId)
                 MessageDetailRow("角色", details.role)
@@ -202,9 +215,21 @@ internal fun ChatMessageCopySheet(
                         }
                     }
                 }
-                if (showRawStructure) {
+                AnimatedVisibility(
+                    visible = showRawStructure,
+                    enter = if (animateDetails) expandVertically(tween(InfosetMotion.SHORT, easing = InfosetMotion.Out), expandFrom = Alignment.Top) +
+                        fadeIn(tween(InfosetMotion.MICRO)) else EnterTransition.None,
+                    exit = if (animateDetails) shrinkVertically(tween(InfosetMotion.MICRO, easing = InfosetMotion.In), shrinkTowards = Alignment.Top) +
+                        fadeOut(tween(InfosetMotion.MICRO)) else ExitTransition.None,
+                ) {
                     SelectionContainer {
-                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                        Text(
+                            text = details.rawJson,
+                            modifier = if (paper) Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.small)
+                                .padding(12.dp) else Modifier,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        )
                     }
                 }
             }
