@@ -2,7 +2,7 @@ import * as T from "three";
 import {wood, brass, cream} from "./workshop.js";
 import {porcelain, cobalt, ink} from "./villa-shell.js";
 import {padded} from "./villa-rooms.js";
-import {pavingY, loungers, eastWalk, courtBridge} from "./villa-plan.js";
+import {pavingY, loungers, eastWalk, courtBridge, arrival} from "./villa-plan.js";
 
 export function poolLoungers(k) {
   for(const [i,z] of loungers.z.entries()) {
@@ -45,7 +45,14 @@ export function gardenWalk(k) {
     const d=len/16,z=p.back+(i+.5)*d;
     k.box([p.x,p.y-.022,z],[p.width,.044,d-.018],slabs[i%slabs.length],"wet");
   }
-  k.box([10.02,.096,-3.68],[1.29,.194,.38],"#849aa1","wet");
+  const a=arrival,w=a.right-a.left,d=a.front-a.back;
+  k.box([(a.left+a.right)/2,p.y-.115,(a.back+a.front)/2],[w,.208,d],"#829398","wet");
+  // Cross-laid stone marks the pedestrian turn; the grout is recessed
+  // by eleven millimetres and supported across the full landing.
+  for(let row=0;row<3;row++) for(let col=0;col<4;col++) {
+    const x=a.left+(col+.5)*w/4,z=a.back+(row+.5)*d/3;
+    k.box([x,p.y-.006,z],[w/4-.012,.012,d/3-.010],slabs[(col+row)%4],"wet");
+  }
   const b=courtBridge,run=b.right-b.left,lift=p.y-pavingY,slope=Math.atan2(lift,run);
   const y=x=>pavingY+lift*(x-b.left)/run;
   const middle=(b.left+b.right)/2;

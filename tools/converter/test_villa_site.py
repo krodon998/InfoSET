@@ -282,7 +282,7 @@ def inspect_court_and_hillside(page):
         assert not any(-.68<y<.12 for y in h[name]), (name,h[name])
     walkable(h["door_aisle"],.20)
     walkable(h["apron"],.20)
-    at_height(h["drive"],.20-1.03*(11.45-10.40)/9.90)
+    at_height(h["drive"],.20)
     for name,ys in h.items():
         if name.startswith("wheel"):
             at_height(ys,.20)
@@ -370,6 +370,16 @@ def inspect_garden_route(page):
     for name,(_,level) in route.items():
         at_height(h[name],level,.018)
         assert all(not level+.055<y<level+1.90 for y in h[name]), (name,h[name])
+    # Span the whole crossing and the old dark notch, on both sides of
+    # every slab joint. Only the exposed road beyond the walk may slope.
+    footprint={f"turn{x}/{z}":[x,z] for x in (9.18,9.69,10.17,10.43,10.83,11.30)
+               for z in (-4.01,-3.79,-3.61,-3.57,-3.43,-3.04,-2.51)}
+    footprint.update({f"road{x}":[x,-5.21] for x in (10.42,11.42,11.83,11.86,12.47,14.31)})
+    for name,ys in page.evaluate(SURFACES,{"samples":footprint,"name":None}).items():
+        x=footprint[name][0]
+        target=.20-max(0,x-11.84)*1.03/(20.30-11.84)
+        at_height(ys,target,.012)
+        assert all(not target+.055<y<target+1.90 for y in ys), (name,ys)
     motion="""()=>stage.kit.root.getObjectsByProperty('name','pergola-lanterns').map(o=>o.rotation.x)"""
     paint(page,.42)
     early=page.evaluate(motion)

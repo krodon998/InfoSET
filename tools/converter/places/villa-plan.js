@@ -26,5 +26,18 @@ export const gardenTreads = Array.from({length:libraryPorch.rises-1}, (_,i) => (
 export const stairFootZ = gardenTreads[gardenTreads.length-1].front;
 export const bench = {x:4.22, z:7.45};
 export const loungers = {x:6.30,z:[13.22,14.75]};
-export const eastWalk = {x:10.63,width:1.62,back:-3.59,front:15.19,y:.195};
+export const eastWalk = {x:10.63,width:1.62,back:-2.30,front:15.19,y:.20};
 export const courtBridge = {left:9.235,right:9.83,z:8.15,width:1.30};
+
+// The road only starts falling beyond the entire pedestrian crossing.
+export const drive={bayEnd:10.40,crest:11.84,end:20.30,drop:1.03,y:.20,z:-5.21,width:2.84};
+export const arrival={left:8.95,right:eastWalk.x+eastWalk.width/2,back:-3.59,front:eastWalk.back};
+export const driveHeight=x=>drive.y-drive.drop*Math.max(0,x-drive.crest)/(drive.end-drive.crest);
+
+// Snow thins along the L-shaped walk from the passenger side to the garden.
+export function arrivalSnow(x,z) {
+  const stem=Math.hypot(x-eastWalk.x,Math.min(0,z+3.98));
+  const turn=Math.hypot(Math.max(0,x-eastWalk.x),z+3.98);
+  const u=Math.min(1,Math.max(0,(Math.min(stem,turn)-.28)/.53));
+  return .012+.095*u*u*(3-2*u);
+}

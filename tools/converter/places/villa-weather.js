@@ -1,6 +1,6 @@
 import * as T from "three";
 import {fract} from "./workshop.js";
-import {pavingY, libraryY, bedroomY, bedroomRoofY, libraryRoofY, pool, ladder, libraryPorch, gardenTreads, stairFootZ, bench, loungers, eastWalk, courtBridge} from "./villa-plan.js";
+import {pavingY, libraryY, bedroomY, bedroomRoofY, libraryRoofY, pool, ladder, libraryPorch, gardenTreads, stairFootZ, bench, loungers, eastWalk, courtBridge, arrival, drive, arrivalSnow} from "./villa-plan.js";
 
 const smooth=T.MathUtils.smoothstep;
 const mix=T.MathUtils.lerp;
@@ -169,8 +169,14 @@ function snowpack(k) {
   patch(9.27,9.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52)
     *smooth(Math.abs(z-courtBridge.z),courtBridge.width/2,courtBridge.width/2+.18));
   patch(11.45,11.81,-4.35,15.69,-.06,(x,z)=>eastBank(x,z)*smooth(z,-3.80,-3.52));
+  patch(arrival.left,arrival.right,arrival.back,arrival.front,eastWalk.y,arrivalSnow,false,.18);
+  patch(drive.bayEnd,drive.crest,drive.z-.04+1.36,arrival.back,drive.y,arrivalSnow,false,.17);
+  // The eave shields the parked side. Snow feathers out under the canopy
+  // and carries the compacted route around the corner at the same height.
+  patch(arrival.left,drive.bayEnd,-4.30,arrival.back,drive.y,
+    (x,z)=>arrivalSnow(x,z)*smooth(z,-4.30,-3.71),false,.17);
   patch(eastWalk.x-eastWalk.width/2,eastWalk.x+eastWalk.width/2,eastWalk.back,eastWalk.front,eastWalk.y,
-    (x,z)=>.012+.095*smooth(Math.abs(x-eastWalk.x+.04*Math.sin(z)),.28,.81)
+    (x,z)=>.012+.095*smooth(Math.abs(x-eastWalk.x+.04*Math.sin(z)*smooth(z,eastWalk.back,eastWalk.back+.65)),.28,.81)
       *smooth(Math.abs(z-courtBridge.z),.43,.91),false,.22);
   patch(-11.18,-8.66,-4.35,15.69,-.06,(x,z,u)=>.102+.075*(1-u)+.027*Math.cos(z*.8));
   const geometry=new T.BufferGeometry();

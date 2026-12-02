@@ -1,23 +1,29 @@
 import * as T from "three";
 import {ink, porcelain, ice} from "./villa-shell.js";
 
-const floor=.20,cx=7.54,cz=-5.21,back=cz-1.64,front=cz+1.64;
+import {drive, driveHeight, arrival, arrivalSnow} from "./villa-plan.js";
+
+const floor=drive.y,cx=7.54,cz=drive.z,back=cz-1.64,front=cz+1.64;
 const roofY=z=>2.40+.105*(z-back);
 const bodyColor="#d5e5e9", trim="#3e5360";
 
 // The roof shelters the parked car. Beyond its drip line, the two wheel
 // paths compress the powder down to the sloping drive.
-function trackedSnow(k,start,end,drop) {
+function trackedSnow(k) {
   const offsets=[-1.36,-1.12,-.90,-.81,-.72,-.62,-.51,0,.51,.62,.72,.81,.90,1.12,1.36];
   const pos=[],colors=[],index=[],light=new T.Color("#e4eef1"),packed=new T.Color("#8caebf");
-  for(let i=0;i<=8;i++) {
-    const u=i/8,x=start+(end-start)*u;
+  const xs=[drive.bayEnd,drive.bayEnd+.22,drive.crest,...Array.from({length:8},(_,i)=>
+    drive.crest+(i+1)*(drive.end-drive.crest)/8)];
+  for(let i=0;i<xs.length;i++) {
+    const x=xs[i];
     for(let j=0;j<offsets.length;j++) {
       const dz=offsets[j],clear=T.MathUtils.smoothstep(Math.abs(Math.abs(dz)-.73),.055,.19);
-      const cover=.009+.069*clear+.006*clear*Math.sin(i*1.17+dz*3.51);
-      pos.push(x,floor-drop*u+cover*k.climate.snow,cz-.04+dz);
+      const z=cz-.04+dz,track=.009+.069*clear+.006*clear*Math.sin(i*1.17+dz*3.51);
+      const cross=T.MathUtils.smoothstep(dz,.96,1.36)*(1-T.MathUtils.smoothstep(x,drive.crest,drive.crest+1.0));
+      const cover=T.MathUtils.lerp(track,arrivalSnow(x,z),cross);
+      pos.push(x,driveHeight(x)+.002+cover*k.climate.snow,z);
       packed.clone().lerp(light,clear).toArray(colors,colors.length);
-      if(i<8 && j<offsets.length-1) {
+      if(i<xs.length-1 && j<offsets.length-1) {
         const a=i*offsets.length+j,b=a+offsets.length;
         index.push(a,a+1,b,b,a+1,b+1);
       }
@@ -109,12 +115,18 @@ export function carport(k) {
   // Enter and leave nose-to-tail along the same drive. Its outer end
   // continues past the edge of the glass cube into the hillside.
   k.box([cx,floor-.104,cz],[length,.208,3.24],"#8b9c9f","wet");
-  const end=20.3,drop=1.03,slope=Math.atan2(drop,end-right);
-  const roadLength=Math.hypot(end-right,drop);
-  k.box([(right+end)/2,floor-drop/2-.045,cz],[roadLength,.09,2.84],"#778a91","wet",k.root,[0,0,-slope]);
-  if(k.climate.snow) trackedSnow(k,right,end,drop);
+  const {crest,end,drop,width}=drive,slope=Math.atan2(drop,end-crest);
+  const roadLength=Math.hypot(end-crest,drop);
+  const north=cz-width/2;
+  // This apron meets both the covered parking slab and the side path at
+  // their finished level, including the short corner outside the canopy.
+  k.box([(right+crest)/2,floor-.106,(north+arrival.back)/2],
+    [crest-right,.212,arrival.back-north],"#899da4","wet");
+  k.box([(crest+end)/2-.045*Math.sin(slope),floor-drop/2-.045*Math.cos(slope),cz],
+    [roadLength,.09,width],"#778a91","wet",k.root,[0,0,-slope]);
+  if(k.climate.snow) trackedSnow(k);
   for(const side of [-1,1])
-    k.beam([right,floor+.012,cz+side*1.36],[end,floor-drop+.012,cz+side*1.36],.029,"#afb8b7","wet");
+    k.beam([crest,floor+.008,cz+side*1.36],[end,floor-drop+.008,cz+side*1.36],.018,"#afb8b7","wet");
   // Three braced cantilevers on the uphill side leave both passenger doors free.
   const roofSlope=-Math.atan(.105), roofDepth=Math.hypot(front-back,.105*(front-back));
   for(const x of [left+.22,cx,right-.22]) {
