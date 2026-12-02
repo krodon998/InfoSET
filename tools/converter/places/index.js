@@ -4,5 +4,7 @@ import {lodge} from "./lodge.js";
 
 import {train} from "./train.js";
 
-export const sceneRegistry = {villa, lodge, train};
+import {tide} from "./tide.js";
+
+export const sceneRegistry = {villa, lodge, train, tide};
 
