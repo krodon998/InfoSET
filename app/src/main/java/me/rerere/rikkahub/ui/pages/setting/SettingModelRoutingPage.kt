@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -169,7 +170,7 @@ private fun ModelPoolSheet(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
-            LazyColumn(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
+            LazyColumn(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates")) {
                 options.forEach { (provider, model, ref) ->
                     item("candidate:${provider.id}:${model.id}") {
                         val checked = ref in selected

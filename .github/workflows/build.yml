@@ -83,6 +83,7 @@ jobs:
             --tests me.rerere.rikkahub.data.gifts.MonthlyLifeLettersImporterTest \
             --tests me.rerere.rikkahub.ui.pages.setting.SettingCatalogTest \
             --tests me.rerere.rikkahub.data.ai.mcp.GitHubMcpConfigTest \
+            --tests me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformerTest \
             --tests me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsTest \
             --tests me.rerere.rikkahub.ui.pages.desktop.InfoOsDesktopLayoutTest \
             --tests me.rerere.rikkahub.data.vault.VaultMessageBoundaryTest \
@@ -371,7 +372,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, context-recall, branch-set, branch-os, assistant-edit]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, context-recall, branch-set, branch-os, assistant-edit, model-picker]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

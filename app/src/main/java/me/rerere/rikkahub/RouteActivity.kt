@@ -404,7 +404,7 @@ class RouteActivity : ComponentActivity() {
                 val memoryRoot = Screen.AssistantMemory(settings.assistantId.toString())
                 val memoryStack = rememberNavBackStack(Screen.SoftwareHome, memoryRoot)
                 var owner by rememberSaveable { mutableStateOf(settings.assistantId.toString()) }
-                val libraryKey = selectedMemoryLibrary?.toString()
+                val libraryKey = selectedMemoryLibrary
                 var library by rememberSaveable { mutableStateOf(libraryKey) }
                 LaunchedEffect(settings.assistantId, libraryKey) {
                     val changedOwner = owner != settings.assistantId.toString()

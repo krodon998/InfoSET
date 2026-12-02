@@ -227,7 +227,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     items(searchResults, key = { "settingSearch:${it.id}" }) { result ->
                         Surface(
                             onClick = { open(result) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("settings.result.${result.id}"),
                             shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {

@@ -39,6 +39,18 @@ class ContextComposerV2Test {
     )
 
     @Test
+    fun longProjectRuleReachesTheProviderWithItsTailIntactAndReportsInsufficientBudget() {
+        val text = "每条设计决定都保留原文。\n".repeat(2048) + "最后一句：银色翅膀"
+        val message = UIMessage.system(text)
+        val rule = ContextComposer.item(id = "long-rule", layer = ContextLayerKind.PROJECT_CONTEXT,
+            contentKind = ContextContentKind.RULE, source = "prompt_injection", selectionReason = "active",
+            provenance = ContextProvenance("prompt_injection", "long-rule"), messages = listOf(message))
+        val kept = compileClaims(listOf(rule), rule.estimatedTokens + 1)
+        assertEquals(message, kept.selectedItems.single().messages.single())
+        assertEquals("token_budget", compileClaims(listOf(rule), 16).droppedCandidates.single().reason)
+    }
+
+    @Test
     fun `source authority and archive freshness precede retrieval score and transient input`() {
         val current = claim("user", ContextLayerKind.CURRENT_USER_MESSAGE, "门牌：蓝", required = true)
         val project = claim("project", ContextLayerKind.PROJECT_CONTEXT, "门牌：绿")

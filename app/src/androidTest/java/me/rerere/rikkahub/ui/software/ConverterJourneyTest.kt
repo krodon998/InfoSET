@@ -425,6 +425,12 @@ class ConverterJourneyTest {
                 }
                 instrument.performTouchInput { swipeUp() }
                 mailboxReturn("分离圆环")
+                compose.onNode(hasTestTag("software.axis.home")).performClick()
+                awaitNode(hasTestTag("software.timeline"))
+                compose.onNode(hasTestTag("software.axis.armillary")).performClick()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                activity.recreate()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
                 android.util.Log.i("ConverterJourney", "resize to navigation rail")
                 shell("wm size 2000x1560")
                 awaitNode(hasTestTag("software.axis.rail"))
@@ -681,6 +687,8 @@ class ConverterJourneyTest {
                 val submit = hasContentDescription(ctx.getString(R.string.infoos_lock_unlock))
                 compose.onNode(submit).performClick()
                 awaitNode(hasText(ctx.getString(R.string.infoos_lock_wrong_password)))
+                activity.recreate()
+                awaitNode(hasText(ctx.getString(R.string.infoos_lock_enter_password)))
                 for (digit in "241305") compose.onNode(hasContentDescription(digit.toString())).performClick()
                 compose.onNode(submit).performClick()
                 awaitNode(hasTestTag("software.timeline"))

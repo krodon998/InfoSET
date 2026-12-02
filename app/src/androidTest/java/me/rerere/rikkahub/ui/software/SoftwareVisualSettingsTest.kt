@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -97,6 +98,55 @@ class SoftwareVisualSettingsTest {
     @Test fun settingsTwo() = walkCatalog(1)
     @Test fun settingsThree() = walkCatalog(2)
 
+    @Test fun hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val initial = runBlocking { store.awaitLoaded() }
+        val models = (1..110).map { me.rerere.ai.provider.Model(modelId = "qa-model-$it", displayName = "QA model $it") }
+        val provider = ProviderSetting.OpenAI(name = "Vivo picker fixture", models = models,
+            enabled = true, apiKey = "local-fixture", baseUrl = "http://127.0.0.1:1/v1")
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            runBlocking { store.update { it.copy(providers = listOf(provider) + it.providers) } }
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                fun open(matcher: SemanticsMatcher) {
+                    waitFor(matcher)
+                    compose.onNode(matcher).performClick()
+                }
+                open(hasText("打开 Infoset 软件"))
+                open(hasTestTag("software.axis.armillary"))
+                val directory = hasTestTag("software.armillary.search")
+                waitFor(directory)
+                compose.onNode(directory).performTextReplacement("runtime")
+                compose.onNode(directory).performImeAction()
+                open(hasText("设置 / Provider / Runtime", substring = true))
+                val root = hasTestTag("settings.root")
+                waitFor(root)
+                val title = context.getString(R.string.setting_model_routing_title)
+                compose.onNode(hasSetTextAction() and hasAnyAncestor(root)).performTextReplacement(title)
+                val result = hasTestTag("settings.result.models.routing")
+                open(result)
+                open(hasText("Chat"))
+                val save = hasText(context.getString(R.string.setting_model_routing_save))
+                waitFor(save)
+                compose.onNode(save).assertIsDisplayed()
+                val list = hasTestTag("routing.candidates")
+                compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
+                open(hasText(models.last().displayName))
+                compose.onNode(save).assertIsDisplayed().performClick()
+                waitFor(list, visible = false)
+                val stored = runBlocking { store.awaitLoaded() }
+                org.junit.Assert.assertTrue(stored.modelRoutingPolicy.pools.any { pool ->
+                    pool.operation == me.rerere.rikkahub.data.datastore.ModelOperation.CHAT &&
+                        pool.allowedCandidates.any { it.providerId == provider.id && it.modelId == models.last().id }
+                })
+            }
+        } finally {
+            runBlocking { store.update { it.copy(providers = initial.providers, modelRoutingPolicy = initial.modelRoutingPolicy) } }
+        }
+    }
+
     @Test fun chatSettingsAndAssistant() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
@@ -110,7 +160,7 @@ class SoftwareVisualSettingsTest {
                 val text = hasText(label)
                 val list = compose.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(text)
-                open(text)
+                open(hasClickAction() and (text or hasAnyDescendant(text)))
                 compose.waitForIdle()
                 captureJourneyWindow("$name.png")
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -224,7 +274,8 @@ class SoftwareVisualSettingsTest {
                 for (label in dialogs) {
                     val action = hasText(context.getString(label))
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(action)
-                    click(action)
+                    val row = hasClickAction() and (action or hasAnyDescendant(action))
+                    click(row)
                     waitFor(isDialog())
                     captureJourneyWindow("dialog-" + context.resources.getResourceEntryName(label) + ".png")
                     if (label == R.string.infoos_settings_set_password) {
