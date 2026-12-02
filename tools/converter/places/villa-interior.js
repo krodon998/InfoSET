@@ -28,6 +28,7 @@ function bed(k) {
   k.part("tube",[sideX,.46,-.81],[.17,.025,.17],ink,"metal",bed);
   k.beam([sideX,.466,-.81],[sideX,.70,-.81],.016,brass,"metal",bed);
   k.part("oval",[sideX,.77,-.81],[.25,.20,.25],"#ffd69e","glow",bed);
+  k.point([bed.position.x+sideX,bedroomY+.77,bed.position.z-.81],9);
   k.box([sideX-.04,.464,-.58],[.20,.03,.15],cobalt,"dry",bed,[0,.12,0]);
 }
 
@@ -71,6 +72,7 @@ function workstation(k) {
   k.beam([-.56,top+.027,-.22],[-.60,top+.39,-.23],.013,brass,"metal",desk);
   k.beam([-.60,top+.39,-.23],[-.43,top+.34,-.15],.012,brass,"metal",desk);
   k.part("cone",[-.43,top+.31,-.15],[.116,.079,.116],lamp,"glow",desk);
+  if(!k.low) k.point([desk.position.x-.43,livingY+top+.26,desk.position.z-.15],3.9);
   const chair=k.group("desk-chair",[.27,0,.81],desk);
   chair.rotation.y=-.24;
   k.part(padded,[0,.45,0],[.46,.066,.44],cobalt,"dry",chair);
@@ -98,7 +100,7 @@ function stairLantern(k) {
   panel.setAttribute("position",new T.Float32BufferAttribute(corners,3));
   panel.setIndex([0,1,2,0,2,3]);panel.computeVertexNormals();
   const glass=new T.Mesh(panel,new T.MeshStandardMaterial({color:"#83b6cb",roughness:.23,transparent:true,opacity:.18,side:T.DoubleSide,depthWrite:false}));
-  glass.name="stair-lantern-glass";k.root.add(glass);
+  glass.material.name="Villa glass";glass.name="stair-lantern-glass";k.root.add(glass);
   blueGlass(k,[(x1+x2)/2,bedroomY,rear],width,rearY-bedroomY);
   blueGlass(k,[(x1+x2)/2,bedroomY,front],width,frontY-bedroomY);
 }
@@ -177,7 +179,7 @@ export function residence(k) {
     k.box([x,1.86,back+.094],[1.00,.64,.035],wood);
     k.box([x,1.86,back+.114],[.89,.53,.016],"#98aba9");
   }
-  k.point([-.30,2.16,-1.13],12);k.point([-3.07,1.85,-1.04],19);
+  k.point([-3.88,livingY+1.29,-.59],17);
   for(const [x,y,z,w] of [[1.02,2.91,.78,1.06],[-3.34,bedroomRoofY-.27,-.44,.91]])
     k.beam([x-w/2,y,z],[x+w/2,y,z],.022,brass,"metal");
   cloth(k,"living-room-sheers",[.99,2.90,.78],.68,2.06,"#e0efff",k.root,k.climate.snow?.13:1);

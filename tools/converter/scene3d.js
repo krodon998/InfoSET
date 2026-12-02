@@ -112,6 +112,7 @@ function makeSky(weather) {
         sun: { value: V3(-0.16, 0.22, -1).normalize() },
         caseLight: { value: 0 },
         storm: { value: 0 },
+        winterNight: { value: 0 },
         skyTime: { value: 0 },
         sunDisc: { value: night || wet || weather === "snowdawn" ? .04 : 1 },
         caseCenter: { value: V3(0, 3, 0) },
@@ -119,7 +120,7 @@ function makeSky(weather) {
       },
       vertexShader:
         "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc,storm,skyTime;uniform vec3 caseCenter;
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc,storm,winterNight,skyTime;uniform vec3 caseCenter;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
@@ -141,6 +142,7 @@ function makeSky(weather) {
    float h0=exp(-16.*max(0.,1.-dot(ray,aim)));
    gallery=mix(vec3(.010,.023,.035),gallery,.44+.34*h0)+vec3(.11,.16,.15)*h0*h0;
    gallery=mix(gallery,gallery*vec3(.48,.76,1.26)+vec3(.003,.006,.026),storm*.85);
+   gallery=mix(gallery,gallery*vec3(.28,.47,.83)+vec3(.003,.009,.030),winterNight);
    gallery+=clouds*.012+(hash(uv)-.5)*.005;
    gl_FragColor=vec4(mix(c,gallery,caseLight),1.);
    #include <colorspace_fragment>
@@ -785,7 +787,9 @@ function updateTheme(st, weather) {
     // and warm lamps legible, and let the distant ridges dissolve in rain.
     st.airDensity *= .51;
     if (rain || night) st.scene.fog.color.set("#3d587b");
-    st.sky.material.uniforms.storm.value=conditionsFor(weather).rain;
+    st.sky.material.uniforms.storm.value=st.kit.climate.rain;
+    st.sky.material.uniforms.winterNight.value=weather==="snownight"?1:0;
+    if(st.water) st.water.material.uniforms.rainWet.value=st.kit.climate.rain;
     if (rain || night) {
       st.hemi.color.set("#b1d6ff");st.hemi.intensity=night?1.03:1.51;
       st.sun.color.set("#c2e0ff");st.sun.intensity=night?.69:1.24;

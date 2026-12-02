@@ -2,6 +2,7 @@ import * as T from "three";
 import {shellFinishes} from "./villa-shell.js";
 import {rainCourt, hillsideStudio, serviceWall, cedar} from "./villa-estate.js";
 import {residence} from "./villa-interior.js";
+import {weatherOnVilla} from "./villa-weather.js";
 import {pool, caseHalf, siteHalf} from "./villa-plan.js";
 import {fract} from "./workshop.js";
 
@@ -105,6 +106,7 @@ export function villa(k) {
   }
   const trace=residence(k);
   serviceWall(k);
+  weatherOnVilla(k);
   // The cube rests on the section cut. The full observation envelope is fixed
   // over the reflecting court, clear of both roof overhangs even on rotation.
   const half=caseHalf, center=[.35,half-1.20,4.25];

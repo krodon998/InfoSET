@@ -3,6 +3,7 @@ import {brass, cream, dark, wood, lamp, fract, eaves, cloth, table, cup} from ".
 
 import {flightDeck, exoframe, blueGlass, slidingFront, porcelain, cobalt, ink, ice} from "./villa-shell.js";
 
+import {libraryDrain} from "./villa-weather.js";
 import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY} from "./villa-plan.js";
 
 const slate = ["#697f9c", "#879cb6", "#a1b8cc", "#748eaa"];
@@ -13,13 +14,14 @@ const gust = t => .56+.24*Math.sin(1.88*t-.4)+.15*Math.sin(3.71*t+.6);
 
 function flagstones(k,x,z,w,d,y,cols,rows) {
   const pitch=w/cols, depth=d/rows;
-  k.box([x,y-.08,z],[w,.14,d],"#303f42","wet");
+  const bottom=-.063,top=y-.029;
+  k.box([x,(top+bottom)/2,z],[w,top-bottom,d],"#303f42","wet");
   for(let row=0;row<rows;row++) {
     const offset=row%2 ? -.5 : 0;
     for(let col=0;col<cols+(row%2);col++) {
       const left=Math.max(0,col+offset), right=Math.min(cols,col+offset+1);
-      k.slab([x-w/2+(left+right)*pitch/2,y,z-d/2+(row+.5)*depth],
-        [(right-left)*pitch-.026,.065,depth-.028],slate[(col*7+row*3)%4]);
+      k.box([x-w/2+(left+right)*pitch/2,y,z-d/2+(row+.5)*depth],
+        [(right-left)*pitch-.026,.065,depth-.028],slate[(col*7+row*3)%4],"wet");
     }
   }
 }
@@ -53,8 +55,16 @@ export function cedar(k,x,y,z,height,seed) {
       const ridge=[reach*c*.67,(level+.055)*height,reach*s*.67];
       const tip=[reach*c,(level-.02)*height,reach*s];
       triangle(inner,left,ridge,"#30574f"); triangle(inner,ridge,right,"#3d685b");
-      triangle(left,tip,ridge,k.climate.snow?"#d0dad9":"#486f5b");
-      triangle(ridge,tip,right,k.climate.snow?"#afc6ca":"#719076");
+      triangle(left,tip,ridge,"#486f5b");triangle(ridge,tip,right,"#719076");
+      if(k.climate.snow && (j+ring)%3!==0) {
+        // Powder follows the raised spine of each spray; its outer needles
+        // remain visible under the load and move with the branch.
+        const snow=.047*k.climate.snow;
+        const cap=[ridge[0],ridge[1]+snow,ridge[2]];
+        const base=[inner[0]*.65+ridge[0]*.35,inner[1]*.65+ridge[1]*.35+.012,inner[2]*.65+ridge[2]*.35];
+        triangle(base, left, cap,"#e0ebee");triangle(base,cap,right,"#c3d8e0");
+        triangle(left,tip,cap,"#cddfe4");triangle(cap,tip,right,"#b2cbd5");
+      }
     }
   }
   const g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(pos,3));g.setAttribute("color",new T.Float32BufferAttribute(col,3));g.computeVertexNormals();
@@ -104,6 +114,7 @@ function plants(k,x,z,start,count) {
     if(i%6===0) k.part("oval",[dx+.08,.62+.19*f,dz],[.053,.17,.055],"#a27b51","dry",clump);
   }
   k.motion(clump,(t,c)=>{clump.rotation.z=-.22*c.wind*gust(t);});
+  return clump;
 }
 
 function rainChain(k,x,top,z,ground) {
@@ -117,22 +128,17 @@ function rainChain(k,x,top,z,ground) {
     [.045,.12+.05*fract(i*.61),.045],"#bedbdf","drop",beads);
   k.motion(beads,t=>{beads.position.y=ground+.17*(1-fract(t*4));});
 }
-function scupper(k,x,z) {
-  k.box([x,.61,z-.16],[.81,.13,.62],"#4a6670","metal");
-  for(const dx of [-.37,.37]) k.box([x+dx,.72,z-.16],[.07,.19,.64],"#546971","wet");
-  if(k.climate.rain<=0) return;
-  const water=k.group("scupper-sheet",[x,.67,z+.13]);
-  for(let i=0;i<12;i++){
-    const dx=(i-5.5)*.057;
-    k.beam([dx,0,0],[dx,-.14,.22],.018,"#99c6ce","drop",water);
-    k.beam([dx,-.14,.22],[dx,pool.water-.66,.33],.019,"#a7d5d9","drop",water);
-  }
-  k.motion(water,t=>{water.scale.z=.90+.15*Math.sin(t*5);});
+function poolInlet(k,x) {
+  const y=pool.water-.25,z=pool.back+.014;
+  k.part("tube",[x,y,z],[.21,.028,.21],"#8297a0","metal",k.root,[Math.PI/2,0,0]);
+  k.part("ring",[x,y,z+.018],[.19,.19,.085],"#b7c8cb","enamel");
+  for(const dy of [-.045,0,.045])
+    k.box([x,y+dy,z+.021],[.108,.011,.005],"#415a64","dry");
 }
 function rainImpacts(k) {
   if(k.climate.rain<=0) return;
   // Ballistic droplets, crown teeth and a growing ring share each impact phase.
-  const groups=k.low?4:8;
+  const rain=k.climate.rain, groups=Math.max(1,Math.ceil((k.low?4:8)*rain));
   for(let band=0;band<groups;band++) {
     const x=-5.62+8.03*fract(band*.618+.1),z=2.3+9.63*fract(band*.754+.22);
     const crown=k.group("raindrop-crown",[x,pool.water+.035,z]);
@@ -144,7 +150,8 @@ function rainImpacts(k) {
     const rim=k.group("impact-ring",[x,pool.water+.029,z]);
     k.part("ring",[0,0,0],[.52,.52,.13],"#a7d6d6","drop",rim,[Math.PI/2,0,0]);
     k.motion(crown,t=>{const u=fract(t*(.88+k.climate.rain*.57)+band*.37);
-      crown.scale.set(.35+1.46*u,.04+4.9*u*(1-u),.35+1.46*u);});
+      const spread=.25+(.5+.96*rain)*u;
+      crown.scale.set(spread,.035+(.75+4.15*rain)*u*(1-u),spread);});
     k.motion(rim,t=>{const u=fract(t*(.88+k.climate.rain*.57)+band*.37);rim.scale.setScalar(.23+2.10*u);});
   }
 }
@@ -279,10 +286,12 @@ export function rainCourt(k) {
   gardenStair(k);
   poolAccess(k);
   courtBench(k);
-  // Rear drainage race feeds two open spillways.
-  for(let i=0;i<21;i++) k.box([-6.0+i*.41,.33,1.40],[.31,.045,.17],dark,"metal");
-  scupper(k,-4.85,1.66);scupper(k,1.65,1.66);
-  for(let i=0;i<5;i++) plants(k,-6.24,.0+2.46+i*2.0,.19,k.low?11:23);
+  k.box([(pool.west+pool.east)/2,-.47,pool.back-.040],[pool.east-pool.west,1.06,.080],"#607982","wet");
+  poolInlet(k,-4.85);poolInlet(k,1.65);
+  // A narrow planted border is rooted in the west bank, above the liner.
+  k.box([-7.015,pavingY+.057,6.86],[.57,.114,9.90],"#94a4a5","wet");
+  k.box([-7.015,pavingY+.112,6.86],[.48,.042,9.78],"#536259","dry");
+  for(let i=0;i<5;i++) plants(k,-7.015,2.46+i*2.0,pavingY+.133,k.low?11:23).scale.x=.45;
   rainImpacts(k);
 }
 
@@ -320,12 +329,13 @@ export function hillsideStudio(k) {
   k.beam([x-1.91,1.58,z-.12],[x-1.91,1.58,z+.49],.021,brass);
   const towel=cloth(k,"towel-on-reading-rail",[x-1.91,1.58,z+.18],.39,.37,"#779699",k.root,.20);
   towel.rotation.y=Math.PI/2;
-  k.point([x,2.38,z+.03],15);eaves(k,[x,libraryRoofY-.16,z+1.98],4.40,1.74);
+  k.point([x,top-.18,z-1.48],15);eaves(k,[x,libraryRoofY-.16,z+1.98],4.40,1.74);
   // A two-rise covered walk joins the main veranda to the library landing.
   for(const [i,h] of [livingY, (livingY+libraryY)/2, libraryY].entries())
     k.box([3.675+(i+.5)*.605,h-.10,1.49],[.605,.20,.93],porcelain,"enamel");
   k.box([4.58,2.82,1.46],[2.64,.14,1.15],porcelain,"enamel");
-  rainChain(k,8.51,libraryRoofY-.09,1.26,pavingY);
+  rainChain(k,8.53,libraryRoofY-.09,1.26,.68);
+  libraryDrain(k);
   // The path bends under a louvered pergola at the far end of the court.
   for(const dx of [-1.06,1.06]) for(const dz of [-.92,.92]) k.box([7.19+dx,1.22,10.76+dz],[.15,2.19,.16],porcelain,"enamel");
   for(const dz of [-1.04,1.04]) k.box([7.19,2.39,10.76+dz],[2.52,.16,.16],porcelain,"enamel");
@@ -355,5 +365,7 @@ export function serviceWall(k) {
   for(let j=0;j<2;j++) k.part("tube",[-1.16+j*.27,1.72,z-.105],[.19,.055,.19],cream,"enamel",k.root,[Math.PI/2,0,0]);
   for(let i=0;i<4;i++) k.part("ring",[-2.04,1.23,z-.03-i*.041],[.70,.69,.34],"#516f65","dry");
   k.beam([-2.30,.95,z-.17],[-2.42,.56,z-.39],.024,"#516f65","dry");
-  rainChain(k,-4.42,bedroomY-.32,1.36,pavingY);
+  k.box([-4.42,livingY+.009,1.36],[.25,.018,.29],ink,"metal");
+  for(let j=-2;j<=2;j++) k.box([-4.42+j*.042,livingY+.023,1.36],[.015,.013,.24],porcelain,"enamel");
+  rainChain(k,-4.42,bedroomY-.32,1.36,livingY+.027);
 }

@@ -7,7 +7,8 @@ export const porcelain="#f1f7fe", cobalt="#2556ab", ink="#183c67", ice="#89e8ff"
 
 export function shellFinishes(k) {
   k.compact=true;
-  k.material("glass").opacity=.18+.11*k.climate.snow;
+  const glazing=k.material("glass");
+  glazing.name="Villa glass";glazing.opacity=.18+.11*k.climate.snow;
   k.materials.enamel=new T.MeshStandardMaterial({vertexColors:true,roughness:.43,metalness:.07});
   k.materials.signal=new T.MeshBasicMaterial({vertexColors:true,toneMapped:false});
 }
