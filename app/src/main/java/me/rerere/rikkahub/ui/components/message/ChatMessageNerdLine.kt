@@ -486,7 +486,16 @@ private fun Long.asUsd(): String = if (this <= 0L) {
 }
 
 private fun String.contextBlockLabel(): String = when (this) {
+    "CORE_IDENTITY" -> "Core Identity"
     "CORE_BOND" -> "Core Bond"
+    "USER_PROFILE" -> "User Profile"
+    "STYLE_PROFILE" -> "Style Profile"
+    "PROJECT_CONTEXT" -> "Project"
+    "LONG_TERM_MEMORY_SUMMARY" -> "Long-term Summary"
+    "RETRIEVED_EVIDENCE" -> "Retrieved Evidence"
+    "CHECKPOINT" -> "Checkpoint"
+    "RUNTIME_STATE" -> "Runtime"
+    "CURRENT_USER_MESSAGE" -> "Current User"
     "CURRENT_SHARED_STATE" -> "Current State"
     "OPTIONAL_RECALL" -> "Recall"
     "TOOL_CONTRACT" -> "Tools"
