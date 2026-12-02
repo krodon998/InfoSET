@@ -53,24 +53,36 @@ class VaultActorSessionTest {
         var stored: String? = null
         var linked: PrivateVaultRef? = null
         grant { stored = it }
-        val tool = vaultActorTools(home, brain(), { "synthetic context" }, { linked = it }).single()
+        val tool = vaultActorTools(home, brain(), { "synthetic context" }, { linked = it }).single { it.name == "infoset_vault_append" }
         val result = tool.execute(args).single() as UIMessagePart.Text
         assertEquals("已写入", result.text)
         assertEquals(draft, stored)
         assertEquals(ref, linked)
-        assertTrue(vaultActorTools(home, brain(binding.copy(actor = Uuid.random())), { "" }, {}).isEmpty())
-        assertTrue(vaultActorTools(home, brain(binding.copy(chat = Uuid.random())), { "" }, {}).isEmpty())
-        assertTrue(vaultActorTools(home, brain(binding.copy(endpoint = "https://other.invalid")), { "" }, {}).isEmpty())
+        for (other in listOf(binding.copy(actor = Uuid.random()), binding.copy(chat = Uuid.random()),
+            binding.copy(endpoint = "https://other.invalid"))) {
+            val toolForOther = vaultActorTools(home, brain(other), { error("unauthorized") }, {})
+                .single { it.name == "infoset_vault_append" }
+            assertEquals("私密操作暂不可用", (toolForOther.execute(args).single() as UIMessagePart.Text).text)
+        }
     }
     @Test fun revocationDuringGenerationAndRegrantCannotWrite() = runBlocking {
         var writes = 0
         grant { writes++ }
-        val tool = vaultActorTools(home, brain { home.revoke(append); home.grant(append); draft }, { "fixture" }, {}).single()
+        val tool = vaultActorTools(home, brain { home.revoke(append); home.grant(append); draft }, { "fixture" }, {}).single { it.name == "infoset_vault_append" }
         assertEquals("私密操作暂不可用", (tool.execute(args).single() as UIMessagePart.Text).text)
         assertEquals(0, writes)
         VaultActorSession.writing.value = null
-        assertTrue(vaultActorTools(home, brain(), { "" }, {}).isEmpty())
+        assertEquals("私密操作暂不可用", (tool.execute(args).single() as UIMessagePart.Text).text)
     }
+    @Test fun askingForDiaryWithNoGrantOrPrivateModelReturnsAnHonestReceipt() = runBlocking {
+        listOf(brain(), null).forEach { model ->
+            val tools = vaultActorTools(home, model, { error("no context access") }, { error("no write") })
+            val read = tools.single { it.name == "infoset_vault_read" }
+            assertTrue("私密日记" in read.description)
+            assertEquals("私密操作暂不可用", (read.execute(JsonObject(emptyMap())).single() as UIMessagePart.Text).text)
+        }
+    }
+
     @Test fun privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord() = runBlocking {
         var stored: String? = null
         grant { stored = it }
@@ -88,7 +100,7 @@ class VaultActorSessionTest {
             }
         }
         val options = buildJsonObject { put("kind", "intent"); put("use_authorized_record", true) }
-        val write = vaultActorTools(home, privateBrain, { "fixture" }, {}).single()
+        val write = vaultActorTools(home, privateBrain, { "fixture" }, {}).single { it.name == "infoset_vault_append" }
         assertEquals("私密操作暂不可用", (write.execute(options).single() as UIMessagePart.Text).text)
         home.grant(DaddyCapability.PRIVATE_VAULT_READ)
         VaultActorSession.reading.value = VaultActorLease(binding, Long.MAX_VALUE, DaddyCapability.PRIVATE_VAULT_READ,
@@ -122,7 +134,7 @@ class VaultActorSessionTest {
             assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
             calls++
         }
-        val tool = vaultActorTools(home, brain { """{"category":"fixture-category"}""" }, { error("ordinary context") }, {}).single()
+        val tool = vaultActorTools(home, brain { """{"category":"fixture-category"}""" }, { error("ordinary context") }, {}).single { it.name == "infoset_vault_organize" }
         val input = buildJsonObject { put("change", "category") }
         assertEquals("已整理", (tool.execute(input).single() as UIMessagePart.Text).text)
         assertEquals("私密操作暂不可用", (tool.execute(JsonObject(input + ("title" to JsonPrimitive("fixture")))).single() as UIMessagePart.Text).text)

@@ -239,8 +239,9 @@ fun HomeHero(
             Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).graphicsLayer { alpha = furniture },
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Mono(caption, color = p.ink2)
-                activityTitle?.takeIf { it.isNotBlank() }?.let {
-                    IText(it, t.body, Modifier.padding(top = 3.dp), maxLines = 2)
+                val habitat = nodes.firstOrNull { it.orbit == HomeOrbit.Habitat }
+                if (habitat != null && !activityTitle.isNullOrBlank()) {
+                    QuietAction("去栖所 · $activityTitle", habitat.onClick)
                 }
             }
         }

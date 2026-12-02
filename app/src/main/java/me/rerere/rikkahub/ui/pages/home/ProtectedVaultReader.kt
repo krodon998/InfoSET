@@ -243,7 +243,6 @@ internal fun ProtectedVaultReader(
     home: DaddyHomeRepository = koinInject(),
     room: me.rerere.rikkahub.data.repository.HabitatRoomRepository = koinInject(),
     grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> = AireVaultGateway.grants,
-    actorControls: (@Composable (DaddyHomeRepository, VaultReadingGrant?) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val scopes = remember(home) { home.observeGrants() }.collectAsState(initial = emptyList())
@@ -325,7 +324,6 @@ internal fun ProtectedVaultReader(
                         }
                     }) { Text(if (busy) "等待授权…" else "申请阅读一条记录") }
                 }
-                if (foreground && !reading) actorControls?.invoke(home, validGrant)
                 if (failed) Text("记录暂不可访问，请重新授权或稍后重试。")
                 if (validGrant != null) TextButton(onClick = { reading = false; AireVaultGateway.forget() }) { Text("结束阅读授权") }
                 TextButton(onClick = onClose) { Text("关闭") }
