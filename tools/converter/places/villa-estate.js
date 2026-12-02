@@ -1,9 +1,10 @@
 import * as T from "three";
-import {brass, cream, dark, wood, lamp, fract, eaves, cloth, table, cup} from "./workshop.js";
+import {brass, cream, dark, wood, lamp, fract, eaves, cloth, cup} from "./workshop.js";
 
 import {flightDeck, exoframe, blueGlass, slidingFront, porcelain, cobalt, ink, ice} from "./villa-shell.js";
 
 import {libraryDrain} from "./villa-weather.js";
+import {studyTeaTable} from "./villa-rooms.js";
 import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY} from "./villa-plan.js";
 
 const slate = ["#697f9c", "#879cb6", "#a1b8cc", "#748eaa"];
@@ -332,13 +333,15 @@ export function hillsideStudio(k) {
   exoframe(k,x,floor,z,4.29,top-floor,3.60);
   k.box([x,top-.08,z-1.56],[3.51,.075,.12],amber,"glow");
   const shelf=x+1.17;
+  for(const side of [-1,1])
+    k.box([shelf+side*.746,floor+.722,z-1.46],[.049,1.444,.46],wood,"dry");
   for(let j=0;j<3;j++) {
     k.box([shelf,1.0+j*.45,z-1.42],[1.44,.057,.34],wood);
     for(let i=0;i<8;i++) k.box([shelf-.58+i*.16,1.18+j*.45,z-1.39],[.13,.29+.08*fract(i*.67),.24],
       ["#4d777a","#af6956","#a79e77","#697c67"][i%4],"dry");
   }
-  const tea=table(k,x-.76,floor,z+.03,1.24,.70,.69);
-  const mug=k.group("reading-room-cup",[x-.46,tea[1]-.010,z+.10]);
+  const tea=studyTeaTable(k,x,floor,z);
+  const mug=k.group("reading-room-cup",[x-.85,tea[1]-.010,z+.14]);
   mug.scale.setScalar(.51);cup(k,0,0,0,mug);
   const base=tea[1]-.010;
   k.part("oval",[x-1.03,base+.129,z+.06],[.27,.27,.24],"#688b99","metal");

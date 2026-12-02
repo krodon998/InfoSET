@@ -68,7 +68,13 @@ def inspect_room_and_route(page):
     samples = {
         "pillow_left": [-2.90,-3.67], "pillow_right": [-2.14,-3.67],
         "pillow_edge": [-2.65,-3.51],
-        "tabletop": [-.60,-1.48], "table_foot": [-.83,-1.25], "seat": [.09,-.74],
+        "tabletop": [-.60,-1.48], "table_foot": [-.83,-1.25], "seat": [-.45,-2.36],
+        "sofa": [-3.278,-1.884], "coffee": [-2.61,-.74],
+        "counter": [-3.20,-3.96], "basin": [-2.81,-4.05], "breakfast_bar": [-3.64,-3.45],
+        "cook_aisle": [-2.15,-3.15], "wardrobe": [.27,-1.48],
+        "closet_aisle": [-.55,-1.49], "bedroom_turn": [.34,-2.84],
+        "tea_chair_front": [5.73,.09], "tea_chair_back": [5.88,-1.41],
+        "study_aisle": [6.78,-.58],
         "landing_post_left": [1.80,-3.36], "landing_post_right": [2.78,-3.36],
         "landing": [2.29,-3.49], "bedroom_door": [.82,-3.58],
         "veranda": [3.55,1.52], "passage1": [3.96,1.52],
@@ -79,7 +85,8 @@ def inspect_room_and_route(page):
         "socket_a": [3.47,9.22], "socket_b": [3.47,9.78],
     }
     levels = {"landing":3.32,"bedroom_door":3.32,"veranda":.60,
-              "passage1":.60,"passage2":.70,"passage3":.80,"porch":.80,"path":.16}
+              "passage1":.60,"passage2":.70,"passage3":.80,"porch":.80,"path":.16,
+              "cook_aisle":.60,"closet_aisle":3.32,"bedroom_turn":3.32,"study_aisle":.80}
     for i in range(14):
         for j, offset in enumerate((-.27, .27)):
             name = f"house_stair_{i}_{j}"
@@ -105,6 +112,15 @@ def inspect_room_and_route(page):
     at_height(hits["tabletop"], .60+.74)
     at_height(hits["table_foot"], .60)
     at_height(hits["table_foot"], .60+.74-.045)
+    at_height(hits["sofa"], .628+.399)
+    at_height(hits["coffee"], .628+.345)
+    at_height(hits["counter"], .60+.90)
+    at_height(hits["basin"], .60+.783)
+    assert not any(1.40<y<1.52 for y in hits["basin"]), hits["basin"]
+    at_height(hits["breakfast_bar"], .60+.988)
+    at_height(hits["wardrobe"], 3.32+2.0545)
+    for name in ("tea_chair_front","tea_chair_back"):
+        at_height(hits[name], .80+.4685)
     for name in ("landing_post_left","landing_post_right"):
         at_height(hits[name],3.32+.008)
         at_height(hits[name],3.32+.87)
@@ -126,9 +142,14 @@ def inspect_room_and_route(page):
     for name in ("socket_a", "socket_b"):
         at_height(hits[name], .16)
         at_height(hits[name], .16+.034)
-    monitor = page.evaluate("""()=>{const m=stage.kit.root.getObjectByName('weather-monitor');
-        m.geometry.computeBoundingBox();return m.geometry.boundingBox.getSize(stage.target.clone()).toArray()}""")
-    assert abs(monitor[0]-.522)<.001 and abs(monitor[1]-.294)<.001, monitor
+    desk = page.evaluate("""()=>{const root=stage.kit.root, m=root.getObjectByName('weather-monitor');
+        m.geometry.computeBoundingBox();const v=stage.target.clone();
+        return {size:m.geometry.boundingBox.getSize(v).toArray(),normal:m.getWorldDirection(v).toArray(),
+            chair:root.getObjectByName('desk-chair').getWorldPosition(v).z,
+            monitor:m.getWorldPosition(v).z,paper:stage.spec.trace}}""")
+    assert abs(desk["size"][0]-.522)<.001 and abs(desk["size"][1]-.294)<.001, desk
+    assert desk["normal"][2]<-.99 and desk["chair"]+.65<desk["monitor"], desk
+    assert abs(desk["paper"][0]-.24)<.001 and abs(desk["paper"][2]+1.67)<.001, desk
 
 
 def winter(page, quality):

@@ -1,10 +1,9 @@
 import * as T from "three";
-import {RoundedBoxGeometry} from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import {brass, cream, dark, wood, lamp, table, seat, cup, cloth, eaves, lampStand} from "./workshop.js";
+import {brass, cream, wood, lamp, table, cup, cloth, eaves, lampStand} from "./workshop.js";
 import {porcelain, cobalt, ink, ice, blueGlass, slidingFront, flightDeck, exoframe, weatherMast} from "./villa-shell.js";
 import {livingY, bedroomY, bedroomRoofY, houseStair, stairwell} from "./villa-plan.js";
+import {padded, livingSofa, wardrobe, kitchen} from "./villa-rooms.js";
 
-const padded = new RoundedBoxGeometry(1,1,1,2,.19);
 const linen = "#d6e2ec";
 
 // A pillowcase pinches together at its seam. The lower face is flattened
@@ -86,6 +85,8 @@ function monitorFace(k,desk,at,w,h) {
 function workstation(k) {
   // All heights are relative to the same floor and finished tabletop.
   const desk=k.group("writing-desk",[-.18,livingY,-1.55]);
+  // The occupant sits inland and looks out over the pool, past the monitor.
+  desk.rotation.y=Math.PI;
   const top=.74, w=1.46, d=.76, thick=.045;
   for(const x of [-.65,.65]) for(const z of [-.30,.30])
     k.box([x,(top-thick)/2,z],[.044,top-thick,.044],ink,"metal",desk);
@@ -96,6 +97,8 @@ function workstation(k) {
   k.box([cx,top+.112,cz],[.058,.19,.035],"#859aa5","metal",desk);
   k.part(padded,[cx,bezelY,cz],[.55,.323,.033],"#243440","dry",desk);
   monitorFace(k,desk,[cx,bezelY,cz+.0175],.522,.294);
+  for(let vent=0;vent<6;vent++)
+    k.box([cx+.106+vent*.020,bezelY+.081,cz-.017],[.009,.037,.003],"#617584","dry",desk);
   k.part(padded,[.08,top+.009,.119],[.34,.018,.128],"#374b5d","dry",desk);
   for(let row=0;row<4;row++) for(let key=0;key<12;key++)
     k.box([-.061+key*.026,top+.019,.077+row*.024],[.020,.006,.016],row%2?"#8496a4":"#718891","dry",desk);
@@ -104,7 +107,7 @@ function workstation(k) {
   k.beam([-.56,top+.027,-.22],[-.60,top+.39,-.23],.013,brass,"metal",desk);
   k.beam([-.60,top+.39,-.23],[-.43,top+.34,-.15],.012,brass,"metal",desk);
   k.part("cone",[-.43,top+.31,-.15],[.116,.079,.116],lamp,"glow",desk);
-  if(!k.low) k.point([desk.position.x-.43,livingY+top+.26,desk.position.z-.15],3.9);
+  if(!k.low) k.point(desk.localToWorld(new T.Vector3(-.43,top+.26,-.15)).toArray(),3.9);
   const chair=k.group("desk-chair",[.27,0,.81],desk);
   chair.rotation.y=-.24;
   k.part(padded,[0,.45,0],[.46,.066,.44],cobalt,"dry",chair);
@@ -117,7 +120,7 @@ function workstation(k) {
   }
   for(const x of [-.16,.16]) k.beam([x,.43,.15],[x,.79,.22],.017,ink,"metal",chair);
   k.part(padded,[0,.75,.195],[.43,.36,.067],"#7399b2","dry",chair,[-.14,0,0]);
-  return [desk.position.x-.42,livingY+top+.004,desk.position.z+.12];
+  return desk.localToWorld(new T.Vector3(-.42,top+.004,.12)).toArray();
 }
 
 function stairLantern(k) {
@@ -217,13 +220,14 @@ export function residence(k) {
   weatherMast(k,-3.53,bedroomRoofY+.145,-2.62);
   insideStair(k);
   bed(k);
+  wardrobe(k);
+  kitchen(k);
   const trace=workstation(k);
 
   k.box([-2.69,livingY+.014,-1.22],[2.44,.028,2.15],"#4d7099");
   const rugY=livingY+.028;
-  k.box([-2.84,rugY+.040,-1.93],[1.84,.08,.56],dark);
-  seat(k,-2.84,rugY,-1.93,2.10);
-  const coffee=table(k,-2.78,rugY,-.91,1.04,.53,.38);
+  livingSofa(k,-2.84,rugY,-1.93);
+  const coffee=table(k,-2.78,rugY,-.91,1.04,.53,.30);
   const mug=k.group("tea-on-coffee-table",[-2.47,coffee[1]-.010,-.92]);
   mug.scale.setScalar(.55);cup(k,0,0,0,mug);
   for(const side of [-1,1])
@@ -231,8 +235,6 @@ export function residence(k) {
   lampStand(k,-3.88,livingY,-.59,1.42);
   for(const x of [-2.97,-.15]) {
     k.box([x,2.92,-2.54],[1.40,.044,.18],lamp,"glow");
-    k.box([x,1.86,back+.094],[1.00,.64,.035],wood);
-    k.box([x,1.86,back+.114],[.89,.53,.016],"#98aba9");
   }
   k.point([-3.88,livingY+1.29,-.59],17);
   for(const [x,y,z,w] of [[1.02,2.91,.78,1.06],[-3.34,bedroomRoofY-.27,-.44,.91]])
