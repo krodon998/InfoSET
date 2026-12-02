@@ -243,6 +243,7 @@ fun ExtensionEmptyState(
     onAction: (() -> Unit)? = null,
     icon: ImageVector = HugeIcons.Package,
 ) {
+    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -250,7 +251,10 @@ fun ExtensionEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
-        Box(
+        if (paper) {
+            androidx.compose.material3.HorizontalDivider(Modifier.fillMaxWidth(.32f), color = MaterialTheme.colorScheme.outlineVariant)
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+        } else Box(
             modifier = Modifier
                 .size(96.dp)
                 .background(

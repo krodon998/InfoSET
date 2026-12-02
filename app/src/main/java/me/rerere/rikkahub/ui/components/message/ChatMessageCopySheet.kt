@@ -56,6 +56,7 @@ internal fun ChatMessageCopySheet(
     }
     val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
     var showRawStructure by remember { mutableStateOf(false) }
+    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -65,7 +66,7 @@ internal fun ChatMessageCopySheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(horizontal = if (paper) 22.dp else 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header
@@ -203,7 +204,7 @@ internal fun ChatMessageCopySheet(
                 }
                 if (showRawStructure) {
                     SelectionContainer {
-                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall)
+                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
                     }
                 }
             }

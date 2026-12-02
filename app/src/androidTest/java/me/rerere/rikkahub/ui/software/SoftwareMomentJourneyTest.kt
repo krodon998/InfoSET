@@ -328,7 +328,13 @@ internal fun androidx.compose.ui.test.junit4.ComposeTestRule.captureJourneyFrame
 // A Compose root excludes a platform Dialog window. Capture the complete window stack for menus.
 internal fun captureJourneyWindow(name: String) {
     if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
-    val image = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    try {
+        automation.waitForIdle(150, 1_500)
+    } catch (_: java.util.concurrent.TimeoutException) {
+        // An animated cursor can keep dispatching accessibility events.
+    }
+    val image = requireNotNull(automation.takeScreenshot())
     try {
         writeJourneyFrame(name, image)
     } finally {

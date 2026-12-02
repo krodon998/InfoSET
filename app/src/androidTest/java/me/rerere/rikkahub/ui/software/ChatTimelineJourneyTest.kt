@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -107,6 +109,7 @@ class ChatTimelineJourneyTest {
                     assertEquals(0, indexOf(oldStart))
                     assertEquals(-1, indexOf(oldStart - 1))
                     retryTop = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                    compose.captureJourneyFrame("chat-history-retry.png")
                     restorePage()
                     compose.onNode(retry).performClick()
                 }
@@ -195,23 +198,39 @@ class ChatTimelineJourneyTest {
             runBlocking { store.update { it.copy(providers = emptyList()) } }
             assertTrue(runBlocking { store.awaitLoaded() }.getChatModelOf(chat) == null)
             withPrimaryChat(chat) {
-                awaitNode(hasText(original.toText()))
-                compose.captureJourneyFrame("chat-timeline.png")
-                compose.onNode(hasText(original.toText())).performTouchInput { longClick() }
+                val bubble = hasText(original.toText())
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val edit = hasText(context.getString(me.rerere.rikkahub.R.string.edit))
-                awaitNode(edit)
+                fun back() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                fun openMenu() {
+                    awaitNode(bubble)
+                    compose.onNode(bubble).performTouchInput { longClick() }
+                    awaitNode(edit)
+                }
+                awaitNode(bubble)
+                compose.captureJourneyFrame("chat-timeline.png")
+                compose.onNode(bubble).performTouchInput { doubleClick() }
+                awaitNode(hasText("原始内容"))
+                captureJourneyWindow("chat-details.png")
+                compose.onNode(hasText("展开")).performScrollTo().performClick()
+                awaitNode(hasText("收起"))
+                captureJourneyWindow("chat-details-expanded.png")
+                back()
+                openMenu()
                 captureJourneyWindow("chat-menu.png")
+                compose.onNode(hasText("回应")).performClick()
+                awaitNode(hasText("💙"))
+                captureJourneyWindow("chat-reactions.png")
+                back()
+                openMenu()
                 compose.onNode(hasText("隐藏 / 删除")).performClick()
                 awaitNode(hasText("永久删除…"))
                 captureJourneyWindow("chat-hide-delete.png")
                 compose.onNode(hasText("永久删除…")).performClick()
                 awaitNode(hasText("永久删除这条消息？"))
                 captureJourneyWindow("chat-confirm.png")
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-                awaitNode(hasText(original.toText()))
-                compose.onNode(hasText(original.toText())).performTouchInput { longClick() }
-                awaitNode(edit)
+                compose.onNode(hasText("取消")).performClick()
+                openMenu()
                 compose.onNode(edit).performClick()
                 compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(corrected)
                 compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
@@ -298,24 +317,24 @@ class ChatTimelineJourneyTest {
                 val userX = requireNotNull(rowX(source.messageNodes.first()))
                 val assistantX = requireNotNull(rowX(source.messageNodes.last()))
                 val mode = if (software) "SET" else "OS"
-                compose.captureJourneyFrame("CHAT-013-$mode-start.png")
+                captureJourneyWindow("CHAT-013-$mode-start.png")
                 compose.mainClock.autoAdvance = false
                 try {
                     compose.onNode(start).performClick()
                     advanceUntil("both speakers leave in opposite directions") {
                         val u = rowX(source.messageNodes.first())
                         val a = rowX(source.messageNodes.last())
-                        u != null && a != null && u > userX + 1 && a < assistantX - 1
+                        u != null && a != null && u > userX + barBounds.width * .08f && a < assistantX - 1
                     }
-                    compose.captureJourneyFrame("CHAT-013-$mode-leaving.png")
+                    captureJourneyWindow("CHAT-013-$mode-leaving.png")
                     assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
                     assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                     advanceUntil("target route enters from both edges") {
                         val u = rowX(destination.messageNodes.first())
                         val a = rowX(destination.messageNodes.last())
-                        u != null && a != null && u > userX + 1 && a < assistantX - 1 && rowX(source.messageNodes.first()) == null
+                        u != null && a != null && u - userX in 1f..(barBounds.width * .16f) && a < assistantX - 1 && rowX(source.messageNodes.first()) == null
                     }
-                    compose.captureJourneyFrame("CHAT-013-$mode-entering.png")
+                    captureJourneyWindow("CHAT-013-$mode-entering.png")
                     assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
                     assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 } finally {
@@ -324,7 +343,7 @@ class ChatTimelineJourneyTest {
                 awaitNode(back)
                 compose.onNode(title and hasText(fork.title)).assertIsDisplayed()
                 compose.onNode(hasText("支路的后续")).assertIsDisplayed()
-                compose.captureJourneyFrame("CHAT-013-$mode-arrived.png")
+                captureJourneyWindow("CHAT-013-$mode-arrived.png")
                 compose.onNode(hasText("原路的后续")).assertDoesNotExist()
                 assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 compose.onNode(hasText("原路草稿")).assertDoesNotExist()

@@ -1,6 +1,14 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -91,6 +99,7 @@ internal fun MemoryStarMap(
         var widthPx by remember { mutableIntStateOf(0) }
         var heightPx by remember { mutableIntStateOf(0) }
         var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+        var selectedGalaxy by rememberSaveable { mutableStateOf<String?>(null) }
         var editingId by remember { mutableStateOf<String?>(null) }
         var editTopic by remember { mutableStateOf("") }
         var editStatement by remember { mutableStateOf("") }
@@ -190,6 +199,15 @@ internal fun MemoryStarMap(
             }
         }
         val selected = remember(atoms, selectedId) { atoms.firstOrNull { it.id == selectedId } }
+        val focusStar = projected.firstOrNull { it.atom.id == selectedId && it.galaxyId == selectedGalaxy }
+        val center = Offset(widthPx / 2f, heightPx / 2f)
+        val focusScale = if (focusStar == null) 1f else 1.18f
+        val focusDuration = if (Infoset.env.reducedMotion) 0 else 200
+        val scale by animateFloatAsState(focusScale, tween(focusDuration), label = "memory focus scale")
+        val pan by animateOffsetAsState(
+            focusStar?.let { (center - it.center) * focusScale } ?: Offset.Zero,
+            tween(focusDuration), label = "memory focus position",
+        )
         val editing = remember(atoms, editingId) { atoms.firstOrNull { it.id == editingId } }
 
         editing?.let { atom ->
@@ -289,6 +307,7 @@ internal fun MemoryStarMap(
                     Modifier
                         .fillMaxWidth()
                         .height(310.dp)
+                        .clipToBounds()
                         .onSizeChanged {
                             widthPx = it.width
                             heightPx = it.height
@@ -305,16 +324,22 @@ internal fun MemoryStarMap(
                         }
                         .pointerInput(projected) {
                             detectTapGestures { point ->
-                                selectedId = projected
+                                val chartPoint = center + (point - center - pan) / scale
+                                val hit = projected
                                     .asReversed()
-                                    .filter { star -> (star.center - point).getDistance() <= maxOf(18f, star.radius * 2.2f) }
-                                    .minByOrNull { star -> (star.center - point).getDistance() }
-                                    ?.atom
-                                    ?.id
+                                    .filter { star -> (star.center - chartPoint).getDistance() <= maxOf(18f, star.radius * 2.2f) }
+                                    .minByOrNull { star -> (star.center - chartPoint).getDistance() }
+                                selectedGalaxy = hit?.galaxyId
+                                selectedId = hit?.atom?.id
                             }
                         }
                 ) {
-                    Canvas(Modifier.matchParentSize()) {
+                    Canvas(Modifier.matchParentSize().graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = pan.x
+                        translationY = pan.y
+                    }) {
                         val center = Offset(size.width / 2f, size.height / 2f)
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -460,73 +485,80 @@ internal fun MemoryStarMap(
                 }
             }
 
-            selected?.let { atom ->
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(p.sheet)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Mono(atom.topic?.takeIf { it.isNotBlank() } ?: "UNASSIGNED ATOM", color = if (atom.pinned) p.gold else p.accent)
-                    IText(atom.statement, t.body)
-                    val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
-                    Mono(counters, micro = true)
-                    atom.importance?.let { importance ->
-                        Mono("重要性 ${"%.2f".format(importance.coerceIn(0.0, 1.0))}", micro = true)
-                    }
-                    atom.occurredAt?.let { occurred ->
-                        Mono(
-                            "发生于 " + Instant.ofEpochMilli(occurred).atZone(zone).toLocalDate().toString(),
-                            micro = true,
-                        )
-                    } ?: Mono("发生时间未知", micro = true)
-                    atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
-                        IText("来源 · $source", t.bodySmall)
-                    }
-                    atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
-                        IText(excerpt, t.bodySmall, maxLines = 3)
-                    }
-                    atom.sourceRef
-                        ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
-                        ?.let { sourcePath ->
-                            QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
+            AnimatedVisibility(
+                visible = selected != null,
+                enter = fadeIn(tween(if (Infoset.env.reducedMotion) 0 else 140, delayMillis = focusDuration)),
+                exit = fadeOut(tween(0)),
+            ) {
+                selected?.let { atom ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(p.sheet)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Mono(atom.topic?.takeIf { it.isNotBlank() } ?: "UNASSIGNED ATOM", color = if (atom.pinned) p.gold else p.accent)
+                        IText(atom.statement, t.body)
+                        QuietAction("返回星图", { selectedId = null })
+                        val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
+                        Mono(counters, micro = true)
+                        atom.importance?.let { importance ->
+                            Mono("重要性 ${"%.2f".format(importance.coerceIn(0.0, 1.0))}", micro = true)
                         }
-                    atom.sourceRef
-                        ?.takeIf {
-                            atom.sourceKind == "CHAT" &&
-                                atom.state != MemoryAtomState.TOMBSTONED &&
-                                it.isNotBlank()
+                        atom.occurredAt?.let { occurred ->
+                            Mono(
+                                "发生于 " + Instant.ofEpochMilli(occurred).atZone(zone).toLocalDate().toString(),
+                                micro = true,
+                            )
+                        } ?: Mono("发生时间未知", micro = true)
+                        atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
+                            IText("来源 · $source", t.bodySmall)
                         }
-                        ?.let { source ->
-                            val conversationId = source.substringBefore('#')
-                            val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
-                            QuietAction("回到来源消息", { onOpenChatSource(conversationId, messageId) })
+                        atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
+                            IText(excerpt, t.bodySmall, maxLines = 3)
                         }
-                    if (atom.state != MemoryAtomState.TOMBSTONED) {
-                        MemoryGalaxyMembershipEditor(
-                            memoryId = memoryId,
-                            atom = atom,
-                        )
-                    }
-                    if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
-                        QuietAction(
-                            "编辑星星",
-                            {
-                                editingId = atom.id
-                                editTopic = atom.topic.orEmpty()
-                                editStatement = atom.statement
-                                editDate = atom.occurredAt
-                                    ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-                            },
-                        )
-                        QuietAction(
-                            "删除星星",
-                            {
-                                onDeleteAtom(atom)
-                                selectedId = null
-                            },
-                        )
+                        atom.sourceRef
+                            ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
+                            ?.let { sourcePath ->
+                                QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
+                            }
+                        atom.sourceRef
+                            ?.takeIf {
+                                atom.sourceKind == "CHAT" &&
+                                    atom.state != MemoryAtomState.TOMBSTONED &&
+                                    it.isNotBlank()
+                            }
+                            ?.let { source ->
+                                val conversationId = source.substringBefore('#')
+                                val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
+                                QuietAction("回到来源消息", { onOpenChatSource(conversationId, messageId) })
+                            }
+                        if (atom.state != MemoryAtomState.TOMBSTONED) {
+                            MemoryGalaxyMembershipEditor(
+                                memoryId = memoryId,
+                                atom = atom,
+                            )
+                        }
+                        if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
+                            QuietAction(
+                                "编辑星星",
+                                {
+                                    editingId = atom.id
+                                    editTopic = atom.topic.orEmpty()
+                                    editStatement = atom.statement
+                                    editDate = atom.occurredAt
+                                        ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                                },
+                            )
+                            QuietAction(
+                                "删除星星",
+                                {
+                                    onDeleteAtom(atom)
+                                    selectedId = null
+                                },
+                            )
+                        }
                     }
                 }
             }

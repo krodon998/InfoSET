@@ -8,11 +8,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import me.rerere.rikkahub.utils.getActivity
 import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetFonts
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
@@ -56,9 +61,37 @@ internal fun SoftwareRouteTheme(
     bold: Boolean,
     content: @Composable () -> Unit,
 ) {
-    val night = LocalDarkMode.current || (enabled && observation)
+    val outerDark = LocalDarkMode.current
+    val night = outerDark || (enabled && observation)
     val palette = if (night) NightPalette else DayPalette
-    val colors = remember(palette) { palette.controlColors() }
+    val inherited = MaterialTheme.colorScheme
+    val colors = remember(palette, inherited, outerDark, observation) {
+        val controls = palette.controlColors()
+        // The instrument keeps its cobalt identity. Appearance preferences still tint adjustable controls.
+        if (observation && !outerDark) controls else controls.copy(
+            secondary = inherited.secondary,
+            onSecondary = inherited.onSecondary,
+            secondaryContainer = lerp(palette.ice, inherited.secondaryContainer, .36f),
+            onSecondaryContainer = palette.ink,
+            background = if (outerDark && inherited.background == Color.Black) Color.Black else palette.base,
+            surface = if (outerDark && inherited.surface == Color.Black) Color.Black else palette.base,
+        )
+    }
+    val view = LocalView.current
+    if (enabled && observation && !outerDark && !view.isInEditMode) {
+        val window = view.context.getActivity()?.window
+        DisposableEffect(window, view) {
+            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+            val status = controller?.isAppearanceLightStatusBars
+            val navigation = controller?.isAppearanceLightNavigationBars
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+            onDispose {
+                if (status != null) controller?.isAppearanceLightStatusBars = status
+                if (navigation != null) controller?.isAppearanceLightNavigationBars = navigation
+            }
+        }
+    }
     val parentType = MaterialTheme.typography
     val type = remember(parentType, bold) {
         val t = InfosetType(InfosetFonts(), Color.Unspecified, Color.Unspecified, Color.Unspecified, Color.Unspecified)
