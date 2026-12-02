@@ -6,48 +6,14 @@ permissions:
   actions: read
   contents: read
 jobs:
-  start:
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: read
-    outputs:
-      run: ${{ steps.build.outputs.run }}
-      number: ${{ steps.build.outputs.number }}
-    steps:
-      - name: Start the signed build at the isolated candidate commit
-        id: build
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_SHA: dd193e728fc30a23dc11ddd922986cbbb0c024c7
-        run: |
-          set -euo pipefail
-          branch=preview/vivo-context-final
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)" = "$CANDIDATE_SHA"
-          find_run() { gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" -f branch="$branch" -f event=workflow_dispatch -f head_sha="$CANDIDATE_SHA" -F per_page=5 --jq '.workflow_runs[0].id // empty'; }
-          run=$(find_run)
-          if [[ -z "$run" ]]; then gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref "$branch" -f tests_only=false; fi
-          for attempt in {1..40}; do
-            run=$(find_run)
-            if [[ -n "$run" ]]; then break; fi
-            sleep 3
-          done
-          test -n "$run"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          number=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .run_number)
-          echo "number=$number" >> "$GITHUB_OUTPUT"
-          echo "Build #$number: $run"
-
   upgrade:
-    needs: start
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_RUN: "46863918721"
-      CANDIDATE_RUN: ${{ needs.start.outputs.run }}
-      EXPECTED_RUN_NUMBER: ${{ needs.start.outputs.number }}
-      CANDIDATE_SHA: dd193e728fc30a23dc11ddd922986cbbb0c024c7
+      CANDIDATE_RUN: "46897804353"
+      CANDIDATE_SHA: 8d69d66a890822615b95fb0dd00c3bdce96677b6
     steps:
       - uses: actions/checkout@v4
       - name: Retrieve the signed preview artifacts from the two pinned builds
@@ -97,28 +63,25 @@ jobs:
           retention-days: 7
 
   recall:
-    needs: start
-    env:
-      CANDIDATE_RUN: ${{ needs.start.outputs.run }}
     name: Verify the two API requests and the source link
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dd193e728fc30a23dc11ddd922986cbbb0c024c7
+          ref: 8d69d66a890822615b95fb0dd00c3bdce96677b6
       - name: Retrieve the exact candidate test APKs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)" = "$(git rev-parse HEAD)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46897804353" --jq .head_sha)" = "$(git rev-parse HEAD)"
           for attempt in {1..100}; do
-            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?name=debug-instrumentation-apks" --jq .total_count)
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46897804353/artifacts?name=debug-instrumentation-apks" --jq .total_count)
             if [[ "$count" -gt 0 ]]; then break; fi
             sleep 12
           done
-          gh run download $CANDIDATE_RUN -R "$GITHUB_REPOSITORY" -n debug-instrumentation-apks -D device-apks
+          gh run download 46897804353 -R "$GITHUB_REPOSITORY" -n debug-instrumentation-apks -D device-apks
       - name: Prepare display and virtualization
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -138,7 +101,12 @@ jobs:
           emulator-build: 13610412
           emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -feature -Vulkan
           disable-animations: true
-          script: bash scripts/run-set-journey.sh context-recall
+          script: |
+            bash scripts/run-set-journey.sh context-recall
+            adb shell pm clear com.infoset.app.debug
+            timeout 8m adb shell am instrument -w -r -e class me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -e captureSoftwareHome true com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner > journey-results/memory-suite.txt
+            grep -F 'OK (86 tests)' journey-results/memory-suite.txt
+            test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0' journey-results/memory-suite.txt)" = 86
       - uses: actions/upload-artifact@v4
         if: always()
         with:

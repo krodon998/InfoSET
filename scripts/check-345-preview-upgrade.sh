@@ -25,8 +25,8 @@ identity > after.txt
 diff -u before.txt after.txt
 adb shell dumpsys package "$pkg" | tr -d '\r' > upgraded-package.txt
 grep -E 'versionCode=|versionName=|primaryCpuAbi=' upgraded-package.txt
-grep -F "versionName=0.1.0-preview.$EXPECTED_RUN_NUMBER" upgraded-package.txt
-grep -F 'versionCode=898109755' upgraded-package.txt
+grep -F 'versionName=0.1.0-preview.361' upgraded-package.txt
+grep -F 'versionCode=898110006' upgraded-package.txt
 if [[ "$candidate" == arm ]]; then grep -F 'primaryCpuAbi=arm64-v8a' upgraded-package.txt; fi
 adb shell am start -W -n "$pkg/me.rerere.rikkahub.RouteActivity" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER | tee activity.txt
 grep -F 'Status: ok' activity.txt
