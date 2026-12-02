@@ -1,8 +1,9 @@
 import * as T from "three";
-import {brass, cream, wood, lamp, table, cup, cloth, eaves, lampStand} from "./workshop.js";
+import {brass, cream, wood, lamp, table, cup, cloth, eaves, lampStand, panes} from "./workshop.js";
 import {porcelain, cobalt, ink, ice, blueGlass, slidingFront, flightDeck, exoframe, weatherMast} from "./villa-shell.js";
 import {livingY, bedroomY, bedroomRoofY, houseStair, stairwell} from "./villa-plan.js";
 import {padded, livingSofa, wardrobe, kitchen} from "./villa-rooms.js";
+import {boxBesideCellar, basementEntry} from "./villa-cellar.js";
 
 const linen = "#d6e2ec";
 
@@ -185,13 +186,21 @@ function insideStair(k) {
 
 export function residence(k) {
   const front=1.04, back=-4.46, left=-4.35, right=3.54;
-  k.box([-.41,livingY-.20,-1.61],[8.04,.40,5.65],porcelain,"enamel");
+  boxBesideCellar(k,[-.41,livingY-.20,-1.61],[8.04,.40,5.65],porcelain,"enamel");
   k.box([-.42,livingY-.08,1.46],[8.19,.16,1.00],"#6b8193","wet");
   for(let i=0;i<27;i++) k.box([-4.39+i*.31,livingY+.002,1.48],[.008,.005,.9],"#495f6b","dry");
-  for(const [a,b] of [[left,-.06],[.94,right]])
+  for(const [a,b] of [[left,-.06],[.94,1.37],[3.27,right]])
     k.box([(a+b)/2,1.78,back],[b-a,2.36,.16],"#b6c4d0");
   k.box([.44,2.76,back],[1,.40,.16],"#b6c4d0");
-  k.box([left,1.78,-2.79],[.14,2.36,3.35],porcelain);
+  // Daylight reaches the half-landing through the rear stair-hall window.
+  k.box([2.32,livingY+.21,back],[1.90,.42,.16],"#b6c4d0");
+  panes(k,[2.32,livingY+.42,back],1.90,1.94,Math.PI,k.root,"#94b9c8",!k.climate.snow);
+  // A west-facing window above the breakfast bar lights the cooking aisle.
+  for(const [a,b] of [[-4.465,-3.99],[-2.16,-1.115]])
+    k.box([left,1.78,(a+b)/2],[.14,2.36,b-a],porcelain);
+  k.box([left,livingY+.50,-3.075],[.14,1,1.83],porcelain);
+  k.box([left,2.86,-3.075],[.14,.20,1.83],porcelain);
+  panes(k,[left,livingY+1,-3.075],1.83,1.16,-Math.PI/2,k.root,"#94b9c8",!k.climate.snow);
   blueGlass(k,[left,livingY,-.03],2.03,2.34,-Math.PI/2);
   blueGlass(k,[right,livingY,(front+back)/2],front-back,2.34,Math.PI/2);
   slidingFront(k,left,right,1.04,1.36,livingY,front,2.34);
@@ -219,6 +228,7 @@ export function residence(k) {
   exoframe(k,-1.59,bedroomY,-2.10,4.95,upperHeight,4.30);
   weatherMast(k,-3.53,bedroomRoofY+.145,-2.62);
   insideStair(k);
+  basementEntry(k);
   bed(k);
   wardrobe(k);
   kitchen(k);

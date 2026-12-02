@@ -100,10 +100,11 @@ export function villa(k) {
   k.box([.44,.39,-4.90],[1.26,.42,.57],"#91a0a7","dry");
   k.box([.44,.25,-5.31],[1.26,.25,.28],"#95a8ac","dry");
   for(let i=0;i<9;i++) {
-    if(i===4 || i===5) continue;
+    if(i>=4 && i<=6) continue;
     const x=-7.72+i*1.78,z=-5.49+.16*Math.sin(i*2.4);
     cedar(k,x,.37,z,2.65+1.50*fract(i*.61+.32),i);
   }
+  cedar(k,-6.73,.19,-3.77,3.44,6);
   const trace=residence(k);
   serviceWall(k);
   weatherOnVilla(k);

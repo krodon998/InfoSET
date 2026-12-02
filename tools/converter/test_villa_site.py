@@ -77,6 +77,8 @@ def inspect_room_and_route(page):
         "study_aisle": [6.78,-.58],
         "landing_post_left": [1.80,-3.36], "landing_post_right": [2.78,-3.36],
         "landing": [2.29,-3.49], "bedroom_door": [.82,-3.58],
+        "rear_hall": [1.06,-3.85], "cellar_entry": [2.29,-3.47],
+        "cellar_landing": [2.29,-.80], "cellar_door": [2.29,-.37],
         "veranda": [3.55,1.52], "passage1": [3.96,1.52],
         "passage2": [4.55,1.52], "passage3": [5.17,1.52],
         "porch": [6.78,1.82], "path": [6.82,3.57],
@@ -86,12 +88,20 @@ def inspect_room_and_route(page):
     }
     levels = {"landing":3.32,"bedroom_door":3.32,"veranda":.60,
               "passage1":.60,"passage2":.70,"passage3":.80,"porch":.80,"path":.16,
-              "cook_aisle":.60,"closet_aisle":3.32,"bedroom_turn":3.32,"study_aisle":.80}
+              "cook_aisle":.60,"closet_aisle":3.32,"bedroom_turn":3.32,"study_aisle":.80,
+              "rear_hall":.60,"cellar_entry":.60,"cellar_landing":-.84}
     for i in range(14):
         for j, offset in enumerate((-.27, .27)):
             name = f"house_stair_{i}_{j}"
             samples[name] = [2.29+offset, .56-(i+.5)*.27]
             levels[name] = .60+(i+1)*(3.32-.60)/15
+    # Walk down the opposite way in the same stairwell. A solid slab,
+    # forgotten paver or low stringer anywhere in this path is a regression.
+    for i in range(7):
+        for j, offset in enumerate((-.32, 0, .32)):
+            name = f"cellar_step_{i}_{j}"
+            samples[name] = [2.29+offset, -3.22+(i+.5)*.27]
+            levels[name] = .60-(i+1)*.18
     for i in range(3):
         for j, x in enumerate((6.40, 7.10)):
             name = f"garden_stair_{i}_{j}"
@@ -103,6 +113,12 @@ def inspect_room_and_route(page):
             walkable(hits[name], level)
         except AssertionError as error:
             raise AssertionError((name, error)) from error
+    for name,level in levels.items():
+        if name.startswith("cellar"):
+            above=min(y for y in hits[name] if y>level+.055)
+            assert above-level>1.99, (name,level,above)
+    at_height(hits["cellar_door"], -.84+.979+.974)
+    assert page.evaluate("!!stage.kit.root.getObjectByName('cellar-level-marker')")
     for side in ("pillow_left", "pillow_right"):
         for level in [3.32+.43, 3.32+.45, 3.32+.58]:
             at_height(hits[side], level)

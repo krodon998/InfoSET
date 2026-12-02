@@ -5,6 +5,7 @@ import {flightDeck, exoframe, blueGlass, slidingFront, porcelain, cobalt, ink, i
 
 import {libraryDrain} from "./villa-weather.js";
 import {studyTeaTable} from "./villa-rooms.js";
+import {boxBesideCellar} from "./villa-cellar.js";
 import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY} from "./villa-plan.js";
 
 const slate = ["#697f9c", "#879cb6", "#a1b8cc", "#748eaa"];
@@ -13,21 +14,24 @@ const amber = "#ffb259";
 const tau = Math.PI*2;
 const gust = t => .56+.24*Math.sin(1.88*t-.4)+.15*Math.sin(3.71*t+.6);
 
-function flagstones(k,x,z,w,d,y,cols,rows) {
+function flagstones(k,x,z,w,d,y,cols,rows,cellar=false) {
   const pitch=w/cols, depth=d/rows;
   const bottom=-.063,top=y-.029;
-  k.box([x,(top+bottom)/2,z],[w,top-bottom,d],"#303f42","wet");
+  const stone=cellar ? (at,size,tint)=>boxBesideCellar(k,at,size,tint,"wet")
+    : (at,size,tint)=>k.box(at,size,tint,"wet");
+  stone([x,(top+bottom)/2,z],[w,top-bottom,d],"#303f42");
   for(let row=0;row<rows;row++) {
     const offset=row%2 ? -.5 : 0;
     for(let col=0;col<cols+(row%2);col++) {
       const left=Math.max(0,col+offset), right=Math.min(cols,col+offset+1);
-      k.box([x-w/2+(left+right)*pitch/2,y,z-d/2+(row+.5)*depth],
-        [(right-left)*pitch-.026,.065,depth-.028],slate[(col*7+row*3)%4],"wet");
+      stone([x-w/2+(left+right)*pitch/2,y,z-d/2+(row+.5)*depth],
+        [(right-left)*pitch-.026,.065,depth-.028],slate[(col*7+row*3)%4]);
     }
   }
 }
-function plinth(k,x,z,w,d) {
-  k.box([x,-.59,z],[w,1.06,d],"#415156","wet");
+function plinth(k,x,z,w,d,cellar=false) {
+  if(cellar) boxBesideCellar(k,[x,-.59,z],[w,1.06,d],"#415156","wet");
+  else k.box([x,-.59,z],[w,1.06,d],"#415156","wet");
   k.box([x,-1.14,z],[w,.12,d],"#273c44","metal");
 }
 function bollard(k,x,y,z,height=.86) {
@@ -238,7 +242,7 @@ function courtBench(k) {
 export function rainCourt(k) {
   // The outer four banks and the exposed pool window all share one square
   // footprint. No opaque plinth crosses the water section at the front edge.
-  plinth(k,.35,-1.46,17.8,6.38);
+  plinth(k,.35,-1.46,17.8,6.38,true);
   // Planting and paths extend past the three inhabited wings. Their footprint
   // also sets the height of the cubic cut, including real air above the roofs.
   plinth(k,.35,-6.025,23.30,2.75);
@@ -265,7 +269,8 @@ export function rainCourt(k) {
   }
   for(let i=0;i<6;i++){
     const x=-10.06+i*3.74;
-    cedar(k,x,.05,-6.20+.26*Math.sin(i),3.46+.86*fract(i*.61+.2),i+.37);
+    // Leave a gap in the planting opposite the rear stair window.
+    cedar(k,x-(i===3?1.95:0),.05,-6.20+.26*Math.sin(i),3.46+.86*fract(i*.61+.2),i+.37);
     k.slab([x,.07,-5.19],[3.5,.13,.82],"#677d87");
   }
   // Two recliners under the side gallery, over the exposed front water section.
@@ -298,7 +303,7 @@ export function rainCourt(k) {
   // One finished pavement meets the garden stair, ladder sockets and pergola.
   flagstones(k,6.17,8.81,6.16,14.15,pavingY-.0325,7,16);
   flagstones(k,-7.60,7.42,1.81,11.37,pavingY-.0325,2,14);
-  flagstones(k,.35,-1.44,17.68,6.24,.025,15,6);
+  flagstones(k,.35,-1.44,17.68,6.24,.025,15,6,true);
   for(const [x,z] of [[-7.68,2.53],[-7.68,7.77],[-7.68,12.43],[4.91,4.83],[4.91,9.70],[8.43,12.28]]) bollard(k,x,pavingY,z);
   gardenStair(k);
   poolAccess(k);
