@@ -38,18 +38,26 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.model.BranchEndpoint
 import me.rerere.rikkahub.data.model.BranchSwitch
 import me.rerere.rikkahub.ui.components.message.chatBubbleShape
+import me.rerere.rikkahub.ui.hooks.ChatInputState
 import kotlin.uuid.Uuid
 
 /** Unsent drafts stay with their route, in memory, for the lifetime of the chat host. */
 internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
-    private val drafts = mutableMapOf<Uuid, me.rerere.rikkahub.ui.hooks.ChatInputState>()
+    private val drafts = mutableMapOf<Uuid, ChatInputState>()
+    private var keyboardTarget: Uuid? = null
 
-    fun leave(id: Uuid, input: me.rerere.rikkahub.ui.hooks.ChatInputState) {
+    fun leave(id: Uuid, input: ChatInputState, resumeTypingIn: Uuid?) {
+        keyboardTarget = resumeTypingIn
         if (!input.isEmpty() || input.isEditing() || input.replyReference != null) drafts[id] = input
         else drafts.remove(id)
     }
 
-    fun take(id: Uuid) = drafts.remove(id)
+    fun enter(id: Uuid, current: ChatInputState): ChatInputState {
+        val input = drafts.remove(id) ?: current
+        input.resumeTypingOnAttach = keyboardTarget == id
+        keyboardTarget = null
+        return input
+    }
 }
 
 internal class ChatBranchUi(

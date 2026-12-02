@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
@@ -156,9 +159,9 @@ fun ChatPage(
     val branchDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
         viewModelStoreOwner = LocalContext.current as ComponentActivity,
     )
+    val view = LocalView.current
     val inputState = remember(vm) {
-        branchDrafts.take(id)?.let { vm.inputState = it }
-        vm.inputState
+        branchDrafts.enter(id, vm.inputState).also { vm.inputState = it }
     }
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
@@ -206,10 +209,12 @@ fun ChatPage(
                     if (repository.hasBranchTarget(conversation.assistantId, next)) {
                         val offset = chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node }?.offset ?: 0
                         slide.animateTo(1f, tween(180))
+                        val resumeTyping = inputState.composerFocused &&
+                            ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
                             id = next.conversationId.toString(), nodeId = next.nodeId.toString(), branchOffset = offset,
                         ))
-                        if (switched) branchDrafts.leave(id, inputState)
+                        if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
                     }
                 } finally {
                     if (!switched) {

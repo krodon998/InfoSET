@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -225,7 +226,7 @@ class ChatTimelineJourneyTest {
     @Test
     fun osForkRoundTrip() = checkForkRoundTrip(software = false)
 
-    private fun awaitInputWithOpenKeyboard(scenario: ActivityScenario<RouteActivity>): Rect {
+    private fun awaitSettledInput(scenario: ActivityScenario<RouteActivity>, keyboardOpen: Boolean): Rect {
         val input = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
         var lastBounds: Rect? = null
         var lastImeHeight = 0
@@ -240,10 +241,10 @@ class ChatTimelineJourneyTest {
             }
             val bounds = input.fetchSemanticsNode().boundsInRoot
             val now = SystemClock.uptimeMillis()
-            if (imeHeight == 0 || imeHeight != lastImeHeight || bounds != lastBounds) stableSince = now
+            if (imeHeight != lastImeHeight || bounds != lastBounds) stableSince = now
             lastImeHeight = imeHeight
             lastBounds = bounds
-            imeHeight > 0 && bounds.height > 0f && now - stableSince >= 350
+            (imeHeight > 0) == keyboardOpen && bounds.height > 0f && now - stableSince >= 350
         }
         Log.i("ChatHistory", "Keyboard settled at ${lastImeHeight}px; composer at $lastBounds")
         return requireNotNull(lastBounds)
@@ -268,7 +269,7 @@ class ChatTimelineJourneyTest {
                 val title = hasTestTag("chat.branch.title")
                 awaitNode(start)
                 compose.onNode(input, useUnmergedTree = true).performClick().performTextReplacement("原路草稿")
-                val inputBounds = awaitInputWithOpenKeyboard(scenario)
+                val inputBounds = awaitSettledInput(scenario, keyboardOpen = true)
                 val bar = compose.onNode(hasTestTag("chat.topbar"), useUnmergedTree = true)
                 val barBounds = bar.fetchSemanticsNode().boundsInRoot
                 compose.onNode(title and hasText(source.title)).assertIsDisplayed()
@@ -302,6 +303,8 @@ class ChatTimelineJourneyTest {
                         val a = rowX(destination.messageNodes.last())
                         u != null && a != null && u > userX + 1 && a < assistantX - 1 && rowX(source.messageNodes.first()) == null
                     }
+                    assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
+                    assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 } finally {
                     compose.mainClock.autoAdvance = true
                 }
@@ -312,11 +315,18 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText("原路的后续")).assertDoesNotExist()
                 assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 compose.onNode(hasText("原路草稿")).assertDoesNotExist()
+                assertEquals(inputBounds, awaitSettledInput(scenario, keyboardOpen = true))
+                scenario.onActivity { activity ->
+                    WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                        .hide(WindowInsetsCompat.Type.ime())
+                }
+                val closedBounds = awaitSettledInput(scenario, keyboardOpen = false)
                 compose.onNode(back).performClick()
                 awaitNode(start)
                 compose.onNode(hasText("原路的后续")).assertIsDisplayed()
                 compose.onNode(hasText("支路的后续")).assertDoesNotExist()
                 compose.onNode(hasText("原路草稿")).assertExists()
+                assertEquals(closedBounds, awaitSettledInput(scenario, keyboardOpen = false))
                 runBlocking {
                     for (saved in listOf(source, destination)) {
                         val actual = requireNotNull(repo.getConversationById(saved.id))
