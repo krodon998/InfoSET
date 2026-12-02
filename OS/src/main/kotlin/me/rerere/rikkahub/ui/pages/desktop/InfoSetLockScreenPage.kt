@@ -220,12 +220,9 @@ fun InfoSetLockScreenPage(
     if (!view.isInEditMode && activity != null) {
         DisposableEffect(view, activity) {
             val controller = WindowCompat.getInsetsController(activity.window, view)
-            val previousLightStatusBars = controller.isAppearanceLightStatusBars
             val previousLightNavigationBars = controller.isAppearanceLightNavigationBars
-            controller.isAppearanceLightStatusBars = true
             controller.isAppearanceLightNavigationBars = true
             onDispose {
-                controller.isAppearanceLightStatusBars = previousLightStatusBars
                 controller.isAppearanceLightNavigationBars = previousLightNavigationBars
             }
         }

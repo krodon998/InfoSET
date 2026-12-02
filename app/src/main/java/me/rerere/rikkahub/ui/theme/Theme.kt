@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.ui.hooks.rememberAmoledDarkMode
 import me.rerere.rikkahub.ui.hooks.rememberCurrentColorMode
 import me.rerere.rikkahub.ui.hooks.rememberUserSettingsState
@@ -111,15 +112,16 @@ fun RikkahubTheme(
         DisposableEffect(view, activity, darkTheme) {
             val window = activity.window
             val controller = WindowCompat.getInsetsController(window, view)
-            val previousLightStatusBars = controller.isAppearanceLightStatusBars
+            // RouteActivity follows its active route; nested themes must not restore an outgoing route's flags.
+            val previousLightStatusBars = if (activity is RouteActivity) null else controller.isAppearanceLightStatusBars
             val previousLightNavigationBars = controller.isAppearanceLightNavigationBars
             controller.apply {
-                isAppearanceLightStatusBars = !darkTheme
+                if (previousLightStatusBars != null) isAppearanceLightStatusBars = !darkTheme
                 isAppearanceLightNavigationBars = !darkTheme
             }
             onDispose {
                 // 嵌套主题（如终端的深色主题）退出时恢复原有系统栏图标颜色。
-                controller.isAppearanceLightStatusBars = previousLightStatusBars
+                if (previousLightStatusBars != null) controller.isAppearanceLightStatusBars = previousLightStatusBars
                 controller.isAppearanceLightNavigationBars = previousLightNavigationBars
             }
         }

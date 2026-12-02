@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.software
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -48,6 +50,50 @@ class SoftwareVisualSettingsTest {
     }
 
     @Test fun settingsOne() = walkCatalog(0)
+    @Test fun statusBarFollowsAppearanceAndForegroundRoute() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("rikkahub.preferences", Context.MODE_PRIVATE)
+        val previous = prefs.getString("colorMode", null)
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            prefs.edit().putString("colorMode", "LIGHT").apply()
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                fun open(matcher: SemanticsMatcher) {
+                    waitFor(matcher)
+                    compose.onNode(matcher).performClick()
+                    compose.waitForIdle()
+                }
+                fun checkIcons(dark: Boolean) {
+                    compose.waitUntil(10_000) {
+                        var matches = false
+                        activity.onActivity {
+                            val controller = WindowCompat.getInsetsController(it.window, it.window.decorView)
+                            matches = controller.isAppearanceLightStatusBars == dark
+                        }
+                        matches
+                    }
+                }
+                open(hasText("打开 Infoset 软件"))
+                val home = hasTestTag("software.axis.home")
+                waitFor(home)
+                checkIcons(dark = true)
+                open(hasTestTag("software.axis.core"))
+                checkIcons(dark = false)
+                open(home)
+                checkIcons(dark = true)
+                prefs.edit().putString("colorMode", "DARK").apply()
+                checkIcons(dark = false)
+                captureJourneyWindow("home-dark-status-bar.png")
+                prefs.edit().putString("colorMode", "LIGHT").apply()
+                checkIcons(dark = true)
+                captureJourneyWindow("home-light-status-bar.png")
+            }
+        } finally {
+            prefs.edit().putString("colorMode", previous).apply()
+        }
+    }
+
     @Test fun settingsTwo() = walkCatalog(1)
     @Test fun settingsThree() = walkCatalog(2)
 

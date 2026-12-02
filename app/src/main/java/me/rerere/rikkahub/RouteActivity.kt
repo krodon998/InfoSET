@@ -4,10 +4,13 @@ import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +40,7 @@ import androidx.compose.material3.Text
 import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +59,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -189,6 +194,7 @@ import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.openUsageAccessSettings
@@ -233,8 +239,13 @@ class RouteActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private var darkStatusBarIcons: Boolean? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT) { resources ->
+            darkStatusBarIcons?.not() ?:
+                ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+        })
         disableNavigationBarContrast()
         super.onCreate(savedInstanceState)
         if (CrashHandler.hasCrashed(this)) {
@@ -427,9 +438,26 @@ class RouteActivity : ComponentActivity() {
             if (shellUnlocked) drainPendingIntents()
         }
 
-        val observation = when (backStack.lastOrNull()) {
+        val activeScreen = backStack.lastOrNull()
+        val observation = when (activeScreen) {
             Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
             else -> false
+        }
+        var lockFaceVisible by remember { mutableStateOf(false) }
+        val darkTheme = LocalDarkMode.current
+        val useDarkIcons = when {
+            activeScreen == Screen.LockScreen && lockFaceVisible -> true
+            inSet && observation -> false
+            activeScreen is Screen.WorkspaceTerminal && !settings.infoOsSettings.automaticAppearance -> false
+            else -> !darkTheme
+        }
+        // Only the foreground route owns the activity status bar, including during overlapping transitions.
+        SideEffect {
+            darkStatusBarIcons = useDarkIcons
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (controller.isAppearanceLightStatusBars != useDarkIcons) {
+                controller.isAppearanceLightStatusBars = useDarkIcons
+            }
         }
         val density = LocalDensity.current
         val nearOffset = with(density) { 10.dp.roundToPx() }
@@ -493,6 +521,10 @@ class RouteActivity : ComponentActivity() {
                                             holdHorizon = false
                                             openingEntry++
                                             opening = true
+                                        }
+                                        DisposableEffect(Unit) {
+                                            lockFaceVisible = true
+                                            onDispose { lockFaceVisible = false }
                                         }
                                         InfoSetLockScreenPage(
                                             infoOsSettings = settings.infoOsSettings,

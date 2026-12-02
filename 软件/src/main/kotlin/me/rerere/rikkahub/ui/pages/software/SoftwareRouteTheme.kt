@@ -82,12 +82,9 @@ internal fun SoftwareRouteTheme(
         val window = view.context.getActivity()?.window
         DisposableEffect(window, view) {
             val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-            val status = controller?.isAppearanceLightStatusBars
             val navigation = controller?.isAppearanceLightNavigationBars
-            controller?.isAppearanceLightStatusBars = false
             controller?.isAppearanceLightNavigationBars = false
             onDispose {
-                if (status != null) controller?.isAppearanceLightStatusBars = status
                 if (navigation != null) controller?.isAppearanceLightNavigationBars = navigation
             }
         }
