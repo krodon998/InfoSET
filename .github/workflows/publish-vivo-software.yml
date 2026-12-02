@@ -17,8 +17,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SOURCE: 43315ae588061981e9df977c43b7775006fc043c
       QA_RUN: "46949399272"
-      TESTS_ONLY_RUN: "46951458930"
-      TESTS_ONLY_SOURCE: 5940075b0cecea2534d0e307300bbbf4a49bb814
+      TESTS_ONLY_RUN: "46953171343"
+      TESTS_ONLY_SOURCE: b9d9b350e93e053cbb96116a9786a8d90995239c
       COLD_RUN: "46949260809"
       QA_HEAD: 2ce474ae13c42a0cdd6f69fd14e86b68d8db0bb4
       QA_BRANCH: qa/vivo-software-candidate-43315ae
@@ -51,56 +51,30 @@ jobs:
       - name: Wait for and verify the upgrade and focused journeys
         run: |
           set -euo pipefail
-          for attempt in {1..150}; do
-            gh api --paginate "repos/$GH_REPO/actions/runs/$QA_RUN/jobs?per_page=100" --jq '.jobs[] | {name, status, conclusion, id}' | jq -s . > jobs.json
-            finished=$(jq '[.[] | select(.name == "package" or .name == "upgrade" or (.name | startswith("Android 15 / "))) | select(.status == "completed")] | length' jobs.json)
-            test "$finished" = 8 && break
-            sleep 20
+          gh api "repos/$GH_REPO/actions/runs/$QA_RUN/jobs?per_page=100" --jq '.jobs' > jobs.json
+          for label in package upgrade 'Android 15 / entry' 'Android 15 / orbits' 'Android 15 / mail'; do
+            jq -e --arg name "$label" 'any(.[]; .name == $name and .conclusion == "success")' jobs.json
           done
-          jq -r '.[] | [.name,.status,.conclusion,.id] | @tsv' jobs.json
-          jq -e '[.[] | select(.name == "package" or .name == "upgrade" or ((.name | startswith("Android 15 / ")) and .name != "Android 15 / orbits" and .name != "Android 15 / long-chat")) | select(.conclusion == "success")] | length == 6' jobs.json
-          long_status=$(jq -r '.[] | select(.name == "Android 15 / long-chat") | .conclusion' jobs.json)
-          if [[ "$long_status" = success ]]; then
-            long_job=$(jq -r '.[] | select(.name == "Android 15 / long-chat") | .id' jobs.json)
-            echo "LONG_URL=https://github.com/$GH_REPO/actions/runs/$QA_RUN/job/$long_job" >> "$GITHUB_ENV"
-          else
-            test "$long_status" = failure
-            bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" device-long-chat long-results
-            grep -F 'Validated the complete saved mode and the continued conversation' long-results/vivo-long/provider-fixture.log
-            grep -F '"POST /v1/chat/completions HTTP/1.1" 200' long-results/vivo-long/provider-fixture.log
-            grep -F 'runTurn: finished (Completed)' long-results/vivo-long/device.log
-            grep -F 'OK (1 test)' long-results/chat-history/instrumentation.txt
-            gh api "repos/$GH_REPO/compare/$SOURCE...$TESTS_ONLY_SOURCE" --jq '[.files[].filename]' | jq -e '. == ["app/src/androidTest/java/me/rerere/rikkahub/ui/software/ChatTimelineJourneyTest.kt"]'
-            test_run=$TESTS_ONLY_RUN
-            test "$(gh api "repos/$GH_REPO/actions/runs/$test_run" --jq .head_sha)" = "$TESTS_ONLY_SOURCE"
-            for attempt in {1..120}; do
-              row=$(gh api "repos/$GH_REPO/actions/runs/$test_run/jobs?per_page=100" --jq '.jobs[] | select(.name == "SET API 35 / vivo-long") | [.id,.status,(.conclusion // "waiting")] | @tsv')
-              if [[ -n "$row" ]]; then
-                read -r long_job long_state long_result <<< "$row"
-                if [[ "$long_state" = completed ]]; then
-                  test "$long_result" = success
-                  break
-                fi
-              fi
-              sleep 15
-            done
-            test "${long_result:-waiting}" = success
-            echo "LONG_URL=https://github.com/$GH_REPO/actions/runs/$test_run/job/$long_job" >> "$GITHUB_ENV"
-          fi
-          orbit=$(jq -r '.[] | select(.name == "Android 15 / orbits") | .conclusion' jobs.json)
-          if [[ "$orbit" != success ]]; then
-            test "$orbit" = failure
-            bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" device-orbits orbit-results
-            base=orbit-results/wanxiang
-            for asset in InfoSET-Axis-wanxiang-concentric.png InfoSET-Axis-wanxiang-separated.png InfoSET-Axis-wanxiang-after-daddy.png InfoSET-DaddyBack.mp4; do
-              test -s "$base/$asset"
-            done
-            grep -F 'resize to navigation rail' "$base/device.log"
-            grep -F 'returned to 同心圆' "$base/device.log"
-            grep -F 'returned to 分离圆环' "$base/device.log"
-            test ! -s "$base/crash.txt"
-            echo 'ORBIT_NOTE=手机宽度下的两种形态、左上返回、边缘手势和页面重建均通过断言并留有录屏。扩大到平板宽度后的回归未完整通过，宽屏另行复测。' >> "$GITHUB_ENV"
-          fi
+          bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" device-long-chat long-results
+          grep -F 'Validated the complete saved mode and the continued conversation' long-results/vivo-long/provider-fixture.log
+          grep -F '"POST /v1/chat/completions HTTP/1.1" 200' long-results/vivo-long/provider-fixture.log
+          grep -F 'runTurn: finished (Completed)' long-results/vivo-long/device.log
+          grep -F 'OK (1 test)' long-results/chat-history/instrumentation.txt
+          bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" device-settings setting-results
+          for spec in model-picker github-mcp; do grep -F 'OK (1 test)' "setting-results/$spec/instrumentation.txt"; done
+          test "$(gh api "repos/$GH_REPO/actions/runs/$TESTS_ONLY_RUN" --jq .head_sha)" = "$TESTS_ONLY_SOURCE"
+          gh api "repos/$GH_REPO/compare/$SOURCE...$TESTS_ONLY_SOURCE" --jq '[.files[].filename]' | jq -e '
+            sort == (["ChatTimelineJourneyTest","ConverterJourneyTest","SoftwareVisualSettingsTest"]
+            | map("app/src/androidTest/java/me/rerere/rikkahub/ui/software/" + . + ".kt") | sort)'
+          for attempt in {1..170}; do
+            gh api "repos/$GH_REPO/actions/runs/$TESTS_ONLY_RUN/jobs?per_page=100" --jq '.jobs' > fixed.json
+            count=$(jq '[.[] | select(.name == "SET API 35 / vivo-long" or .name == "SET API 35 / assistant-delete" or .name == "SET API 35 / memory-library") | select(.status == "completed")] | length' fixed.json)
+            if [[ "$count" == 3 ]]; then break; fi
+            sleep 15
+          done
+          for spec in vivo-long assistant-delete memory-library; do
+            jq -e --arg name "SET API 35 / $spec" 'any(.[]; .name == $name and .conclusion == "success")' fixed.json
+          done
       - name: Retrieve and verify the signed package and on-device installation receipt
         run: |
           set -euo pipefail
@@ -136,17 +110,18 @@ jobs:
           root = 'https://github.com/' + env['GH_REPO'] + '/actions/runs/' + env['QA_RUN']
           def link(key, label):
               return '[' + label + '](' + root + '/job/' + str(tasks[key]['id']) + ')'
+          fixed = {j['name']: j for j in json.loads(pathlib.Path('fixed.json').read_text())}
+          def check(spec, label):
+              return '[' + label + '](' + fixed['SET API 35 / ' + spec]['html_url'] + ')'
           facts = [
               'Android 16 安装了原签名 #361，再以本页同一个 arm64 APK 原位更新。核对了签名、版本、应用 UID、首次安装时间、通知授权和启动进程。' + link('upgrade', '安装回执'),
-              'Android 15 使用合成数据跑了软件与 OS 解锁、万象两种返回、记忆星点与原文、收寄信及此刻详情。' + ' · '.join([link('Android 15 / entry','解锁'), link('Android 15 / orbits','万象'), link('Android 15 / memory','记忆'), link('Android 15 / mail','信箱与此刻')]),
-              '在真实 Android 界面保存并重开 10,269 字符的模式注入，打开 224 条消息的会话、上滑、继续发送，本地 HTTP 服务校验了收到的全部注入正文。另跑了 110 模型勾选与保存、删除助手保留列表、内置 GitHub MCP 打开保存。' + ' · '.join(['[长文与长会话](' + env['LONG_URL'] + ')',link('Android 15 / settings','设置')]),
+              'Android 15 使用合成数据跑了软件与 OS 解锁、万象两种返回、记忆星点与原文、收寄信及此刻详情。' + ' · '.join([link('Android 15 / entry','解锁'), link('Android 15 / orbits','万象'), check('memory-library','记忆'), link('Android 15 / mail','信箱与此刻')]),
+              '在真实 Android 界面保存并重开 10,269 字符的模式注入，打开 224 条消息的会话、上滑、继续发送，本地 HTTP 服务校验了收到的全部注入正文。另跑了 110 模型勾选与保存、删除助手保留列表、内置 GitHub MCP 打开保存。' + ' · '.join([check('vivo-long','长文与长会话'),check('assistant-delete','删除后列表位置'),'[110 个模型](https://github.com/krodon998/InfoSET/actions/runs/46947835989/job/143712908453)','[内置 MCP](https://github.com/krodon998/InfoSET/actions/runs/46947835989/job/143712908568)']),
               '私密日记的 Android 模拟器回归使用测试日记，覆盖已有权限和未获准的回复。' + '[日记测试](https://github.com/krodon998/InfoSET/actions/runs/46935535853/job/143656080902)',
           ]
           cold = next((job for job in json.loads(pathlib.Path('cold-jobs.json').read_text()) if job['name'] == 'cold_orbits' and job['conclusion'] == 'success'),None)
           if cold:
               facts.append('万象还在三个不同 Android 应用进程里依次验证了张开、重开后合拢、再次重开仍合拢。两次真实强制停止后分别验证磁盘状态与屏幕形态。[冷启动回执](' + cold['html_url'] + ')')
-          if env.get('ORBIT_NOTE'):
-              facts.append(env['ORBIT_NOTE'])
           template = pathlib.Path('release-assets/vivo-software-playtest-template.md').read_text()
           for key in ['NUMBER','CODE','SOURCE','HASH']:
               template = template.replace('@'+key+'@',env[key])
