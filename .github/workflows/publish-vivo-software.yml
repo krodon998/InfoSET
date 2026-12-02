@@ -17,6 +17,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SOURCE: 43315ae588061981e9df977c43b7775006fc043c
       QA_RUN: "46949399272"
+      TESTS_ONLY_RUN: "46951458930"
+      TESTS_ONLY_SOURCE: 5940075b0cecea2534d0e307300bbbf4a49bb814
       COLD_RUN: "46949260809"
       QA_HEAD: 2ce474ae13c42a0cdd6f69fd14e86b68d8db0bb4
       QA_BRANCH: qa/vivo-software-candidate-43315ae
@@ -56,7 +58,35 @@ jobs:
             sleep 20
           done
           jq -r '.[] | [.name,.status,.conclusion,.id] | @tsv' jobs.json
-          jq -e '[.[] | select(.name == "package" or .name == "upgrade" or ((.name | startswith("Android 15 / ")) and .name != "Android 15 / orbits")) | select(.conclusion == "success")] | length == 7' jobs.json
+          jq -e '[.[] | select(.name == "package" or .name == "upgrade" or ((.name | startswith("Android 15 / ")) and .name != "Android 15 / orbits" and .name != "Android 15 / long-chat")) | select(.conclusion == "success")] | length == 6' jobs.json
+          long_status=$(jq -r '.[] | select(.name == "Android 15 / long-chat") | .conclusion' jobs.json)
+          if [[ "$long_status" = success ]]; then
+            long_job=$(jq -r '.[] | select(.name == "Android 15 / long-chat") | .id' jobs.json)
+            echo "LONG_URL=https://github.com/$GH_REPO/actions/runs/$QA_RUN/job/$long_job" >> "$GITHUB_ENV"
+          else
+            test "$long_status" = failure
+            bash "$RUNNER_TEMP/get-vivo-receipt.sh" "$QA_RUN" device-long-chat long-results
+            grep -F 'Validated the complete saved mode and the continued conversation' long-results/vivo-long/provider-fixture.log
+            grep -F '"POST /v1/chat/completions HTTP/1.1" 200' long-results/vivo-long/provider-fixture.log
+            grep -F 'runTurn: finished (Completed)' long-results/vivo-long/device.log
+            grep -F 'OK (1 test)' long-results/chat-history/instrumentation.txt
+            gh api "repos/$GH_REPO/compare/$SOURCE...$TESTS_ONLY_SOURCE" --jq '[.files[].filename]' | jq -e '. == ["app/src/androidTest/java/me/rerere/rikkahub/ui/software/ChatTimelineJourneyTest.kt"]'
+            test_run=$TESTS_ONLY_RUN
+            test "$(gh api "repos/$GH_REPO/actions/runs/$test_run" --jq .head_sha)" = "$TESTS_ONLY_SOURCE"
+            for attempt in {1..120}; do
+              row=$(gh api "repos/$GH_REPO/actions/runs/$test_run/jobs?per_page=100" --jq '.jobs[] | select(.name == "SET API 35 / vivo-long") | [.id,.status,(.conclusion // "waiting")] | @tsv')
+              if [[ -n "$row" ]]; then
+                read -r long_job long_state long_result <<< "$row"
+                if [[ "$long_state" = completed ]]; then
+                  test "$long_result" = success
+                  break
+                fi
+              fi
+              sleep 15
+            done
+            test "${long_result:-waiting}" = success
+            echo "LONG_URL=https://github.com/$GH_REPO/actions/runs/$test_run/job/$long_job" >> "$GITHUB_ENV"
+          fi
           orbit=$(jq -r '.[] | select(.name == "Android 15 / orbits") | .conclusion' jobs.json)
           if [[ "$orbit" != success ]]; then
             test "$orbit" = failure
@@ -109,7 +139,7 @@ jobs:
           facts = [
               'Android 16 安装了原签名 #361，再以本页同一个 arm64 APK 原位更新。核对了签名、版本、应用 UID、首次安装时间、通知授权和启动进程。' + link('upgrade', '安装回执'),
               'Android 15 使用合成数据跑了软件与 OS 解锁、万象两种返回、记忆星点与原文、收寄信及此刻详情。' + ' · '.join([link('Android 15 / entry','解锁'), link('Android 15 / orbits','万象'), link('Android 15 / memory','记忆'), link('Android 15 / mail','信箱与此刻')]),
-              '在真实 Android 界面保存并重开 10,269 字符的模式注入，打开 224 条消息的会话、上滑、继续发送，本地 HTTP 服务校验了收到的全部注入正文。另跑了 110 模型勾选与保存、删除助手保留列表、内置 GitHub MCP 打开保存。' + ' · '.join([link('Android 15 / long-chat','长文与长会话'),link('Android 15 / settings','设置')]),
+              '在真实 Android 界面保存并重开 10,269 字符的模式注入，打开 224 条消息的会话、上滑、继续发送，本地 HTTP 服务校验了收到的全部注入正文。另跑了 110 模型勾选与保存、删除助手保留列表、内置 GitHub MCP 打开保存。' + ' · '.join(['[长文与长会话](' + env['LONG_URL'] + ')',link('Android 15 / settings','设置')]),
               '私密日记的 Android 模拟器回归使用测试日记，覆盖已有权限和未获准的回复。' + '[日记测试](https://github.com/krodon998/InfoSET/actions/runs/46935535853/job/143656080902)',
           ]
           cold = next((job for job in json.loads(pathlib.Path('cold-jobs.json').read_text()) if job['name'] == 'cold_orbits' and job['conclusion'] == 'success'),None)
