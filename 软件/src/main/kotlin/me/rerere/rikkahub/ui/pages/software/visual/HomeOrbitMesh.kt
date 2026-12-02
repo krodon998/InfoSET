@@ -15,12 +15,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private data class SurfaceVertex(val point: SkyPoint, val normal: SkyPoint, val mark: Float)
-private class Surface(val slices: Int, val stacks: Int, sample: (Int, Int) -> SurfaceVertex) {
+private class Surface(val slices: Int, val stacks: Int, includeSlice: (Int) -> Boolean = { true }, sample: (Int, Int) -> SurfaceVertex) {
     val vertices = Array((slices + 1) * (stacks + 1)) { sample(it % (slices + 1), it / (slices + 1)) }
-    val indices = IntArray(slices * stacks * 6)
+    val indices = IntArray((0 until slices).count(includeSlice) * stacks * 6)
     init {
         var i = 0
         for (v in 0 until stacks) for (u in 0 until slices) {
+            if (!includeSlice(u)) continue
             val a = v * (slices + 1) + u
             val b = a + slices + 1
             indices[i++] = a
@@ -53,6 +54,34 @@ private fun torus(slices: Int, tube: Float, sides: Int = 6) = Surface(slices, si
     SurfaceVertex(point, normal, mark)
 }
 
+// Segment topology is fixed when the mesh is built. All rails use the same camera and occlusion as the globes.
+private fun orbitRail(orbit: HomeOrbit, economical: Boolean, strand: Int = 0): Surface {
+    val slices = if (economical) 120 else 240
+    val step = slices / 120
+    val sides = 4
+    return Surface(slices, sides, includeSlice = { u ->
+        val tick = u / step
+        when (orbit) {
+            HomeOrbit.Chat -> tick % 20 < 16
+            HomeOrbit.Memory -> tick % 6 < 4
+            HomeOrbit.Mail -> tick % 15 in 0..7 || tick % 15 in 10..11
+            else -> true
+        }
+    }) { u, v ->
+        val a = TAU * u / slices
+        val section = TAU * v / sides
+        val tube = (if (orbit == HomeOrbit.Habitat) .008f else .005f) / orbit.radius
+        val braid = if (orbit == HomeOrbit.Moment) .016f * cos(a * 7f + strand * TAU / 2f) else 0f
+        val lift = if (orbit == HomeOrbit.Moment) .016f * sin(a * 7f + strand * TAU / 2f) else 0f
+        val tick = if (orbit == HomeOrbit.Habitat && u % (5 * step) == 0) {
+            if (u % (15 * step) == 0) .029f else .014f
+        } else 0f
+        val normal = SkyPoint(cos(a) * cos(section), sin(a) * cos(section), sin(section))
+        val r = 1f + braid + tick + tube * cos(section)
+        SurfaceVertex(SkyPoint(r * cos(a), r * sin(a), lift + tube * normal.z), normal, tick * 8f)
+    }
+}
+
 private val origin = SkyPoint(0f, 0f, 0f)
 private enum class Piece { Rail, Globe, Ring, Companion }
 private class Part(val orbit: HomeOrbit, val piece: Piece, val mesh: Surface, val ramp: IntArray)
@@ -81,8 +110,9 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             }
             val pigment = ramp(color, false)
             val railColor = if (orbit == HomeOrbit.Habitat) p.gold else lerp(p.accent, color, .25f)
-            add(Part(orbit, Piece.Rail, torus(if (economical) 64 else 96,
-                (if (orbit == HomeOrbit.Habitat) .009f else .006f) / orbit.radius, 4), ramp(railColor, true)))
+            val railRamp = ramp(railColor, true)
+            add(Part(orbit, Piece.Rail, orbitRail(orbit, economical), railRamp))
+            if (orbit == HomeOrbit.Moment) add(Part(orbit, Piece.Rail, orbitRail(orbit, economical, 1), railRamp))
             add(Part(orbit, Piece.Globe, globe, pigment))
             if (orbit == HomeOrbit.Moment) add(Part(orbit, Piece.Companion, globe, pigment))
             else if (orbit != HomeOrbit.Mail) add(Part(orbit, Piece.Ring, band, pigment))
@@ -163,6 +193,9 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
         val bx = rotation.x
         val by = rotation.y
         val bz = rotation.z
+        val railAlpha = if (part.piece == Piece.Rail && part.orbit == HomeOrbit.Mail) {
+            ((.76f + .17f * sin(phase(plane.seconds, 8f))) * 255).toInt() shl 24
+        } else 0xff000000.toInt()
         for (v in part.mesh.vertices) {
             val a = v.point
             val x = at.x + scale * (bx.x * a.x + by.x * a.y + bz.x * a.z)
@@ -178,7 +211,7 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             val nz = bx.z * n.x + by.z * n.y + bz.z * n.z
             val sun = -.44f * nx - .62f * ny + .65f * nz
             val light = if (part.piece == Piece.Rail) .47f - .26f * z + .25f * sun else .32f + .58f * sun
-            back.colors[vertex] = part.ramp[((light + v.mark).coerceIn(0f, 1f) * 255).toInt()]
+            back.colors[vertex] = (part.ramp[((light + v.mark).coerceIn(0f, 1f) * 255).toInt()] and 0x00ffffff) or railAlpha
             vertex++
         }
         val triangles = part.mesh.indices

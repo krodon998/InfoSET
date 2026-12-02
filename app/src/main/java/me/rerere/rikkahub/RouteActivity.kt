@@ -390,8 +390,8 @@ class RouteActivity : ComponentActivity() {
 
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
-        var axis by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf(SetAxis.HOME) }
-        var axisOrigin by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf<SetAxis?>(null) }
+        var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
+        var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
         fun returnFromAxis() {
             axis = axisOrigin ?: SetAxis.HOME
             axisOrigin = null
@@ -399,11 +399,30 @@ class RouteActivity : ComponentActivity() {
         val selectedMemoryLibrary = settings.selectedSetMemoryLibrary()
         val stacks = buildMap {
             put(SetAxis.HOME, shellStack)
-            if (inSet) androidx.compose.runtime.key(settings.assistantId.toString()) {
-                put(SetAxis.CHAT, rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart))
-                androidx.compose.runtime.key(selectedMemoryLibrary) {
-                    put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
+            if (inSet) {
+                val chatStack = rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart)
+                val memoryRoot = Screen.AssistantMemory(settings.assistantId.toString())
+                val memoryStack = rememberNavBackStack(Screen.SoftwareHome, memoryRoot)
+                var owner by rememberSaveable { mutableStateOf(settings.assistantId.toString()) }
+                val libraryKey = selectedMemoryLibrary?.toString()
+                var library by rememberSaveable { mutableStateOf(libraryKey) }
+                LaunchedEffect(settings.assistantId, libraryKey) {
+                    val changedOwner = owner != settings.assistantId.toString()
+                    fun resetOwnedRoot(stack: MutableList<NavKey>, root: NavKey) {
+                        val keepFrom = if (Screen.Assistant in stack) {
+                            stack.indexOfFirst { it == Screen.Setting || it == Screen.Assistant }
+                        } else -1
+                        val managing = if (keepFrom < 0) emptyList() else stack.drop(keepFrom)
+                        stack.clear()
+                        stack.addAll(listOf(Screen.SoftwareHome, root) + managing)
+                    }
+                    if (changedOwner) resetOwnedRoot(chatStack, Screen.SetChatStart)
+                    if (changedOwner || library != libraryKey) resetOwnedRoot(memoryStack, memoryRoot)
+                    owner = settings.assistantId.toString()
+                    library = libraryKey
                 }
+                put(SetAxis.CHAT, chatStack)
+                put(SetAxis.MEMORY, memoryStack)
                 put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.DaddyHome))
                 put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
             }
@@ -1099,7 +1118,7 @@ class RouteActivity : ComponentActivity() {
                             }
                     }
                     val entries = stacks.mapValues { (tab, stack) ->
-                        androidx.compose.runtime.key(tab, if (tab == SetAxis.HOME) "" else settings.assistantId.toString()) {
+                        androidx.compose.runtime.key(tab) {
                             rememberDecoratedNavEntries(stack, listOf(
                                 rememberSaveableStateHolderNavEntryDecorator(),
                                 rememberViewModelStoreNavEntryDecorator()

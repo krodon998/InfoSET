@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,30 +99,39 @@ fun InfoSetLockScreenPage(
     val density = LocalDensity.current
     val unlockThresholdPx = with(density) { 88.dp.toPx() }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var showAuthentication by remember { mutableStateOf(false) }
+    var pendingSoftware by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val showAuthentication = pendingSoftware != null
+    val unlock by rememberUpdatedState(onUnlock)
     var passcode by remember { mutableStateOf("") }
     var passcodeError by remember { mutableStateOf(false) }
 
-    var softwareRequested by remember { mutableStateOf(false) }
+    fun finishAuthentication() {
+        val software = pendingSoftware ?: return
+        pendingSoftware = null
+        passcode = ""
+        unlock(software)
+    }
 
     fun requestUnlock(software: Boolean = false) {
-        if (showAuthentication) return
-        softwareRequested = software
+        if (pendingSoftware != null) {
+            if (software) pendingSoftware = true
+            return
+        }
         if (infoOsSettings.passcodeHash.isBlank()) {
-            onUnlock(softwareRequested)
+            unlock(software)
             return
         }
         val canSkip = infoOsSettings.requirePasscode == RequirePasscode.AFTER_MINUTES &&
             infoOsSettings.lastLeftAtEpochMillis > 0L &&
             System.currentTimeMillis() - infoOsSettings.lastLeftAtEpochMillis <
             infoOsSettings.requirePasscodeAfterMinutes * 60_000L
-        if (canSkip) onUnlock(softwareRequested) else showAuthentication = true
+        if (canSkip) unlock(software) else pendingSoftware = software
     }
 
     LaunchedEffect(openSoftwareOnEntry) {
         if (openSoftwareOnEntry) {
             requestUnlock(software = true)
-            onEntryHandled(showAuthentication)
+            onEntryHandled(pendingSoftware != null)
         }
     }
 
@@ -209,8 +219,7 @@ fun InfoSetLockScreenPage(
                         activity.mainExecutor,
                         object : BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                                showAuthentication = false
-                                onUnlock(softwareRequested)
+                                finishAuthentication()
                             }
                         },
                     )
@@ -374,7 +383,7 @@ fun InfoSetLockScreenPage(
 
                 TextButton(
                     onClick = { requestUnlock(software = true) },
-                    enabled = !showAuthentication,
+                    enabled = pendingSoftware != true,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("打开 Infoset 软件", color = LockInk)
@@ -464,9 +473,7 @@ fun InfoSetLockScreenPage(
                                 salt.isNotEmpty() &&
                                 hashPasscode(passcode, salt) == infoOsSettings.passcodeHash
                             ) {
-                                showAuthentication = false
-                                passcode = ""
-                                onUnlock(softwareRequested)
+                                finishAuthentication()
                             } else {
                                 passcodeError = true
                             }

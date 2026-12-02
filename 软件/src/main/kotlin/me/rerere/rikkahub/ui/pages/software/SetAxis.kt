@@ -42,6 +42,16 @@ import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
 import org.koin.compose.koinInject
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -166,7 +176,9 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText(pending?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看跨应用操作") { open(Screen.CrossAppOperations) }
             } else {
-                var expanded by rememberSaveable { mutableStateOf(false) }
+                val expanded = LocalSettings.current.infoOsSettings.armillaryExpanded
+                val store = koinInject<SettingsStore>()
+                val writes = koinInject<AppScope>()
                 var query by rememberSaveable { mutableStateOf("") }
                 val projection = rememberArmillaryProjection()
                 androidx.compose.material3.OutlinedTextField(
@@ -193,7 +205,11 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                     IText("这里只找功能入口，不搜索聊天、信箱、记忆或其他 App 正文。", Infoset.type.micro, color = Infoset.palette.ink2)
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    ArmillaryInstrument(expanded, { expanded = it }, open, switch, projection)
+                    ArmillaryInstrument(expanded, { next ->
+                        writes.launch {
+                            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)) }
+                        }
+                    }, open, switch, projection)
                 }
             }
         }
@@ -325,6 +341,7 @@ private fun ArmillaryInstrument(
 ) {
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion
+    val clock = rememberAmbientSeconds()
     val progress by animateFloatAsState(if (expanded) 1f else 0f, tween(if (reduced) 0 else 320), label = "万象四环")
     BoxWithConstraints(Modifier.fillMaxSize().testTag("software.armillary.instrument")
         .semantics {
@@ -367,7 +384,7 @@ private fun ArmillaryInstrument(
             start + (end - start) * progress
         fun radius(ring: Int) = interpolate(span * (.14f + ring * .08f), span * (.17f + ring * .014f))
         fun centerY(ring: Int) = interpolate(cy, height * (.15f + ring * .23f))
-        fun radiusY(ring: Int) = radius(ring) * (1f - .68f * progress)
+        fun radiusY(ring: Int) = radius(ring) * cos(1.22173f * progress)
         val accent = Infoset.palette.accent
         val faint = Infoset.palette.lineFaint
         Canvas(Modifier.fillMaxSize()) {
@@ -391,8 +408,19 @@ private fun ArmillaryInstrument(
             OrbitNode("habitat", "栖所", "生活", 3, -.65f, false, projection.habitat) { open(Screen.Habitat) },
             OrbitNode("armillary", "万象", "总导航", 3, 1.65f, true, "当前") { setExpanded(true) },
         )
-        for (node in nodes) {
+        val palette = Infoset.palette
+        for ((index, node) in nodes.withIndex()) {
             val ring = node.ring
+            val period = 70f * ((.14f + .08f * ring) / .14f).pow(1.5f)
+            val direction = if (ring % 2 == 0) 1f else -1f
+            fun angle() = node.angle + direction * (if (reduced) 0f else clock.value % period) * 6.283185f / period
+            val body = when (ring) {
+                1 -> palette.accent
+                2 -> palette.steel
+                3 -> palette.gold
+                else -> accent
+            }
+            // Keep each text target in its resting slot as the planet moves under its leader.
             val x = cx + radius(ring) * kotlin.math.cos(node.angle)
             val y = centerY(ring) + radiusY(ring) * kotlin.math.sin(node.angle)
             // In the concentric ring, 此刻 and 栖所 sit next to each other. Put
@@ -418,14 +446,24 @@ private fun ArmillaryInstrument(
             val alignEnd = if (progress < .5f) nearLeft else separatedLeft
             val endX = if (alignEnd) labelX + cardWidth else labelX
             Canvas(Modifier.fillMaxSize()) {
-                drawLine(ink, Offset(x.toPx(), y.toPx()), Offset(endX.toPx(), (labelY + 24.dp).toPx()))
-                drawCircle(if (node.activate == null) ink else accent, 3.dp.toPx(), Offset(x.toPx(), y.toPx()))
+                val theta = angle()
+                val depth = (sin(theta) + 1f) / 2f
+                val at = Offset((cx + radius(ring) * cos(theta)).toPx(), (centerY(ring) + radiusY(ring) * sin(theta)).toPx())
+                val r = (4.2f + ((index * 5) % 9) * .6f).dp.toPx() * (.82f + depth * .3f)
+                drawLine(ink.copy(alpha = ink.alpha * (.5f + .5f * depth)), at, Offset(endX.toPx(), (labelY + 24.dp).toPx()))
+                drawCircle(Brush.radialGradient(
+                    listOf(Color.White, body, palette.ink), center = at - Offset(r * .35f, r * .35f), radius = r * 1.65f
+                ), radius = r, center = at, alpha = .55f + depth * .45f)
             }
             val activate = node.activate
-            if (activate != null) Box(Modifier.offset(x - 24.dp, y - 24.dp).size(48.dp)
+            if (activate != null) Box(Modifier.offset {
+                val theta = angle()
+                IntOffset((cx + radius(ring) * cos(theta) - 24.dp).roundToPx(),
+                    (centerY(ring) + radiusY(ring) * sin(theta) - 24.dp).roundToPx())
+            }.size(48.dp)
                 .clickable(role = Role.Button, onClickLabel = node.name, onClick = activate)
                 .semantics { contentDescription = node.name + "节点" })
-            Column(Modifier.offset(labelX, labelY).width(cardWidth).heightIn(min = 48.dp)
+            Column(Modifier.zIndex(1f).offset(labelX, labelY).width(cardWidth).heightIn(min = 48.dp)
                 .then(if (activate != null) Modifier.clickable(role = Role.Button, onClick = activate) else Modifier)
                 .padding(horizontal = 3.dp), horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
                 verticalArrangement = Arrangement.Center) {

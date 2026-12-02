@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -52,6 +53,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -189,7 +192,9 @@ fun InfoSetDesktopPage(
         PageIndicator(
             count = pages.size + 1,
             selected = pagerState.currentPage,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 34.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(
+                bottom = if (normalized.dockVisible && pagerState.currentPage > 0) (52 * normalized.dockScale + 40).dp else 34.dp,
+            ),
         )
         if (normalized.dockVisible && pagerState.currentPage > 0) {
             DesktopDock(
@@ -286,13 +291,13 @@ private fun handleDesktopDrop(
     drag: Offset,
 ): InfoOsSettings {
     val page = settings.desktopPages.getOrNull(pageIndex) ?: return settings
-    if (abs(drag.x) > 220f) {
+    if (abs(drag.x) > 2.4f) {
         val destinationIndex = if (drag.x < 0) pageIndex + 1 else pageIndex - 1
         val destination = settings.desktopPages.getOrNull(destinationIndex) ?: return settings
         return moveDesktopItem(settings, source.id, destination.id, Int.MAX_VALUE)
     }
-    val targetIndex = (sourceIndex + (drag.y / 112f).roundToInt() * settings.homeGrid.columns +
-        (drag.x / 92f).roundToInt()).coerceIn(0, page.items.lastIndex)
+    val targetIndex = (sourceIndex + drag.y.roundToInt() * settings.homeGrid.columns +
+        drag.x.roundToInt()).coerceIn(0, page.items.lastIndex)
     if (targetIndex == sourceIndex) return settings
     val target = page.items[targetIndex]
     if (source.kind == InfoOsDesktopItemKind.APP && target.kind == InfoOsDesktopItemKind.APP) {
@@ -371,75 +376,86 @@ private fun DesktopHomePage(
                 if (settings.desktopPages.size > 1) DesktopTextAction("－", onRemovePage)
             }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(settings.homeGrid.columns),
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            itemsIndexed(
-                items = items,
-                key = { _, item -> item.id },
-                span = { _, item -> GridItemSpan(item.spanColumns.coerceIn(1, settings.homeGrid.columns)) },
-            ) { index, item ->
-                var drag by remember(item.id) { mutableStateOf(Offset.Zero) }
-                val dragModifier = Modifier.zIndex(if (drag == Offset.Zero) 0f else 2f)
-                    .graphicsLayer {
-                        translationX = drag.x
-                        translationY = drag.y
-                        if (drag != Offset.Zero) {
-                            scaleX = 1.08f
-                            scaleY = 1.08f
+        // The dock is drawn above the pager. Reserve its real footprint and the system gesture strip here.
+        val footer = 34.dp + if (settings.dockVisible) (52f * settings.dockScale + 20f).dp else 0.dp
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp, bottom = footer)) {
+            val rows = settings.homeGrid.homeRows(settings.dockVisible)
+            val rowHeight = with(LocalDensity.current) { (maxHeight.roundToPx() / rows).toDp().coerceAtLeast(48.dp) }
+            val columnStep = (maxWidth + 12.dp) / settings.homeGrid.columns
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(settings.homeGrid.columns),
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.Top,
+            ) {
+                itemsIndexed(
+                    items = items,
+                    key = { _, item -> item.id },
+                    span = { _, item -> GridItemSpan(item.spanColumns.coerceIn(1, settings.homeGrid.columns)) },
+                ) { index, item ->
+                    var drag by remember(item.id) { mutableStateOf(Offset.Zero) }
+                    val slotHeight = rowHeight * item.spanRows.coerceAtLeast(1)
+                    val iconSize = (slotHeight - 23.dp).coerceIn(24.dp, if (settings.largeAppIcons) 78.dp else 70.dp)
+                    val dragModifier = Modifier.height(slotHeight).zIndex(if (drag == Offset.Zero) 0f else 2f)
+                        .graphicsLayer {
+                            translationX = drag.x
+                            translationY = drag.y
+                            if (drag != Offset.Zero) {
+                                scaleX = 1.08f
+                                scaleY = 1.08f
+                            }
                         }
-                    }
-                    .pointerInput(item.id, settings.layoutLocked, pageId, pageIndex) {
-                        if (!settings.layoutLocked) {
-                            detectDragGesturesAfterLongPress(
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    drag += amount
-                                },
-                                onDragEnd = {
-                                    onDrop(index, item, drag)
-                                    drag = Offset.Zero
-                                },
-                                onDragCancel = { drag = Offset.Zero },
-                            )
+                        .pointerInput(item.id, settings.layoutLocked, pageId, pageIndex, rowHeight, columnStep) {
+                            if (!settings.layoutLocked) {
+                                detectDragGesturesAfterLongPress(
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        drag += amount
+                                    },
+                                    onDragEnd = {
+                                        onDrop(index, item, Offset(drag.x / columnStep.toPx(), drag.y / rowHeight.toPx()))
+                                        drag = Offset.Zero
+                                    },
+                                    onDragCancel = { drag = Offset.Zero },
+                                )
+                            }
                         }
-                    }
-                when (item.kind) {
-                    InfoOsDesktopItemKind.APP -> {
-                        val surface = InfoSetSurface.entries.find { it.id == item.targetId }
-                        if (surface != null) {
-                            DesktopSurfaceIcon(
-                                surface,
-                                stringResource(surface.labelRes),
-                                settings.largeAppIcons,
-                                { onOpenSurface(surface) },
-                                dragModifier,
-                            )
+                    when (item.kind) {
+                        InfoOsDesktopItemKind.APP -> {
+                            val surface = InfoSetSurface.entries.find { it.id == item.targetId }
+                            if (surface != null) {
+                                DesktopSurfaceIcon(
+                                    surface,
+                                    stringResource(surface.labelRes),
+                                    settings.largeAppIcons,
+                                    { onOpenSurface(surface) },
+                                    dragModifier,
+                                    iconSize = iconSize,
+                                )
+                            }
                         }
-                    }
-                    InfoOsDesktopItemKind.FOLDER -> {
-                        val folder = settings.desktopFolders.find { it.id == item.targetId }
-                        if (folder != null) {
-                            DesktopFolderIcon(
-                                folder,
-                                settings.largeAppIcons,
-                                { onOpenFolder(folder.id) },
-                                dragModifier,
-                            )
+                        InfoOsDesktopItemKind.FOLDER -> {
+                            val folder = settings.desktopFolders.find { it.id == item.targetId }
+                            if (folder != null) {
+                                DesktopFolderIcon(
+                                    folder,
+                                    settings.largeAppIcons,
+                                    { onOpenFolder(folder.id) },
+                                    dragModifier,
+                                    iconSize = iconSize,
+                                )
+                            }
                         }
+                        InfoOsDesktopItemKind.WIDGET -> DesktopWidget(
+                            item.targetId,
+                            when (item.targetId) {
+                                InfoSetWidget.Memory.id -> { { onOpenSurface(InfoSetSurface.Memory) } }
+                                InfoSetWidget.Mailbox.id -> { { onOpenSurface(InfoSetSurface.Mailbox) } }
+                                else -> { { onOpenSurface(InfoSetSurface.Settings) } }
+                            },
+                            dragModifier.fillMaxWidth(),
+                        )
                     }
-                    InfoOsDesktopItemKind.WIDGET -> DesktopWidget(
-                        item.targetId,
-                        when (item.targetId) {
-                            InfoSetWidget.Memory.id -> { { onOpenSurface(InfoSetSurface.Memory) } }
-                            InfoSetWidget.Mailbox.id -> { { onOpenSurface(InfoSetSurface.Mailbox) } }
-                            else -> { { onOpenSurface(InfoSetSurface.Settings) } }
-                        },
-                        dragModifier.fillMaxWidth(),
-                    )
                 }
             }
         }
@@ -771,10 +787,11 @@ private fun DesktopFolderIcon(
     large: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconSize: Dp? = null,
 ) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(
-            modifier = Modifier.size(if (large || folder.coverSize.columns == 2) 78.dp else 70.dp)
+            modifier = Modifier.size(iconSize ?: if (large || folder.coverSize.columns == 2) 78.dp else 70.dp)
                 .clip(RoundedCornerShape(20.dp)).background(DesktopGlass)
                 .clickable(role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -793,7 +810,7 @@ private fun DesktopFolderIcon(
                 fontSize = 18.sp,
             )
         }
-        Text(folder.name, Modifier.padding(top = 7.dp), color = DesktopInk, fontSize = 13.sp, maxLines = 1)
+        Text(folder.name, Modifier.padding(top = 2.dp), color = DesktopInk, fontSize = 13.sp, maxLines = 1)
     }
 }
 
@@ -804,10 +821,11 @@ private fun DesktopSurfaceIcon(
     large: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconSize: Dp? = null,
 ) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(
-            modifier = Modifier.size(if (large) 78.dp else 70.dp).clip(RoundedCornerShape(20.dp))
+            modifier = Modifier.size(iconSize ?: if (large) 78.dp else 70.dp).clip(RoundedCornerShape(20.dp))
                 .background(DesktopGlass).testTag("infoset-desktop-${surface.name.lowercase()}")
                 .semantics { contentDescription = label }.clickable(role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -816,7 +834,7 @@ private fun DesktopSurfaceIcon(
         }
         Text(
             label,
-            Modifier.padding(top = 7.dp),
+            Modifier.padding(top = 2.dp),
             color = DesktopInk,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,

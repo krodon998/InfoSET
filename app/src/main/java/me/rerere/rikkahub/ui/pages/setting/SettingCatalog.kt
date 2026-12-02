@@ -12,6 +12,8 @@ enum class SettingDestination {
     INFOOS_GENERAL,
     SOFTWARE_UPDATE,
     AIRE_INTELLIGENCE,
+    DADDY_HOME,
+    ACTIVITY_JOURNAL,
     AUTONOMOUS_ACTIVITY,
     APPS_SERVICES,
     DISPLAY_BRIGHTNESS,
@@ -55,7 +57,10 @@ data class SettingSearchEntry(
     val destination: SettingDestination,
     val breadcrumbRes: List<Int>,
     val aliases: Set<String> = emptySet(),
-)
+) {
+    val osOnly: Boolean get() = destination == SettingDestination.HOME_DOCK ||
+        destination == SettingDestination.DESKTOP_FOLDERS || id == "infoos.home_wallpaper"
+}
 
 object SettingCatalog {
     private val appearance = R.string.setting_group_appearance_and_use
@@ -121,6 +126,10 @@ object SettingCatalog {
         entry("infoos.aire_intelligence", R.string.infoos_settings_aire_intelligence,
             SettingDestination.AIRE_INTELLIGENCE, R.string.infoos_settings_aire_intelligence,
             aliases = setOf("Aire 与智能", "助手", "模型", "Provider", "智能")),
+        entry("aire.daddy_home", R.string.aire_daddy_home, SettingDestination.DADDY_HOME,
+            R.string.infoos_settings_aire_intelligence, aliases = setOf("Daddy Home", "星核", "能力授权")),
+        entry("aire.activity_journal", R.string.aire_activity_journal, SettingDestination.ACTIVITY_JOURNAL,
+            R.string.infoos_settings_aire_intelligence, aliases = setOf("活动记录", "Daddy 的活动", "Activity Journal")),
         entry("infoos.autonomous_activity", R.string.infoos_settings_autonomous_activity,
             SettingDestination.AUTONOMOUS_ACTIVITY, R.string.infoos_settings_aire_intelligence,
             aliases = setOf("自主活动", "heartbeat", "活跃时段", "暂停", "每日额度", "后台活动")),

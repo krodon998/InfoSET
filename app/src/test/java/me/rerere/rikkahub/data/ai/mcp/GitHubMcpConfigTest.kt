@@ -10,6 +10,26 @@ import org.junit.Test
 
 class GitHubMcpConfigTest {
     @Test
+    fun legacyDisplayNameMigratesWithoutChangingServerIdentityOrOtherConnections() {
+        val original = Settings().withOfficialGitHubMcp(enabled = true)
+        val github = original.mcpServers.single()
+        val legacy = github.clone(commonOptions = github.commonOptions.copy(name = "GitHub · Daddy"))
+        val other = McpServerConfig.StreamableHTTPServer(
+            commonOptions = McpCommonOptions(name = "GitHubDaddy"), url = "https://example.test/mcp",
+        )
+        val migrated = original.copy(mcpServers = listOf(other, legacy)).normalizeOfficialGitHubName()
+        val updated = migrated.mcpServers.single(McpServerConfig::isOfficialGitHubMcp)
+        assertEquals("GitHubDaddy2", updated.commonOptions.name)
+        assertEquals(legacy.id, updated.id)
+        assertEquals(original.assistants, migrated.assistants)
+        assertEquals(other, migrated.mcpServers.first())
+        assertEquals(migrated, migrated.normalizeOfficialGitHubName())
+        val renamed = github.clone(commonOptions = github.commonOptions.copy(name = "GitHub"))
+        val custom = original.copy(mcpServers = listOf(renamed))
+        assertEquals(custom, custom.normalizeOfficialGitHubName())
+    }
+
+    @Test
     fun `official github mcp keeps credentials out of settings`() {
         val unsafe = McpServerConfig.StreamableHTTPServer(
             commonOptions = McpCommonOptions(

@@ -40,6 +40,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -216,6 +217,7 @@ fun CardGroupIcon(
 fun CardGroupValue(
     text: String,
     modifier: Modifier = Modifier,
+    textAlpha: Float = 1f,
 ) {
     Surface(
         modifier = modifier,
@@ -225,7 +227,7 @@ fun CardGroupValue(
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.alpha(textAlpha).padding(horizontal = 10.dp, vertical = 4.dp),
             // 等宽数字，拖动滑块时标签宽度不跳
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,

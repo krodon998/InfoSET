@@ -66,8 +66,8 @@ import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
-import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
-import me.rerere.rikkahub.ui.components.ui.ConnectedMultiChoiceButtons
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.UiState
@@ -98,22 +98,26 @@ internal fun <T> CardGroupScope.backupContentItem(
     options: List<T>,
     selected: List<T>,
     onChange: (List<T>) -> Unit,
+    title: Int = R.string.backup_page_backup_items,
     label: @Composable (T) -> String,
 ) = formItem(
-    headlineContent = { Text(stringResource(R.string.backup_page_backup_items)) },
+    headlineContent = { Text(stringResource(title)) },
 ) {
-    ConnectedMultiChoiceButtons(
-        options = options,
-        selected = selected,
-        onToggle = { option, checked ->
-            onChange(if (checked) selected + option else selected - option)
-        },
-    ) { option, isSelected ->
-        ConnectedChoiceLabel(
-            text = label(option),
-            selected = isSelected,
-            icon = HugeIcons.Tick01,
-        )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val checked = option in selected
+            FilterChip(
+                selected = checked,
+                onClick = { onChange(if (checked) selected - option else selected + option) },
+                label = { Text(label(option)) },
+                leadingIcon = if (checked) {
+                    { Icon(HugeIcons.Tick01, null, Modifier.size(18.dp)) }
+                } else null,
+            )
+        }
     }
 }
 

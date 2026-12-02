@@ -407,6 +407,7 @@ private fun ModeInjectionEditSheet(
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
+    var fullEditor by rememberSaveable(injection.id.toString()) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -436,7 +437,15 @@ private fun ModeInjectionEditSheet(
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
-            Column(
+            if (fullEditor) {
+                OutlinedTextField(
+                    value = injection.content,
+                    onValueChange = { onEdit(injection.copy(content = it)) },
+                    label = { Text(stringResource(R.string.prompt_page_injection_content)) },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    supportingText = { Text(stringResource(R.string.prompt_character_count, injection.content.length)) },
+                )
+            } else Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
@@ -510,6 +519,7 @@ private fun ModeInjectionEditSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp),
+                    supportingText = { Text(stringResource(R.string.prompt_character_count, injection.content.length)) },
                     minLines = 5
                 )
             }
@@ -518,6 +528,9 @@ private fun ModeInjectionEditSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
+                if (!fullEditor) {
+                    TextButton(onClick = { fullEditor = true }) { Text(stringResource(R.string.prompt_edit_fullscreen)) }
+                }
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.prompt_page_cancel))
                 }

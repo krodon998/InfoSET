@@ -144,6 +144,7 @@ data class InfoOsSettings(
     val darkAppearanceMinutes: Int = 22 * 60,
     val boldText: Boolean = false,
     val homeGrid: HomeGrid = HomeGrid.FOUR_BY_SEVEN,
+    val armillaryExpanded: Boolean = false,
     val layoutLocked: Boolean = false,
     /**
      * The desktop is a persisted operating-system surface rather than a projection of the
@@ -199,7 +200,9 @@ enum class AutomaticUpdates { WIFI_ONLY, MANUAL }
 enum class HomeGrid(val columns: Int, val dockRows: Int) {
     FOUR_BY_SIX(4, 6),
     FOUR_BY_SEVEN(4, 7),
-    FIVE_BY_NINE(5, 9),
+    FIVE_BY_NINE(5, 9);
+
+    fun homeRows(dockVisible: Boolean): Int = dockRows + if (dockVisible) 0 else 1
 }
 
 @Serializable

@@ -878,7 +878,7 @@ private fun TextInputRow(
                 },
             shape = MaterialTheme.shapes.largeIncreased,
             placeholder = {
-                Text(stringResource(R.string.chat_input_placeholder))
+                Text(stringResource(R.string.chat_input_placeholder), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             },
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
             keyboardOptions = KeyboardOptions(
@@ -896,21 +896,13 @@ private fun TextInputRow(
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
             ),
-            trailingIcon = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (state.textContent.text.count { it == '\n' } >= 2) {
-                        IconButton(
-                            onClick = {
-                                isFullScreen = !isFullScreen
-                            }) {
-                            Icon(HugeIcons.ArrowUp01, "展开详细编辑")
-                        }
+            trailingIcon = if (state.textContent.text.count { it == '\n' } >= 2) {
+                {
+                    IconButton(onClick = { isFullScreen = true }) {
+                        Icon(HugeIcons.ArrowUp01, "展开详细编辑")
                     }
                 }
-            },
+            } else null,
             leadingIcon = if (quickMessages.isNotEmpty()) {
                 {
                     QuickMessageButton(quickMessages = quickMessages, state = state)

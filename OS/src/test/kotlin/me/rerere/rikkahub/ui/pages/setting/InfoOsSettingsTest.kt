@@ -71,8 +71,10 @@ class InfoOsSettingsTest {
 
     @Test
     fun desktopLayoutSummaryExplainsDockRow() {
-        assertEquals("4 × (6 + 1)", desktopLayoutSummary(HomeGrid.FOUR_BY_SIX, true))
-        assertEquals("4 × (8 - 1)", desktopLayoutSummary(HomeGrid.FOUR_BY_SEVEN, false))
+        assertEquals(8, HomeGrid.FOUR_BY_SEVEN.homeRows(false))
+        assertEquals(7, HomeGrid.FOUR_BY_SEVEN.homeRows(true))
+        assertEquals("4 × 6", desktopLayoutSummary(HomeGrid.FOUR_BY_SIX, true))
+        assertEquals("4 × (7 + 1)", desktopLayoutSummary(HomeGrid.FOUR_BY_SEVEN, false))
     }
 
     @Test

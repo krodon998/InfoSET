@@ -493,10 +493,13 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("OpenAI Personal API Org", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "组织、Project 与 Pro 赠金计费来源会在这里绑定。当前只保留空字段，尚未读取或保存 API key。",
+                            "已有 API Key 可在提供商设置里连接和选择模型。此版本尚未开放组织与 Project 绑定。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        TextButton(onClick = { navController.navigate(Screen.SettingProvider) }) {
+                            Text("打开提供商设置")
+                        }
                     }
                 }
             }

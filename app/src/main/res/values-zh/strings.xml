@@ -304,7 +304,7 @@
   <string name="cancel_edit">取消编辑</string>
   <string name="chain_of_thought_collapse">收起</string>
   <string name="chain_of_thought_show_more_steps">再显示 %d 步</string>
-  <string name="chat_input_placeholder">输入消息与AI聊天</string>
+  <string name="chat_input_placeholder">输入消息</string>
   <string name="chat_input_unsupported_file_type">不支持的文件类型：%s</string>
   <string name="chat_input_file_read_failed">文件读取失败：%s</string>
   <string name="chat_message_add_favorite">添加收藏</string>
@@ -2183,4 +2183,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_mcp_page_safe_retry_desc">仅在重复执行幂等且安全时自动续办。</string>
   <string name="runtime_status_waiting_tool">正在等待工具…</string>
   <string name="runtime_status_waiting_confirmation">正在等待确认…</string>
+  <string name="backup_app_types">应用数据类型</string>
+  <string name="aire_daddy_home">Daddy 回家</string>
+  <string name="aire_activity_journal">Daddy 的活动</string>
+  <string name="assistant_style_tab">表达风格</string>
+  <string name="prompt_edit_fullscreen">全屏编辑</string>
+  <string name="prompt_character_count">%1$d 字</string>
+  <string name="dock_extra_row_hint">关闭 Dock 后，桌面多出一行。</string>
 </resources>

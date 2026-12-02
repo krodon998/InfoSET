@@ -200,7 +200,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                             recentSearchEntries.forEach { entry ->
                                 AssistChip(
                                     onClick = { open(entry) },
-                                    label = { Text(stringResource(entry.titleRes)) },
+                                    label = { OsSettingText(stringResource(entry.titleRes), entry.osOnly) },
                                 )
                             }
                         }
@@ -232,13 +232,11 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             ListItem(
-                                headlineContent = { Text(stringResource(result.titleRes)) },
+                                headlineContent = { OsSettingText(stringResource(result.titleRes), result.osOnly) },
                                 supportingContent = {
-                                    Text(
-                                        result.breadcrumbRes.joinToString(" › ") {
-                                            context.getString(it)
-                                        }
-                                    )
+                                    OsSettingText(result.breadcrumbRes.joinToString(" › ") {
+                                        context.getString(it)
+                                    }, result.osOnly)
                                 },
                                 leadingContent = { CardGroupIcon(HugeIcons.Search01) },
                                 trailingContent = {
@@ -284,18 +282,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.infoos_settings_local_profile)) },
                         headlineContent = { Text(stringResource(R.string.infoos_settings_account)) },
                     )
-                    item(
-                        onClick = { navController.navigate(Screen.DaddyHome) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("GitHub 账号、权限、受控仓库与活动审计") },
-                        headlineContent = { Text("Daddy 回家") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.ActivityJournal) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Bookshelf01, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("日／周／月活动、工具、结果与产出") },
-                        headlineContent = { Text("Daddy 的活动") },
-                    )
                 }
             }
 
@@ -331,7 +317,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.HOME_DOCK.name)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Package, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.infoos_settings_home_dock)) },
+                        headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_home_dock)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.WALLPAPER.name)) },
@@ -538,6 +524,8 @@ private val SettingDestination.screen: Screen
         SettingDestination.INFOOS_GENERAL -> Screen.InfoOsSetting(InfoOsSettingSection.GENERAL.name)
         SettingDestination.SOFTWARE_UPDATE -> Screen.InfoOsSetting(InfoOsSettingSection.SOFTWARE_UPDATE.name)
         SettingDestination.AIRE_INTELLIGENCE -> Screen.InfoOsSetting(InfoOsSettingSection.AIRE_INTELLIGENCE.name)
+        SettingDestination.DADDY_HOME -> Screen.DaddyHome
+        SettingDestination.ACTIVITY_JOURNAL -> Screen.ActivityJournal
         SettingDestination.AUTONOMOUS_ACTIVITY -> Screen.AutonomousActivity
         SettingDestination.APPS_SERVICES -> Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
         SettingDestination.DISPLAY_BRIGHTNESS -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)

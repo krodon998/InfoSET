@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.software.visual
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -263,8 +265,13 @@ internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val metal = if (n.gold) p.gold else p.accent
+        IText(n.number, t.micro, color = metal)
+        val capsule = RoundedCornerShape(50)
         IText(n.label, t.label.copy(fontSize = 14.sp, color = p.ink, fontFamily = Infoset.fonts.serif),
-            Modifier.background(p.base.copy(alpha = .92f), RoundedCornerShape(3.dp)).padding(horizontal = 2.dp))
+            Modifier.background(Brush.horizontalGradient(listOf(p.paper.copy(alpha = .94f), p.base.copy(alpha = .82f))), capsule)
+                .border(.75.dp, Brush.horizontalGradient(listOf(p.gold.copy(alpha = .32f), p.line, metal.copy(alpha = .65f))), capsule)
+                .padding(horizontal = 7.dp, vertical = 2.dp), maxLines = 1)
         if (n.badgeCount > 0) {
             Box(
                 Modifier.size(18.dp).clip(CircleShape).background(p.accent),

@@ -206,6 +206,7 @@ fun ImportExportTab(
                 }
             }
             backupContentItem(
+                title = R.string.backup_app_types,
                 options = InfoSetBackupApp.entries,
                 selected = selectedApps,
                 onChange = vm::updateLocalBackupApps,

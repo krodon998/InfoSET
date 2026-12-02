@@ -1,5 +1,15 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.remember
+import me.rerere.rikkahub.data.model.StyleProfile
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.PagerTab
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,7 +53,8 @@ fun AssistantExtensionsPage(id: String) {
     val skills by vm.skills.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val pagerState = rememberPagerState { ExtensionTab.entries.size }
+    val tabs = remember { listOf(AssistantStyleTab) + ExtensionTab.entries }
+    val pagerState = rememberPagerState { tabs.size }
     val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
     val listColors = ListItemDefaults.segmentedColors(
@@ -69,7 +80,7 @@ fun AssistantExtensionsPage(id: String) {
         ) {
             PagerTabs(
                 pagerState = pagerState,
-                tabs = ExtensionTab.entries,
+                tabs = tabs,
                 modifier = Modifier.padding(bottom = 4.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
             )
@@ -80,8 +91,13 @@ fun AssistantExtensionsPage(id: String) {
                     .fillMaxWidth()
                     .weight(1f),
             ) { page ->
-                when (page) {
-                    0 -> {
+                when (tabs[page]) {
+                    AssistantStyleTab -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(listPadding)) {
+                        StyleProfileEditor(settings.styleProfile) { transform ->
+                            vm.updateSettings { current -> current.copy(styleProfile = transform(current.styleProfile)) }
+                        }
+                    }
+                    ExtensionTab.QUICK_MESSAGES -> {
                         if (settings.quickMessages.isEmpty()) {
                             ExtensionEmptyState(
                                 message = stringResource(R.string.assistant_extensions_page_empty_quick_messages),
@@ -105,7 +121,7 @@ fun AssistantExtensionsPage(id: String) {
                         }
                     }
 
-                    1 -> {
+                    ExtensionTab.MODE_INJECTIONS -> {
                         if (settings.modeInjections.isEmpty()) {
                             ExtensionEmptyState(
                                 message = stringResource(R.string.assistant_extensions_page_empty_mode_injections),
@@ -129,7 +145,7 @@ fun AssistantExtensionsPage(id: String) {
                         }
                     }
 
-                    2 -> {
+                    ExtensionTab.LOREBOOKS -> {
                         if (settings.lorebooks.isEmpty()) {
                             ExtensionEmptyState(
                                 message = stringResource(R.string.assistant_extensions_page_empty_lorebooks),
@@ -153,7 +169,7 @@ fun AssistantExtensionsPage(id: String) {
                         }
                     }
 
-                    3 -> {
+                    ExtensionTab.SKILLS -> {
                         if (skills.isEmpty()) {
                             ExtensionEmptyState(
                                 message = stringResource(R.string.assistant_extensions_page_empty_skills),
@@ -181,3 +197,64 @@ fun AssistantExtensionsPage(id: String) {
         }
     }
 }
+
+private object AssistantStyleTab : PagerTab {
+    override val icon = ExtensionTab.MODE_INJECTIONS.icon
+    override val label: String @Composable get() = stringResource(R.string.assistant_style_tab)
+}
+
+@Composable
+private fun StyleProfileEditor(style: StyleProfile, update: ((StyleProfile) -> StyleProfile) -> Unit) {
+    val styleDimensions = remember(style) {
+        listOf(
+            StyleDimension("温暖", style.warmth) { current, value -> current.copy(warmth = value) },
+            StyleDimension("直接", style.directness) { current, value -> current.copy(directness = value) },
+            StyleDimension("热情", style.enthusiasm) { current, value -> current.copy(enthusiasm = value) },
+            StyleDimension("正式", style.formality) { current, value -> current.copy(formality = value) },
+            StyleDimension("幽默", style.humor) { current, value -> current.copy(humor = value) },
+            StyleDimension("Emoji 频率", style.emojiFrequency) { current, value -> current.copy(emojiFrequency = value) },
+            StyleDimension("详细度", style.verbosity) { current, value -> current.copy(verbosity = value) },
+            StyleDimension("Markdown 密度", style.markdownDensity) { current, value -> current.copy(markdownDensity = value) },
+        )
+    }
+    CardGroup(
+        title = { Text("Style Profile · 用户默认") },
+    ) {
+        styleDimensions.forEach { dimension ->
+            formItem(
+                headlineContent = { Text(dimension.label) },
+                trailingContent = { CardGroupValue("${(dimension.value * 100).roundToInt()}%") },
+            ) {
+                Slider(
+                    value = dimension.value,
+                    onValueChange = { raw ->
+                        val value = (raw * 20).roundToInt() / 20f
+                        update { current -> dimension.update(current, value) }
+                    },
+                    valueRange = 0f..1f,
+                    steps = 19,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        formItem(
+            headlineContent = { Text("关系语气") },
+            supportingContent = { Text("仅控制表达方式，不改变事实、权限、工具与记忆") },
+        ) {
+            TextField(
+                value = style.relationshipTone,
+                onValueChange = { tone ->
+                    update { it.copy(relationshipTone = tone.take(80)) }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private data class StyleDimension(
+    val label: String,
+    val value: Float,
+    val update: (StyleProfile, Float) -> StyleProfile,
+)
