@@ -1,0 +1,353 @@
+name: Vivo acceptance · software and paper mailbox
+'on':
+  push:
+    branches:
+    - qa/vivo-software-candidate-43315ae
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: 43315ae588061981e9df977c43b7775006fc043c
+  OFFICIAL: auto
+  NUMBER: candidate
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 43315ae588061981e9df977c43b7775006fc043c
+        persist-credentials: false
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 11
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: web-ui/pnpm-lock.yaml
+    - run: pnpm install --frozen-lockfile
+      working-directory: web-ui
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Prepare Gradle and upstream dependency fallback
+      run: |-
+        chmod +x gradlew
+        cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+        beforeSettings { cfg ->
+            [cfg.pluginManagement.repositories, cfg.dependencyResolutionManagement.repositories].each { repos ->
+                repos.maven { name = "MavenCentralGoogleMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+            }
+        }
+        GRADLE
+        df -h .
+    - name: Resolve the official preview version and verify its source
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$SOURCE\"\nofficial=\"\"\nfor try in {1..12}; do\n  official=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=preview%2Fvivo-arm64&head_sha=$SOURCE&per_page=10\"\
+        \ --jq '[.workflow_runs[] | select(.name == \"Build InfoSET\")][0].id // empty') || true\n  [[ \"$official\" =~ ^[0-9]+$ ]] && break\n  sleep 6\ndone\nif\
+        \ [[ \"$official\" =~ ^[0-9]+$ ]]; then\n  test \"$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .head_sha)\" = \"$SOURCE\"\n  number=$(gh\
+        \ api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .run_number)\nelse\n  number=371\n  while gh release view \"v0.1.0-preview.$number\" -R \"\
+        $GITHUB_REPOSITORY\" >/dev/null 2>&1; do\n    target=$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.0-preview.$number\" --jq .object.sha)\n    [[ \"\
+        $target\" = \"$SOURCE\" ]] && break\n    number=$((number+1))\n  done\nfi\ncode=$(( $(git show -s --format=%ct) / 2 ))\ntest \"$code\" -gt 898110006\n{\n\
+        \  echo \"OFFICIAL=$official\"\n  echo \"NUMBER=$number\"\n  echo \"INFOSET_VERSION_CODE=$code\"\n  echo \"INFOSET_VERSION_NAME=0.1.0-preview.$number\"\n\
+        } >> \"$GITHUB_ENV\"\necho \"number=$number\" >> \"$GITHUB_OUTPUT\"\necho \"Preview $number, version code $code, source $SOURCE\" "
+      id: version
+    - name: Build and verify permanent-signature arm64 preview
+      env:
+        INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+        INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+        INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+        INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+      run: |-
+        set -euo pipefail
+        test -n "$INFOSET_KEYSTORE_BASE64"
+        umask 077
+        printf '%s' "$INFOSET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/infoset-release.p12"
+        export INFOSET_KEYSTORE_PATH="$RUNNER_TEMP/infoset-release.p12"
+        trap 'rm -f "$INFOSET_KEYSTORE_PATH"' EXIT
+        ./gradlew -I "$RUNNER_TEMP/central-mirror.gradle" :app:assembleGithubPreview --max-workers=2 || ./gradlew :app:assembleGithubPreview --max-workers=2
+        bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+        bash scripts/verify-preview-arm64.sh "$bt"
+        mkdir -p package
+        cp app/build/outputs/apk/github/preview/*arm64-v8a*.apk "package/InfoSET-$NUMBER-arm64-v8a.apk"
+        "$bt/apksigner" verify --verbose --print-certs "package/InfoSET-$NUMBER-arm64-v8a.apk" > package/certificate.txt
+        grep -F 'certificate SHA-256 digest: 41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774' package/certificate.txt
+        printf '%s
+        ' "$SOURCE" > package/source.txt
+        printf '%s
+        ' "$INFOSET_VERSION_CODE" > package/version-code.txt
+        (cd package && sha256sum *.apk > sha256.txt)
+        printf '%s\n' "$NUMBER" > package/preview-number.txt
+        cat package/sha256.txt
+    - uses: actions/upload-artifact@v4
+      with:
+        name: verified-arm64
+        path: package/
+        if-no-files-found: error
+        retention-days: 7
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+  upgrade:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 43315ae588061981e9df977c43b7775006fc043c
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: verified-arm64
+        path: package
+    - name: 'Fetch the exact public #361 APK and compare its signing identity'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        set -euo pipefail
+        mkdir -p base
+        gh release download v0.1.0-preview.361 -R "$GITHUB_REPOSITORY" -p InfoSET-361-arm64-v8a.apk -D base
+        echo "c78c7768190906bd10d675b35064cf41794051ec8ca877a2741af8a4fe6684dc  base/InfoSET-361-arm64-v8a.apk" | sha256sum -c -
+        (cd package && sha256sum -c sha256.txt)
+        bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+        "$bt/apksigner" verify --print-certs base/*.apk | grep -F 'certificate SHA-256 digest: 41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774'
+        grep -Fx "$SOURCE" package/source.txt
+    - name: Prepare the Android package-manager upgrade check
+      run: |-
+        cat > "$RUNNER_TEMP/check-upgrade.sh" <<'SH'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        exec > >(tee receipt.txt) 2>&1
+        pkg=com.infoset.app
+        abis=$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')
+        echo "Android $(adb shell getprop ro.build.version.release | tr -d '\r'), supported ABIs $abis"
+        case ",$abis," in
+            *,arm64-v8a,*) candidate=package ;;
+            *) echo "This AVD must support the arm64-v8a artifact"; exit 1 ;;
+        esac
+        echo "upgrade artifact: $candidate"
+        sha256sum base/*.apk "$candidate/"*.apk
+        adb install base/*.apk
+        adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+        identity() {
+            adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n '/^[[:space:]]*firstInstallTime=/p; s/^[[:space:]]*android\.permission\.POST_NOTIFICATIONS: granted=true\([, ].*\)\?$/android.permission.POST_NOTIFICATIONS: granted=true/p'
+            adb shell cmd package list packages -U "$pkg" | tr -d '\r'
+        }
+        identity > before.txt
+        grep -F 'firstInstallTime=' before.txt
+        grep -F 'POST_NOTIFICATIONS: granted=true' before.txt
+        grep -F 'uid:' before.txt
+        adb install -r "$candidate/"*.apk
+        identity > after.txt
+        diff -u before.txt after.txt
+        adb shell dumpsys package "$pkg" | tr -d '\r' > upgraded-package.txt
+        grep -E 'versionCode=|versionName=|primaryCpuAbi=' upgraded-package.txt
+        grep -F "versionName=0.1.0-preview.$NUMBER" upgraded-package.txt
+        grep -F "versionCode=$(cat package/version-code.txt)" upgraded-package.txt
+        if [[ "$candidate" == package ]]; then grep -F 'primaryCpuAbi=arm64-v8a' upgraded-package.txt; fi
+        adb shell am start -W -n "$pkg/me.rerere.rikkahub.RouteActivity" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER | tee activity.txt
+        grep -F 'Status: ok' activity.txt
+        sleep 8
+        if ! adb shell pidof "$pkg"; then
+            adb logcat -b crash -d -t 120
+            exit 1
+        fi
+        echo "Upgrade preserved firstInstallTime, UID and the notification grant."
+
+        SH
+    - name: Enable Android virtualization
+      run: |-
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        df -h .
+    - uses: ReactiveCircus/android-emulator-runner@v2
+      with:
+        api-level: 36
+        target: google_apis
+        arch: x86_64
+        profile: pixel_6
+        cores: 2
+        ram-size: 4096M
+        disable-animations: true
+        emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+        script: bash "$RUNNER_TEMP/check-upgrade.sh"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: android16-upgrade
+        path: |-
+          receipt.txt
+          before.txt
+          after.txt
+          activity.txt
+        if-no-files-found: error
+        retention-days: 7
+      if: always()
+    env:
+      NUMBER: ${{ needs.package.outputs.number }}
+  test_packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 43315ae588061981e9df977c43b7775006fc043c
+        persist-credentials: false
+    - name: Resolve the official preview version and verify its source
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$SOURCE\"\nofficial=\"\"\nfor try in {1..12}; do\n  official=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=preview%2Fvivo-arm64&head_sha=$SOURCE&per_page=10\"\
+        \ --jq '[.workflow_runs[] | select(.name == \"Build InfoSET\")][0].id // empty') || true\n  [[ \"$official\" =~ ^[0-9]+$ ]] && break\n  sleep 6\ndone\nif\
+        \ [[ \"$official\" =~ ^[0-9]+$ ]]; then\n  test \"$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .head_sha)\" = \"$SOURCE\"\n  number=$(gh\
+        \ api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .run_number)\nelse\n  number=371\n  while gh release view \"v0.1.0-preview.$number\" -R \"\
+        $GITHUB_REPOSITORY\" >/dev/null 2>&1; do\n    target=$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.0-preview.$number\" --jq .object.sha)\n    [[ \"\
+        $target\" = \"$SOURCE\" ]] && break\n    number=$((number+1))\n  done\nfi\ncode=$(( $(git show -s --format=%ct) / 2 ))\ntest \"$code\" -gt 898110006\n{\n\
+        \  echo \"OFFICIAL=$official\"\n  echo \"NUMBER=$number\"\n  echo \"INFOSET_VERSION_CODE=$code\"\n  echo \"INFOSET_VERSION_NAME=0.1.0-preview.$number\"\n\
+        } >> \"$GITHUB_ENV\"\necho \"number=$number\" >> \"$GITHUB_OUTPUT\"\necho \"Preview $number, version code $code, source $SOURCE\" "
+      id: version
+    - name: Reuse instrumentation from the official source build when available
+      id: reuse
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: if [[ -n "$OFFICIAL" ]] && gh run download "$OFFICIAL" -R "$GITHUB_REPOSITORY" -n debug-instrumentation-apks -D device-apks; then echo 'found=true' >>
+        "$GITHUB_OUTPUT"; fi
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+      if: steps.reuse.outputs.found != 'true'
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 11
+      if: steps.reuse.outputs.found != 'true'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: web-ui/pnpm-lock.yaml
+      if: steps.reuse.outputs.found != 'true'
+    - run: pnpm install --frozen-lockfile
+      working-directory: web-ui
+      if: steps.reuse.outputs.found != 'true'
+    - uses: gradle/actions/setup-gradle@v4
+      if: steps.reuse.outputs.found != 'true'
+    - name: Prepare Gradle and upstream dependency fallback
+      run: |-
+        chmod +x gradlew
+        cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+        beforeSettings { cfg ->
+            [cfg.pluginManagement.repositories, cfg.dependencyResolutionManagement.repositories].each { repos ->
+                repos.maven { name = "MavenCentralGoogleMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+            }
+        }
+        GRADLE
+        df -h .
+      if: steps.reuse.outputs.found != 'true'
+    - name: Compile the debug app and instrumentation
+      run: |-
+        ./gradlew -I "$RUNNER_TEMP/central-mirror.gradle" :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --max-workers=2 || ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --max-workers=2
+        mkdir -p device-apks
+        cp app/build/outputs/apk/github/debug/*x86_64*.apk device-apks/app.apk
+        cp app/build/outputs/apk/androidTest/github/debug/*.apk device-apks/tests.apk
+      if: steps.reuse.outputs.found != 'true'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: device-apks
+        path: device-apks/
+        if-no-files-found: error
+        retention-days: 7
+  device:
+    name: Android 15 / ${{ matrix.name }}
+    needs: test_packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: entry
+          journeys: converter
+        - name: orbits
+          journeys: wanxiang
+        - name: memory
+          journeys: memory-library
+        - name: mail
+          journeys: mailbox moment-chat moment-photo moment-reply
+        - name: settings
+          journeys: assistant-delete model-picker github-mcp
+        - name: long-chat
+          journeys: vivo-long chat-history
+    env:
+      JOURNEYS: ${{ matrix.journeys }}
+      CAPTURE_JOURNEY_VIDEO: 'true'
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 43315ae588061981e9df977c43b7775006fc043c
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: device-apks
+        path: device-apks
+    - name: Start the software-rendered display
+      run: |-
+        Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
+        for attempt in {1..30}; do [[ -S /tmp/.X11-unix/X97 ]] && break; sleep 1; done
+        test -S /tmp/.X11-unix/X97
+        echo 'DISPLAY=:97' >> "$GITHUB_ENV"
+        echo 'LIBGL_ALWAYS_SOFTWARE=true' >> "$GITHUB_ENV"
+        echo 'GALLIUM_DRIVER=llvmpipe' >> "$GITHUB_ENV"
+        echo 'LP_NUM_THREADS=2' >> "$GITHUB_ENV"
+    - name: Prepare the device journeys
+      run: |-
+        cat > "$RUNNER_TEMP/run-journeys.sh" <<'SH'
+        set -u
+        mkdir -p results
+        failed=0
+        for spec in $JOURNEYS; do
+          adb shell pm clear com.infoset.app.debug >/dev/null 2>&1 || true
+          recorder=""
+          if [[ "$spec" == moment-reply ]]; then
+            recorder=$(adb shell 'screenrecord --size 540x1170 --bit-rate 1800000 --time-limit 120 /sdcard/Download/vivo-moment.mp4 >/dev/null 2>&1 & echo $!' | tr -d '\r')
+          fi
+          bash scripts/run-set-journey.sh "$spec" || failed=1
+          if [[ "$recorder" =~ ^[0-9]+$ ]]; then
+            adb shell kill -2 "$recorder" >/dev/null 2>&1 || true
+            sleep 2
+            adb pull /sdcard/Download/vivo-moment.mp4 journey-results/InfoSET-Moment.mp4 || true
+          fi
+          if [[ -f journey-results/instrumentation.txt ]]; then tail -35 journey-results/instrumentation.txt; fi
+          if [[ -d journey-results ]]; then mv journey-results "results/$spec"; fi
+        done
+        exit "$failed"
+        SH
+    - name: Enable Android virtualization
+      run: |-
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        df -h .
+    - uses: ReactiveCircus/android-emulator-runner@v2
+      with:
+        api-level: 35
+        target: default
+        arch: x86_64
+        profile: pixel_6
+        cores: 2
+        ram-size: 4096M
+        disable-animations: true
+        emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+        script: bash "$RUNNER_TEMP/run-journeys.sh"
+        emulator-build: 13610412
+    - uses: actions/upload-artifact@v4
+      with:
+        name: device-${{ matrix.name }}
+        path: results/
+        if-no-files-found: error
+        retention-days: 7
+      if: always()
