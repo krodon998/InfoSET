@@ -101,31 +101,32 @@ function makeSky(weather) {
       uniforms: {
         high: {
           value: new T.Color(
-            night ? "#162b4a" : wet ? "#626f78" : dusk ? "#62769e" : "#709bb7",
+            night ? "#162b4a" : wet ? "#293f50" : dusk ? "#62769e" : "#709bb7",
           ),
         },
         low: {
           value: new T.Color(
-            night ? "#687386" : wet ? "#bdc3c4" : dusk ? "#ffccaa" : "#edddbd",
+            night ? "#687386" : wet ? "#758a98" : dusk ? "#ffccaa" : "#edddbd",
           ),
         },
         sun: { value: V3(-0.16, 0.22, -1).normalize() },
         caseLight: { value: 0 },
+        sunDisc: { value: night || wet || weather === "snowdawn" ? .04 : 1 },
         caseCenter: { value: V3(0, 3, 0) },
         sunColor: { value: new T.Color(night ? "#a8c6f3" : "#ffdda5") },
       },
       vertexShader:
         "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight;uniform vec3 caseCenter;
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc;uniform vec3 caseCenter;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
   void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
    float clouds=noise(p)*.56+noise(p*2.2)*.25+noise(p*5.)*.12+noise(p*11.)*.07;
    vec3 c=mix(low,high,smoothstep(-.05,.76,d.y));c=mix(c,low*1.13,.38*smoothstep(.45,.75,clouds));
-   float s=dot(d,sun);c+=sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
+   float s=dot(d,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
    vec2 uv=gl_FragCoord.xy;
    float back=exp(-3.8*abs(d.y+.12));float glow=pow(max(0.,dot(d,normalize(vec3(-.46,-.08,-1.)))),12.);
-   vec3 gallery=mix(vec3(.025,.043,.058),high*.46,back*.8)+sunColor*glow*.21;
+   vec3 gallery=mix(vec3(.025,.043,.058),high*.46,back*.8)+mix(high,sunColor,.31)*glow*.18;
    vec3 ray=normalize(direction-cameraPosition),aim=normalize(caseCenter-cameraPosition);
    float h0=exp(-16.*max(0.,1.-dot(ray,aim)));
    gallery=mix(vec3(.010,.023,.035),gallery,.44+.34*h0)+vec3(.11,.16,.15)*h0*h0;
@@ -740,10 +741,10 @@ function updateTheme(st, weather) {
   st.sun.color.set(
     night ? "#a9c4ff" : rain ? "#d9e4e9" : dusk ? "#ffb294" : "#ffe0ae",
   );
-  st.hemi.color.set(night ? "#91a1c2" : "#e0edf7");
-  st.hemi.intensity = night ? 0.78 : 1.85;
+  st.hemi.color.set(night ? "#91a1c2" : rain ? "#95b4cc" : "#e0edf7");
+  st.hemi.intensity = night ? 0.78 : rain ? 1.14 : 1.85;
   st.scene.fog.color.set(
-    night ? "#46546a" : rain ? "#a7b0af" : dusk ? "#d7b9b8" : "#c0c8c0",
+    night ? "#46546a" : rain ? "#7993a4" : dusk ? "#d7b9b8" : "#c0c8c0",
   );
   st.scene.fog.density = night ? 0.031 : rain ? 0.039 : 0.017;
   st.bakeWeight.value = night ? 0.25 : rain ? 0.51 : dusk ? 0.58 : 0.98;
@@ -811,7 +812,7 @@ async function load(place, weather, trace, image) {
   });
   const reflection = new T.WebGLRenderTarget(256, 384);
   const photo = new T.Texture(image);
-  photo.needsUpdate = true;
+  photo.needsUpdate = Boolean(image);
   photo.minFilter = T.LinearFilter;
   photo.generateMipmaps = false;
   const sky = makeSky(weather);
@@ -1142,6 +1143,7 @@ function project(st, p) {
 }
 window.ConverterWorld = {
   load,
+  needsPlate(place) { return place === "lodge" || !Object.hasOwn(sceneRegistry,place); },
   invalidate() { ++serial; },
   release() { ++serial; disposeScene(active); active=null; renderer?.dispose(); renderer?.forceContextLoss(); renderer=null; },
   resources() { return {...renderer?.info.memory, programs: renderer?.info.programs.length, calls:renderer?.info.render.calls}; },

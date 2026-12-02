@@ -1,8 +1,9 @@
 // The model exporter stores each material batch in set coordinates.
 // Build an index over the near architecture once, then check the camera's near plane on every orbit.
-import { Box3, DoubleSide, Ray, Vector3 } from "three";
+import { Box3, DoubleSide, Matrix4, Ray, Vector3 } from "three";
 import { MeshBVH, CENTER } from "three-mesh-bvh";
 
+const identity = new Matrix4();
 const up = new Vector3(0, 1, 0);
 export function cameraObstacles(model, shelter, target) {
   const solids = [],
@@ -10,9 +11,12 @@ export function cameraObstacles(model, shelter, target) {
   function index(mesh) {
     if (!mesh.isMesh || mesh.isInstancedMesh || (mesh.material.transparent && !/glass/i.test(mesh.material.name)))
       return;
-    const geometry = mesh.geometry;
+    // BVH queries below are in world space. Nested carriage, roof and glazing
+    // groups contribute in their authored position, not around the origin.
+    const geometry = mesh.matrixWorld.equals(identity) ? mesh.geometry :
+      mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     geometry.computeBoundingBox();
-    bounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+    bounds.copy(geometry.boundingBox);
     if (bounds.distanceToPoint(target) > 24) return;
     geometry.userData.collisionMaterial = mesh.material.name;
     solids.push(

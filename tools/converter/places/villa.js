@@ -1,14 +1,72 @@
+import * as T from "three";
 import {wood,dark,stone,cream,brass,blue,lamp,fract,table,seat,cup,panes,tree,cloth,eaves,ripples,lampStand} from "./workshop.js";
+
+// Continuous ridgelines surround the house, including the reverse view.
+// The nearest shoulder is terraced down to the original pool elevation.
+function highlands(k) {
+  const earth=new T.PlaneGeometry(37,37,34,34);
+  earth.rotateX(-Math.PI/2);
+  const p=earth.attributes.position, colours=[];
+  const fern=new T.Color("#52694f"), shale=new T.Color("#74796b");
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),z=p.getZ(i);
+    const outside=Math.min(1,Math.max(0,Math.abs(x)-4.85,Math.abs(z)-3.75)*.37);
+    const y=-.31+outside*(-.54+.64*Math.sin(x*.53)*Math.cos(z*.42)-z*.115);
+    p.setY(i,y);
+    const c=fern.clone().lerp(shale,.4+.25*Math.sin(x*1.14+z*.53)+.16*Math.cos(z*1.72));
+    colours.push(c.r,c.g,c.b);
+  }
+  earth.setAttribute("color",new T.Float32BufferAttribute(colours,3));
+  earth.computeVertexNormals();
+  const land=new T.Mesh(earth,new T.MeshStandardMaterial({vertexColors:true,roughness:.82}));
+  land.name="forested-hillside";land.receiveShadow=true;k.root.add(land);
+  for (let layer=0; layer<3; layer++) {
+    const vertices=[], colors=[];
+    const segments=72, radius=13+layer*12;
+    const color=new T.Color(["#314e54","#425f6a","#617984"][layer]);
+    const ridge=(i,high)=>{
+      const a=i/segments*Math.PI*2;
+      const profile=3.9+2.1*Math.sin(a*3+.8*layer)+1.24*Math.sin(a*7+layer)+.65*Math.cos(a*13);
+      const r=radius+(high?1: -4.5)+.9*Math.sin(a*5+layer);
+      return [Math.sin(a)*r,high?profile*(1+.28*layer):-1.12,Math.cos(a)*r];
+    };
+    for(let i=0;i<segments;i++){
+      for(const [j,high] of [[i,0],[i,1],[i+1,1],[i,0],[i+1,1],[i+1,0]]) {
+        vertices.push(...ridge(j,high));
+        const shade=.67+.19*high+.12*Math.sin(i*.85);
+        colors.push(color.r*shade,color.g*shade,color.b*shade);
+      }
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute("position",new T.Float32BufferAttribute(vertices,3));
+    g.setAttribute("color",new T.Float32BufferAttribute(colors,3));
+    g.computeVertexNormals();
+    const ridgeMesh=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
+    ridgeMesh.name="mountain-ridge";k.root.add(ridgeMesh);
+  }
+  for(let i=0;i<(k.low?32:88);i++){
+    const a=i*2.39996, r=9+6*fract(i*.733);
+    const x=Math.sin(a)*r,z=Math.cos(a)*r,h=1.4+2.7*fract(i*.592+.1);
+    k.part("cone",[x,.33*h-.45,z],[h*.57,h*.91,h*.57],"#3b5853","dry");
+    k.part("cone",[x,.67*h-.45,z],[h*.42,h*.77,h*.42],"#536e64","dry");
+  }
+}
 
 export function villa(k) {
   // The rear retaining wall supports the bedroom. The living room opens onto
   // a lower terrace, with the reflecting pool set into the ground in front.
+  highlands(k);
   k.slab([0,-.32,0],[10.9,.61,8.6],"#60665c");
   for(let i=0;i<4;i++) k.slab([0,.05+i*.19,-3.15-i*.32],[10.7,.29+i*.22,.74],"#6b775d");
+  for(let i=0;i<9;i++){
+    const x=-4.87+.18*Math.sin(i*1.6),z=-2.5+i*.68;
+    k.part("rock",[x,.16,z],[.72,.53,.80],"#4f6157","wet",k.root,[0,i,.14]);
+    k.part("rock",[x+.10,.45,z+.12],[.57,.39,.66],"#687b50","dry");
+  }
   k.box([0,.38,-3.05],[9.3,.86,.2],stone,"wet");
   for(let i=0;i<11;i++){
     const x=-5+i*.95,z=-3.4+.32*Math.sin(i*2);
-    tree(k,[x,.75,z],1.7+1.6*fract(i*.617+.21),i);
+    tree(k,[x,.75,z],2.5+2.7*fract(i*.617+.21),i);
   }
   for(let i=0;i<20;i++) k.part("rock",[-5.1+fract(i*.614)*10,.15,-2.81+fract(i*.71)*.55],
     [.23+fract(i*.31)*.32,.26,.42],"#747962","wet");
@@ -33,7 +91,11 @@ export function villa(k) {
   k.beam([-.87,1.39,.20],[-.86,1.89,.08],.025,brass);
   k.beam([-.86,1.89,.08],[-.58,1.81,.14],.026,brass);
   k.part("cone",[-.56,1.77,.14],[.21,.15,.21],lamp,"glow");
-  k.point([-.36,1.94,-.07],11); k.point([-3.05,1.55,-.35],16);
+  for(const x of [-3.25,-.18]){
+    k.box([x,2.41,-1.38],[1.54,.05,.18],lamp,"glow");
+    k.box([x,1.68,-2.62],[1.49,.80,.035],"#b78960");
+  }
+  k.point([-.36,1.94,-.07],19); k.point([-3.05,1.66,-.35],22);
   const top=-1.55;
   k.slab([top,2.82,-1.22],[4.8,.21,2.7],wood,k.root,false);
   k.box([top,3.55,-2.51],[4.66,1.53,.13],wood);
@@ -56,6 +118,11 @@ export function villa(k) {
   for(const z of [1.57,3.96]) k.slab([0,.15,z],[5.95,.29,.16],stone);
   k.slab([0,.044,2.75],[5.7,.045,2.28],"#416568",k.root,false);
   k.box([3.42,.065,2.54],[.32,.1,3.12],dark,"wet");
+  if(k.climate.wet>.28) {
+    const current=k.group("water-through-storm-drain",[3.42,.126,1.21]);
+    for(let i=0;i<13;i++) k.part("oval",[(i%3-1)*.06,0,i*.17],[.022,.012,.16],"#a2c1c6","drop",current);
+    k.motion(current,(t,c)=>{current.position.z=1.21+.16*fract(t*(2+3*c.rain));});
+  }
   for(let i=0;i<16;i++) k.box([3.42,.132,1.11+i*.192],[.36,.035,.035],stone,"metal");
   for(let i=0;i<8;i++) k.slab([4.37,.1+i*.084,3.65-i*.57],[1.3,.17+i*.15,.54],stone);
   const chair=k.group("gust-at-terrace-chair",[2.68,.64,1.25]);
@@ -68,6 +135,6 @@ export function villa(k) {
   eaves(k,[3.42,.47,1.13],.18,.41);
   ripples(k,0,.17,2.74,4.75,k.low?10:30);
   return {target:[.10,2.07,2.04],trace,water:[0,.125,2.76,5.62,2.19],
-    frame:[0,2.65,0,5.9],eye:[6.4,6.1,12.1],glint:[.1,.14,2.35]};
+    frame:[0,2.65,0,5.9],eye:[5.9,7.0,13.6],glint:[.1,.14,2.35]};
 }
 

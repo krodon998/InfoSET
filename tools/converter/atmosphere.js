@@ -23,7 +23,7 @@ const rand = (i, k) => {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function makeAtmosphere(stage) {
-  const count = stage.low ? 96 : 420,
+  const count = stage.low ? 144 : 720,
     meta = [],
     drops = new Float32Array(count * 6),
     flecks = new Float32Array(count * 3);
@@ -235,7 +235,7 @@ export function animateAir(st, time) {
         fall = after ? 1.65 : storm ? 5.2 : 3.6;
       const v = (seed + 10 - (((t * fall * rate) / height) % 1)) % 1,
         y = floor + 0.09 + v * height;
-      const slant = after ? 0 : storm ? 0.09 : 0.027,
+      const slant = after ? 0 : storm ? 0.08+.14*seed : 0.027,
         len = after ? 0.052 : storm ? .15+.38*seed : 0.17;
       drops.set(
         [

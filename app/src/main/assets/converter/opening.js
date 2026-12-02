@@ -68,7 +68,7 @@ const places = {
   tide: "潮汐观测站",
   coast: "海边小别墅",
   duplex: "双层小公寓",
-  villa: "泳池别墅",
+  villa: "山中别墅",
   garden: "池塘花园",
   studio: "阁楼工作间",
   glass: "临水温室",
@@ -364,7 +364,7 @@ let worldYaw = 0,
   shot = null,
   stage = null,
   loadId = 0;
-const image = new Image();
+
 const seeds = Array.from({ length: 185 }, () => [
   random(),
   random(),
@@ -1866,44 +1866,44 @@ addEventListener("visibilitychange", () => {
     wake();
   }
 });
-image.onload = async () => {
-  const id = loadId;
-  if (!stage) {
-    const k = Math.max(W / image.width, H / image.height);
-    pen.drawImage(
-      image,
-      (W - k * image.width) / 2,
-      (H - k * image.height) / 2,
-      k * image.width,
-      k * image.height,
-    );
-  }
+async function loadGift() {
+  const id = ++loadId;
+  ConverterWorld.invalidate();
   try {
-    const next = await ConverterWorld.load(place, weather, gift.trace, image);
-    if (id !== loadId || !next) return;
+    let plate;
+    if (ConverterWorld.needsPlate(place)) {
+      plate = new Image();
+      plate.src = window.INFOSET_PREVIEW_PLATES?.[place] || "scenes/" + place + ".webp";
+      await plate.decode();
+      if (id !== loadId) return;
+    }
+    const next = await ConverterWorld.load(place, weather, gift.trace, plate);
+    if (!next || id !== loadId) return;
     stage = next;
     ConverterWorld.resize(stage, W, H, D);
     start = performance.now();
     phase = "birth";
     wake();
-  } catch (e) {
-    console.error("Converter scene unavailable", e);
-    if (id === loadId) {
-      announce.textContent = "三维场景载入失败";
-      if (nativeHost) notifyHost("point");
-    }
+  } catch (error) {
+    if (id !== loadId) return;
+    console.error("Converter scene unavailable", error);
+    announce.textContent = "三维场景载入失败";
+    if (nativeHost) notifyHost("point");
   }
-};
-image.onerror = () => {
-  if (nativeHost) notifyHost("point");
-  else announce.textContent = "场景载入失败";
-};
+}
+
+addEventListener("pagehide", event => {
+  if (event.persisted) return;
+  ++loadId;
+  cancelAnimationFrame(raf);
+  clearTimeout(hold);
+  stage = null;
+  ConverterWorld.release();
+});
 
 // Retain the existing hidden fitting room and host API. Normal opens go straight to the gift.
 function changeGift(next) {
   if (!next) return;
-  ++loadId;
-  ConverterWorld.invalidate();
   clearTimeout(hold);
   touched = false;
   const scene = allowed(places, next.scene) ? next.scene : place;
@@ -1924,7 +1924,7 @@ function changeGift(next) {
   pitch = 0.44;
   worldYaw = worldPitch = edgeScrub = 0;
   pointers.clear();
-  image.src = "scenes/" + place + ".webp";
+  void loadGift();
 }
 window.InfoSETGift = Object.freeze({
   get current() {
@@ -1985,4 +1985,4 @@ addEventListener("keydown", (e) => {
 });
 if (location.hash === "#studio") openStudio();
 resize();
-image.src = "scenes/" + place + ".webp";
+void loadGift();
