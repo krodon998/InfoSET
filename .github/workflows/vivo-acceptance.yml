@@ -8,8 +8,8 @@ permissions:
   actions: read
 env:
   SOURCE: 43315ae588061981e9df977c43b7775006fc043c
-  OFFICIAL: auto
-  NUMBER: candidate
+  OFFICIAL: '46947835989'
+  NUMBER: '369'
 jobs:
   package:
     runs-on: ubuntu-latest
@@ -48,22 +48,38 @@ jobs:
     - name: Resolve the official preview version and verify its source
       env:
         GH_TOKEN: ${{ github.token }}
-      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$SOURCE\"\nofficial=\"\"\nfor try in {1..12}; do\n  official=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=preview%2Fvivo-arm64&head_sha=$SOURCE&per_page=10\"\
-        \ --jq '[.workflow_runs[] | select(.name == \"Build InfoSET\")][0].id // empty') || true\n  [[ \"$official\" =~ ^[0-9]+$ ]] && break\n  sleep 6\ndone\nif\
-        \ [[ \"$official\" =~ ^[0-9]+$ ]]; then\n  test \"$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .head_sha)\" = \"$SOURCE\"\n  number=$(gh\
-        \ api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .run_number)\nelse\n  number=371\n  while gh release view \"v0.1.0-preview.$number\" -R \"\
-        $GITHUB_REPOSITORY\" >/dev/null 2>&1; do\n    target=$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.0-preview.$number\" --jq .object.sha)\n    [[ \"\
-        $target\" = \"$SOURCE\" ]] && break\n    number=$((number+1))\n  done\nfi\ncode=$(( $(git show -s --format=%ct) / 2 ))\ntest \"$code\" -gt 898110006\n{\n\
-        \  echo \"OFFICIAL=$official\"\n  echo \"NUMBER=$number\"\n  echo \"INFOSET_VERSION_CODE=$code\"\n  echo \"INFOSET_VERSION_NAME=0.1.0-preview.$number\"\n\
-        } >> \"$GITHUB_ENV\"\necho \"number=$number\" >> \"$GITHUB_OUTPUT\"\necho \"Preview $number, version code $code, source $SOURCE\" "
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE"
+        test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$OFFICIAL" --jq .head_sha)" = "$SOURCE"
+        test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$OFFICIAL" --jq .run_number)" = "$NUMBER"
+        code=$(( $(git show -s --format=%ct) / 2 ))
+        test "$code" -gt 898110006
+        echo "INFOSET_VERSION_CODE=$code" >> "$GITHUB_ENV"
+        echo "INFOSET_VERSION_NAME=0.1.0-preview.$NUMBER" >> "$GITHUB_ENV"
+        echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+        echo "Official preview $NUMBER, run $OFFICIAL, exact source $SOURCE"
       id: version
-    - name: Build and verify permanent-signature arm64 preview
+    - name: Try the exact official arm64 package before building
+      id: signed_artifact
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        if gh run download "$OFFICIAL" -R "$GITHUB_REPOSITORY" -n InfoSET-arm64-signed-preview -D official-package; then
+          f=$(find official-package -type f -name '*arm64-v8a*.apk' -print -quit)
+          if [[ -n "$f" ]]; then
+            mkdir -p app/build/outputs/apk/github/preview
+            cp "$f" app/build/outputs/apk/github/preview/app-github-arm64-v8a-preview.apk
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          fi
+        fi
+    - name: Build with the permanent signing configuration if the official archive is still unavailable
       env:
         INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
         INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
         INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
         INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
-      run: |-
+      run: |
         set -euo pipefail
         test -n "$INFOSET_KEYSTORE_BASE64"
         umask 077
@@ -71,6 +87,10 @@ jobs:
         export INFOSET_KEYSTORE_PATH="$RUNNER_TEMP/infoset-release.p12"
         trap 'rm -f "$INFOSET_KEYSTORE_PATH"' EXIT
         ./gradlew -I "$RUNNER_TEMP/central-mirror.gradle" :app:assembleGithubPreview --max-workers=2 || ./gradlew :app:assembleGithubPreview --max-workers=2
+      if: steps.signed_artifact.outputs.found != 'true'
+    - name: Validate manifest, native libraries, signing identity and archive hash
+      run: |-
+        set -euo pipefail
         bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
         bash scripts/verify-preview-arm64.sh "$bt"
         mkdir -p package
@@ -201,14 +221,17 @@ jobs:
     - name: Resolve the official preview version and verify its source
       env:
         GH_TOKEN: ${{ github.token }}
-      run: "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$SOURCE\"\nofficial=\"\"\nfor try in {1..12}; do\n  official=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=preview%2Fvivo-arm64&head_sha=$SOURCE&per_page=10\"\
-        \ --jq '[.workflow_runs[] | select(.name == \"Build InfoSET\")][0].id // empty') || true\n  [[ \"$official\" =~ ^[0-9]+$ ]] && break\n  sleep 6\ndone\nif\
-        \ [[ \"$official\" =~ ^[0-9]+$ ]]; then\n  test \"$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .head_sha)\" = \"$SOURCE\"\n  number=$(gh\
-        \ api \"repos/$GITHUB_REPOSITORY/actions/runs/$official\" --jq .run_number)\nelse\n  number=371\n  while gh release view \"v0.1.0-preview.$number\" -R \"\
-        $GITHUB_REPOSITORY\" >/dev/null 2>&1; do\n    target=$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.0-preview.$number\" --jq .object.sha)\n    [[ \"\
-        $target\" = \"$SOURCE\" ]] && break\n    number=$((number+1))\n  done\nfi\ncode=$(( $(git show -s --format=%ct) / 2 ))\ntest \"$code\" -gt 898110006\n{\n\
-        \  echo \"OFFICIAL=$official\"\n  echo \"NUMBER=$number\"\n  echo \"INFOSET_VERSION_CODE=$code\"\n  echo \"INFOSET_VERSION_NAME=0.1.0-preview.$number\"\n\
-        } >> \"$GITHUB_ENV\"\necho \"number=$number\" >> \"$GITHUB_OUTPUT\"\necho \"Preview $number, version code $code, source $SOURCE\" "
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE"
+        test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$OFFICIAL" --jq .head_sha)" = "$SOURCE"
+        test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$OFFICIAL" --jq .run_number)" = "$NUMBER"
+        code=$(( $(git show -s --format=%ct) / 2 ))
+        test "$code" -gt 898110006
+        echo "INFOSET_VERSION_CODE=$code" >> "$GITHUB_ENV"
+        echo "INFOSET_VERSION_NAME=0.1.0-preview.$NUMBER" >> "$GITHUB_ENV"
+        echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+        echo "Official preview $NUMBER, run $OFFICIAL, exact source $SOURCE"
       id: version
     - name: Reuse instrumentation from the official source build when available
       id: reuse
@@ -351,3 +374,6 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: always()
+concurrency:
+  group: vivo-software-acceptance-43315ae
+  cancel-in-progress: true
