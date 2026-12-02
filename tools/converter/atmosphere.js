@@ -1,6 +1,6 @@
 // All phases use the same distance from the physical converter, in scene metres.
 import * as T from "three";
-import { rainFloor } from "./orbit-camera.js";
+import { rainFloor, slantedRainFloor } from "./orbit-camera.js";
 
 export const lockTime = 4.35,
   settledTime = 6.85;
@@ -27,16 +27,20 @@ export function makeAtmosphere(stage) {
     meta = [],
     drops = new Float32Array(count * 6),
     flecks = new Float32Array(count * 3);
+  const courtRain=stage.spec?.builtFoundation && ["downpour","thunder","sunshower"].includes(stage.weather);
   for (let i = 0; i < count; i++) {
     const spread = stage.spec?.builtFoundation ? 1.38 : 1;
     let x = stage.target.x + (rand(i, 1) - 0.5) * 17 * spread,
       z = stage.target.z + (rand(i, 2) - 0.48) * 19 * spread;
-    const floor = rainFloor(stage.collision, x, z);
+    const seed=rand(i,3);
+    const tilt=courtRain ? (stage.weather==="sunshower" ? .085 : .19+.19*seed) : 0;
+    const floor=courtRain ? slantedRainFloor(stage.collision,x,z,stage.target.y+stage.spec.frame[3],tilt)
+      : rainFloor(stage.collision,x,z);
     meta.push({
       x,
       z,
       floor,
-      seed: rand(i, 3),
+      seed, tilt,
       rate: 0.74 + rand(i, 4) * 0.48,
       radius: Math.hypot(
         x - stage.target.x,
@@ -238,14 +242,17 @@ export function animateAir(st, time) {
         y = floor + 0.09 + v * height;
       const gust = st.spec?.builtFoundation ? 1.13+.29*Math.sin(1.88*t-.4)+.17*Math.sin(3.71*t+.6) : 1;
       const slant = after ? 0 : storm ? (.08+.14*seed)*gust : 0.027,
-        len = after ? 0.052 : storm ? .15+.38*seed : 0.17;
+        len = after ? 0.052 : storm ? (.15+.38*seed)*(source.tilt ? gust : 1) : 0.17;
+      const endY=Math.max(floor+.045,y-len);
+      const x0=source.tilt ? x-y*source.tilt : x+(1-v)*slant*4;
+      const x1=source.tilt ? x-endY*source.tilt : x0+slant;
       drops.set(
         [
-          x + (1 - v) * slant * 4,
+          x0,
           y,
           z,
-          x + (1 - v) * slant * 4 + slant,
-          Math.max(floor + 0.045, y - len),
+          x1,
+          endY,
           z,
         ],
         i * 6,

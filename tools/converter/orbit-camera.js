@@ -51,6 +51,14 @@ export function rainFloor(solids, x, z) {
   const d = reach(solids, start, new Vector3(0, -1, 0), 20);
   return Math.max(0.025, start.y - d);
 }
+// x is the projected impact at ground level. Cast along the very line
+// drawn on screen, so wind-driven drops meet the upstream edge of a roof.
+export function slantedRainFloor(solids, x, z, top, tilt) {
+  origin.set(x-top*tilt,top,z);
+  dir.set(tilt,-1,0).normalize();
+  const d=reach(solids,origin,dir,(top-.025)/-dir.y);
+  return Math.max(.025,top+d*dir.y);
+}
 function clearance(st, theta, pitch, radius) {
   dir.set(
     Math.sin(theta) * Math.cos(pitch),

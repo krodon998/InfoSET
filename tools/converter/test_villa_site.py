@@ -357,6 +357,30 @@ def inspect_garden_route(page):
     paint(page,7)
 
 
+def inspect_pergola_rain(page):
+    # A terrace is open from the sides. A drop underneath may enter at an
+    # edge, but tracing it back up must never lead straight through the glass.
+    result=page.evaluate("""()=>{
+      let above=0,pierced=0,wetTable=0;
+      for(let frame=0;frame<=32;frame++){
+        paintAt(frame*.106);
+        const fx=stage.weatherFx,a=fx.drops;
+        for(let i=0;i<fx.meta.length;i++){
+          const n=6*i,x=a[n],y=a[n+1],z=a[n+2];
+          if(z<9.65 || z>11.87)continue;
+          const roof=2.89-.04*(z-10.76),tilt=fx.meta[i].tilt;
+          if(x>5.94 && x<8.44 && y>=roof)above++;
+          const crossing=x-(roof-y)*tilt;
+          if(y<roof-.025 && crossing>5.94 && crossing<8.44)pierced++;
+          if(y<1.6 && x>6.29 && x<7.91 && z>10.21 && z<11.33)wetTable++;
+        }
+      }
+      paintAt(7);return {above,pierced,wetTable};
+    }""")
+    assert result["above"]>0 and result["pierced"]==0 and result["wetTable"]==0, result
+
+
+
 def inspect_pool_window(page):
     # The front reveal should expose the water all the way to its liner.
     probes={f"bank{x}/{z}":[x,z] for x in (-4,-1,1) for z in (16.45,16.85,17.30)}
@@ -487,6 +511,7 @@ def run(preview, executable):
             inspect_pool_reflection(page)
             inspect_garden_route(page)
             inspect_pool_window(page)
+            inspect_pergola_rain(page)
             releases_on_switch(page)
             winter(page,quality)
             assert not errors, errors
