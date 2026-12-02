@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,8 +26,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
@@ -35,7 +41,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -80,16 +85,17 @@ object HomeHeroSpec {
 data class HomeNode(
     val number: String,
     val label: String,
-    val ring: Int,
+    val orbit: HomeOrbit,
     val angleDeg: Float,
     val glyph: Glyph,
     val gold: Boolean = false,
-    val chip: ChipSide = ChipSide.Auto,
     val badgeCount: Int = 0,
     val onClick: () -> Unit,
 )
 
-enum class ChipSide { Auto, Below }
+enum class HomeOrbit(val radius: Float, val periodSeconds: Float) {
+    Chat(.43f, 66f), Memory(.57f, 88f), Moment(.71f, 112f), Mail(.85f, 144f), Habitat(1f, 180f),
+}
 
 @Composable
 fun HomeHero(
@@ -114,7 +120,10 @@ fun HomeHero(
         if (pressed) 1f else 0f,
         tween(if (env.reducedMotion) 0 else InfosetMotion.MICRO, easing = InfosetMotion.Std),
     )
-    val clock by rememberAmbientSeconds(restPhase = 0f)
+    var touching by remember { mutableStateOf(false) }
+    var hasFocus by remember { mutableStateOf(false) }
+    val ambient by rememberAmbientSeconds(paused = touching || hasFocus)
+    val clock = if (env.reducedMotion) 0f else ambient
     val glints = remember { List(34) { i -> Offset(((i * 47 + 7) % 101) / 101f, ((i * 73 + 9) % 97) / 97f) } }
     val density = LocalDensity.current
     // The AGSL body (if any) develops after arrival so the converter's last frame (gradient core)
@@ -141,13 +150,28 @@ fun HomeHero(
         val spin = HomeHeroSpec.RestSpin + clock * TAU / 30f
         val binary = HomeHeroSpec.RestBinary + clock * TAU / 160f
         val breath = sin(clock * TAU / 6f)
-        val sway = sin(clock * TAU / 90f) * 5f
         val core = g.core * mix(1f, 1.63f, furniture) * (1f - (if (env.reducedMotion) 0f else .055f) * pressure)
         val radii = remember(g.farR, furniture) {
-            g.radii.toMutableList().apply { this[4] = mix(this[4], g.farR * .80f, furniture) }
+            val start = g.radii
+            listOf(start.first()) + HomeOrbit.entries.mapIndexed { i, orbit ->
+                mix(start[i + 1], g.farR * orbit.radius, furniture)
+            }
+        }
+        val habitat = remember(nodes) { nodes.filter { it.orbit == HomeOrbit.Habitat }.sortedBy { it.angleDeg } }
+        val centers = nodes.map { node ->
+            val angle = node.angleDeg / 360f + (clock % node.orbit.periodSeconds) / node.orbit.periodSeconds
+            g.center.polar(radii[node.orbit.ordinal + 1], angle * TAU)
         }
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(heroTop + heroH)) {
+            Box(Modifier.fillMaxWidth().height(heroTop + heroH)
+                .onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
+                .pointerInput(Unit) {
+                    try {
+                        awaitPointerEventScope {
+                            while (true) touching = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                        }
+                    } finally { touching = false }
+                }) {
                 Ornament(Modifier.fillMaxSize()) {
                     val colTop = -columnTopFromItem.toPx() + (statusInset + 9.dp).toPx() * furniture
                     abyssColumn(g.center.x, colTop, g.center.y, g.columnWidth * mix(1f, 1.45f, furniture), p, glints, twinkle = clock, feather = furniture)
@@ -161,11 +185,18 @@ fun HomeHero(
                     drawLine(p.lineFaint, Offset(0f, heroTopPx), Offset(size.width, heroTopPx), .8.dp.toPx())
                     orbits(g, p, radii = radii, ink = mix(1f, .43f, furniture))
                     tickRing(g.center, g.farR, p, micro = false)
+                    if (habitat.size == 2) {
+                        val radius = radii.last()
+                        val start = habitat.first().angleDeg
+                        val phase = (clock % HomeOrbit.Habitat.periodSeconds) * 360f / HomeOrbit.Habitat.periodSeconds
+                        drawArc(p.gold.copy(alpha = .42f * furniture), start + phase, habitat.last().angleDeg - start,
+                            false, Offset(g.center.x - radius, g.center.y - radius), Size(radius * 2, radius * 2),
+                            style = Stroke(1.dp.toPx()))
+                    }
                     // orbit nodes
-                    nodes.forEach { n ->
-                        val a = (n.angleDeg + if (n.ring <= 3) sway else 0f) * PI.toFloat() / 180f
-                        val pos = g.center.polar(radii[n.ring], a)
-                        orbitNode(pos, p, if (n.gold) p.gold else p.accent, lit = 0f)
+                    nodes.forEachIndexed { i, node ->
+                        orbitNode(centers[i], p, if (node.gold) p.gold else p.accent, lit = 0f,
+                            size = if (node.gold) 4f else 4.8f)
                     }
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = false)
                     drawOval(p.line2.copy(alpha = .5f), Offset(g.center.x - core * 1.84f, g.center.y - core * .71f),
@@ -203,16 +234,8 @@ fun HomeHero(
                         .clickable(coreTouch, indication = null, role = Role.Button, onClick = onCore)
                         .semantics { contentDescription = "Aire 的核心 · 与 Aire 聊天" }
                 )
-                // node chips
-                if (!large) nodes.forEachIndexed { index, n ->
-                    val a = n.angleDeg * PI.toFloat() / 180f
-                    val pos = g.center.polar(radii[n.ring], a)
-                    val delay = index * .065f
-                    val shown = window(furniture, delay, delay + .64f)
-                    if (shown > 0f) Box(Modifier.graphicsLayer {
-                        alpha = shown
-                        translationY = (1f - shown) * 7.dp.toPx()
-                    }) { NodeChip(n, pos) }
+                if (!large && furniture > 0f) {
+                    HomeOrbitLabels(nodes, centers, g.center, coreDp, heroTop, furniture)
                 }
             }
             if (large) {
@@ -236,23 +259,7 @@ fun HomeHero(
 }
 
 @Composable
-private fun NodeChip(n: HomeNode, pos: Offset) {
-    Layout(
-        content = { NodeLabel(n) },
-    ) { measurables, constraints ->
-        val placeable = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
-        val margin = 6.dp.toPx()
-        val x = pos.x - placeable.width / 2f
-        val y = pos.y - 6.dp.toPx()
-        val clampedX = HomeHeroSpec.nodeChipLeft(x, constraints.maxWidth, placeable.width, margin)
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            placeable.place(clampedX, y.roundToInt())
-        }
-    }
-}
-
-@Composable
-private fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
+internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
     val p = Infoset.palette
     val t = Infoset.type
     val source = remember { MutableInteractionSource() }
@@ -270,7 +277,8 @@ private fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         IText(n.number, t.number, color = if (n.gold) p.gold else p.accent)
-        IText(n.label, t.label.copy(fontSize = 14.sp, color = p.ink, fontFamily = Infoset.fonts.serif))
+        IText(n.label, t.label.copy(fontSize = 14.sp, color = p.ink, fontFamily = Infoset.fonts.serif),
+            Modifier.background(p.base.copy(alpha = .92f), RoundedCornerShape(3.dp)).padding(horizontal = 2.dp))
         if (n.badgeCount > 0) {
             Box(
                 Modifier.size(18.dp).clip(CircleShape).background(p.accent),
@@ -315,7 +323,7 @@ private fun categoryOf(label: String) = when (label) {
     "信箱" -> "MAILBOX · 未来信"
     "栖所" -> "HABITAT · 生活痕迹"
     "记忆之宇" -> "UNIVERSE · 记忆"
-    "Daddy Home" -> "DADDY HOME · 执行"
+    "Daddy Home" -> "栖所地下 · DADDY HOME"
     "此刻" -> "MOMENT · 动态"
     else -> label
 }

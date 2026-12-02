@@ -23,7 +23,7 @@ import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
-import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
+import me.rerere.rikkahub.ui.pages.software.visual.HomeOrbit
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.HomeComposerState
 import me.rerere.rikkahub.ui.pages.software.visual.HomeNode
@@ -244,12 +244,12 @@ internal fun homeNodes(
     daddy: () -> Unit,
     momentBadge: Int = 0,
 ) = listOf(
-    HomeNode("01", "信箱", 4, -140f, Glyph.Envelope, onClick = mailbox),
-    HomeNode("02", "栖所", 4, -40f, Glyph.Door, onClick = habitat),
-    HomeNode("03", "此刻", 4, 150f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
-    HomeNode("04", "叙说", 4, 30f, Glyph.River, onClick = chat),
-    HomeNode("05", "记忆之宇", 5, 128f, Glyph.Spiral, chip = ChipSide.Below, onClick = memory),
-    HomeNode("06", "Daddy Home", 5, 52f, Glyph.Core, gold = true, chip = ChipSide.Below, onClick = daddy),
+    HomeNode("01", "信箱", HomeOrbit.Mail, -118f, Glyph.Envelope, onClick = mailbox),
+    HomeNode("02", "栖所", HomeOrbit.Habitat, -38f, Glyph.Door, onClick = habitat),
+    HomeNode("03", "此刻", HomeOrbit.Moment, 147f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
+    HomeNode("04", "叙说", HomeOrbit.Chat, 22f, Glyph.River, onClick = chat),
+    HomeNode("05", "记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral, onClick = memory),
+    HomeNode("06", "Daddy Home", HomeOrbit.Habitat, 35f, Glyph.Core, gold = true, onClick = daddy),
 )
 
 private val dayFmt = SimpleDateFormat("MM.dd", Locale.getDefault())
