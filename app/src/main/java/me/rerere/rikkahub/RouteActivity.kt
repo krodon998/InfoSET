@@ -428,6 +428,12 @@ class RouteActivity : ComponentActivity() {
             }
         }
         val backStack = stacks.getValue(axis)
+        fun returnFromAxisRoot(): Boolean {
+            val atRoot = if (axis == SetAxis.HOME) axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
+                else backStack.size == 2
+            if (atRoot) returnFromAxis()
+            return atRoot
+        }
         LaunchedEffect(axis, backStack.size) {
             if (axis != SetAxis.HOME && backStack.size == 1) {
                 backStack.add(when (axis) {
@@ -496,11 +502,11 @@ class RouteActivity : ComponentActivity() {
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {
         SharedTransitionLayout {
             CompositionLocalProvider(
-                LocalNavController provides Navigator(backStack) { originId ->
+                LocalNavController provides Navigator(backStack, onOriginPopped = { originId ->
                     lifecycleScope.launch {
                         navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
                     }
-                },
+                }, onSurfaceBack = ::returnFromAxisRoot),
                 LocalSharedTransitionScope provides this,
                 LocalSettings provides settings,
                 LocalToaster provides toastState,
@@ -1125,8 +1131,19 @@ class RouteActivity : ComponentActivity() {
                             ), provider)
                         }
                     }
-                    val visibleEntries = if (axis == SetAxis.HOME) entries.getValue(axis)
-                        else entries.getValue(SetAxis.HOME) + entries.getValue(axis).drop(1)
+                    val shellEntries = entries.getValue(SetAxis.HOME)
+                    // Predictive back paints the preceding entry before it commits the navigation.
+                    // Put the real directory underneath a surface opened from its globe.
+                    val directoryEntries = if (axisOrigin == SetAxis.ARMILLARY && axis != SetAxis.ARMILLARY)
+                        entries.getValue(SetAxis.ARMILLARY).drop(1) else emptyList()
+                    val visibleEntries = when {
+                        axis != SetAxis.HOME -> shellEntries + directoryEntries + entries.getValue(axis).drop(1)
+                        directoryEntries.isNotEmpty() -> {
+                            val home = shellStack.indexOf(Screen.SoftwareHome).coerceAtLeast(0)
+                            shellEntries.take(home) + directoryEntries + shellEntries.drop(home)
+                        }
+                        else -> shellEntries
+                    }
                     val primaryVisible = inSet && when (axis) {
                         SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
                         SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
@@ -1140,9 +1157,7 @@ class RouteActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxSize(),
                             // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
                             onBack = {
-                                if (axis != SetAxis.HOME && backStack.size == 2) {
-                                    returnFromAxis()
-                                } else if (backStack.size > 1) {
+                                if (!returnFromAxisRoot() && backStack.size > 1) {
                                     if (backStack.lastOrNull().isPresentationRoot()) {
                                         shellUnlocked = false
                                     }

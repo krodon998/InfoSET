@@ -3,6 +3,14 @@ package me.rerere.rikkahub.ui.pages.software.visual
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Search01
+import me.rerere.hugeicons.stroke.Download01
+import me.rerere.hugeicons.stroke.QuillWrite01
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -132,8 +140,13 @@ fun MailboxScreen(
                     }
                     Mono("POST · 封存协议 · ${ready.size + upcoming.size + archive.size} 封", micro = true)
                 }
-                onSearch?.let { QuietAction("搜索", it, color = p.ink2) }
-                QuietAction(if (importing) "导入中…" else strings.import, onImport, enabled = !importing, color = p.ink2)
+                onSearch?.let { search -> IconButton(onClick = search) {
+                    Icon(HugeIcons.Search01, contentDescription = "搜索", tint = p.ink2)
+                } }
+                IconButton(onClick = onImport, enabled = !importing) {
+                    Icon(HugeIcons.Download01, contentDescription = if (importing) "导入中…" else strings.import, tint = p.ink2)
+                }
+
             }
             IText(strings.subtitle, t.bodySmall.copy(color = p.ink2), Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
             internalNotice?.let {
@@ -147,60 +160,71 @@ fun MailboxScreen(
                 }
             }
             var sending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (sending && sentPane != null) sentPane() else Column(Modifier.fillMaxSize()) {
+                    DrawerTabs(tab, onTab, strings, ready.size, upcoming.size, archive.size)
+                    val list = rememberLazyListState()
+                    val entries = when (tab) { MailboxTab.Ready -> ready; MailboxTab.Upcoming -> upcoming; MailboxTab.Archive -> archive }
+                    if (entries.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Ornament(Modifier.width(120.dp).height(78.dp)) {
+                                    envelope(Rect(0f, 8.dp.toPx(), size.width, size.height), EnvelopeLook(tone = SealTone.Sealed, printed = true), p, paper)
+                                }
+                                IText(
+                                    when (tab) { MailboxTab.Ready -> strings.emptyReady; MailboxTab.Upcoming -> strings.emptyUpcoming; MailboxTab.Archive -> strings.emptyArchive },
+                                    t.body.copy(color = p.ink2, textAlign = TextAlign.Center),
+                                    Modifier.padding(horizontal = 40.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.fillMaxSize(),
+                            state = list,
+                            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
+                                when (tab) {
+                                    MailboxTab.Ready -> EnvelopeCard(e, i, SealTone.Ready, strings.readyToOpen, onClick = { onOpen(e.id) })
+                                    MailboxTab.Archive -> EnvelopeCard(e, i, SealTone.Broken, "拆于 " + dateFmt.format(Date(e.at)), onClick = { onOpen(e.id) })
+                                    MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, first = i == 0, last = i == entries.lastIndex)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (sentPane != null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    QuietAction("收信", { sending = false }, color = if (!sending) p.accent else p.ink2)
-                    QuietAction("寄信", { sending = true }, color = if (sending) p.accent else p.ink2)
-                }
-                if (sending) {
-                    sentPane()
-                    return@Column
-                }
-            }
-            DrawerTabs(tab, onTab, strings, ready.size, upcoming.size, archive.size)
-            val list = rememberLazyListState()
-            val entries = when (tab) { MailboxTab.Ready -> ready; MailboxTab.Upcoming -> upcoming; MailboxTab.Archive -> archive }
-            if (entries.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Ornament(Modifier.width(120.dp).height(78.dp)) {
-                            envelope(Rect(0f, 8.dp.toPx(), size.width, size.height), EnvelopeLook(tone = SealTone.Sealed, printed = true), p, paper)
-                        }
-                        IText(
-                            when (tab) { MailboxTab.Ready -> strings.emptyReady; MailboxTab.Upcoming -> strings.emptyUpcoming; MailboxTab.Archive -> strings.emptyArchive },
-                            t.body.copy(color = p.ink2, textAlign = TextAlign.Center),
-                            Modifier.padding(horizontal = 40.dp),
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = list,
-                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 28.dp + bottomInset),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
-                        when (tab) {
-                            MailboxTab.Ready -> EnvelopeCard(e, i, SealTone.Ready, strings.readyToOpen, onClick = { onOpen(e.id) })
-                            MailboxTab.Archive -> EnvelopeCard(e, i, SealTone.Broken, "拆于 " + dateFmt.format(Date(e.at)), onClick = { onOpen(e.id) })
-                            MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, first = i == 0, last = i == entries.lastIndex)
+                Box(Modifier.fillMaxWidth().height(.75.dp).background(p.line))
+                Row(Modifier.fillMaxWidth().selectableGroup()) {
+                    for (isSent in listOf(false, true)) {
+                        val selected = sending == isSent
+                        val color = if (selected) p.accent else p.ink2
+                        Column(Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = { sending = isSent })
+                            .heightIn(min = 54.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center) {
+                            if (isSent) Icon(HugeIcons.QuillWrite01, null, Modifier.size(20.dp), tint = color)
+                            else GlyphIcon(Glyph.Envelope, color, size = 20.dp)
+                            IText(if (isSent) "寄信" else "收信", t.label, color = color)
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(bottomInset))
         }
     }
 }
 
 @Composable
-fun RoundBack(onBack: () -> Unit, label: String = "返回") {
+fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier = Modifier) {
     val p = Infoset.palette
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Box(
-        Modifier
-            .size(44.dp)
+        modifier
+            .size(48.dp)
             .pressSink(source)
             .focusRing(focused, RoundedCornerShape(50))
             .hairlineGlass(RoundedCornerShape(50), p, elevation = 3.dp)

@@ -8,8 +8,12 @@ internal fun NavKey?.isPresentationRoot() = this == Screen.Desktop || this == Sc
 
 class Navigator(
     private val backStack: MutableList<NavKey>,
-    private val onOriginPopped: (String) -> Unit = {},
+    private val onOriginPopped: (String) -> Unit,
+    private val onSurfaceBack: () -> Boolean,
 ) {
+    constructor(backStack: MutableList<NavKey>, onOriginPopped: (String) -> Unit = {}) :
+        this(backStack, onOriginPopped, { false })
+
     fun navigate(screen: Screen, builder: NavigateOptionsBuilder.() -> Unit = {}) {
         val options = NavigateOptionsBuilder().apply(builder)
 
@@ -60,6 +64,7 @@ class Navigator(
     }
 
     fun popBackStack() {
+        if (onSurfaceBack()) return
         if (backStack.size > 1) {
             removeLastAndCompleteOrigin()
         }

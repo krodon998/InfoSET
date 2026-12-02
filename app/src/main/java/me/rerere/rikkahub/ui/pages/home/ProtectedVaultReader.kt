@@ -22,6 +22,9 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.vault.*
+import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.ConversationPageResult
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
 
@@ -234,7 +237,51 @@ fun HabitatPage(
             onOpenRuntimeFailure = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
         )
     }
-    if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
+    if (open) ProtectedVaultReader(VaultEntrance.HABITAT, actorControls = { ledger, grant ->
+        HabitatVaultActorPicker(ledger, grant)
+    }, onClose = { open = false })
+}
+
+@Composable
+private fun HabitatVaultActorPicker(home: DaddyHomeRepository, grant: VaultReadingGrant?) {
+    val settings = me.rerere.rikkahub.ui.context.LocalSettings.current
+    val repo = koinInject<ConversationRepository>()
+    val owner = settings.assistantId
+    var choosing by remember(owner) { mutableStateOf(false) }
+    var chosen by remember(owner) { mutableStateOf<me.rerere.rikkahub.data.model.Conversation?>(null) }
+    TextButton(onClick = { choosing = true }) {
+        Text(chosen?.title?.takeIf { it.isNotBlank() } ?: "选择可另行授权的对话")
+    }
+    if (choosing) {
+        var offset by remember { mutableIntStateOf(0) }
+        val page by produceState<ConversationPageResult?>(null, owner, offset) {
+            value = null
+            value = repo.getConversationsOfAssistantPage(owner, offset, 12)
+        }
+        AlertDialog(
+            onDismissRequest = { choosing = false }, title = { Text("选择对话") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val rows = page
+                    if (rows != null && rows.items.isEmpty()) Text("当前助手还没有聊天记录")
+                    rows?.items?.forEach { chat ->
+                        TextButton(onClick = { chosen = chat; choosing = false }) {
+                            Text(chat.title.ifBlank { chat.id.toString().take(8) })
+                        }
+                    }
+                    Row {
+                        if (offset > 0) TextButton(onClick = { offset = (offset - 12).coerceAtLeast(0) }) { Text("上一页") }
+                        rows?.nextOffset?.let { next -> TextButton(onClick = { offset = next }) { Text("下一页") } }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = false }) { Text("关闭") } },
+        )
+    }
+    chosen?.let { chat ->
+        val brain = privateBrain(settings, settings.getChatModelOf(chat), owner, chat.id)
+        key(chat.id) { VaultActorControls(brain, home, grant) }
+    }
 }
 
 @Composable

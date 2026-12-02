@@ -70,9 +70,6 @@ import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
-import me.rerere.rikkahub.ui.pages.home.ProtectedVaultReader
-import me.rerere.rikkahub.data.vault.VaultEntrance
-import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.Screen
@@ -510,7 +507,6 @@ private fun ChatPageContent(
                 TopBar(
                     settings = setting,
                     assistant = assistant,
-                    vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(setting, currentChatModel, assistant.id, conversation.id),
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
                     loading = loadingJob != null,
@@ -843,7 +839,6 @@ private fun ChatFilesPickerSheet(
 
 @Composable
 private fun TopBar(
-    vaultBrain: me.rerere.rikkahub.data.vault.VaultBrain?,
     settings: Settings,
     assistant: Assistant,
     hazeState: HazeState,
@@ -857,11 +852,7 @@ private fun TopBar(
     onOpenMoment: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
     var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
-    if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, actorControls = { home, grant ->
-        me.rerere.rikkahub.ui.pages.home.VaultActorControls(vaultBrain, home, grant)
-    }, onClose = { vaultOpen = false })
     if (sharedStateOpen) {
         AlertDialog(
             onDismissRequest = { sharedStateOpen = false },
@@ -930,7 +921,6 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
-                IconButton(onClick = { vaultOpen = true }) { Icon(HugeIcons.Key01, "受保护阅读") }
                 IconButton(
                     onClick = onOpenSettings,
                 ) {
