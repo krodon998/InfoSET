@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.sync
 
+import kotlinx.coroutines.cancel
+import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.opening.OpeningChoice
 import me.rerere.rikkahub.data.opening.OpeningMode
 import me.rerere.rikkahub.data.opening.OpeningPreferences
@@ -146,7 +148,9 @@ class BackupManagerTest {
 
     @Test fun openingSettingsRoundTripThroughSettingsOnlyArchive() = runBlocking {
         val store = GlobalContext.get().get<SettingsStore>()
-        val original = store.awaitLoaded().infoOsSettings.opening
+        val original = store.awaitLoaded()
+        val launchCount = store.launchCountFlow.first()
+        val readerScope = AppScope()
         val chosen = OpeningPreferences(OpeningChoice("train", OpeningMode.FIXED),
             OpeningChoice("snownight", OpeningMode.REAL_WEATHER), OpeningChoice("notes", OpeningMode.AI))
         try {
@@ -158,8 +162,12 @@ class BackupManagerTest {
             val staged = File(context.noBackupFilesDir, "backup-restore/pending/settings.json")
             assertEquals(chosen, JsonInstant.decodeFromString<Settings>(staged.readText()).infoOsSettings.opening)
             assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+            val reopened = SettingsStore(context, readerScope)
+            assertEquals(chosen, reopened.awaitLoaded().infoOsSettings.opening)
         } finally {
-            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = original)) }
+            readerScope.cancel()
+            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = original.infoOsSettings.opening)) }
+            SettingsStore.restoreBeforeInitialization(context, original, launchCount)
         }
     }
 
