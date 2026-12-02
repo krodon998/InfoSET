@@ -148,13 +148,10 @@ fun HomeHero(
         val binary = HomeHeroSpec.RestBinary + clock * TAU / 160f
         val breath = sin(clock * TAU / 6f)
         val core = g.core * mix(1f, 1.63f, furniture) * (1f - (if (env.reducedMotion) 0f else .055f) * pressure)
-        val planes = remember(g, furniture) {
-            HomeOrbit.entries.mapIndexed { i, orbit -> OrbitPlane(g, orbit, g.radii[i + 1], furniture) }
-        }
-        val planets = nodes.map { node ->
-            planes[node.orbit.ordinal].planet(node.angleDeg, clock)
-        }
-        val byDepth = planets.indices.sortedBy { planets[it].depth }
+        val mesh = remember(p, env.lowGpu) { HomeOrbitMesh(p, env.lowGpu) }
+        val radii = remember(g.farR) { g.radii }
+        val planes = HomeOrbit.entries.mapIndexed { i, orbit -> OrbitPlane(g, orbit, radii[i + 1], furniture, clock) }
+        val planets = nodes.map { node -> planes[node.orbit.ordinal].planet(node.angleDeg) }
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().height(heroTop + heroH)
                 .onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
@@ -176,25 +173,26 @@ fun HomeHero(
                     drawLine(faint, Offset(size.width - 22.dp.toPx(), heroTopPx), Offset(size.width - 22.dp.toPx(), size.height), .7.dp.toPx())
                     drawLine(p.lineFaint, Offset(g.center.x, colTop), Offset(g.center.x, g.bottom), .8.dp.toPx())
                     drawLine(p.lineFaint, Offset(0f, heroTopPx), Offset(size.width, heroTopPx), .8.dp.toPx())
-                    if (furniture < 1f) tickRing(g.center, g.farR, p, alpha = 1f - furniture)
-                    planes.forEach { it.drawTrack(this, p, front = false) }
-                    byDepth.filter { planets[it].depth < 0f }.forEach { i ->
-                        drawHomePlanet(planets[i], nodes[i].orbit, p, furniture)
+                    if (furniture < 1f) {
+                        orbits(g, p, ink = 1f - furniture)
+                        tickRing(g.center, g.farR, p, alpha = 1f - furniture)
+                        if (furniture == 0f) nodes.forEachIndexed { i, node ->
+                            orbitNode(planets[i].position, p, if (node.gold) p.gold else p.accent)
+                        }
                     }
+                    mesh.update(planes, nodes, density.density)
+                    mesh.draw(this, near = false, alpha = furniture)
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = false)
                     drawOval(p.line2.copy(alpha = .5f), Offset(g.center.x - core * 1.84f, g.center.y - core * .71f),
                         Size(core * 3.68f, core * 1.42f), style = Stroke(.75.dp.toPx()))
-                    aireCore(g.center, core, p, spin = spin, breath = breath, body = env.shaders?.brush(ShaderKind.CoreGlobe, g.center.x - core, g.center.y - core, core * 2, core * 2, clock, p.night), bodyAlpha = shaderIn.value)
+                    aireCore(g.center, core, p, spin = spin, breath = breath, body = env.shaders?.brush(ShaderKind.CoreGlobe, g.center.x - core, g.center.y - core, core * 2, core * 2, clock, p.night), ringTilt = -.32f + .17f * sin(phase(clock, 42f)), bodyAlpha = shaderIn.value)
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = true)
                     val rim = core * 1.32f
-                    drawArc(p.accent.copy(alpha = .82f * furniture), -76f + breath * 2f,
+                    drawArc(p.accent.copy(alpha = .82f * furniture), -76f + phase(clock, 28f) * 360f / TAU,
                         128f + pressure * 32f, false, Offset(g.center.x - rim, g.center.y - rim),
                         Size(2f * rim, 2f * rim),
                         style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
-                    planes.forEach { it.drawTrack(this, p, front = true) }
-                    byDepth.filter { planets[it].depth >= 0f }.forEach { i ->
-                        drawHomePlanet(planets[i], nodes[i].orbit, p, furniture)
-                    }
+                    mesh.draw(this, near = true, alpha = furniture)
                 }
                 Row(
                     Modifier.fillMaxWidth().offset(y = statusInset).padding(horizontal = 22.dp, vertical = 4.dp)

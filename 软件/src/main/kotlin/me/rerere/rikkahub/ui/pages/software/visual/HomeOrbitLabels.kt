@@ -66,16 +66,16 @@ internal fun HomeOrbitLabels(
         nodes.forEachIndexed { i, node ->
             Canvas(Modifier) {
                 // The leader stops at the silhouette, including the ring around Memory and Habitat.
-                val clearance = if (node.orbit == HomeOrbit.Memory || node.gold) 10.dp else 7.5.dp
-                val start = clearance.toPx() * (1f + .37f * planets[i].depth)
+                val start = (node.orbit.silhouetteRadiusDp * planets[i].scale + 1f).dp.toPx()
                 if (size.width > start) drawLine(ink, Offset(start, 0f), Offset(size.width, 0f), .7.dp.toPx())
             }
         }
         nodes.forEach { NodeLabel(it) }
         // The moving disc and its displaced caption open the same destination. Only the caption
         // is a keyboard / accessibility stop.
-        nodes.forEach { node ->
-            Box(Modifier.size(16.dp).clearAndSetSemantics {}.focusProperties { canFocus = false }
+        nodes.forEachIndexed { i, node ->
+            val diameter = (2f * node.orbit.silhouetteRadiusDp * planets[i].scale).dp.coerceAtLeast(16.dp)
+            Box(Modifier.size(diameter).clearAndSetSemantics {}.focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = node.onClick))
         }
     }) { children, constraints ->
