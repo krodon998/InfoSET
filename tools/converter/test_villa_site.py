@@ -395,6 +395,53 @@ def inspect_garden_route(page):
     paint(page,7)
 
 
+def inspect_sky(page, weather_name):
+    # Read the same patch of the production opening canvas before and
+    # after the pullback. Use a quiet interval of the distant lightning.
+    start,end=page.evaluate("""()=>{
+      const fx=stage.weatherFx,offset=fx.flashOffset;
+      if(offset!==null)fx.flashOffset=20;
+      const sky=t=>{
+        paintAt(t);
+        const im=document.querySelector('#opening'),cv=document.createElement('canvas');
+        cv.width=24;cv.height=24;const ctx=cv.getContext('2d');
+        ctx.drawImage(im,.05*im.width,.04*im.height,.14*im.width,.08*im.height,0,0,24,24);
+        const px=ctx.getImageData(0,0,24,24).data,out=[0,0,0];
+        for(let i=0;i<px.length;i+=4)for(let c=0;c<3;c++)out[c]+=px[i+c]/576;
+        return out;
+      };
+      try{return [sky(.33),sky(7)]}finally{fx.flashOffset=offset;paintAt(7)}
+    }""")
+    assert max(abs(a-b) for a,b in zip(start,end))<(12 if weather_name=="downpour" else 4),(start,end)
+
+
+def inspect_sunlight(page, period):
+    values=page.evaluate("""()=>{
+      const s=stage,rays=s.diorama.rays,p=rays.geometry.attributes.position;
+      const centres=[];
+      for(let band=0;band<3;band++){
+        const ring=k=>{const out=s.target.clone().set(0,0,0),tmp=out.clone();
+          for(let j=0;j<10;j++)out.add(tmp.fromBufferAttribute(p,(band*3+k)*10+j));
+          return out.divideScalar(10)};
+        centres.push(ring(2).sub(ring(0)).normalize());
+      }
+      const prior=s.scene.onBeforeRender;let renderer;
+      try{
+        s.scene.onBeforeRender=r=>{renderer=r};paintAt(7);
+        const c=document.createElement('canvas');c.width=195;c.height=422;
+        const ctx=c.getContext('2d'),capture=on=>{rays.visible=on;renderer.render(s.scene,s.camera);
+          ctx.drawImage(renderer.domElement,0,0,c.width,c.height);
+          return ctx.getImageData(0,0,c.width,c.height).data};
+        const a=capture(true),b=capture(false);let changed=0;
+        for(let i=0;i<a.length;i+=4)
+          if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>2)changed++;
+        return {angle:centres[0].angleTo(centres[2]),height:-centres[0].y,changed};
+      }finally{rays.visible=true;s.scene.onBeforeRender=prior;paintAt(7)}
+    }""")
+    assert values["angle"]>.12 and values["changed"]>35,values
+    assert (values["height"]<.40 if period=="dusk" else values["height"]>.54),values
+
+
 def inspect_environments(page):
     pairs=[("clear","day"),("clear","dusk"),("after_rain","day"),("downpour","night"),
            ("snow","day"),("snow","dusk"),("snow","night")]
@@ -426,6 +473,9 @@ def inspect_environments(page):
               ConverterWorld.draw(s,{w:390,h:844,d:1,azimuth:0,elevation:0,clock:7,environment:-.82,world:0,solid:.2,ghost:0});
               const resumed=positions();paintAt(7);return [early,moving,held,later,resumed]}""")
             assert samples[0]!=samples[1] and samples[2]==samples[3] and samples[4]!=samples[2]
+        inspect_sky(page,name)
+        if (name,period) in (("clear","dusk"),("after_rain","day")):
+            inspect_sunlight(page,period)
         frames[(name,period)]=info
     for i,first in enumerate(pairs):
         for second in pairs[i+1:]:

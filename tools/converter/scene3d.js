@@ -96,7 +96,7 @@ function disposeScene(stage) {
 function makeSky(climate) {
   const night=climate.timeOfDay==="night", dusk=climate.timeOfDay==="dusk";
   const snow=climate.snow>0, rain=climate.rain>0, after=climate.weather==="after_rain";
-  return new T.Mesh(
+  const sky=new T.Mesh(
     new T.SphereGeometry(125, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
@@ -114,21 +114,23 @@ function makeSky(climate) {
           ),
         },
         sun: { value: V3(dusk ? 13 : -8, dusk ? 3.2 : after ? 8 : 15, -9).normalize() },
-        caseLight: { value: 0 },
+        skyOrientation: {value:new T.Matrix3()},
         storm: { value: rain ? 1 : 0 },
         lightning: { value: 0 },
-        winterNight: { value: snow && night ? 1 : 0 },
         skyTime: { value: 0 },
         sunDisc: { value: night || rain ? .025 : snow ? (dusk ? .46 : .18) : after ? .79 : 1 },
-        caseCenter: { value: V3(0, 3, 0) },
         sunColor: { value: new T.Color(night ? "#a8c6f3" : dusk ? "#ffa777" : snow ? "#dcecff" : "#ffe4b2") },
       },
       vertexShader:
-        "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight,sunDisc,storm,winterNight,skyTime,lightning;uniform vec3 caseCenter;
+        `varying vec3 direction;void main(){
+          direction=position;
+          vec4 clip=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+          gl_Position=clip.xyww;
+        }`,
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform mat3 skyOrientation;uniform float sunDisc,storm,skyTime,lightning;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-  void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
+  void main(){vec3 sight=normalize(direction),d=skyOrientation*sight;float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
    float clouds=noise(p)*.56+noise(p*2.2)*.25+noise(p*5.)*.12+noise(p*11.)*.07;
    vec3 c=mix(low,high,smoothstep(-.05,.76,d.y));c=mix(c,low*1.13,.38*smoothstep(.45,.75,clouds));
    if(storm>0.) {
@@ -136,25 +138,21 @@ function makeSky(climate) {
      vec2 layer=d.xz/(.28+max(-.08,d.y))*1.6+drift;
      float warp=noise(layer*.73);
      float mantle=.55*noise(layer+warp)+.29*noise(2.13*layer+warp)+.16*noise(4.67*layer);
+     mantle=mix(.46,mantle,smoothstep(-.24,.04,d.y));
      vec3 cloud=mix(vec3(.025,.051,.105),vec3(.19,.34,.49),smoothstep(.24,.76,mantle));
      c=mix(c,cloud,storm*(.60+.40*smoothstep(-.23,.18,d.y)));
    }
    c+=lightning*vec3(.30,.37,.54)*smoothstep(.28,.90,dot(d,normalize(vec3(-.65,.23,-1.))));
-   float s=dot(d,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
-   vec2 uv=gl_FragCoord.xy;
-   float back=exp(-3.8*abs(d.y+.12));float glow=pow(max(0.,dot(d,normalize(vec3(-.46,-.08,-1.)))),12.);
-   vec3 gallery=mix(vec3(.025,.043,.058),high*.46,back*.8)+mix(high,sunColor,.31)*glow*.18;
-   vec3 ray=normalize(direction-cameraPosition),aim=normalize(caseCenter-cameraPosition);
-   float h0=exp(-16.*max(0.,1.-dot(ray,aim)));
-   gallery=mix(vec3(.010,.023,.035),gallery,.44+.34*h0)+vec3(.11,.16,.15)*h0*h0;
-   gallery=mix(gallery,gallery*vec3(.48,.76,1.26)+vec3(.003,.006,.026),storm*.85);
-   gallery=mix(gallery,gallery*vec3(.28,.47,.83)+vec3(.003,.009,.030),winterNight);
-   gallery+=clouds*.012+(hash(uv)-.5)*.005;
-   gl_FragColor=vec4(mix(c,gallery,caseLight),1.);
+   float s=dot(sight,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
+   gl_FragColor=vec4(c,1.);
    #include <colorspace_fragment>
   }`,
     }),
   );
+  // A sky at optical infinity keeps the same horizon palette throughout
+  // the pullback, even when a narrow portrait frustum puts the eye far away.
+  sky.frustumCulled=false;sky.renderOrder=-1000;
+  return sky;
 }
 function trees(scene, instances, target) {
   if (!instances.length) return;
@@ -496,7 +494,7 @@ function paperMesh(anchor, trace) {
   mesh.receiveShadow = true;
   return mesh;
 }
-function prismMesh() {
+function prismMesh(brightSky) {
   const group = new T.Group(),
     colors = ["#eceeea", "#a6bdcc", "#889baa", "#c1ced1", "#fff9e8"];
   faceIds.forEach((f, i) => {
@@ -544,14 +542,18 @@ function prismMesh() {
       const distance = isCap
         ? "min(min(q.x,1.-q.x),min(q.y,1.-q.y))"
         : "min(q.y,min(q.x-.5*q.y,1.-q.x-.5*q.y))";
+      shader.uniforms.skyContrast={value:brightSky?1:0};
       shader.fragmentShader =
-        "varying vec2 facetUV;\n" +
+        "varying vec2 facetUV;uniform float skyContrast;\n" +
         shader.fragmentShader.replace(
           "#include <color_fragment>",
           `#include <color_fragment>
         vec2 q=facetUV;float d=${distance};
         float rim=1.-smoothstep(.001,.022,d);
         float glint=.55+.45*pow(.5+.5*cos(6.1*q.x+3.4*q.y),3.);
+        float inside=(1.-smoothstep(.021,.025+min(.035,fwidth(d)),d))*(1.-rim)*skyContrast;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.13,.24,.32),inside*.86);
+        diffuseColor.a+=min(1.,diffuseColor.a*5.)*(1.-diffuseColor.a)*inside*.53;
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.96,1.),rim);
         diffuseColor.a+=min(1.,diffuseColor.a*5.)*(1.-diffuseColor.a)*rim*glint*.78;`,
         );
@@ -750,7 +752,6 @@ function updateTheme(st) {
   const c=st.kit.climate, night=c.timeOfDay==="night", dusk=c.timeOfDay==="dusk";
   const snow=c.snow>0,storm=c.rain>0,after=c.weather==="after_rain";
   const light=st.sky.material.uniforms;
-  light.caseCenter.value.copy(st.diorama.center);
   st.sun.position.copy(light.sun.value).multiplyScalar(18);
   st.sun.color.set(night ? (storm ? "#bbd1fc" : "#a1bffa") : dusk ? "#ffa573" : snow ? "#e2efff" : "#fff1d3");
   st.sun.intensity=night ? (storm ? .83 : .68) : dusk ? (snow ? 2.12 : 2.48) : snow ? 1.90 : 2.70;
@@ -856,7 +857,7 @@ async function load({scene:place, weather, timeOfDay, trace},image) {
   trees(scene, low ? instances.filter((_,i)=>i%3===0) : instances, target);
   const shelter = legacy ? surroundings(scene, place) : null;
   if (place === "lodge" && !low) alder(scene);
-  const porcelain = prismMesh(),
+  const porcelain = prismMesh(climate.timeOfDay!=="night"),
     anchor = spec?.trace || extras.paper || [0, 1.44, 6.0],
     paper = paperMesh(anchor, trace);
   const st = {
