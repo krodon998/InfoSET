@@ -3,6 +3,10 @@ import { makeDiorama, frameDiorama } from "./diorama.js";
 // The original camera's lighting plate is depth-projected onto visible surfaces.
 // All other views use the same meshes, their reverse faces, materials and lights.
 import * as T from "three";
+import { sceneRegistry } from "./places/index.js";
+import { Workshop } from "./places/workshop.js";
+import { surface, apparition, poolReflectionPose } from "./places/surfaces.js";
+import { lowQuality, environments, environmentFor } from "./weather.js";
 import { cameraObstacles, orbitPosition } from "./orbit-camera.js";
 import { creekDetails } from "./creek-detail.js";
 import {
@@ -60,12 +64,12 @@ function makeRenderer() {
   renderer.shadowMap.autoUpdate = false;
   return renderer;
 }
-function disposeScene(stage) {
-  if (!stage) return;
+function releaseGraph(root) {
   const gs = new Set(),
     ms = new Set(),
     ts = new Set();
-  stage.scene.traverse((o) => {
+  root.traverse((o) => {
+    if (o.isInstancedMesh) o.dispose();
     if (o.geometry) gs.add(o.geometry);
     for (const m of [].concat(o.material || [])) {
       ms.add(m);
@@ -75,16 +79,24 @@ function disposeScene(stage) {
   gs.forEach((g) => g.dispose());
   ms.forEach((m) => m.dispose());
   ts.forEach((t) => t.dispose());
+}
+function disposeScene(stage) {
+  if (!stage) return;
+  releaseGraph(stage.scene);
   stage.depth.dispose();
   stage.reflection.dispose();
   stage.photo.dispose();
   stage.sun.shadow.map?.dispose();
+  stage.collision.length=0;
+  stage.kit.motions.length=0;
+  stage.model.clear();
+  stage.scene.clear();
+  renderer?.renderLists.dispose();
 }
-function makeSky(weather, timeOfDay) {
-  const night = timeOfDay === "night",
-    wet = weather === "downpour",
-    dusk = timeOfDay === "dusk";
-  return new T.Mesh(
+function makeSky(climate) {
+  const night=climate.timeOfDay==="night", dusk=climate.timeOfDay==="dusk";
+  const snow=climate.snow>0, rain=climate.rain>0, after=climate.weather==="after_rain";
+  const sky=new T.Mesh(
     new T.SphereGeometry(125, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
@@ -93,40 +105,64 @@ function makeSky(weather, timeOfDay) {
       uniforms: {
         high: {
           value: new T.Color(
-            night ? "#162b4a" : wet ? "#626f78" : dusk ? "#62769e" : "#709bb7",
+            night ? "#142743" : dusk ? "#586686" : snow ? "#adc6da" : after ? "#6394b7" : "#6da2c5",
           ),
         },
         low: {
           value: new T.Color(
-            night ? "#687386" : wet ? "#bdc3c4" : dusk ? "#ffccaa" : "#edddbd",
+            night ? (snow ? "#65748d" : "#46576e") : dusk ? (snow ? "#e0ada4" : "#ffbf94") : snow ? "#e4e9e9" : after ? "#f7dfb4" : "#dfedf2",
           ),
         },
-        sun: { value: V3(-0.16, 0.22, -1).normalize() },
-        caseLight: { value: 0 },
-        caseCenter: { value: V3(0, 3, 0) },
-        sunColor: { value: new T.Color(night ? "#a8c6f3" : "#ffdda5") },
+        sun: { value: V3(dusk ? 13 : -8, dusk ? 3.2 : after ? 8 : 15, -9).normalize() },
+        skyOrientation: {value:new T.Matrix3()},
+        miniatureHaze: { value: 0 },
+        miniatureWhite: { value: dusk ? .06 : 0 },
+        storm: { value: rain ? 1 : 0 },
+        lightning: { value: 0 },
+        skyTime: { value: 0 },
+        sunDisc: { value: night || rain ? .025 : snow ? (dusk ? .46 : .18) : after ? .79 : 1 },
+        sunColor: { value: new T.Color(night ? "#a8c6f3" : dusk ? "#ffa777" : snow ? "#dcecff" : "#ffe4b2") },
       },
       vertexShader:
-        "varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform float caseLight;uniform vec3 caseCenter;
+        `varying vec3 direction;void main(){
+          direction=position;
+          vec4 clip=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+          gl_Position=clip.xyww;
+        }`,
+      fragmentShader: `varying vec3 direction;uniform vec3 high,low,sun,sunColor;uniform mat3 skyOrientation;uniform float sunDisc,storm,skyTime,lightning,miniatureHaze,miniatureWhite;
   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-  void main(){vec3 d=normalize(direction);float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
+  void main(){vec3 sight=normalize(direction),d=skyOrientation*sight;float h=max(.02,d.y);vec2 p=d.xz/(.18+h)*2.;
    float clouds=noise(p)*.56+noise(p*2.2)*.25+noise(p*5.)*.12+noise(p*11.)*.07;
    vec3 c=mix(low,high,smoothstep(-.05,.76,d.y));c=mix(c,low*1.13,.38*smoothstep(.45,.75,clouds));
-   float s=dot(d,sun);c+=sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
-   vec2 uv=gl_FragCoord.xy;
-   float back=exp(-3.8*abs(d.y+.12));float glow=pow(max(0.,dot(d,normalize(vec3(-.46,-.08,-1.)))),12.);
-   vec3 gallery=mix(vec3(.025,.043,.058),high*.46,back*.8)+sunColor*glow*.21;
-   vec3 ray=normalize(direction-cameraPosition),aim=normalize(caseCenter-cameraPosition);
-   float h0=exp(-16.*max(0.,1.-dot(ray,aim)));
-   gallery=mix(vec3(.010,.023,.035),gallery,.44+.34*h0)+vec3(.11,.16,.15)*h0*h0;
-   gallery+=clouds*.012+(hash(uv)-.5)*.005;
-   gl_FragColor=vec4(mix(c,gallery,caseLight),1.);
+   if(storm>0.) {
+     vec2 drift=vec2(skyTime*.019,skyTime*.007);
+     vec2 layer=d.xz/(.28+max(-.08,d.y))*1.6+drift;
+     float warp=noise(layer*.73);
+     float mantle=.55*noise(layer+warp)+.29*noise(2.13*layer+warp)+.16*noise(4.67*layer);
+     mantle=mix(.46,mantle,smoothstep(-.24,.04,d.y));
+     vec3 cloud=mix(vec3(.025,.051,.105),vec3(.19,.34,.49),smoothstep(.24,.76,mantle));
+     c=mix(c,cloud,storm*(.60+.40*smoothstep(-.23,.18,d.y)));
+   }
+   c+=lightning*vec3(.30,.37,.54)*smoothstep(.28,.90,dot(d,normalize(vec3(-.65,.23,-1.))));
+   float s=dot(sight,sun);c+=sunDisc*sunColor*(.28*pow(max(0.,s),55.)+2.2*smoothstep(.99971,.99994,s));
+   // Once the mountains fall outside the miniature, their warm horizon fills
+   // the frame. Borrow a little zenith colour and keep a soft vertical falloff.
+   float altitude=smoothstep(-.72,.62,d.y);
+   vec3 haze=mix(c,high,.06+.20*altitude);
+   float luminance=dot(haze,vec3(.2126,.7152,.0722));
+   vec3 backdrop=mix(vec3(luminance),haze,.78)*.77;
+   backdrop=mix(backdrop,vec3(1.),miniatureWhite);
+   c=mix(c,backdrop,miniatureHaze);
+   gl_FragColor=vec4(c,1.);
    #include <colorspace_fragment>
   }`,
     }),
   );
+  // A sky at optical infinity keeps the same horizon palette throughout
+  // the pullback, even when a narrow portrait frustum puts the eye far away.
+  sky.frustumCulled=false;sky.renderOrder=-1000;
+  return sky;
 }
 function trees(scene, instances, target) {
   if (!instances.length) return;
@@ -412,7 +448,7 @@ function surroundings(scene, place) {
     return mesh;
   }
 }
-function prismMesh() {
+function prismMesh(brightSky) {
   const group = new T.Group(),
     colors = ["#eceeea", "#a6bdcc", "#889baa", "#c1ced1", "#fff9e8"];
   faceIds.forEach((f, i) => {
@@ -460,14 +496,18 @@ function prismMesh() {
       const distance = isCap
         ? "min(min(q.x,1.-q.x),min(q.y,1.-q.y))"
         : "min(q.y,min(q.x-.5*q.y,1.-q.x-.5*q.y))";
+      shader.uniforms.skyContrast={value:brightSky?1:0};
       shader.fragmentShader =
-        "varying vec2 facetUV;\n" +
+        "varying vec2 facetUV;uniform float skyContrast;\n" +
         shader.fragmentShader.replace(
           "#include <color_fragment>",
           `#include <color_fragment>
         vec2 q=facetUV;float d=${distance};
         float rim=1.-smoothstep(.001,.022,d);
         float glint=.55+.45*pow(.5+.5*cos(6.1*q.x+3.4*q.y),3.);
+        float inside=(1.-smoothstep(.021,.025+min(.035,fwidth(d)),d))*(1.-rim)*skyContrast;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.13,.24,.32),inside*.86);
+        diffuseColor.a+=min(1.,diffuseColor.a*5.)*(1.-diffuseColor.a)*inside*.53;
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.96,1.),rim);
         diffuseColor.a+=min(1.,diffuseColor.a*5.)*(1.-diffuseColor.a)*rim*glint*.78;`,
         );
@@ -662,74 +702,52 @@ function wetPaneDrops(stage) {
   stage.scene.add(drops);
   stage.windowBeads = { beads, drops, tmp };
 }
-function updateTheme(st, weather, timeOfDay) {
-  const night = timeOfDay === "night",
-    rain = weather === "downpour",
-    dusk = timeOfDay === "dusk";
-  st.sky.material.dispose();
-  const sky = makeSky(weather, timeOfDay);
-  st.sky.material = sky.material;
-  if (st.diorama)
-    st.sky.material.uniforms.caseCenter.value.copy(st.diorama.center);
-  sky.geometry.dispose();
-  st.sun.intensity = night ? 0.32 : rain ? 0.67 : 2.65;
-  st.sun.color.set(
-    night ? "#a9c4ff" : rain ? "#d9e4e9" : dusk ? "#ffb294" : "#ffe0ae",
-  );
-  st.hemi.color.set(night ? "#91a1c2" : "#e0edf7");
-  st.hemi.intensity = night ? 0.78 : 1.85;
-  st.scene.fog.color.set(
-    night ? "#46546a" : rain ? "#a7b0af" : dusk ? "#d7b9b8" : "#c0c8c0",
-  );
-  st.scene.fog.density = night ? 0.031 : rain ? 0.039 : 0.017;
-  st.bakeWeight.value = night ? 0.25 : rain ? 0.51 : dusk ? 0.58 : 0.98;
-  if (st.water) {
-    st.water.material.uniforms.rainWet.value =
-      rain ? 1 : weather === "after_rain" ? 0.14 : 0;
-  }
-  st.sun.position.set(
-    dusk ? 8 : -8,
-    night ? 12 : rain ? 10 : weather === "after_rain" ? 5.8 : 7.5,
-    -10,
-  );
-  if (weather === "snow" && timeOfDay === "day") {
-    st.hemi.color.set("#c3d9f3");
-    st.scene.fog.color.set("#c9d5dc");
-    st.bakeWeight.value = 0.62;
-  }
-  st.airDensity = st.scene.fog.density;
-  st.weather = weather;
-  st.timeOfDay = timeOfDay;
+function updateTheme(st) {
+  const c=st.kit.climate, night=c.timeOfDay==="night", dusk=c.timeOfDay==="dusk";
+  const snow=c.snow>0,storm=c.rain>0,after=c.weather==="after_rain";
+  const light=st.sky.material.uniforms;
+  st.sun.position.copy(light.sun.value).multiplyScalar(18);
+  st.sun.color.set(night ? (storm ? "#bbd1fc" : "#a1bffa") : dusk ? "#ffa573" : snow ? "#e2efff" : "#fff1d3");
+  st.sun.intensity=night ? (storm ? .83 : .68) : dusk ? (snow ? 2.12 : 2.48) : snow ? 1.90 : 2.70;
+  st.weatherFx.baseSun=st.sun.intensity;
+  st.hemi.color.set(night ? "#adcdf9" : dusk ? "#a5b3d6" : snow ? "#d4e7ff" : "#d8ebff");
+  st.hemi.groundColor.set(night ? "#324055" : dusk ? "#897261" : snow ? "#b9cbdc" : "#8b8973");
+  st.hemi.intensity=night ? (storm ? 1.06 : .86) : dusk ? 1.08 : snow ? 1.68 : 1.84;
+  st.scene.fog.color.set(night ? (snow ? "#354465" : "#3b506c") : dusk ? (snow ? "#b596a2" : "#d9b29f") : snow ? "#c1d2e1" : after ? "#c0d4db" : "#c6d9e3");
+  st.airDensity=c.fog*(st.spec?.framingFocus ? .51 : 1);
+  st.scene.fog.density=st.airDensity;
+  st.bakeWeight.value=night ? .27 : dusk ? .56 : snow ? .64 : .95;
+  if(st.water) st.water.material.uniforms.rainWet.value=c.rain;
 }
-async function load(place, weather, timeOfDay, image) {
-  const id = ++serial,
-    r = makeRenderer();
-  if (active?.place === place) {
-    updateTheme(active, weather, timeOfDay);
+async function load({ scene: place, weather, timeOfDay }, image) {
+  const climate=environmentFor(weather,timeOfDay);
+  if(!climate) throw new RangeError("Unknown scene environment: "+weather+" / "+timeOfDay);
+  const id=++serial,r=makeRenderer(),low=lowQuality();
+  if(active?.place===place && active.weather===weather && active.timeOfDay===timeOfDay && active.low===low)
     return active;
+  const kit=new Workshop(climate,low);
+  const spec = sceneRegistry[place]?.(kit);
+  const legacy = !spec || spec.legacy;
+  let model = kit.root;
+  if (legacy) {
+    const packed = window.INFOSET_PREVIEW_MODELS?.[place];
+    let compressed;
+    if (packed) compressed = Uint8Array.from(atob(packed), ch => ch.charCodeAt(0));
+    else {
+      const res = await fetch("models/" + place + ".bin");
+      if (!res.ok) throw Error("场景模型载入失败 " + place);
+      compressed = new Uint8Array(await res.arrayBuffer());
+    }
+    const binary = compressed[0] === 31 ? gunzipSync(compressed) : compressed;
+    model = (await loader.parseAsync(binary.buffer.slice(binary.byteOffset, binary.byteOffset+binary.byteLength), "")).scene;
   }
-  const res = await fetch("models/" + place + ".bin");
-  if (!res.ok)
-    throw Error("场景模型载入失败 " + place + " (" + res.status + ")");
-  const compressed = new Uint8Array(await res.arrayBuffer());
-  const binary =
-    compressed[0] === 31 && compressed[1] === 139
-      ? gunzipSync(compressed)
-      : compressed;
-  const { scene: model } = await loader.parseAsync(
-    binary.buffer.slice(
-      binary.byteOffset,
-      binary.byteOffset + binary.byteLength,
-    ),
-    "",
-  );
-  if (id !== serial) return null;
+  if (id !== serial) {releaseGraph(model); if (legacy) releaseGraph(kit.root); return null;}
   disposeScene(active);
   active = null;
   const scene = new T.Scene(),
     reference = new T.PerspectiveCamera(fov, 0.6, 0.08, 150);
-  reference.position.copy(baseCamera);
-  reference.lookAt(baseCamera.clone().add(forward));
+  reference.position.copy(spec?.eye ? V3(...spec.eye) : baseCamera);
+  reference.lookAt(spec?.eye ? V3(...spec.target) : baseCamera.clone().add(forward));
   reference.updateMatrixWorld(true);
   const camera = reference.clone(),
     mirrorCamera = reference.clone();
@@ -742,17 +760,17 @@ async function load(place, weather, timeOfDay, image) {
   });
   const reflection = new T.WebGLRenderTarget(256, 384);
   const photo = new T.Texture(image);
-  photo.needsUpdate = true;
+  photo.needsUpdate = Boolean(image);
   photo.minFilter = T.LinearFilter;
   photo.generateMipmaps = false;
-  const sky = makeSky(weather, timeOfDay);
+  const sky = makeSky(climate);
   scene.add(model, sky);
   scene.fog = new T.FogExp2(0xb6c4c2, 0.017);
   const hemi = new T.HemisphereLight(0xc8e3f7, 0x7a634d, 1.9),
     sun = new T.DirectionalLight(0xffdead, 2.7);
   sun.position.set(-8, 9, -10);
   sun.target.position.set(0, 0, 2);
-  sun.castShadow = true;
+  sun.castShadow = !low;
   Object.assign(sun.shadow.camera, {
     left: -11,
     right: 11,
@@ -761,7 +779,7 @@ async function load(place, weather, timeOfDay, image) {
     near: 0.1,
     far: 38,
   });
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(512, 512);
   sun.shadow.normalBias = 0.025;
   sun.shadow.bias = -0.0003;
   scene.add(hemi, sun, sun.target);
@@ -774,7 +792,7 @@ async function load(place, weather, timeOfDay, image) {
   });
   const extras = model.userData,
     instances = extras.trees || [];
-  if (["lodge", "garden", "glass", "train"].includes(place)) {
+  if (legacy && ["lodge", "garden", "glass", "train"].includes(place)) {
     for (let i = 0; i < 82; i++) {
       const x = (i % 2 ? 1 : -1) * (3.7 + ((i * 1.735) % 14)),
         y = -4 - ((i * 1.37) % 25),
@@ -787,10 +805,13 @@ async function load(place, weather, timeOfDay, image) {
     .clone()
     .addScaledVector(forward, place === "lodge" ? 9.4 : 5.2);
   target.y -= 0.067;
-  trees(scene, instances, target);
-  const shelter = surroundings(scene, place);
-  if (place === "lodge") alder(scene);
-  const porcelain = prismMesh();
+  if(spec?.target) target.fromArray(spec.target);
+  kit.finish(target);
+  if(legacy) scene.add(kit.root);
+  trees(scene, low ? instances.filter((_,i)=>i%3===0) : instances, target);
+  const shelter = legacy ? surroundings(scene, place) : null;
+  if (place === "lodge" && !low) alder(scene);
+  const porcelain = prismMesh(climate.timeOfDay !== "night");
   const st = {
     scene,
     model,
@@ -811,9 +832,16 @@ async function load(place, weather, timeOfDay, image) {
     scale: 1,
     screenW: 0,
     screenH: 0,
+    spec, legacy, low, kit,
+    focus: spec?.framingFocus ? V3(...spec.framingFocus) : target,
+    // Bound the physical prism at every aspect ratio, including the close view.
+    maxScale: spec?.clearRadius ? spec.clearRadius / Math.hypot(.99,.52,.99) : Infinity,
     collision: cameraObstacles(model, shelter, target),
   };
-  if (place === "lodge") creekDetails(st);
+  if (place === "lodge" && !low) creekDetails(st);
+  st.bakeWeight = {value:0};
+  st.waveTime = {value:0};
+  if (legacy) {
   projectionMaterials(st);
   const hidden = [];
   scene.traverse((o) => {
@@ -835,14 +863,17 @@ async function load(place, weather, timeOfDay, image) {
   scene.overrideMaterial = null;
   depthMat.dispose();
   hidden.forEach((o) => (o.visible = true));
+  }
   scene.add(porcelain);
   porcelain.position.copy(target);
   st.weatherFx = makeAtmosphere(st);
-  wetPaneDrops(st);
+  if(legacy && !low) wetPaneDrops(st);
   st.wet = ["lodge", "coast", "tide", "villa", "garden", "glass"].includes(
     place,
   );
-  if (st.wet) {
+  if (!legacy) {
+    if(spec.water) { st.water=surface(st,spec.water); scene.add(st.water); }
+  } else if (st.wet) {
     st.water = waterMesh(st, ["coast", "tide", "villa"].includes(place));
     scene.add(st.water);
   } else {
@@ -878,8 +909,10 @@ async function load(place, weather, timeOfDay, image) {
     st.floorGlint.material.map = new T.CanvasTexture(cv);
     scene.add(st.floorGlint);
   }
+  st.images = (spec?.reflections || []).map(([pos,rot])=>apparition(st,pos,rot));
+  if (spec?.glint) st.images.push(apparition(st,spec.glint));
   st.diorama = makeDiorama(st);
-  updateTheme(st, weather, timeOfDay);
+  updateTheme(st);
   r.shadowMap.needsUpdate = true;
   active = st;
   return st;
@@ -887,14 +920,15 @@ async function load(place, weather, timeOfDay, image) {
 function resize(st, w, h, d) {
   const r = renderer;
   if (!st || (st.screenW === w && st.screenH === h && st.dpr === d)) return;
+  if (st.camera.view?.enabled) st.camera.clearViewOffset();
   st.screenW = w;
   st.screenH = h;
   st.dpr = d;
-  r.setPixelRatio(Math.min(d, 1.45));
+  r.setPixelRatio(Math.min(d, st.low ? 0.85 : 1.35));
   r.setSize(w, h, false);
   st.camera.aspect = w / h;
   st.camera.updateProjectionMatrix();
-  st.camera.position.copy(baseCamera);
+  st.camera.position.copy(st.reference.position);
   st.camera.lookAt(st.target);
   st.camera.updateMatrixWorld(true);
   st.prism.position.copy(st.target);
@@ -916,23 +950,23 @@ function resize(st, w, h, d) {
         .project(st.camera).x,
   );
   scale *= 0.46 / (Math.max(...scaled) - Math.min(...scaled));
-  st.scale = scale;
-  st.prism.scale.setScalar(scale);
+  st.scale = Math.min(scale,st.maxScale);
+  st.prism.scale.setScalar(st.scale);
   st.prism.updateMatrixWorld(true);
-  st.reflection.setSize(
+  if (!st.low && st.water) st.reflection.setSize(
     Math.min(384, Math.round(w * 0.72)),
     Math.min(640, Math.round(h * 0.72)),
   );
 }
 function draw(
   st,
-  { w, h, d, azimuth, elevation, clock, world, solid, ghost, point },
+  { w, h, d, azimuth, elevation, inspectView, clock, environment = clock, world, solid, ghost, point },
 ) {
   resize(st, w, h, d);
   const r = renderer,
     target = st.target,
     camera = st.camera;
-  const base = baseCamera.clone().sub(target),
+  const base = st.reference.position.clone().sub(target),
     a0 = Math.atan2(base.x, base.z),
     e0 = Math.asin(base.y / base.length());
   const bend = Math.abs(Math.sin(azimuth * 0.5)),
@@ -956,18 +990,27 @@ function draw(
     Math.abs(azimuth) < 1e-5 && Math.abs(elevation) < 1e-5 && world === 0,
   );
   camera.lookAt(
-    target.x,
-    target.y - world * 0.1,
-    target.z - world * 0.75 - bend * 0.5,
+    st.focus.x,
+    st.focus.y - world * 0.1,
+    st.focus.z - world * 0.75 - bend * 0.5,
   );
   camera.updateMatrixWorld(true);
   frameDiorama(st, clock, world, azimuth, elevation);
+  // Crop the perspective frustum, keeping the physical prism and the safe
+  // orbit fixed. Hit testing projects through this same camera after drawing.
+  if (inspectView?.zoom > 1 && world < 1) {
+    const blend=1-world, span=1-blend*(1-1/inspectView.zoom);
+    camera.setViewOffset(w,h,w*inspectView.left*blend,h*inspectView.top*blend,w*span,h*span);
+  } else if (camera.view?.enabled) camera.clearViewOffset();
   st.waveTime.value = clock;
-  animateAir(st, clock);
+  st.sky.material.uniforms.skyTime.value=localClock(environment,24);
+  animateAir(st, environment);
+  st.kit.tick(environment);
+  for(const image of st.images) image.material.opacity = ghost * .52;
   if (st.windowBeads) {
     const { beads, drops, tmp } = st.windowBeads;
     for (const b of beads) {
-      const t = localClock(clock, b.distance);
+      const t = localClock(environment, b.distance);
       tmp.position.copy(b.rest);
       tmp.position.y -= Math.min(
         0.115,
@@ -984,13 +1027,16 @@ function draw(
     st.prism.visible = a > 0.001;
     st.prism.children.forEach((o) => (o.material.opacity = a));
   };
-  if (st.water) {
+  if (st.water) st.water.material.uniforms.time.value = environment;
+  const echoPose=poolReflectionPose(st,clock,ghost);
+  if (st.water && !st.low) {
+    const level = st.water.position.y;
     const mc = st.mirrorCamera;
     mc.aspect = camera.aspect;
     mc.fov = camera.fov;
     mc.updateProjectionMatrix();
     mc.position.copy(camera.position);
-    mc.position.y = 0.024 - camera.position.y;
+    mc.position.y = 2*level - camera.position.y;
     const direction = camera.getWorldDirection(V3(0, 0, 0));
     direction.y *= -1;
     mc.up.set(0, -1, 0);
@@ -1011,24 +1057,35 @@ function draw(
       xmax = Math.max(...xs),
       ymin = Math.min(...ys),
       ymax = Math.max(...ys);
-    st.water.material.uniforms.mirrorBox.value.set(
+    st.water.material.uniforms.mirrorBox?.value.set(
       (xmin + xmax) * 0.5,
       (ymin + ymax) * 0.5,
       (xmax - xmin) * 0.5,
       (ymax - ymin) * 0.5,
     );
-    st.water.material.uniforms.ghost.value = ghost;
-    st.water.material.uniforms.time.value = clock;
+    if(st.water.material.uniforms.ghost) st.water.material.uniforms.ghost.value = ghost;
     st.water.visible = false;
     opacity(ghost);
-    r.clippingPlanes = [new T.Plane(V3(0, 1, 0), -0.001)];
+    if(echoPose) {
+      st.prism.matrixAutoUpdate=false;
+      st.prism.matrix.copy(echoPose);
+      st.prism.updateMatrixWorld(true);
+    }
+    r.clippingPlanes = [new T.Plane(V3(0, 1, 0), -level+.002)];
+    st.sky.material.uniforms.miniatureHaze.value = 0;
     r.setRenderTarget(st.reflection);
     r.render(st.scene, mc);
     r.setRenderTarget(null);
     r.clippingPlanes = [];
     st.water.visible = true;
+    if(echoPose) {
+      st.prism.matrixAutoUpdate=true;
+      st.prism.updateMatrixWorld(true);
+    }
   } else if (st.floorGlint) st.floorGlint.material.opacity = ghost * 0.5;
   opacity(solid);
+  const warmVillaSky = st.place === "villa" && (st.timeOfDay === "dusk" || st.weather === "after_rain");
+  st.sky.material.uniforms.miniatureHaze.value = warmVillaSky ? st.diorama.exterior : 0;
   r.render(st.scene, camera);
   return r.domElement;
 }
@@ -1044,7 +1101,11 @@ function project(st, p) {
   ];
 }
 window.ConverterWorld = {
-  load,
+  load, environments, environmentFor,
+  needsPlate(place) { return place === "lodge" || !Object.hasOwn(sceneRegistry,place); },
+  invalidate() { ++serial; },
+  release() { ++serial; disposeScene(active); active=null; renderer?.dispose(); renderer?.forceContextLoss(); renderer=null; },
+  resources() { return {...renderer?.info.memory, programs: renderer?.info.programs.length, calls:renderer?.info.render.calls}; },
   draw,
   project,
   resize,
