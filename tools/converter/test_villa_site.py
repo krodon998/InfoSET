@@ -357,6 +357,63 @@ def inspect_garden_route(page):
     paint(page,7)
 
 
+def inspect_pool_window(page):
+    # The front reveal should expose the water all the way to its liner.
+    probes={f"bank{x}/{z}":[x,z] for x in (-4,-1,1) for z in (16.45,16.85,17.30)}
+    probes["shoulder"]=[6.1,16.52]
+    terrain=page.evaluate(SURFACES,{"samples":probes,"name":"garden-cut-bank"})
+    assert all(ys and ys[-1]<-.97 for k,ys in terrain.items() if k!="shoulder"), terrain
+    assert terrain["shoulder"] and terrain["shoulder"][-1]>-.65, terrain
+    tiles=page.evaluate(SURFACES,{"samples":{"tile":[.05,14.34],"drain":[.28,13.4]},"name":None})
+    at_height(tiles["tile"],-.933)
+    assert any(-.925<y<-.912 for y in tiles["drain"]), tiles
+
+    # Render the actual moving section alone. The two faces must agree at
+    # every vertex along the waterline, including on the cheaper mobile grid.
+    result=page.evaluate("""()=>{
+      const st=stage,w=st.water,face=w.getObjectByName('pool-water-section');
+      const g=w.geometry,fg=face.geometry,cols=g.parameters.widthSegments,rows=g.parameters.heightSegments;
+      const p=st.target.clone(),q=p.clone();let seam=0,renderer;
+      w.updateWorldMatrix(true,true);
+      for(let i=0;i<=cols;i++){
+        p.fromBufferAttribute(g.attributes.position,rows*(cols+1)+i).applyMatrix4(w.matrixWorld);
+        q.fromBufferAttribute(fg.attributes.position,i).applyMatrix4(face.matrixWorld);
+        seam=Math.max(seam,p.distanceTo(q));
+      }
+      const clock=w.material.uniforms.time,shared=['time','wind','snow','rainWet','source']
+        .every(key=>w.material.uniforms[key]===face.material.uniforms[key]);
+      const oldHook=st.scene.onBeforeRender;
+      try{st.scene.onBeforeRender=r=>renderer=r;paintAt(7)}finally{st.scene.onBeforeRender=oldHook}
+      const oldTime=clock.value,objects=st.scene.children.map(o=>[o,o.visible]);
+      const oldMat=w.material.visible,oldFace=face.visible;
+      try{
+        for(const [o] of objects) o.visible=o===w;
+        w.material.visible=false;
+        const c=st.camera.clone();c.clearViewOffset();c.fov=54;c.updateProjectionMatrix();
+        const z=w.position.z+g.parameters.height/2;
+        c.position.set(w.position.x,-.42,z+5);c.lookAt(w.position.x,-.42,z);c.updateMatrixWorld(true);
+        const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+        ctx.canvas.width=136;ctx.canvas.height=150;
+        function frame(t,visible=true){
+          face.visible=visible;clock.value=t;renderer.setRenderTarget(null);renderer.render(st.scene,c);
+          ctx.drawImage(renderer.domElement,0,0,136,150);return ctx.getImageData(0,0,136,150).data;
+        }
+        function changed(a,b){let n=0;for(let i=0;i<a.length;i+=4)
+          if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>5)n++;
+          return n}
+        const early=frame(.23),windy=frame(.99),still=frame(7),later=frame(11),resumed=frame(-.85);
+        return {seam,shared,cols,sectionCols:fg.parameters.widthSegments,moving:changed(early,windy),
+          held:changed(still,later),resumed:changed(still,resumed),visible:changed(still,frame(7,false))};
+      }finally{
+        clock.value=oldTime;w.material.visible=oldMat;face.visible=oldFace;
+        for(const [o,visible] of objects)o.visible=visible;paintAt(7);
+      }
+    }""")
+    assert result["shared"] and result["cols"]==result["sectionCols"] and result["seam"]<.00003, result
+    assert result["held"]==0 and min(result[k] for k in ("moving","resumed","visible"))>100, result
+
+
+
 def releases_on_switch(page):
     # Each previous scene must release its exact GPU owners, including the
     # detached reflection targets, monitor texture and both settled and airborne snow meshes.
@@ -429,6 +486,7 @@ def run(preview, executable):
             inspect_court_and_hillside(page)
             inspect_pool_reflection(page)
             inspect_garden_route(page)
+            inspect_pool_window(page)
             releases_on_switch(page)
             winter(page,quality)
             assert not errors, errors

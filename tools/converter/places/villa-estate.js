@@ -10,7 +10,6 @@ import {boxBesideCellar} from "./villa-cellar.js";
 import {pool, ladder, pavingY, livingY, libraryY, libraryRoofY, libraryPorch, gardenTreads, stairFootZ, bench, bedroomY} from "./villa-plan.js";
 
 const slate = ["#697f9c", "#879cb6", "#a1b8cc", "#748eaa"];
-const basalt = ["#364950", "#536360", "#626c65", "#455959"];
 const amber = "#ffb259";
 const tau = Math.PI*2;
 const gust = t => .56+.24*Math.sin(1.88*t-.4)+.15*Math.sin(3.71*t+.6);
@@ -132,6 +131,39 @@ function poolInlet(k,x) {
   k.part("ring",[x,y,z+.018],[.19,.19,.085],"#b7c8cb","enamel");
   for(const dy of [-.045,0,.045])
     k.box([x,y+dy,z+.021],[.108,.011,.005],"#415a64","dry");
+}
+
+function poolLiner(k) {
+  const {west,east,back,front,bed}=pool,width=east-west,depth=front-back,cx=(east+west)/2;
+  const rows=20,cols=14,verts=[],colors=[],indices=[],tint=new T.Color();
+  k.box([cx,bed-.121,(front+back)/2],[width+.15,.24,depth+.16],"#385b67","wet");
+  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++) {
+    const x0=west+i*width/cols+.009,x1=west+(i+1)*width/cols-.009;
+    const z0=back+j*depth/rows+.009,z1=back+(j+1)*depth/rows-.009;
+    const l=verts.length/3;
+    tint.set(i===0 || i===cols-1?"#608996":["#719ca5","#6f98a1","#799ea7"][(i+2*j)%3]);
+    for(const [x,z] of [[x0,z0],[x0,z1],[x1,z0],[x1,z1]]) {
+      verts.push(x,bed+.007,z);colors.push(tint.r,tint.g,tint.b);
+    }
+    indices.push(l,l+1,l+2,l+2,l+1,l+3);
+  }
+  const g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(verts,3));
+  g.setAttribute("color",new T.Float32BufferAttribute(colors,3));g.setIndex(indices);g.computeVertexNormals();
+  const liner=new T.Mesh(g,k.material("wet"));liner.name="slate-pool-bed";liner.receiveShadow=true;k.root.add(liner);
+  for(const x of [-4.48,.28]) {
+    k.part("tube",[x,bed+.013,13.40],[.32,.015,.32],"#acbbc0","metal");
+    for(let i=-2;i<=2;i++) k.box([x,bed+.022,13.40+i*.047],[.242-.028*Math.abs(i),.005,.018],ink,"dry");
+  }
+  const sill=bed-.012,cap=.157,span=width/3,glassZ=front+.035;
+  for(let i=0;i<3;i++)
+    k.box([west+(i+.5)*span,(sill+cap)/2,glassZ],[span-.029,cap-sill,.052],"#9bc8ce","glass");
+  for(let i=0;i<=3;i++)
+    k.box([west+i*span,(sill+cap)/2,glassZ+.012],[i%3?.033:.068,cap-sill,.074],"#76959b","metal");
+  k.box([cx,cap+.014,glassZ],[width+.13,.032,.087],"#a9bfc1","enamel");
+  k.box([cx,bed-.046,glassZ],[width+.14,.107,.11],"#7a8e91","wet");
+  // Short recessed depth ticks on the eastern jamb stay legible from the bank.
+  for(let i=0;i<4;i++)
+    k.box([east-.102,-i*.25,glassZ+.032],[i%2?.089:.149,.018,.006],"#d4dbce","enamel");
 }
 function rainImpacts(k) {
   if(k.climate.rain<=0) return;
@@ -284,16 +316,7 @@ export function rainCourt(k) {
 
   plinth(k,-7.57,7.44,1.96,11.42);
   plinth(k,6.17,7.44,6.16,11.42);
-  k.box([-1.76,-1.06,8.805],[9.72,.25,14.17],"#28474e","wet");
-  const bed=k.group("slate-pool-bed",[0,0,0]);
-  for(let i=0;i<(k.low?48:110);i++) {
-    const x=-6.39+9.21*fract(.31+i*.618), z=1.88+13.78*fract(.19+i*.763);
-    if(x>pool.east-.8 && Math.abs(z-ladder.z)<.65) continue;
-    k.part("oval",[x,pool.bed+.045,z],[.21+.23*fract(i*.97),.086,.23],basalt[i%4],"wet",bed,[0,i,0]);
-  }
-  for(let i=0;i<5;i++) k.box([-1.76,-.91+i*.19,15.85],[9.64,.018,.04],i%2?"#416566":"#547276","wet");
-  k.box([-1.76,-.36,15.79],[9.63,1.13,.06],"#265d9d","glass");
-  k.box([-1.76,-1.11,15.83],[9.75,.12,.15],dark,"metal");
+  poolLiner(k);
   for(const x of [-6.59,3.07]) k.box([x,-.40,8.79],[.15,1.13,14.20],"#526964","wet");
   for(let i=0;i<17;i++){
     const x=-6.20+i*.55;

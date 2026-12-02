@@ -43,6 +43,48 @@ const cheapEchoGLSL=`
     return facet*smoothstep(0.,.18,span.y-span.x);
   }`;
 
+// Both edges sample the same world point on the undisturbed water plane,
+// including the local pause as the freeze wave reaches the end of the pool.
+const basinWaveGLSL=`
+  float poolSwell(vec3 p){
+    float t=stopClock(time,distance(p,source));
+    float swell=sin(p.x*.99+p.z*2.05-t*2.3)+.45*sin(p.z*4.6-p.x*.63-t*3.1);
+    return mix(.003+.015*wind+.034*rainWet,.0025,snow)*swell;
+  }`;
+
+function waterSection(width,depth,length,segments,uniforms,level) {
+  const material=new T.ShaderMaterial({
+    uniforms:{...uniforms,waterLevel:{value:level}},transparent:true,depthWrite:false,
+    vertexShader:`varying vec3 wp;varying float height;uniform vec3 source;
+    uniform float time,rainWet,wind,snow,waterLevel;
+    ${waveGLSL} ${basinWaveGLSL}
+    void main(){vec4 w=modelMatrix*vec4(position,1.);
+      height=uv.y;w.y+=uv.y*poolSwell(vec3(w.x,waterLevel,w.z));
+      wp=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+    fragmentShader:`varying vec3 wp;varying float height;uniform vec3 source;
+    uniform float time,rainWet,snow,lampLevel;
+    ${waveGLSL}
+    void main(){float t=stopClock(time,distance(wp,source)),x=wp.x,h=height;
+      vec3 c=mix(vec3(.018,.102,.140),vec3(.082,.355,.378),smoothstep(0.,1.,h));
+      float f=sin(x*4.1+h*7.3-t*1.7+.88*sin(x*2.54-h*10.+t));
+      float g=sin(x*3.15-h*10.8+t*1.23+.70*sin(x*4.3+h*5.));
+      float caustic=pow(clamp(1.-abs(f-g)*.67,0.,1.),12.);
+      c+=vec3(.071,.16,.15)*caustic*(.37+.50*h)*(1.-.52*snow);
+      float meniscus=smoothstep(.95,.982,h)*(1.-smoothstep(.982,1.,h));
+      c+=meniscus*vec3(.21,.41,.40)*(.66+.34*f);
+      c=mix(c,vec3(.065,.171,.235),snow*.30);
+      c*=1.-.18*lampLevel; c+=vec3(.039,.022,.006)*lampLevel*caustic;
+      gl_FragColor=vec4(c,.70+.09*(1.-h)+.07*rainWet);
+      #include <colorspace_fragment>
+    }`});
+  const edge=new T.Mesh(new T.PlaneGeometry(width,depth,segments,4),material);
+  // The parent plane is rotated onto XZ. Here local -Y is the front and
+  // local Z is height. Hiding the parent also hides this face in the mirror pass.
+  edge.rotation.x=Math.PI/2;edge.position.set(0,-length/2,-depth/2);
+  edge.name="pool-water-section";edge.renderOrder=-1;
+  return edge;
+}
+
 // The basin/station/shore selects an actual water footprint and elevation.
 // Disturbance follows the wave's local clock even when the camera moves.
 export function surface(stage, [x,y,z,w,d]) {
@@ -60,11 +102,12 @@ export function surface(stage, [x,y,z,w,d]) {
     vertexShader:`varying vec3 wp;varying vec4 mv;uniform mat4 mirrorP;
     uniform float time,rainWet,wind,snow;uniform vec3 source;
     ${waveGLSL}
+    #ifdef RAIN_COURT
+    ${basinWaveGLSL}
+    #endif
     void main(){vec4 w=modelMatrix*vec4(position,1.);
     #ifdef RAIN_COURT
-    float t=stopClock(time,distance(w.xyz,source));
-    float swell=sin(w.x*.99+w.z*2.05-t*2.3)+.45*sin(w.z*4.6-w.x*.63-t*3.1);
-    w.y+=mix(.003+.015*wind+.034*rainWet,.0025,snow)*swell;
+    w.y+=poolSwell(w.xyz);
     #endif
     wp=w.xyz;mv=mirrorP*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
     fragmentShader:`varying vec3 wp;varying vec4 mv;uniform vec2 basin;uniform float time,rainWet,cheap,lampLevel,westBank,wind,snow;uniform vec3 source,tint;uniform sampler2D mirror;
@@ -120,7 +163,9 @@ export function surface(stage, [x,y,z,w,d]) {
       gl_FragColor=vec4(c,opacity);
       #include <colorspace_fragment>
     }`});
-  const mesh=new T.Mesh(new T.PlaneGeometry(w,d,court?(stage.low?22:52):1,court?(stage.low?26:60):1),material);
+  const cols=court?(stage.low?22:52):1;
+  const mesh=new T.Mesh(new T.PlaneGeometry(w,d,cols,court?(stage.low?26:60):1),material);
+  if(Number.isFinite(stage.spec.sectionBed)) mesh.add(waterSection(w,y-stage.spec.sectionBed,d,cols,uniforms,y));
   if(stage.spec.waterEcho) mesh.userData.echo={start:new T.Vector3(...stage.spec.waterEcho),
     position:new T.Vector3(),scale:new T.Vector3(),matrix:new T.Matrix4()};
   mesh.rotation.x=-Math.PI/2; mesh.position.set(x,y,z); return mesh;

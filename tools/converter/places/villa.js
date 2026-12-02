@@ -4,7 +4,8 @@ import {rainCourt, hillsideStudio, serviceWall, cedar} from "./villa-estate.js";
 import {residence} from "./villa-interior.js";
 import {carport} from "./villa-carport.js";
 import {weatherOnVilla} from "./villa-weather.js";
-import {pool, caseHalf, siteHalf} from "./villa-plan.js";
+import {gardenBank} from "./villa-bank.js";
+import {pool, caseHalf} from "./villa-plan.js";
 import {fract} from "./workshop.js";
 
 // Continuous ridgelines surround the house, including the reverse view.
@@ -51,33 +52,7 @@ function highlands(k) {
   soil.setAttribute("color",new T.Float32BufferAttribute(shades,3));soil.computeVertexNormals();
   const shoulder=new T.Mesh(soil,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   shoulder.name="mountain-shoulder";k.root.add(shoulder);
-  // Grade the outer mountainside down from the developed square to the cut.
-  // The bank below the front pool window stays low enough to reveal its liner.
-  const pos=[],rgb=[];
-  for(let side=0;side<4;side++) for(let j=0;j<24;j++) {
-    const corner=(index,strip)=>{
-      const t=index/12-1, r=siteHalf+(caseHalf-siteHalf)*strip;
-      const dx=[t,1,-t,-1][side]*r,dz=[-1,t,1,-t][side]*r;
-      const x=.35+dx,z=4.25+dz;
-      const front=side===2, pocket=front && x>pool.west-.55 && x<pool.east+.45;
-      let y=strip===0?(pocket?-1.09:-.13):-.79+.12*Math.sin(x*.91+z*.73);
-      if(front) y=Math.min(y,pocket?-1.09:-.51);
-      return [x,y,z];
-    };
-    const add=(a,b,c,color)=>{
-      const tint=new T.Color(color);
-      for(const pt of [a,b,c]) {pos.push(...pt);rgb.push(tint.r,tint.g,tint.b);}
-    };
-    const a=corner(j,0),b=corner(j+1,0),c=corner(j,1),d=corner(j+1,1);
-    const top=k.climate.snow?(j%3?"#ccdce4":"#bdd0d9"):(j%3?"#576e62":"#63786a");
-    add(a,b,c,top);add(b,d,c,top);
-    const bottomA=[c[0],-1.20,c[2]],bottomB=[d[0],-1.20,d[2]];
-    add(c,d,bottomA,"#485653");add(d,bottomB,bottomA,"#4d5d5b");
-  }
-  const cut=new T.BufferGeometry();cut.setAttribute("position",new T.Float32BufferAttribute(pos,3));
-  cut.setAttribute("color",new T.Float32BufferAttribute(rgb,3));cut.computeVertexNormals();
-  const slope=new T.Mesh(cut,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
-  slope.name="garden-cut-bank";k.root.add(slope);
+  gardenBank(k);
   for(let i=0;i<(k.low?32:88);i++){
     const a=i*2.39996, r=19+7*fract(i*.733);
     const x=Math.sin(a)*r,z=Math.cos(a)*r,h=1.4+2.7*fract(i*.592+.1);
@@ -118,7 +93,7 @@ export function villa(k) {
     target:center, frame:[...center,half], clearRadius:5.15, displayPitch:.18, displayAzimuth:-.55,
     framingFocus:[.12,2.65,3.25], eye:[6.5,12.4,26.6],
     water:[(pool.west+pool.east)/2,pool.water,(pool.back+pool.front)/2,pool.east-pool.west,pool.front-pool.back],
-    waterEcho:[.35,pool.water+1.18,4.63],
+    sectionBed:pool.bed,waterEcho:[.35,pool.water+1.18,4.63],
     builtFoundation:true, trace,
   };
 }
