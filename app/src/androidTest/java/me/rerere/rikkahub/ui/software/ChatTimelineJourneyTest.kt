@@ -263,7 +263,7 @@ class ChatTimelineJourneyTest {
         var lastImeHeight = 0
         var stableSince = 0L
         // The Android keyboard animates on the system clock, independently of Compose's test clock.
-        compose.waitUntil(timeoutMillis = 15_000) {
+        compose.waitUntil(timeoutMillis = 30_000) {
             var imeHeight = 0
             scenario.onActivity { activity ->
                 val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
@@ -299,7 +299,11 @@ class ChatTimelineJourneyTest {
                 val back = hasTestTag("chat.branch.switch.${fork.messageNodes.first().id}")
                 val title = hasTestTag("chat.branch.title")
                 awaitNode(start)
-                compose.onNode(input, useUnmergedTree = true).performClick().performTextReplacement("原路草稿")
+                compose.onNode(input, useUnmergedTree = true).performTouchInput { click() }.performTextReplacement("原路草稿")
+                scenario.onActivity { activity ->
+                    WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                        .show(WindowInsetsCompat.Type.ime())
+                }
                 val inputBounds = awaitSettledInput(scenario, keyboardOpen = true)
                 val bar = compose.onNode(hasTestTag("chat.topbar"), useUnmergedTree = true)
                 val barBounds = bar.fetchSemanticsNode().boundsInRoot

@@ -24,7 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressRing
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -416,7 +416,7 @@ private fun MediaUploadS3Tab(
                             modifier = Modifier.size(40.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+                            RouteProgressRing(modifier = Modifier.size(24.dp))
                         }
                     } else {
                         CardGroupIcon(HugeIcons.Connect)

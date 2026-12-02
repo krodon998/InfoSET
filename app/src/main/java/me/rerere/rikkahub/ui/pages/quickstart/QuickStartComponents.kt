@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.quickstart
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.R
 import androidx.compose.ui.res.stringResource
 import androidx.annotation.StringRes
@@ -116,7 +117,7 @@ private fun StepBadge(index: Int, state: StepState) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .background(containerColor, if (done) MaterialShapes.Cookie6Sided.toShape() else CircleShape),
+                .background(containerColor, if (LocalSoftwareSurface.current) MaterialTheme.shapes.extraSmall else if (done) MaterialShapes.Cookie6Sided.toShape() else CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             if (done) {

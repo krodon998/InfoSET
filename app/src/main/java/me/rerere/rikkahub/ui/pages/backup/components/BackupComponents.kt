@@ -28,7 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressRing
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
@@ -86,7 +86,7 @@ internal fun BackupActionIcon(
             modifier = Modifier.size(40.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+            RouteProgressRing(modifier = Modifier.size(24.dp))
         }
     } else {
         CardGroupIcon(icon)
@@ -206,7 +206,7 @@ internal fun RemoteBackupLayout(
                     enabled = !isBackingUp,
                 ) {
                     if (isBackingUp) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
+                        RouteProgressRing(modifier = Modifier.size(ButtonDefaults.IconSize))
                     } else {
                         Icon(
                             imageVector = HugeIcons.CloudUpload,
@@ -317,7 +317,7 @@ internal fun <T> BackupFilesSheet(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularWavyProgressIndicator()
+                        RouteProgressRing()
                     }
                 }
 
@@ -383,7 +383,7 @@ private fun BackupFileItem(
                     enabled = enabled,
                 ) {
                     if (isRestoring) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
+                        RouteProgressRing(modifier = Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     }
                     Text(

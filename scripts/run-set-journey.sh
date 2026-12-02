@@ -2,6 +2,7 @@
 set -euo pipefail
 case "$1" in
   wanxiang) class=ConverterJourneyTest; method=wanxiangNodesReturnToTheSameOrbitOnPhoneAndRail ;;
+  assistant-settings) class=SoftwareVisualSettingsTest; method=chatSettingsAndAssistant ;;
   settings-one) class=SoftwareVisualSettingsTest; method=settingsOne ;;
   settings-two) class=SoftwareVisualSettingsTest; method=settingsTwo ;;
   settings-three) class=SoftwareVisualSettingsTest; method=settingsThree ;;

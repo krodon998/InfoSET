@@ -12,7 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,7 +86,7 @@ internal fun QuickStartGeneralTab(vm: QuickStartVM) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                LinearWavyProgressIndicator(
+                RouteProgressLine(
                     progress = { doneSteps / REQUIRED_STEPS.toFloat() },
                     modifier = Modifier.weight(1f),
                 )

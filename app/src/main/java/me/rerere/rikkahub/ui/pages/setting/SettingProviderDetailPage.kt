@@ -47,7 +47,7 @@ import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVertica
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -1042,7 +1042,7 @@ private fun ModelPicker(
                 }
 
                 if (remoteModels.loading) {
-                    LinearWavyProgressIndicator(
+                    RouteProgressLine(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)

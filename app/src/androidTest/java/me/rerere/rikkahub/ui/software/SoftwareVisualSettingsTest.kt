@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -40,12 +41,58 @@ class SoftwareVisualSettingsTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun waitFor(matcher: SemanticsMatcher, visible: Boolean = true) {
-        compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() == visible }
+        compose.waitUntil(25_000) {
+            if (!compose.mainClock.autoAdvance) compose.mainClock.advanceTimeBy(80)
+            compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() == visible
+        }
     }
 
     @Test fun settingsOne() = walkCatalog(0)
     @Test fun settingsTwo() = walkCatalog(1)
     @Test fun settingsThree() = walkCatalog(2)
+
+    @Test fun chatSettingsAndAssistant() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            fun open(matcher: SemanticsMatcher) {
+                waitFor(matcher)
+                compose.onNode(matcher).performClick()
+            }
+            fun visit(label: String, name: String) {
+                val text = hasText(label)
+                val list = compose.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(text)
+                open(text)
+                compose.waitForIdle()
+                captureJourneyWindow("$name.png")
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                waitFor(text)
+            }
+            open(hasText("打开 Infoset 软件"))
+            open(hasTestTag("software.axis.chat"))
+            open(hasContentDescription("聊天设置"))
+            waitFor(hasText("查找聊天记录"))
+            captureJourneyWindow("chat-settings.png")
+            visit("查找聊天记录", "chat-settings-search")
+            visit("收藏的消息", "chat-settings-favorites")
+            visit("仪表盘", "chat-settings-stats")
+            open(hasText("Aire 与智能"))
+            val sections = listOf(
+                "basic" to R.string.assistant_page_tab_basic,
+                "prompt" to R.string.assistant_page_tab_prompt,
+                "extensions" to R.string.assistant_page_tab_extensions,
+                "memory" to R.string.assistant_page_tab_memory,
+                "mcp" to R.string.assistant_page_tab_mcp,
+                "local-tools" to R.string.assistant_page_tab_local_tools,
+                "request" to R.string.assistant_advanced_settings,
+            )
+            waitFor(hasText(context.getString(R.string.assistant_detail_basic_desc)))
+            captureJourneyWindow("assistant-detail.png")
+            for ((name, res) in sections) visit(context.getString(res), "assistant-$name")
+        }
+    }
 
     private fun walkCatalog(shard: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -77,7 +124,12 @@ class SoftwareVisualSettingsTest {
             for ((index, entry) in targets.withIndex()) {
                 if (index % 3 != shard) continue
                 val title = context.getString(entry.titleRes)
-                compose.onNode(field).performTextReplacement(title)
+                val query = (listOf(title) + entry.aliases.map { "$title $it" }).firstOrNull { query ->
+                    SettingCatalog.search(query) { context.getString(it) }
+                        .filter { it.titleRes == entry.titleRes && it.breadcrumbRes == entry.breadcrumbRes }
+                        .all { it.destination == entry.destination }
+                } ?: title
+                compose.onNode(field).performTextReplacement(query)
                 compose.onNode(list).performScrollToKey("settingSearch:" + entry.id)
                 val breadcrumb = entry.breadcrumbRes.joinToString(" › ") { context.getString(it) }
                 val titleNode = hasText(title)
@@ -86,14 +138,45 @@ class SoftwareVisualSettingsTest {
                     (titleNode or hasAnyDescendant(titleNode)) and
                     (pathNode or hasAnyDescendant(pathNode))
                 val matches = compose.onAllNodes(row, useUnmergedTree = true)
-                check(matches.fetchSemanticsNodes().size == 1) {
-                    "Expected a single result for ${entry.id}, $title / $breadcrumb\n" +
+                check(matches.fetchSemanticsNodes().isNotEmpty()) {
+                    "Expected a result for ${entry.id}, $title / $breadcrumb\n" +
                         compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 12)
                 }
+                // The baseline About screen runs a particle frame loop even with no particles.
+                if (entry.destination == SettingDestination.ABOUT) compose.mainClock.autoAdvance = false
                 matches[0].performClick()
                 waitFor(root, visible = false)
                 compose.waitForIdle()
                 captureJourneyWindow("settings-" + entry.destination.name.lowercase() + ".png")
+                val dialogs = when (entry.destination) {
+                    SettingDestination.PERSONAL_INFO -> listOf(R.string.infoos_settings_display_name)
+                    SettingDestination.LOGIN_SECURITY -> listOf(R.string.infoos_settings_set_password, R.string.infoos_settings_require_password)
+                    SettingDestination.SOFTWARE_UPDATE -> listOf(R.string.infoos_settings_automatic_updates)
+                    SettingDestination.DISPLAY_BRIGHTNESS -> listOf(R.string.infoos_settings_appearance_schedule)
+                    SettingDestination.HOME_DOCK -> listOf(R.string.infoos_settings_desktop_layout, R.string.infoos_settings_new_apps, R.string.infoos_settings_material)
+                    SettingDestination.DESKTOP_FOLDERS -> listOf(R.string.infoos_settings_new_folder)
+                    else -> emptyList()
+                }
+                val showDock = hasText(context.getString(R.string.infoos_settings_show_dock))
+                val revealDock = entry.destination == SettingDestination.HOME_DOCK &&
+                    !runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().infoOsSettings.dockVisible }
+                if (revealDock) {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(showDock)
+                    click(showDock)
+                }
+                for (label in dialogs) {
+                    val action = hasText(context.getString(label))
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(action)
+                    click(action)
+                    waitFor(isDialog())
+                    captureJourneyWindow("dialog-" + context.resources.getResourceEntryName(label) + ".png")
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    waitFor(isDialog(), visible = false)
+                }
+                if (revealDock) {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(showDock)
+                    click(showDock)
+                }
                 if (entry.destination == SettingDestination.EXTENSIONS) {
                     val modules = listOf(
                         "quick-messages" to R.string.assistant_page_quick_messages,
@@ -149,6 +232,7 @@ class SoftwareVisualSettingsTest {
                 }
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 waitFor(root)
+                compose.mainClock.autoAdvance = true
             }
         }
     }

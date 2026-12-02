@@ -20,6 +20,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -123,6 +126,7 @@ import me.rerere.rikkahub.ui.pages.software.MomentPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
 import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
@@ -426,6 +430,21 @@ class RouteActivity : ComponentActivity() {
         val observation = when (backStack.lastOrNull()) {
             Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
             else -> false
+        }
+        val density = LocalDensity.current
+        val nearOffset = with(density) { 10.dp.roundToPx() }
+        val farOffset = with(density) { 14.dp.roundToPx() }
+        fun softwareTransition(back: Boolean): androidx.compose.animation.ContentTransform {
+            if (systemReducedMotion()) return EnterTransition.None togetherWith ExitTransition.None
+            val motion = InfosetMotion
+            val incoming = fadeIn(tween(motion.MID, delayMillis = motion.SHORT / 2, easing = motion.Out)) +
+                slideInVertically(tween(motion.MID, delayMillis = motion.SHORT / 2, easing = motion.Out)) {
+                    if (back) -nearOffset else farOffset
+                }
+            val outgoing = fadeOut(tween(motion.SHORT, easing = motion.In)) +
+                slideOutVertically(tween(motion.SHORT, easing = motion.In)) { if (back) farOffset else -nearOffset } +
+                scaleOut(tween(motion.SHORT, easing = motion.In), targetScale = .985f)
+            return incoming togetherWith outgoing
         }
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {
         SharedTransitionLayout {
@@ -1088,7 +1107,7 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             transitionSpec = {
-                                if (inSet) fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 16 } togetherWith fadeOut(tween(140))
+                                if (inSet) softwareTransition(back = false)
                                 else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                                 else {
                                     slideInHorizontally { it } togetherWith
@@ -1096,12 +1115,12 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             popTransitionSpec = {
-                                if (inSet) fadeIn(tween(160)) togetherWith slideOutHorizontally(tween(180)) { it / 16 } + fadeOut(tween(160))
+                                if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                             predictivePopTransitionSpec = {
-                                if (inSet) fadeIn(tween(160)) togetherWith slideOutHorizontally(tween(180)) { it / 16 } + fadeOut(tween(160))
+                                if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },

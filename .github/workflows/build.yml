@@ -407,7 +407,7 @@ jobs:
       fail-fast: false
       matrix:
         version: [before, after]
-        journey: [settings-one, settings-two, settings-three, assistant-edit, chat-history, surface-restart, branch-set, branch-os]
+        journey: [settings-one, settings-two, settings-three, assistant-edit, assistant-settings, chat-history, surface-restart, branch-set, branch-os]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

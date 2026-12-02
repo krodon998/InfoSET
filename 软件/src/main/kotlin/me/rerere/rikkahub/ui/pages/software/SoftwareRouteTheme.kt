@@ -96,11 +96,16 @@ internal fun SoftwareRouteTheme(
     val type = remember(parentType, bold) {
         val t = InfosetType(InfosetFonts(), Color.Unspecified, Color.Unspecified, Color.Unspecified, Color.Unspecified)
         parentType.copy(
-            displaySmall = t.heading, headlineLarge = t.heading, headlineMedium = t.section,
+            displayLarge = t.display, displayMedium = t.heading, displaySmall = t.heading,
+            displayLargeEmphasized = t.display, displayMediumEmphasized = t.heading, displaySmallEmphasized = t.heading,
+            headlineLargeEmphasized = t.heading, headlineMediumEmphasized = t.section, headlineSmallEmphasized = t.section,
+            headlineLarge = t.heading, headlineMedium = t.section,
             headlineSmall = t.section, titleLarge = t.section, titleMedium = t.title, titleSmall = t.label,
             titleLargeEmphasized = t.section, titleMediumEmphasized = t.title, titleSmallEmphasized = t.title,
             bodyLarge = t.body, bodyMedium = t.bodySmall, bodySmall = t.label,
             labelLarge = t.action, labelMedium = t.label, labelSmall = t.mono,
+            bodyLargeEmphasized = t.body, bodyMediumEmphasized = t.bodySmall, bodySmallEmphasized = t.label,
+            labelLargeEmphasized = t.action, labelMediumEmphasized = t.label, labelSmallEmphasized = t.mono,
         ).let { if (bold) it.boldened() else it }
     }
     CompositionLocalProvider(LocalSoftwareSurface provides enabled, LocalDarkMode provides night) {

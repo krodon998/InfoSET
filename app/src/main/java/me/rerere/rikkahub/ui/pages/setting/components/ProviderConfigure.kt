@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -494,7 +494,7 @@ private fun AccountUsage(provider: ProviderSetting.Account) {
                         )
                     },
                 ) {
-                    LinearWavyProgressIndicator(
+                    RouteProgressLine(
                         progress = { (window.usedPercent / 100).toFloat().coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth(),
                         color = if (reached) MaterialTheme.colorScheme.error else ProgressIndicatorDefaults.linearColor,
