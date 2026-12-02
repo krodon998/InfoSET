@@ -2,6 +2,8 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 
@@ -77,13 +79,9 @@ interface ObjectContinuity {
     @Composable
     fun Modifier.continuous(key: String, bounds: Boolean, cornerDp: Float): Modifier
 
-    /** Fraction 0..1 of the page's enter transition, for content that must wait for the object. */
+    /** Read in the draw phase so a flying photo does not recompose the discussion on every frame. */
     @Composable
-    fun enterProgress(): Float = 1f
-
-    /** Content that appears only after the object has arrived (R2: text in at p = .5 … .96). */
-    @Composable
-    fun Modifier.afterArrival(order: Int): Modifier = this
+    fun arrivalProgress(): State<Float> = rememberUpdatedState(1f)
 }
 
 object NoContinuity : ObjectContinuity {

@@ -5,11 +5,14 @@ import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -57,6 +60,7 @@ class SharedObjectContinuity(
             this@continuous.sharedElement(
                 state,
                 visibility,
+                zIndexInOverlay = 1f,
                 boundsTransform = transform,
                 clipInOverlayDuringTransition = clip,
             )
@@ -64,19 +68,13 @@ class SharedObjectContinuity(
     }
 
     @Composable
-    override fun Modifier.afterArrival(order: Int): Modifier = with(visibility) {
-        if (reducedMotion) this@afterArrival
-        else this@afterArrival.animateEnterExit(
-            enter = androidx.compose.animation.fadeIn(tween(280, delayMillis = 210 + minOf(order, 6) * 55, easing = InfosetMotion.Std)) +
-                androidx.compose.animation.slideInVertically(tween(420, delayMillis = 210 + minOf(order, 6) * 55, easing = InfosetMotion.Out)) { (it * 0 + 28) },
-            exit = androidx.compose.animation.fadeOut(tween(120)),
-        )
+    override fun arrivalProgress(): State<Float> {
+        if (reducedMotion) return rememberUpdatedState(1f)
+        return visibility.transition.animateFloat(
+            transitionSpec = { InfosetMotion.share() },
+            label = "Moment detail arrival",
+        ) { if (it == EnterExitState.Visible) 1f else 0f }
     }
-
-    @Composable
-    override fun enterProgress(): Float =
-        if (visibility.transition.targetState == EnterExitState.Visible && !visibility.transition.isRunning) 1f
-        else if (visibility.transition.currentState == EnterExitState.Visible) 1f else 0f
 }
 
 private val Rect.Companion.VisibilityThreshold get() = Rect(.5f, .5f, .5f, .5f)

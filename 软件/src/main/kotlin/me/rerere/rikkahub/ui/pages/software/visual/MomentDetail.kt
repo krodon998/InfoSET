@@ -94,16 +94,31 @@ fun MomentDetailScreen(
     videoAttachments: @Composable () -> Unit = {},
     ownerActions: @Composable () -> Unit = {},
     editorModifier: Modifier = Modifier,
+    postId: String? = moment?.id,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val continuity = LocalObjectContinuity.current
     val painter = LocalPhotoPainter.current
-    Box(Modifier.fillMaxSize().background(p.base).paperGrain(.04f, p.night)) {
+    val progress = continuity.arrivalProgress()
+    val ink = Modifier.graphicsLayer {
+        val opacity = window(progress.value, .5f, .96f)
+        alpha = opacity
+        translationY = (1f - opacity) * 14.dp.toPx()
+    }
+    val panel = with(continuity) {
+        if (postId != null && (loading || moment != null)) {
+            Modifier.continuous(panelKey(postId, source), bounds = true, cornerDp = 0f)
+        } else Modifier
+    }
+    Box(Modifier.fillMaxSize().then(panel).drawBehind {
+        val value = progress.value
+        drawRect(p.base.copy(alpha = .9f * window(value, 0f, .4f) + .1f * window(value, .86f, 1f)))
+    }.paperGrain(.04f, p.night)) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(statusInset))
             Row(
-                Modifier.fillMaxWidth().widthIn(max = 680.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().widthIn(max = 680.dp).then(ink).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -123,14 +138,10 @@ fun MomentDetailScreen(
                 item(key = "post") {
                     with(continuity) {
                         Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 680.dp)
-                                .continuous(panelKey(moment.id, source), bounds = true, cornerDp = 0f)
-                                .background(p.base),
+                            Modifier.fillMaxWidth().widthIn(max = 680.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(ink, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 IdentityDot(moment.aire)
                                 IText(moment.author, t.title)
                                 Mono(moment.publishedAt?.let { stampFmt.format(Date(it)) } ?: "", micro = true)
@@ -146,39 +157,39 @@ fun MomentDetailScreen(
                                         .border(.75.dp, p.line2.copy(alpha = .5f), RoundedCornerShape(6.dp))
                                 ) {
                                     painter.Paint(photo, Modifier.fillMaxSize())
-                                    PhotoCaption(photo, Modifier.align(Alignment.BottomStart))
+                                    PhotoCaption(photo, Modifier.align(Alignment.BottomStart).then(ink))
                                 }
                             }
-                            videoAttachments()
-                            IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.bodyDetail, Modifier.afterArrival(0))
-                            Box(Modifier.afterArrival(1)) { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction) }
-                            ownerActions()
-                            if (interactionFailed) IText("互动未保存，请重试。", t.bodySmall)
-                            Ornament(Modifier.fillMaxWidth().height(1.dp).afterArrival(1)) {
-                                metalRule(Offset(0f, 0f), Offset(size.width, 0f), p)
+                            Column(Modifier.fillMaxWidth().then(ink), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                videoAttachments()
+                                IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.bodyDetail)
+                                Box { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction) }
+                                ownerActions()
+                                if (interactionFailed) IText("互动未保存，请重试。", t.bodySmall)
+                                Ornament(Modifier.fillMaxWidth().height(1.dp)) {
+                                    metalRule(Offset(0f, 0f), Offset(size.width, 0f), p)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IText("评论", t.section.copy(fontSize = t.section.fontSize * .8f), Modifier.semantics { heading() })
+                                    Spacer(Modifier.width(10.dp))
+                                    Mono("THREAD · ${comments.size}", micro = true)
+                                }
+                                if (comments.isEmpty()) IText("还没有评论。", t.bodySmall)
                             }
-                            Row(Modifier.afterArrival(2), verticalAlignment = Alignment.CenterVertically) {
-                                IText("评论", t.section.copy(fontSize = t.section.fontSize * .8f), Modifier.semantics { heading() })
-                                Spacer(Modifier.width(10.dp))
-                                Mono("THREAD · ${comments.size}", micro = true)
-                            }
-                            if (comments.isEmpty()) IText("还没有评论。", t.bodySmall)
                         }
                     }
                 }
-                itemsIndexed(comments, key = { _, it -> "comment:" + it.id }) { i, c ->
-                    with(continuity) {
-                        CommentRow(
-                            c,
-                            arrived = c.id == arrivedId,
-                            onReply = { onReply(c) },
-                            onDelete = if (!c.aire && !c.deleted && onDeleteComment != null) ({ onDeleteComment(c) }) else null,
-                            modifier = Modifier.animateItem().afterArrival(3 + i),
-                        )
-                    }
+                itemsIndexed(comments, key = { _, it -> "comment:" + it.id }) { _, c ->
+                    CommentRow(
+                        c,
+                        arrived = c.id == arrivedId,
+                        onReply = { onReply(c) },
+                        onDelete = if (!c.aire && !c.deleted && onDeleteComment != null) ({ onDeleteComment(c) }) else null,
+                        modifier = Modifier.animateItem().then(ink),
+                    )
                 }
             }
-            with(continuity) { DetailComposer(composer, bottomInset, editorModifier, Modifier.afterArrival(2)) }
+            DetailComposer(composer, bottomInset, editorModifier, ink)
         }
     }
 }

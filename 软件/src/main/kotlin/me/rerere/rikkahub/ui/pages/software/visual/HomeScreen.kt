@@ -76,6 +76,7 @@ fun InfosetHomeScreen(
     momentsOnly: Boolean = false,
     life: @Composable () -> Unit = {},
 ) {
+    val cardSource = if (momentsOnly) ObjectSource.MOMENT else ObjectSource.TIMELINE
     val p = Infoset.palette
     val t = Infoset.type
     Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
@@ -142,7 +143,7 @@ fun InfosetHomeScreen(
                         item(key = "post:" + m.id) {
                             MomentSheet(
                                 moment = m,
-                                source = ObjectSource.TIMELINE,
+                                source = cardSource,
                                 onOpen = { photo -> onOpenMoment(m, photo) },
                                 modifier = Modifier
                                     .widthIn(max = 680.dp)
@@ -173,7 +174,7 @@ fun InfosetHomeScreen(
                     item(key = "demo:" + m.id) {
                         MomentSheet(
                             moment = m,
-                            source = ObjectSource.TIMELINE,
+                            source = cardSource,
                             onOpen = { photo -> onOpenMoment(m, photo) },
                             modifier = Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp).padding(top = if (i == 0) 10.dp else 0.dp).testTag("moment:" + m.id),
                             first = i == 0,
