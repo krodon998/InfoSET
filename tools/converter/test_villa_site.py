@@ -50,7 +50,7 @@ def paint(page, time):
 
 def weather(page, name):
     page.evaluate("(weather)=>InfoSETGift.open({scene:'villa',weather})", name)
-    page.wait_for_function("w=>stage?.weather===w", arg=name)
+    page.wait_for_function("w=>stage?.weather===w && phase!=='loading'", arg=name, polling=25)
     paint(page, 7)
 
 
@@ -138,7 +138,7 @@ def winter(page, quality):
 
         motion="""()=>[...stage.kit.root.getObjectByName('spindrift-at-eave')
           .children[0].geometry.attributes.position.array.slice(0,12),
-          stage.kit.root.getObjectByName('powder-deposit').children[0].morphTargetInfluences[0]]"""
+          stage.kit.root.getObjectByName('powder-deposit').children[0].geometry.attributes.position.getY(0)]"""
         paint(page,.4)
         flying=page.evaluate(motion)
         paint(page,1.1)
@@ -158,7 +158,7 @@ def winter(page, quality):
 
 def releases_on_switch(page):
     # Each previous scene must release its exact GPU owners, including the
-    # detached reflection targets, monitor texture and the new snow morph.
+    # detached reflection targets, monitor texture and both settled and airborne snow meshes.
     watch="""()=>{
       const owned=new Map();
       const count=(kind,obj)=>{
@@ -181,11 +181,25 @@ def releases_on_switch(page):
       }
       window.releaseCounts={all,released};
     }"""
-    for name in ("dawn","snowdawn","downpour","snownight","downpour"):
-        page.evaluate(watch)
-        weather(page,name)
-        counts=page.evaluate("releaseCounts")
-        assert counts["all"]==counts["released"], (name,counts)
+    # Warm the same camera poses and formation phases on each visit. A mesh
+    # at the back of the house only takes GPU memory once it has been drawn.
+    page.evaluate("""()=>{cancelAnimationFrame(raf);raf=0;
+      window.previousRaf=window.requestAnimationFrame;window.requestAnimationFrame=()=>0}""")
+    baseline=None
+    try:
+        for name in ("dawn","downpour","snowdawn","downpour","snownight","downpour"):
+            page.evaluate(watch)
+            weather(page,name)
+            counts=page.evaluate("releaseCounts")
+            assert counts["all"]==counts["released"], (name,counts)
+            page.evaluate("()=>[.1,3.3,5.8,7].forEach(paintAt)")
+            if name=="downpour":
+                now=page.evaluate("ConverterWorld.resources()")
+                if baseline is None:
+                    baseline=now
+                assert now==baseline, (baseline,now)
+    finally:
+        page.evaluate("()=>{window.requestAnimationFrame=previousRaf;delete window.previousRaf}")
 
 
 def run(preview, executable):
@@ -203,8 +217,8 @@ def run(preview, executable):
                 frame(performance.now());cancelAnimationFrame(raf);raf=0}""")
             paint(page,7)
             inspect_room_and_route(page)
-            winter(page,quality)
             releases_on_switch(page)
+            winter(page,quality)
             assert not errors, errors
             page.close()
         browser.close()

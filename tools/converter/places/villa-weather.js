@@ -183,10 +183,10 @@ function blownPowder(k) {
   const profile=(x,z)=>Math.max(0,1-((x-centerX)/.27)**2-((z-roofZ)/1.10)**2);
   const growth=t=>Math.min(1,t/6.6);
   const drift=k.group("powder-deposit",[centerX,0,roofZ]);
-  const rings=3,sides=k.low?10:18,pos=[],morph=[],indices=[];
+  const rings=3,sides=k.low?10:18,pos=[],buildup=[],indices=[];
   function depositVertex(dx,dz) {
     const x=centerX+dx,z=roofZ+dz,s=profile(x,z);
-    pos.push(dx,baseY(x,z)+.001+.041*s,dz);morph.push(0,.021*s,0);
+    pos.push(dx,baseY(x,z)+.001+.041*s,dz);buildup.push(.021*s);
   }
   depositVertex(0,0);
   for(let ring=1;ring<=rings;ring++) {
@@ -198,12 +198,21 @@ function blownPowder(k) {
       else indices.push(current-sides,next,current,current-sides,next-sides,next);
     }
   }
-  const cap=new T.BufferGeometry();cap.setAttribute("position",new T.Float32BufferAttribute(pos,3));
-  cap.setIndex(indices);cap.computeVertexNormals();cap.morphTargetsRelative=true;
-  cap.morphAttributes.position=[new T.Float32BufferAttribute(morph,3)];
+  const cap=new T.BufferGeometry(),points=new T.Float32BufferAttribute(pos,3).setUsage(T.DynamicDrawUsage);
+  cap.setAttribute("position",points);cap.setIndex(indices);cap.computeVertexNormals();
+  cap.computeBoundingSphere();cap.boundingSphere.radius+=.021;
   const mound=new T.Mesh(cap,new T.MeshLambertMaterial({color:"#e5f0f6"}));
   mound.receiveShadow=true;drift.add(mound);
-  k.motion(drift,t=>{mound.morphTargetInfluences[0]=growth(t);});
+  // Only the 31–55 vertices on this ridge grow. Updating their heights avoids
+  // retaining a morph texture and shadow shader variants across weather changes.
+  let lastFill=-1;
+  k.motion(drift,t=>{
+    const fill=growth(t);
+    if(fill===lastFill) return;
+    lastFill=fill;
+    for(let i=0;i<points.count;i++) points.setY(i,pos[i*3+1]+buildup[i]*fill);
+    points.needsUpdate=true;cap.computeVertexNormals();
+  });
 
   const roof=k.group("spindrift-at-eave",[roofX,roofY,roofZ]),tracks=[];
   const data=new T.Float32BufferAttribute(new Float32Array(n*3),3).setUsage(T.DynamicDrawUsage);
