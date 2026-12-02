@@ -1,0 +1,142 @@
+name: Verify both Wanxiang shapes across three cold Android processes
+'on':
+  push:
+    branches:
+    - qa/vivo-orbit-cold-43315ae
+permissions:
+  contents: read
+env:
+  SOURCE: 43315ae588061981e9df977c43b7775006fc043c
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 42
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Confirm the phone application is identical to the signed source
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$SOURCE"
+        git diff --name-only "$SOURCE" HEAD > "$RUNNER_TEMP/changed"
+        python - <<'PY_VERIFY'
+        import os,pathlib
+        changed=set(pathlib.Path(os.environ['RUNNER_TEMP'],'changed').read_text().splitlines())
+        assert changed=={'.github/workflows/vivo-orbit-cold.yml','app/src/androidTest/java/me/rerere/rikkahub/ui/software/VivoOrbitProcessTest.kt'},changed
+        PY_VERIFY
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 11
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: web-ui/pnpm-lock.yaml
+    - run: pnpm install --frozen-lockfile
+      working-directory: web-ui
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Prepare Gradle and upstream dependency fallback
+      run: |-
+        chmod +x gradlew
+        cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+        beforeSettings { cfg ->
+            [cfg.pluginManagement.repositories, cfg.dependencyResolutionManagement.repositories].each { repos ->
+                repos.maven { name = "MavenCentralGoogleMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+            }
+        }
+        GRADLE
+        df -h .
+    - name: Compile the debug app and instrumentation
+      run: |-
+        ./gradlew -I "$RUNNER_TEMP/central-mirror.gradle" :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --max-workers=2 || ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --max-workers=2
+        mkdir -p device-apks
+        cp app/build/outputs/apk/github/debug/*x86_64*.apk device-apks/app.apk
+        cp app/build/outputs/apk/androidTest/github/debug/*.apk device-apks/tests.apk
+    - uses: actions/upload-artifact@v4
+      with:
+        name: cold-instrumentation-apks
+        path: device-apks/
+        if-no-files-found: error
+        retention-days: 7
+  cold_orbits:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: cold-instrumentation-apks
+        path: device-apks
+    - name: Start the software-rendered display
+      run: |-
+        Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
+        for attempt in {1..30}; do [[ -S /tmp/.X11-unix/X97 ]] && break; sleep 1; done
+        test -S /tmp/.X11-unix/X97
+        echo 'DISPLAY=:97' >> "$GITHUB_ENV"
+        echo 'LIBGL_ALWAYS_SOFTWARE=true' >> "$GITHUB_ENV"
+        echo 'GALLIUM_DRIVER=llvmpipe' >> "$GITHUB_ENV"
+        echo 'LP_NUM_THREADS=2' >> "$GITHUB_ENV"
+    - name: Enable Android virtualization
+      run: |-
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        df -h .
+    - name: Prepare three independent launches
+      run: |-
+        cat > "$RUNNER_TEMP/orbit-cold.sh" <<'SH'
+        set -euo pipefail
+        mkdir -p receipt
+        adb install -t -r device-apks/app.apk
+        adb install -t -r device-apks/tests.apk
+        adb shell wm size 720x1560
+        adb shell wm density 280
+        adb shell pm clear com.infoset.app.debug
+        adb shell input keyevent KEYCODE_WAKEUP
+        adb shell wm dismiss-keyguard
+        adb logcat -c
+        for stage in expand fold verify-folded; do
+          adb shell am force-stop com.infoset.app.debug
+          if adb shell pidof com.infoset.app.debug > /dev/null; then echo "Old app process still running"; exit 1; fi
+          timeout 3m adb shell am instrument -w -r -e class 'me.rerere.rikkahub.ui.software.VivoOrbitProcessTest#persistedShapeIsVisibleAfterAColdSoftwareEntry' -e orbitStep "$stage" com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "receipt/$stage.txt"
+          grep -F 'OK (1 test)' "receipt/$stage.txt"
+        done
+        adb logcat -d -v raw -s VivoOrbitCold:I '*:S' > receipt/processes.txt
+        cat receipt/processes.txt
+        python - <<'CHECK'
+        import pathlib,re
+        text=pathlib.Path('receipt/processes.txt').read_text()
+        rows=re.findall(r'step=([\w-]+) pid=(\d+) restored=(\w+) visible=(\w+)',text)
+        assert [(s,b,a) for s,p,b,a in rows]==[('expand','false','true'),('fold','true','false'),('verify-folded','false','false')],rows
+        assert len({p for s,p,b,a in rows})==3,rows
+        CHECK
+        SH
+    - uses: ReactiveCircus/android-emulator-runner@v2
+      with:
+        api-level: 35
+        target: default
+        arch: x86_64
+        profile: pixel_6
+        cores: 2
+        ram-size: 4096M
+        disable-animations: true
+        emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+        script: bash "$RUNNER_TEMP/orbit-cold.sh"
+        emulator-build: 13610412
+    - uses: actions/upload-artifact@v4
+      with:
+        name: cold-orbit-receipt
+        path: receipt/
+        if-no-files-found: error
+        retention-days: 7
+      if: always()
