@@ -6,7 +6,7 @@ abis=$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')
 echo "Android $(adb shell getprop ro.build.version.release | tr -d '\r'), supported ABIs $abis"
 case ",$abis," in
     *,arm64-v8a,*) candidate=arm ;;
-    *) candidate=universal ;;
+    *) echo "This AVD must support the arm64-v8a artifact"; exit 1 ;;
 esac
 echo "upgrade artifact: $candidate"
 sha256sum base/*.apk "$candidate/"*.apk
@@ -25,11 +25,14 @@ identity > after.txt
 diff -u before.txt after.txt
 adb shell dumpsys package "$pkg" | tr -d '\r' > upgraded-package.txt
 grep -E 'versionCode=|versionName=|primaryCpuAbi=' upgraded-package.txt
-grep -F 'versionName=0.1.0-preview.355' upgraded-package.txt
-grep -F 'versionCode=898108566' upgraded-package.txt
+grep -F 'versionName=0.1.0-preview.358' upgraded-package.txt
+grep -F 'versionCode=898109257' upgraded-package.txt
 if [[ "$candidate" == arm ]]; then grep -F 'primaryCpuAbi=arm64-v8a' upgraded-package.txt; fi
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg" | tee activity.txt
+adb shell am start -W -n "$pkg/me.rerere.rikkahub.RouteActivity" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER | tee activity.txt
 grep -F 'Status: ok' activity.txt
-sleep 4
-adb shell pidof "$pkg"
+sleep 8
+if ! adb shell pidof "$pkg"; then
+    adb logcat -b crash -d -t 120
+    exit 1
+fi
 echo "Upgrade preserved firstInstallTime, UID and the notification grant."
