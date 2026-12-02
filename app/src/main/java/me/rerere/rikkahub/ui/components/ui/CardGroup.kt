@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.LocalIndication
@@ -179,6 +182,12 @@ fun CardGroupIcon(
     containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
 ) {
+    if (LocalSoftwareSurface.current) {
+        Box(modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        return
+    }
     val animatedContainerColor by animateColorAsState(
         targetValue = containerColor,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
@@ -210,7 +219,7 @@ fun CardGroupValue(
 ) {
     Surface(
         modifier = modifier,
-        shape = CircleShape,
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.extraSmall else CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
@@ -233,7 +242,7 @@ private fun CardGroupFormItem(
 ) {
     Surface(
         modifier = item.modifier.fillMaxWidth(),
-        shape = cardGroupItemShape(index, count),
+        shape = if (LocalSoftwareSurface.current) RectangleShape else cardGroupItemShape(index, count),
         color = CustomColors.listItemColors.containerColor,
     ) {
         Column(
@@ -296,7 +305,7 @@ private fun CardGroupListItem(
         modifier = item.modifier
             .fillMaxWidth()
             .clip(
-                RoundedCornerShape(
+                if (LocalSoftwareSurface.current) RectangleShape else RoundedCornerShape(
                     topStart = topCorner,
                     topEnd = topCorner,
                     bottomStart = bottomCorner,
@@ -340,6 +349,8 @@ fun CardGroup(
             }
         }
         val count = scope.items.size
+        val paper = LocalSoftwareSurface.current
+        if (paper && count > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         scope.items.fastForEachIndexed { index, item ->
             val formContent = item.formContent
             if (formContent != null) {
@@ -347,7 +358,13 @@ fun CardGroup(
             } else {
                 CardGroupListItem(item = item, count = count, index = index)
             }
-            if (index != count - 1) {
+            if (paper) {
+                HorizontalDivider(
+                    modifier = if (index == count - 1) Modifier else Modifier.padding(start = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = androidx.compose.ui.unit.Dp.Hairline,
+                )
+            } else if (index != count - 1) {
                 Spacer(modifier = Modifier.height(CardGroupItemSpacing))
             }
         }

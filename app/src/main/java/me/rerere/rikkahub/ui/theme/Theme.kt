@@ -151,7 +151,7 @@ internal fun isWithinDarkSchedule(minuteOfDay: Int, darkStartsAt: Int, lightStar
         minuteOfDay >= darkStartsAt || minuteOfDay < lightStartsAt
     }
 
-private fun androidx.compose.material3.Typography.boldened() = copy(
+internal fun androidx.compose.material3.Typography.boldened() = copy(
     displayLarge = displayLarge.copy(fontWeight = FontWeight.Bold),
     displayMedium = displayMedium.copy(fontWeight = FontWeight.Bold),
     displaySmall = displaySmall.copy(fontWeight = FontWeight.Bold),

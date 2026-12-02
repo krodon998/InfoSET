@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -124,11 +129,15 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         }
     }
 
+    val paper = LocalSoftwareSurface.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
-                    Text(text = stringResource(R.string.settings))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (LocalSoftwareSurface.current) GlyphIcon(Glyph.Core, MaterialTheme.colorScheme.primary, size = 24.dp)
+                        Text(text = stringResource(R.string.settings))
+                    }
                 },
                 navigationIcon = {
                     BackButton()
@@ -142,7 +151,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = innerPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             stickyHeader("settingsSearch") {
@@ -172,7 +181,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         null
                     },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
+                    shape = if (paper) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge,
                 )
             }
 
@@ -568,6 +577,17 @@ private val SettingDestination.screen: Screen
 
 @Composable
 private fun ProviderConfigWarningCard(onClick: () -> Unit) {
+    if (LocalSoftwareSurface.current) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(stringResource(R.string.setting_page_config_api_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.setting_page_config_api_desc), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onClick, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.setting_page_config))
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),

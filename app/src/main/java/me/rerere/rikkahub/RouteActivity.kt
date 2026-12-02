@@ -184,6 +184,7 @@ import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
+import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.openUsageAccessSettings
@@ -422,6 +423,11 @@ class RouteActivity : ComponentActivity() {
             if (shellUnlocked) drainPendingIntents()
         }
 
+        val observation = when (backStack.lastOrNull()) {
+            Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
+            else -> false
+        }
+        SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {
         SharedTransitionLayout {
             CompositionLocalProvider(
                 LocalNavController provides Navigator(backStack) { originId ->
@@ -1082,18 +1088,21 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             transitionSpec = {
-                                if (backStack.size == 1) fadeIn() togetherWith fadeOut()
+                                if (inSet) fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 16 } togetherWith fadeOut(tween(140))
+                                else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                                 else {
                                     slideInHorizontally { it } togetherWith
                                         slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
                                 }
                             },
                             popTransitionSpec = {
-                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                if (inSet) fadeIn(tween(160)) togetherWith slideOutHorizontally(tween(180)) { it / 16 } + fadeOut(tween(160))
+                                else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                             predictivePopTransitionSpec = {
-                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                if (inSet) fadeIn(tween(160)) togetherWith slideOutHorizontally(tween(180)) { it / 16 } + fadeOut(tween(160))
+                                else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                         )
@@ -1151,6 +1160,7 @@ class RouteActivity : ComponentActivity() {
                     )
                 }
             }
+        }
         }
     }
 }

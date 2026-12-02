@@ -203,6 +203,26 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # Build the comparison APK with the same SDK and debug signing key as the candidate.
+      - name: Check out the PR base for paired visual journeys
+        if: github.head_ref == 'visual/software-continuity'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          clean: false
+      - name: Assemble unmodified comparison application
+        if: github.head_ref == 'visual/software-continuity'
+        run: |
+          ./gradlew :app:assembleGithubDebug
+          mkdir -p visual-base
+          cp app/build/outputs/apk/github/debug/*x86_64*.apk visual-base/app.apk
+      - uses: actions/upload-artifact@v4
+        if: github.head_ref == 'visual/software-continuity'
+        with:
+          name: visual-base-application
+          path: visual-base/app.apk
+          retention-days: 1
+
   memory-instrumentation:
     name: memory instrumentation
     needs: android
@@ -377,3 +397,53 @@ jobs:
           name: set-journey-${{ matrix.journey }}
           path: journey-results
           if-no-files-found: warn
+
+  visual-comparison:
+    if: github.head_ref == 'visual/software-continuity'
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [before, after]
+        journey: [settings-one, settings-two, settings-three, assistant-edit, surface-restart]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-instrumentation-apks
+          path: device-apks
+      - uses: actions/download-artifact@v4
+        if: matrix.version == 'before'
+        with:
+          name: visual-base-application
+          path: device-apks
+      - name: Enable acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/visual-display.log" 2>&1 &
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 4096
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-${{ matrix.version }}-${{ matrix.journey }}
+          path: journey-results
+          if-no-files-found: error

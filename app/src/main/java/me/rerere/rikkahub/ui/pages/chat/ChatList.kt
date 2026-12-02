@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
@@ -301,6 +304,8 @@ private fun ChatListNormal(
             }
         }
 
+        val river = LocalSoftwareSurface.current
+        val riverColor = MaterialTheme.colorScheme.outlineVariant
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -314,6 +319,10 @@ private fun ChatListNormal(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("chat.timeline")
+                    .then(if (river) Modifier.drawBehind {
+                        val x = 8.dp.toPx()
+                        drawLine(riverColor, Offset(x, 0f), Offset(x, size.height), .75.dp.toPx())
+                    } else Modifier)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {

@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -375,7 +378,7 @@ private fun MessageReactionPicker(
                     Surface(
                         onClick = { onSelect(emoji) },
                         modifier = Modifier.size(52.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -781,9 +784,16 @@ private fun ChatMessageBubble(
     val replyThresholdPx = with(density) { configuration.screenWidthDp.dp.toPx() / 4f }
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
-    val corner = lerp(BubbleCorner, BubblePressedCorner, pressProgress)
-    val shape = chatBubbleShape(role, corner)
-    val contentColor = contentColorFor(color)
+    val paper = LocalSoftwareSurface.current
+    val user = role == MessageRole.USER
+    val corner = if (paper) lerp(9.dp, 6.dp, pressProgress) else lerp(BubbleCorner, BubblePressedCorner, pressProgress)
+    val shape = if (paper && !user) RectangleShape else chatBubbleShape(role, corner)
+    val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
+    val fill = when {
+        !paper -> color
+        user -> color.copy(alpha = color.alpha * .44f)
+        else -> Color.Transparent
+    }
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -822,7 +832,8 @@ private fun ChatMessageBubble(
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .clipDrawing(shape)
-            .background(color)
+            .background(fill)
+            .then(if (paper && user) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
             .then(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {
                     Modifier.combinedClickable(
@@ -837,7 +848,7 @@ private fun ChatMessageBubble(
                 },
             )
             // MarkdownBlock 自带 4dp 的水平内边距
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = if (paper && !user) 0.dp else 10.dp, vertical = if (paper) 6.dp else 10.dp),
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
     }

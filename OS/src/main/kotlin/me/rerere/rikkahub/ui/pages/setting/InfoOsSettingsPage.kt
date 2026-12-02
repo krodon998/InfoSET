@@ -204,6 +204,7 @@ fun InfoOsSettingsPage(
         mutableStateOf(formatMinutes(info.darkAppearanceMinutes))
     }
 
+    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -217,7 +218,7 @@ fun InfoOsSettingsPage(
     ) { contentPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = contentPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (section) {

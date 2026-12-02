@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.theme
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import android.content.Context
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ fun ChatFontProvider(
 @Composable
 fun rememberChatFontFamily(displaySetting: DisplaySetting): FontFamily {
     val context = LocalContext.current
+    if (LocalSoftwareSurface.current && displaySetting.chatFontFamily == ChatFontFamily.DEFAULT) return FontFamily.Serif
     return remember(
         displaySetting.chatFontFamily,
         displaySetting.chatCustomFontPath,

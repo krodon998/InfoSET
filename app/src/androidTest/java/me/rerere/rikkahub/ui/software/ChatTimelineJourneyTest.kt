@@ -202,6 +202,16 @@ class ChatTimelineJourneyTest {
                 val edit = hasText(context.getString(me.rerere.rikkahub.R.string.edit))
                 awaitNode(edit)
                 captureJourneyWindow("chat-menu.png")
+                compose.onNode(hasText("隐藏 / 删除")).performClick()
+                awaitNode(hasText("永久删除…"))
+                captureJourneyWindow("chat-hide-delete.png")
+                compose.onNode(hasText("永久删除…")).performClick()
+                awaitNode(hasText("永久删除这条消息？"))
+                captureJourneyWindow("chat-confirm.png")
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                awaitNode(hasText(original.toText()))
+                compose.onNode(hasText(original.toText())).performTouchInput { longClick() }
+                awaitNode(edit)
                 compose.onNode(edit).performClick()
                 compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(corrected)
                 compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }

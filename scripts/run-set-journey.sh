@@ -2,6 +2,9 @@
 set -euo pipefail
 case "$1" in
   wanxiang) class=ConverterJourneyTest; method=wanxiangNodesReturnToTheSameOrbitOnPhoneAndRail ;;
+  settings-one) class=SoftwareVisualSettingsTest; method=settingsOne ;;
+  settings-two) class=SoftwareVisualSettingsTest; method=settingsTwo ;;
+  settings-three) class=SoftwareVisualSettingsTest; method=settingsThree ;;
   axis) class=ConverterJourneyTest; method=setAxisRetainsChatDraftAndHidesForKeyboardAndDetail ;;
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;

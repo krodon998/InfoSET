@@ -18,6 +18,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,9 +124,10 @@ fun ErrorCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(12.dp),
+        border = if (LocalSoftwareSurface.current) BorderStroke(.75.dp, MaterialTheme.colorScheme.error.copy(alpha = .45f)) else null,
         color = MaterialTheme.colorScheme.errorContainer,
-        shadowElevation = 4.dp,
+        shadowElevation = if (LocalSoftwareSurface.current) 0.dp else 4.dp,
     ) {
         Row(
             modifier = Modifier
