@@ -120,6 +120,27 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `composer selected tool subset is declared while full authorized set remains executable`() = runTest {
+        val search = tool("search") { ok() }
+        val write = tool("write") { ok() }
+        val selectedHooks = object : AgentHooks by hooks {
+            override suspend fun prepareStep(messages: List<UIMessage>) = StepRequest(
+                messages = messages,
+                params = TextGenerationParams(model = model, tools = listOf(search)),
+                toolSelectionApplied = true,
+            )
+        }
+        provider.stream {
+            text("answer")
+            finish()
+        }
+
+        runToEnd(request(tools = listOf(search, write)), selectedHooks)
+
+        assertEquals(listOf("search"), provider.requests.single().params.tools.map { it.name })
+    }
+
+    @Test
     fun `a tool needing approval holds back the whole batch`() = runTest {
         val executed = mutableListOf<String>()
         val tools = listOf(

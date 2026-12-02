@@ -213,10 +213,9 @@ object ContextComposer {
     fun historyLayers(
         messages: List<UIMessage>,
         minimumRecentTurns: Int,
-        legacyMessageLimit: Int = 0,
         conversationId: String? = null,
     ): HistoryContextLayers {
-        val limited = messages.limitContext(legacyMessageLimit)
+        val limited = messages
         val checkpointIndex = limited.indexOfLast(UIMessage::isContextCheckpoint)
         val checkpointMessage = limited.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
         val tail = if (checkpointIndex >= 0) limited.drop(checkpointIndex + 1) else limited

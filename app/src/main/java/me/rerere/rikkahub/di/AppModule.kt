@@ -151,6 +151,7 @@ val appModule = module {
             chatToolFactory = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            conversationRepository = get(),
             sharedStateRepository = get(),
             runtimeModelExecutor = get(),
             templateTransformer = get(),

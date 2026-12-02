@@ -40,8 +40,11 @@ object ContextProviderAdapter {
         val messages = buildList {
             if (systemTextItems.isNotEmpty()) {
                 add(
-                    UIMessage.system(systemTextItems.joinToString("\n\n") { it.second })
-                        .copy(isSynthetic = true)
+                    UIMessage(
+                        role = me.rerere.ai.core.MessageRole.SYSTEM,
+                        parts = systemTextItems.map { UIMessagePart.Text(it.second) },
+                        isSynthetic = true,
+                    )
                 )
             }
             dialogueItems.forEach { addAll(it.messages) }

@@ -27,7 +27,7 @@ data class StyleProfile(
         emojiFrequency = emojiFrequency.coerceIn(0f, 1f),
         verbosity = verbosity.coerceIn(0f, 1f),
         markdownDensity = markdownDensity.coerceIn(0f, 1f),
-        relationshipTone = relationshipTone.trim().take(80).ifBlank { "natural" },
+        relationshipTone = relationshipTone.filterNot(Char::isISOControl).trim().take(80).ifBlank { "natural" },
     )
 }
 

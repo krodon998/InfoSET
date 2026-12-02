@@ -11,7 +11,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main, set/software-integration, feature/software-acceptance-v1]
+    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity]
   workflow_dispatch:
     inputs:
       tests_only:
@@ -68,6 +68,7 @@ jobs:
           ./gradlew testGithubDebugUnitTest \
             --tests me.rerere.rikkahub.data.opening.OpeningSceneResolverTest \
             --tests me.rerere.rikkahub.data.datastore.SettingsStoreTest.openingPreferencesSurviveRestartAndOlderDataKeepsItsOtherFields \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
             --tests me.rerere.rikkahub.data.files.MomentVideoStorageTest \
             --tests me.rerere.rikkahub.data.sync.ProtectedBackupArchiveTest \
             --tests me.rerere.rikkahub.data.sync.BackupSettingsProjectionTest \
@@ -82,6 +83,10 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.desktop.InfoOsDesktopLayoutTest \
             --tests me.rerere.rikkahub.data.vault.VaultMessageBoundaryTest \
             --tests me.rerere.rikkahub.data.ai.ContextComposerTest \
+            --tests me.rerere.rikkahub.data.ai.ContextComposerV2Test \
+            --tests me.rerere.rikkahub.data.ai.ContextProviderAdapterTest \
+            --tests me.rerere.rikkahub.data.ai.ContextSnapshotsTest \
+            --tests me.rerere.rikkahub.data.ai.ArchiveRawRecallEngineTest \
             --tests me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngineTest \
             --tests me.rerere.rikkahub.data.ai.MemoryConsolidatorTest \
             --tests me.rerere.rikkahub.data.ai.tools.QuestionnaireToolsTest \
@@ -90,6 +95,7 @@ jobs:
             --tests me.rerere.rikkahub.data.model.ConversationConfigTest \
             --tests me.rerere.rikkahub.data.model.ConversationForkTest \
             --tests me.rerere.rikkahub.data.model.ConversationMessagesTest \
+            --tests me.rerere.rikkahub.data.model.StyleProfileTest \
             --tests me.rerere.rikkahub.data.model.AssistantSettingsPolicyTest \
             --tests me.rerere.rikkahub.data.search.ArchiveBrowserTest \
             --tests me.rerere.rikkahub.data.model.StickerMessageLifecycleTest \
