@@ -52,9 +52,9 @@ adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk
 # Physical gestures wait for the actual Activity's window focus inside the journey.
 # A cold emulator's launcher can ANR while resizing; dismiss that unrelated process before instrumentation.
-if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
     home=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
-    if [[ "$home" == */* && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+    if [[ "$home" == */* ]]; then
         adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
         if grep -Fq "Application Not Responding: ${home%%/*}" journey-results/launcher-focus.txt; then
             adb shell am force-stop "${home%%/*}"

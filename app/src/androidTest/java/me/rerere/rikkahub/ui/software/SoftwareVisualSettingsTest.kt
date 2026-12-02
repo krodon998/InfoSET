@@ -148,6 +148,13 @@ class SoftwareVisualSettingsTest {
                 waitFor(root, visible = false)
                 compose.waitForIdle()
                 captureJourneyWindow("settings-" + entry.destination.name.lowercase() + ".png")
+                if (entry.destination == SettingDestination.BACKUP) {
+                    val recovery = hasText("备份恢复码") and hasAnyAncestor(isDialog())
+                    waitFor(recovery)
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    waitFor(isDialog(), visible = false)
+                    captureJourneyWindow("backup-import-export.png")
+                }
                 val dialogs = when (entry.destination) {
                     SettingDestination.PERSONAL_INFO -> listOf(R.string.infoos_settings_display_name)
                     SettingDestination.LOGIN_SECURITY -> listOf(R.string.infoos_settings_set_password, R.string.infoos_settings_require_password)
@@ -164,14 +171,30 @@ class SoftwareVisualSettingsTest {
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(showDock)
                     click(showDock)
                 }
+                val settingsStore = GlobalContext.get().get<SettingsStore>()
+                val beforeSecurity = if (entry.destination == SettingDestination.LOGIN_SECURITY) {
+                    runBlocking { settingsStore.awaitLoaded().infoOsSettings }
+                } else null
                 for (label in dialogs) {
                     val action = hasText(context.getString(label))
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(action)
                     click(action)
                     waitFor(isDialog())
                     captureJourneyWindow("dialog-" + context.resources.getResourceEntryName(label) + ".png")
-                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    if (label == R.string.infoos_settings_set_password) {
+                        val fieldInDialog = hasSetTextAction() and hasAnyAncestor(isDialog())
+                        click(hasText(context.getString(R.string.confirm)) and hasAnyAncestor(isDialog()))
+                        waitFor(hasText(context.getString(R.string.infoos_settings_password_invalid)))
+                        captureJourneyWindow("dialog-passcode-validation.png")
+                        compose.onNode(fieldInDialog).performTextReplacement("123456")
+                        click(hasText(context.getString(R.string.confirm)) and hasAnyAncestor(isDialog()))
+                    } else {
+                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    }
                     waitFor(isDialog(), visible = false)
+                }
+                if (beforeSecurity != null) {
+                    runBlocking { settingsStore.update { it.copy(infoOsSettings = beforeSecurity) } }
                 }
                 if (revealDock) {
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(showDock)
@@ -221,8 +244,17 @@ class SoftwareVisualSettingsTest {
                         click(hasContentDescription(context.getString(R.string.setting_provider_page_add_model)))
                         waitFor(hasText(context.getString(R.string.setting_provider_page_basic_settings)))
                         captureJourneyWindow("provider-add-model.png")
+                        val advanced = hasText(context.getString(R.string.setting_provider_page_advanced_settings))
+                        val inModelForm = hasAnyAncestor(hasAnyDescendant(hasText(context.getString(R.string.setting_provider_page_basic_settings))))
+                        click(advanced and inModelForm)
+                        waitFor(hasText(context.getString(R.string.assistant_max_output_tokens)))
+                        captureJourneyWindow("model-advanced.png")
+                        click(hasText(context.getString(R.string.setting_page_built_in_tools)) and inModelForm)
+                        waitFor(hasText(context.getString(R.string.setting_page_built_in_tools_desc)))
+                        captureJourneyWindow("model-tools.png")
                         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                         click(hasText(context.getString(R.string.setting_provider_page_advanced_settings)))
+                        waitFor(hasText(context.getString(R.string.assistant_page_custom_headers)))
                         captureJourneyWindow("provider-advanced.png")
                         activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         waitFor(hasTestTag("settings.providers"))
