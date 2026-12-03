@@ -391,7 +391,7 @@ class GitHubHomeGateway(
     private fun apiUrl(binding: GitHubRepositoryBindingEntity): String =
         "https://api.github.com/repos/${encode(binding.owner)}/${encode(binding.repository)}"
 
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
     private fun encodePath(value: String): String = value.split('/').joinToString("/") { encode(it) }
 

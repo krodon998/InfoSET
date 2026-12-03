@@ -210,7 +210,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         }
         item {
             CardGroup {
-                formItem(headlineContent = { Text("记忆默认模型") }, supportingContent = { Text("当前步骤未配置或继承候选池时使用") }) {
+                formItem(headlineContent = { Text("记忆默认模型") }, supportingContent = { Text("提取与整理都优先使用各自的步骤池，其次使用共用记忆池；两者均未设置时使用此模型。") }) {
                     ModelField(model = memoryModel.currentModel, onClick = { memoryModel.open() },
                         placeholder = stringResource(R.string.setting_model_page_memory_model_follow_fast),
                         onClear = { vm.updateSettings { it.copy(memoryModelId = null) } })
