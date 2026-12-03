@@ -726,11 +726,12 @@ private fun ChatPageContent(
                 onClearTranslation = { message ->
                     vm.clearTranslationField(message.id)
                 },
-                onToggleReaction = { node, targetPartId, emoji ->
+                onToggleReaction = { node, targetPartId, segmentIndex, emoji ->
                     vm.toggleMessageReaction(
                         nodeId = node.id,
                         messageId = node.currentMessage.id,
                         partId = targetPartId,
+                        segmentIndex = segmentIndex,
                         actorId = INFOSET_USER_ACTOR_ID,
                         actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
                         emoji = emoji,

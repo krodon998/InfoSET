@@ -87,6 +87,8 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.supportedReasoningLevels
+import me.rerere.rikkahub.ui.components.ai.reasoningLabel
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.ModelType
@@ -689,13 +691,15 @@ private fun ModelSettingsForm(
 
                             if (ModelAbility.REASONING in model.abilities) {
                                 Text("模型支持的思考档位")
-                                ConnectedMultiChoiceButtons(
-                                    options = me.rerere.ai.core.ReasoningLevel.entries.filter { it != me.rerere.ai.core.ReasoningLevel.OFF },
-                                    selected = model.reasoningLevels,
-                                    onToggle = { level, checked ->
-                                        onModelChange(model.copy(reasoningLevels = if (checked) model.reasoningLevels + level else model.reasoningLevels - level))
-                                    },
-                                ) { level, selected -> ConnectedChoiceLabel(level.effort, selected, HugeIcons.Tick01) }
+                                val levels = model.supportedReasoningLevels()
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    me.rerere.ai.core.ReasoningLevel.entries.filterNot { it == me.rerere.ai.core.ReasoningLevel.OFF }.forEach { level ->
+                                        androidx.compose.material3.FilterChip(selected = level in levels, onClick = {
+                                            val next = if (level in levels) levels - level else levels + level
+                                            onModelChange(model.copy(reasoningLevels = next))
+                                        }, label = { Text(level.reasoningLabel()) })
+                                    }
+                                }
                             }
 
                             ModelContextLengthSelector(
@@ -1326,6 +1330,7 @@ private fun ModelContextLengthSelector(
         stringResource(R.string.setting_provider_page_context_length),
         style = MaterialTheme.typography.titleSmall
     )
+    Text("填写模型实际支持的窗口。忆脉会预留回复空间，并按助手的上下文预算选取本轮内容。", style = MaterialTheme.typography.bodySmall)
     // null 表示自定义
     ConnectedChoiceButtons(
         options = ContextLengthPresets + null,

@@ -62,7 +62,7 @@ import me.rerere.rikkahub.data.model.ProjectContext
 import me.rerere.rikkahub.data.model.ResolvedStyleProfile
 import me.rerere.rikkahub.data.model.StyleProfileResolver
 import me.rerere.rikkahub.data.model.asContextText
-import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
+import me.rerere.rikkahub.data.model.contextBudgetFor
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.model.getAssistantOf
@@ -415,7 +415,6 @@ class ChatRequestFactory(
                 val (requestMessages, params) = buildStep(
                     turn = activeTurn,
                     messages = compressionMessages,
-                    contextTokenBudgetOverride = prepared.model.contextLength.takeIf { it > 0 },
                 )
                 val requestParams = params.copy(maxTokens = null)
                 runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
@@ -438,10 +437,9 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
-        contextTokenBudgetOverride: Int? = null,
     ): StepRequest {
         val assistant = turn.assistant
-        val totalBudget = contextTokenBudgetOverride ?: assistant.effectiveContextTokenBudget()
+        val totalBudget = assistant.contextBudgetFor(turn.model)
         val modelHistory = messages.map(UIMessage::asModelHistoryVersion).withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val history = ContextComposer.historyLayers(

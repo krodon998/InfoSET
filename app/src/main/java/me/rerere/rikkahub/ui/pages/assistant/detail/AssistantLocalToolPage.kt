@@ -112,12 +112,16 @@ private fun AssistantLocalToolContent(
     val toaster = LocalToaster.current
     val navController = LocalNavController.current
     val settingsStore: SettingsStore = koinInject()
+    val toolSettings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    var overlayAllowed by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(context)) }
+    val floatingReady = overlayAllowed && toolSettings.displaySetting.enableFloatingChatWindow
     val phoneUseManager: PhoneUseManager = koinInject()
     val phoneUseServiceOn = phoneUseManager.controller.collectAsStateWithLifecycle().value != null
     // 系统设置里勾选着但服务没连上：被系统停掉了，要关掉重开。从系统设置回来时重新读
     var phoneUseCheckedInSystem by remember { mutableStateOf(isPhoneUseCheckedInSystem(context)) }
     var usageGranted by remember { mutableStateOf(context.hasUsageStatsPermission()) }
     LifecycleResumeEffect(Unit) {
+        overlayAllowed = android.provider.Settings.canDrawOverlays(context)
         usageGranted = context.hasUsageStatsPermission()
         phoneUseCheckedInSystem = isPhoneUseCheckedInSystem(context)
         onPauseOrDispose {}
@@ -150,9 +154,10 @@ private fun AssistantLocalToolContent(
 
     var pendingTool by rememberSaveable(assistant.id.toString()) { mutableStateOf<String?>(null) }
     val calendarGranted = calendarPermissionState.allPermissionsGranted
-    LaunchedEffect(pendingTool, calendarGranted, usageGranted) {
+    LaunchedEffect(pendingTool, calendarGranted, usageGranted, floatingReady, phoneUseServiceOn) {
         val option = when (pendingTool) {
             "calendar" -> LocalToolOption.Calendar.takeIf { calendarGranted }
+            "phone" -> LocalToolOption.PhoneUse.takeIf { floatingReady && phoneUseServiceOn }
             "usage" -> LocalToolOption.ScreenTime.takeIf { usageGranted }
             else -> null
         }
@@ -168,17 +173,20 @@ private fun AssistantLocalToolContent(
         if (enabled && option == LocalToolOption.PhoneUse &&
             !isFloatingChatWindowOn(context, settingsStore.settingsFlow.value)
         ) {
+            pendingTool = "phone"
             toaster.show(message = floatingWindowRequiredText, type = ToastType.Warning)
             navController.navigate(Screen.SettingPreferencesNotification)
             return
         }
-        // 无障碍服务还没开时带用户去系统设置，开关照常打开，开完服务就能用
+        // 无障碍服务连接后再启用工具
         if (enabled && option == LocalToolOption.PhoneUse && !phoneUseServiceOn) {
             toaster.show(
                 message = if (phoneUseServiceStopped) restartServiceText else enableServiceText,
                 type = ToastType.Warning,
             )
+            pendingTool = "phone"
             context.openAccessibilitySettings()
+            return
         }
         if (enabled && option == LocalToolOption.ScreenTime && !context.hasUsageStatsPermission()) {
             toaster.show(message = permissionRequiredText, type = ToastType.Warning)
@@ -228,6 +236,11 @@ private fun AssistantLocalToolContent(
             supportingContent = {
                 Column {
                     description()
+                    if (option == LocalToolOption.PhoneUse && (!floatingReady || !phoneUseServiceOn)) {
+                        TextButton(onClick = { toggleLocalTool(option, true) }) {
+                            Text(if (!floatingReady) "设置悬浮窗权限与开关" else if (phoneUseServiceStopped) "重新启用无障碍服务" else "启用无障碍服务")
+                        }
+                    }
                     if (option == LocalToolOption.Calendar && !calendarGranted) {
                         TextButton(onClick = { toggleLocalTool(option, true) }) { Text("授权读取和写入日历") }
                     }

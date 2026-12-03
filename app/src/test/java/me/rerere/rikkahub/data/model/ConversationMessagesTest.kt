@@ -348,6 +348,17 @@ class ConversationMessagesTest {
         assertEquals("teh answer", corrected.asModelHistoryVersion().toText())
     }
 
+    @Test
+    fun reactionsOnSeparateSegmentsCanBeRemovedIndependently() {
+        val message = UIMessage.assistant("one, two")
+        val node = message.toMessageNode()
+        val part = Uuid.random()
+        fun Conversation.toggle(segment: Int) =
+            toggleMessageReaction(node.id, message.id, part, "user", "user", "🪐", segment)
+        val result = conversationOf(node).toggle(0).toggle(1).toggle(0)
+        assertEquals(1, result.messageNodes.single().reactions.single().segmentIndex)
+    }
+
     private fun conversationOf(vararg nodes: MessageNode) =
         Conversation.ofId(Uuid.random()).copy(messageNodes = nodes.toList())
 

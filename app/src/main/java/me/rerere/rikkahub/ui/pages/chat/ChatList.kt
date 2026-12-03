@@ -118,7 +118,7 @@ fun ChatList(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
-    onToggleReaction: ((MessageNode, Uuid?, String) -> Unit)? = null,
+    onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
@@ -210,7 +210,7 @@ private fun ChatListNormal(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
-    onToggleReaction: ((MessageNode, Uuid?, String) -> Unit)? = null,
+    onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
@@ -423,8 +423,8 @@ private fun ChatListNormal(
                                             onUpdate = onUpdateMessage,
                                             isFavorite = node.isFavorite,
                                             onToggleFavorite = { onToggleFavorite?.invoke(node) },
-                                            onToggleReaction = { partId, emoji ->
-                                                onToggleReaction?.invoke(node, partId, emoji)
+                                            onToggleReaction = { partId, segment, emoji ->
+                                                onToggleReaction?.invoke(node, partId, segment, emoji)
                                             },
                                             onTapAssistant = onTapAssistant,
                                             onTranslate = onTranslate,
@@ -471,8 +471,8 @@ private fun ChatListNormal(
                                     onUpdate = onUpdateMessage,
                                     isFavorite = node.isFavorite,
                                     onToggleFavorite = { onToggleFavorite?.invoke(node) },
-                                    onToggleReaction = { partId, emoji ->
-                                        onToggleReaction?.invoke(node, partId, emoji)
+                                    onToggleReaction = { partId, segment, emoji ->
+                                        onToggleReaction?.invoke(node, partId, segment, emoji)
                                     },
                                     onTapAssistant = onTapAssistant,
                                     onTranslate = onTranslate,

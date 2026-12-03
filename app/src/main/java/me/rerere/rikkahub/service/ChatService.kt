@@ -1932,6 +1932,7 @@ class ChatService(
         actorId: String,
         actorLabel: String,
         emoji: String,
+        segmentIndex: Int? = null,
     ) {
         mutate(conversationId) { conversation ->
             conversation.toggleMessageReaction(
@@ -1941,6 +1942,7 @@ class ChatService(
                 actorId = actorId,
                 actorLabel = actorLabel,
                 emoji = emoji,
+                segmentIndex = segmentIndex,
             )
         }
     }

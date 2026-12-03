@@ -446,6 +446,7 @@ class ChatVM(
         actorId: String,
         actorLabel: String,
         emoji: String,
+        segmentIndex: Int? = null,
     ) {
         viewModelScope.launch {
             chatService.toggleMessageReaction(
@@ -456,6 +457,7 @@ class ChatVM(
                 actorId = actorId,
                 actorLabel = actorLabel,
                 emoji = emoji,
+                segmentIndex = segmentIndex,
             )
         }
     }

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.ChatReplyReferenceBlock
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -250,33 +251,20 @@ fun ChatInput(
                         )
                     }
                     state.replyReference?.let { reference ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.chat_page_reply_to, reference.speakerSnapshot),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    Text(
-                                        text = reference.previewSnapshot,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                        ChatReplyReferenceBlock(
+                            reference = reference,
+                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 7.dp),
+                            heading = stringResource(R.string.chat_page_reply_to, reference.speakerSnapshot),
+                            trailing = {
                                 IconButton(onClick = { state.replyReference = null }) {
-                                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.cancel))
+                                    Icon(
+                                        HugeIcons.Cancel01,
+                                        contentDescription = stringResource(R.string.cancel),
+                                        modifier = Modifier.size(17.dp),
+                                    )
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
                     if (state.messageContent.isNotEmpty()) {
                         MediaFileInputRow(state = state)
