@@ -1,0 +1,37 @@
+name: Publish vivo preview 390
+on:
+  push:
+    branches: [release-assets/vivo-390]
+    paths: [.github/workflows/publish-vivo-390.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed build 390 and publish APK and phone guide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v0.1.0-preview.390
+          SOURCE: 59318e9d929663bc468020140ba1ae46170b565d
+          APK: InfoSET-390-arm64-v8a.apk
+          GUIDE: InfoSET-390-vivo.md
+          HASH: a13064a49f598cb3631c0315fd2f417382cc2607236f0ed13a965296eaec0ebf
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/artifacts/15680265038 --jq '.workflow_run.head_sha')" = "$SOURCE"
+          gh api repos/$GH_REPO/actions/artifacts/15680265038/zip > package.zip
+          unzip -p package.zip app-github-arm64-v8a-preview.apk > "$APK"
+          echo "$HASH  $APK" | sha256sum -c -
+          cp "docs/preview/$GUIDE" "$GUIDE"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$APK" "$GUIDE" --target "$SOURCE" --prerelease --title 'InfoSET #390 · vivo 软件模式试玩' --notes-file "$GUIDE"
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[] | [.name, .digest] | @tsv' > assets.tsv
+          grep -F "$APK" assets.tsv | grep -F "sha256:$HASH"
+          grep -F "$GUIDE" assets.tsv
