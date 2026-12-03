@@ -39,6 +39,8 @@ import me.rerere.ai.provider.Modality
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
@@ -58,6 +60,7 @@ import org.koin.compose.koinInject
 @Composable
 fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
     var editing by remember { mutableStateOf<ModelOperation?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -77,6 +80,15 @@ fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
             contentPadding = padding + PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item("default-models") {
+                CardGroup {
+                    item(
+                        onClick = { navController.navigate(Screen.SettingModels) },
+                        headlineContent = { Text(stringResource(R.string.setting_page_default_model)) },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                    )
+                }
+            }
             item("policy") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(

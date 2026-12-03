@@ -49,6 +49,22 @@ class SettingsFieldsTest {
         assertEquals(SAMPLE, preferences.toSettings())
     }
 
+    @Test
+    fun `editing another assistant's activity policy preserves the current one after reload`() {
+        val first = Assistant(id = id(20))
+        val second = Assistant(id = id(21))
+        val inherited = AutonomousActivityPolicy(maxActivitiesPerDay = 3)
+        val original = Settings(assistantId = first.id, assistants = listOf(first, second), autonomousActivityPolicy = inherited)
+        assertEquals(inherited, original.activityPolicyFor(second.id))
+
+        val edited = original.updateActivityPolicy(second.id) { it.copy(maxActivitiesPerDay = 8) }
+        val restored = mutablePreferencesOf().apply { putSettings(edited) }.toSettings()
+
+        assertEquals(inherited, restored.activityPolicyFor())
+        assertEquals(inherited.copy(maxActivitiesPerDay = 8), restored.copy(assistantId = second.id).activityPolicyFor())
+        assertEquals(inherited, restored.autonomousActivityPolicy)
+    }
+
     // 这里的 key 名和取值就是用户盘上的格式，改动它们等于丢掉已有的设置
     @Test
     fun `stored format stays compatible with existing data`() {

@@ -17,6 +17,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
+import me.rerere.rikkahub.data.datastore.updateActivityPolicy
 import me.rerere.rikkahub.data.datastore.AutonomousActivityKind
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -28,13 +30,16 @@ import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
-fun AutonomousActivitySettingsPage(vm: SettingVM = koinViewModel()) {
+fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val policy = settings.autonomousActivityPolicy
+    val target = settings.assistants.firstOrNull {
+        if (assistantId == null) it.id == settings.assistantId else it.id.toString() == assistantId
+    } ?: return
+    val policy = settings.activityPolicyFor(target.id)
 
     fun update(transform: (AutonomousActivityPolicy) -> AutonomousActivityPolicy) {
         vm.updateSettings { latest ->
-            latest.copy(autonomousActivityPolicy = transform(latest.autonomousActivityPolicy))
+            latest.updateActivityPolicy(target.id, transform)
         }
     }
 
@@ -42,7 +47,7 @@ fun AutonomousActivitySettingsPage(vm: SettingVM = koinViewModel()) {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("自主活动") },
+                title = { Text(listOf("自主活动", target.name).filter(String::isNotBlank).joinToString(" · ")) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,

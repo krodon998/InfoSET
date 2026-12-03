@@ -119,6 +119,18 @@ fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier =
     }
 }
 
+@Composable
+fun SurfaceSettingsButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(48.dp).clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        GlyphIcon(Glyph.Settings, Infoset.palette.ink, size = 22.dp)
+    }
+}
+
 /** A quiet text action with a 48dp target. */
 @Composable
 fun QuietAction(

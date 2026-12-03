@@ -994,6 +994,9 @@ class RouteActivity : ComponentActivity() {
                                 DaddyHomePage()
                             }
 
+                            entry<Screen.AssistantActivity> { route ->
+                                AutonomousActivitySettingsPage(assistantId = route.id)
+                            }
                             entry<Screen.AutonomousActivity> {
                                 AutonomousActivitySettingsPage()
                             }
@@ -1461,6 +1464,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object AutonomousActivity : Screen
+
+    @Serializable
+    data class AssistantActivity(val id: String) : Screen
 
     @Serializable
     data object ContextWorkbench : Screen

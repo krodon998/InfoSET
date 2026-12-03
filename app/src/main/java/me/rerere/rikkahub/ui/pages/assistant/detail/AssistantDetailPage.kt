@@ -153,6 +153,10 @@ fun AssistantDetailPage(id: String) {
                         headlineContent = { Text(stringResource(R.string.assistant_page_tab_extensions)) },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.AssistantActivity(id)) },
+                        headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.AssistantMemory(id)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Brain02, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.assistant_detail_memory_desc)) },

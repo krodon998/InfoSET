@@ -77,7 +77,12 @@ class SettingCatalogTest {
     fun modeSearchBreadcrumbsFollowVisibleMenus() {
         val settings = R.string.settings
         val display = R.string.infoos_settings_display_brightness
+        val aire = R.string.infoos_settings_aire_intelligence
         val routes = mapOf(
+            "search.page" to listOf(settings, aire, R.string.setting_page_providers),
+            "models.page" to listOf(settings, aire, R.string.setting_model_routing_title),
+            "infoos.autonomous_activity" to listOf(settings, aire, R.string.setting_page_assistant),
+            "aire.daddy_home" to listOf(settings, aire, R.string.infoset_desktop_habitat),
             "infoos.appearance" to listOf(settings, display),
             "theme.amoled" to listOf(settings, display, R.string.setting_page_preferences_theme),
             "interface.background_effect" to listOf(settings, display, R.string.setting_page_preferences_ui),

@@ -2,6 +2,7 @@
 
 package me.rerere.rikkahub.ui.pages.home
 
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -186,7 +187,7 @@ fun HabitatPage(
         openCount = incidents.count { it.status == "OPEN" || it.status == "NEEDS_MANUAL" },
         verificationCount = incidents.count { it.status == "NEEDS_VERIFICATION" },
     )
-    val autonomous = settings.autonomousActivityPolicy
+    val autonomous = settings.activityPolicyFor()
     val autonomousStatus = when {
         !autonomous.enabled -> "关闭"
         autonomous.paused -> "已暂停"

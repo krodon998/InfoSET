@@ -83,6 +83,7 @@ import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.QRCodeScannerDialog
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.RECOMMENDED_PROVIDERS
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -114,7 +115,9 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
         val newProviders = settings.providers.toMutableList().apply {
-            add(to.index, removeAt(from.index))
+            val source = indexOfFirst { it.id == from.key }
+            val target = indexOfFirst { it.id == to.key }
+            if (source >= 0 && target >= 0) add(target, removeAt(source))
         }
         vm.updateSettings { it.copy(providers = newProviders) }
     }
@@ -135,7 +138,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
         val id = pendingScrollId ?: return@LaunchedEffect
         val index = filteredProviders.indexOfFirst { it.id.toString() == id }
         if (index >= 0) {
-            lazyListState.animateScrollToItem(index)
+            lazyListState.animateScrollToItem(index + 1)
             pendingScrollId = null
         }
     }
@@ -226,6 +229,25 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 state = lazyListState,
             ) {
+                item("service-settings") {
+                    CardGroup {
+                        item(
+                            onClick = { navController.navigate(Screen.SettingSearch) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_search_service)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.SettingSpeech) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_tts_service)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.SettingMedia) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_media)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                    }
+                }
                 if (filteredProviders.isEmpty() && searchQuery.isNotBlank()) {
                     item {
                         Text(stringResource(R.string.setting_search_no_results), style = MaterialTheme.typography.bodyMedium,
