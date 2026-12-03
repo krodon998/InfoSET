@@ -637,7 +637,6 @@ private fun ChatPageContent(
                     conversation = conversation,
                     state = chatListState,
                     selectionState = selectionState,
-                    fullConversation = vm::fullConversation,
                     loading = loadingJob != null,
                     compressing = sessionActivity == SessionActivity.Compressing,
                     processingStatus = processingStatus,

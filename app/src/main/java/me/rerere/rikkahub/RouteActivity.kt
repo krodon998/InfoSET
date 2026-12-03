@@ -2,6 +2,7 @@ package me.rerere.rikkahub
 
 import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
+import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.shouldShowOpening
 import android.annotation.SuppressLint
 import android.content.Context
@@ -67,7 +68,6 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
-import me.rerere.rikkahub.ui.pages.software.shouldSnapAxisSwitch
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.navigation3.runtime.NavKey
@@ -212,6 +212,7 @@ private const val ACTION_TRANSLATE = "com.infoset.app.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "com.infoset.app.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
 private const val OPENING_LAST_SHOWN_DATE = "infoset.opening.lastShownDate"
+private const val CHAT_SURFACE = "infoset.chatSurface"
 
 /** 打开指定会话的聊天页 */
 fun conversationIntent(context: Context, conversationId: String): Intent =
@@ -405,10 +406,6 @@ class RouteActivity : ComponentActivity() {
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
-        var instantAxisSwitch by remember { mutableStateOf(false) }
-        LaunchedEffect(instantAxisSwitch) {
-            if (instantAxisSwitch) instantAxisSwitch = false
-        }
         var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
         fun returnFromAxis() {
             axis = axisOrigin ?: SetAxis.HOME
@@ -575,8 +572,12 @@ class RouteActivity : ComponentActivity() {
                                     mutableStateOf(showOpeningOnLaunch)
                                 }
                                 var openingEntry by rememberSaveable { mutableStateOf(0) }
+                                val directMode = settings.infoOsSettings.opening.directMode ?: OpeningDestination.SOFTWARE
+                                var directWorld by rememberSaveable(openingFrequency, directMode) {
+                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.WORLD)
+                                }
                                 var requestSoftware by rememberSaveable(openingFrequency) {
-                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch)
+                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.SOFTWARE)
                                 }
                                 LaunchedEffect(opening, openingFrequency, today) {
                                     if (opening && openingFrequency == OpeningDisplayFrequency.DAILY_FIRST) {
@@ -586,6 +587,7 @@ class RouteActivity : ComponentActivity() {
                                 LaunchedEffect(floatingEntryRequested) {
                                     if (floatingEntryRequested) {
                                         opening = false
+                                        directWorld = false
                                         requestSoftware = true
                                         floatingEntryRequested = false
                                     }
@@ -600,7 +602,7 @@ class RouteActivity : ComponentActivity() {
                                     leftGate = currentScreen != Screen.LockScreen
                                 }
                                 Box(Modifier.fillMaxSize()) {
-                                    if (!opening && !settings.init) {
+                                    if (!opening && !directWorld && !settings.init) {
                                         BackHandler {
                                             if (!showOpeningOnLaunch) {
                                                 this@RouteActivity.finish()
@@ -628,10 +630,10 @@ class RouteActivity : ComponentActivity() {
                                                 }
                                             }
                                         )
-                                    } else if (!opening && !holdHorizon) {
+                                    } else if (!opening && !directWorld && !holdHorizon) {
                                         CircularProgressIndicator(Modifier.align(Alignment.Center))
                                     }
-                                    if ((opening || holdHorizon) && !settings.init) {
+                                    if ((opening || directWorld || holdHorizon) && !settings.init) {
                                         val resolver = koinInject<OpeningSceneResolver>()
                                         val config = rememberSaveable(openingEntry) { resolver.resolve(settings.infoOsSettings.opening) }
                                         if (opening) {
@@ -641,8 +643,9 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         }
                                         key(openingEntry) {
-                                            ConverterOpening(config, onChoose = { software ->
-                                                if (opening) {
+                                            ConverterOpening(config, startInWorld = directWorld, onChoose = { software ->
+                                                if (opening || directWorld) {
+                                                    directWorld = false
                                                     holdHorizon = software
                                                     requestSoftware = software
                                                     opening = false
@@ -808,7 +811,7 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
-                            entry<Screen.SetChatStart> {
+                            entry<Screen.SetChatStart>(metadata = mapOf(CHAT_SURFACE to true)) {
                                 val conversations = koinInject<ConversationRepository>()
                                 LaunchedEffect(settings.assistantId) {
                                     val owner = settings.assistantId
@@ -858,12 +861,18 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.Chat>(
-                                metadata = NavDisplay.transitionSpec {
-                                    if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null)
+                                metadata = mapOf(CHAT_SURFACE to true) + NavDisplay.transitionSpec {
+                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true)
+                                        softwareTransition(back = false)
+                                    else if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null)
                                         androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                                     else fadeIn() togetherWith fadeOut()
                                 }
-                                    + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                    + NavDisplay.popTransitionSpec {
+                                        if (inSet && targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true)
+                                            softwareTransition(back = true)
+                                        else fadeIn() togetherWith fadeOut()
+                                    }
                             ) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
                                 var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
@@ -926,8 +935,15 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.AssistantMemory>(
-                                metadata = NavDisplay.transitionSpec { EnterTransition.None togetherWith ExitTransition.None } +
-                                    NavDisplay.popTransitionSpec { EnterTransition.None togetherWith ExitTransition.None }
+                                metadata = NavDisplay.transitionSpec {
+                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true)
+                                        softwareTransition(back = false)
+                                    else EnterTransition.None togetherWith ExitTransition.None
+                                } + NavDisplay.popTransitionSpec {
+                                    if (inSet && targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true)
+                                        softwareTransition(back = true)
+                                    else EnterTransition.None togetherWith ExitTransition.None
+                                }
                             ) { key ->
                                 if (axis != SetAxis.MEMORY || (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
                                     AssistantMemoryPage(
@@ -1233,7 +1249,6 @@ class RouteActivity : ComponentActivity() {
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
                     SetAxisFrame(axis, primaryVisible, { target ->
-                        instantAxisSwitch = shouldSnapAxisSwitch(axis, target)
                         axisOrigin = null
                         axis = target
                     }) {
@@ -1258,8 +1273,7 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             transitionSpec = {
-                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
-                                else if (inSet) softwareTransition(back = false)
+                                if (inSet) softwareTransition(back = false)
                                 else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                                 else {
                                     slideInHorizontally { it } togetherWith
@@ -1267,14 +1281,12 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             popTransitionSpec = {
-                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
-                                else if (inSet) softwareTransition(back = true)
+                                if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                             predictivePopTransitionSpec = {
-                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
-                                else if (inSet) softwareTransition(back = true)
+                                if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },

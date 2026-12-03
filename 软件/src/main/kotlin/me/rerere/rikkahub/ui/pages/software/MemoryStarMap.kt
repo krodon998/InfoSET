@@ -9,7 +9,17 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.exp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -28,6 +38,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -55,9 +66,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -93,11 +102,17 @@ internal fun MemoryStarMap(
         val p = Infoset.palette
         val t = Infoset.type
         val galaxyRepository = koinInject<MemoryGalaxyRepository>()
-        val galaxies by remember(galaxyRepository, memoryId) {
+        val libraryGalaxies by remember(galaxyRepository, memoryId) {
             galaxyRepository.observe(memoryId)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
+        var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
+        val orderedGalaxies = remember(libraryGalaxies) {
+            libraryGalaxies.sortedWith(compareBy({ it.createdAt }, { it.id }))
+        }
+        val focused = orderedGalaxies.firstOrNull { it.id == focusedId }
+        val galaxies = focused?.let { listOf(it) } ?: orderedGalaxies
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
-        var pitch by rememberSaveable { mutableFloatStateOf(0.18f) }
+        var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
         var widthPx by remember { mutableIntStateOf(0) }
         var heightPx by remember { mutableIntStateOf(0) }
@@ -110,7 +125,7 @@ internal fun MemoryStarMap(
         val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
 
-        val projected = remember(atoms, galaxies, widthPx, heightPx, yaw, pitch, zoom) {
+        val projected = remember(atoms, galaxies, focused, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
             } else if (galaxies.isEmpty()) {
@@ -142,13 +157,10 @@ internal fun MemoryStarMap(
                 }.sortedBy { it.depth }
             } else {
                 val atomsById = atoms.associateBy { it.id }
-                val stableGalaxies = galaxies.sortedWith(
-                    compareBy<me.rerere.rikkahub.data.repository.MemoryGalaxy> { it.createdAt }
-                        .thenBy { it.id }
-                )
-                val assignedIds = stableGalaxies.flatMapTo(hashSetOf()) { it.atomIds }
+                val assignedIds = galaxies.flatMapTo(hashSetOf()) { it.atomIds }
+                val freeAtoms = if (focused == null) atoms.filter { it.id !in assignedIds } else emptyList()
                 buildList {
-                    stableGalaxies.forEachIndexed { galaxyIndex, galaxy ->
+                    galaxies.forEachIndexed { galaxyIndex, galaxy ->
                         val members = galaxy.atomIds
                             .mapNotNull(atomsById::get)
                             .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
@@ -156,8 +168,8 @@ internal fun MemoryStarMap(
 
                         val firstTime = memoryVisualTime(members.first())
                         val lastTime = memoryVisualTime(members.last())
-                        val origin = galaxyWorldCenter(galaxy.id, galaxyIndex, stableGalaxies.size)
-                        val localScale = galaxyLocalScale(stableGalaxies.size)
+                        val origin = galaxyWorldCenter(galaxy.id, galaxyIndex, galaxies.size)
+                        val localScale = galaxyLocalScale(galaxies.size)
                         members.forEachIndexed { index, atom ->
                             add(
                                 projectMemoryAtom(
@@ -181,15 +193,14 @@ internal fun MemoryStarMap(
                         }
                     }
 
-                    atoms
-                        .filter { it.id !in assignedIds }
+                    freeAtoms
                         .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
                         .forEachIndexed { index, atom ->
                             add(
                                 projectUnassignedAtom(
                                     atom = atom,
                                     index = index,
-                                    count = atoms.count { it.id !in assignedIds },
+                                    count = freeAtoms.size,
                                     width = widthPx.toFloat(),
                                     height = heightPx.toFloat(),
                                     yaw = yaw,
@@ -202,6 +213,15 @@ internal fun MemoryStarMap(
             }
         }
         val selected = remember(atoms, selectedId) { atoms.firstOrNull { it.id == selectedId } }
+        fun changeGalaxy(id: String?) {
+            selectedId = null
+            selectedGalaxy = null
+            focusedId = id
+            zoom = 1f
+        }
+        BackHandler(enabled = selected != null || focused != null) {
+            if (selected != null) selectedId = null else changeGalaxy(null)
+        }
         val focusStar = projected.firstOrNull { it.atom.id == selectedId && it.galaxyId == selectedGalaxy }
         val center = Offset(widthPx / 2f, heightPx / 2f)
         val focusScale = if (focusStar == null) 1f else 1.18f
@@ -281,7 +301,9 @@ internal fun MemoryStarMap(
             )
         }
 
-        Column(modifier.background(p.paper)) {
+        BoxWithConstraints(modifier.background(p.base)) {
+        val detailLimit = maxHeight * .53f
+        Column {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -301,15 +323,19 @@ internal fun MemoryStarMap(
                             zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
                         }
                     }
-                    .pointerInput(projected) {
+                    .pointerInput(projected, focused?.id) {
                         detectTapGestures { point ->
                             val chartPoint = center + (point - center - pan) / scale
                             val hit = projected
                                 .asReversed()
                                 .filter { star -> (star.center - chartPoint).getDistance() <= maxOf(18f, star.radius * 2.2f) }
                                 .minByOrNull { star -> (star.center - chartPoint).getDistance() }
-                            selectedGalaxy = hit?.galaxyId
-                            selectedId = hit?.atom?.id
+                            if (focused == null && galaxies.size > 1 && hit?.galaxyId != null) {
+                                changeGalaxy(hit.galaxyId)
+                            } else {
+                                selectedGalaxy = hit?.galaxyId
+                                selectedId = hit?.atom?.id
+                            }
                         }
                     }
             ) {
@@ -330,69 +356,44 @@ internal fun MemoryStarMap(
                         radius = min(size.width, size.height) * .46f,
                         center = center,
                     )
-                    for (ring in listOf(.26f, .48f, .70f, .92f)) {
-                        var previous: Offset? = null
-                        for (step in 0..64) {
-                            val angle = (step / 64f) * (PI.toFloat() * 2f)
-                            val point = projectGalaxyPoint(
-                                x = cos(angle) * ring,
-                                y = 0f,
-                                z = sin(angle) * ring,
-                                width = size.width,
-                                height = size.height,
-                                yaw = yaw,
-                                pitch = pitch,
-                                zoom = zoom,
-                            ).first
-                            previous?.let {
-                                drawLine(
-                                    color = p.gold.copy(alpha = .055f),
-                                    start = it,
-                                    end = point,
-                                    strokeWidth = 1.dp.toPx(),
-                                )
+                    // Diffuse spiral arms describe the coordinate field. Only real atoms
+                    // receive point sprites and hit targets.
+                    fun drawArms(origin: GalaxyWorldPoint, extent: Float, tint: Color) {
+                        val nucleus = projectGalaxyPoint(origin.x, origin.y, origin.z, size.width,
+                            size.height, yaw, pitch, zoom).first
+                        val glow = (size.minDimension * extent * zoom * .32f).coerceAtLeast(1f)
+                        drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = .17f),
+                            tint.copy(alpha = .045f), tint.copy(alpha = 0f)), nucleus, glow), glow, nucleus)
+                        repeat(2) { arm ->
+                            val path = Path()
+                            for (step in 0..72) {
+                                val t = step / 72f
+                                val angle = t * ARM_TURN + arm * PI.toFloat()
+                                val r = spiralRadius(t) * extent
+                                val point = projectGalaxyPoint(origin.x + cos(angle) * r, origin.y,
+                                    origin.z + sin(angle) * r, size.width, size.height, yaw, pitch, zoom).first
+                                if (step == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
                             }
-                            previous = point
+                            drawPath(path, tint.copy(alpha = .045f), style = Stroke(glow * .09f))
+                            drawPath(path, tint.copy(alpha = .12f), style = Stroke(.7.dp.toPx()))
                         }
                     }
-
-                    if (galaxies.isNotEmpty()) {
-                        val stableGalaxies = galaxies.sortedWith(
-                            compareBy<me.rerere.rikkahub.data.repository.MemoryGalaxy> { it.createdAt }
-                                .thenBy { it.id }
-                        )
-                        stableGalaxies.forEachIndexed { index, galaxy ->
-                            val origin = galaxyWorldCenter(galaxy.id, index, stableGalaxies.size)
-                            val galaxyCenter = projectGalaxyPoint(
-                                x = origin.x,
-                                y = origin.y,
-                                z = origin.z,
-                                width = size.width,
-                                height = size.height,
-                                yaw = yaw,
-                                pitch = pitch,
-                                zoom = zoom,
-                            ).first
-                            val color = galaxyColor(galaxy.colorKey, galaxy.id)
-                            val haloRadius = min(size.width, size.height) *
-                                if (stableGalaxies.size == 1) .30f else .13f
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    listOf(
-                                        color.copy(alpha = .11f),
-                                        color.copy(alpha = .025f),
-                                        color.copy(alpha = 0f),
-                                    ),
-                                    center = galaxyCenter,
-                                    radius = haloRadius,
-                                ),
-                                center = galaxyCenter,
-                                radius = haloRadius,
-                            )
-                            drawCircle(color.copy(alpha = .18f), 3.dp.toPx(), galaxyCenter)
-                        }
+                    if (galaxies.isEmpty() && atoms.isNotEmpty()) {
+                        drawArms(GalaxyWorldPoint(0f, 0f, 0f), 1f, p.accent)
+                    }
+                    galaxies.forEachIndexed { index, galaxy ->
+                        drawArms(galaxyWorldCenter(galaxy.id, index, galaxies.size),
+                            galaxyLocalScale(galaxies.size), galaxyColor(galaxy.colorKey, galaxy.id))
                     }
 
+                    val byAtom = projected.groupBy { it.atom.id }
+                    // One atom can have several memberships. Highlight its other locations
+                    // with a gold tie rather than treating membership as a memory relation.
+                    for (locations in byAtom.values) {
+                        for (index in 1 until locations.size) {
+                            drawLine(p.gold.copy(alpha = .28f), locations[index - 1].center, locations[index].center, .65.dp.toPx())
+                        }
+                    }
                     val byGroup = projected.groupBy { it.galaxyId }.mapValues { (_, stars) ->
                         stars.associateBy { it.atom.id }
                     }
@@ -400,13 +401,13 @@ internal fun MemoryStarMap(
                     for (star in projected) {
                         val sameGroup = byGroup[star.galaxyId].orEmpty()
                         for (relationId in star.atom.relations) {
-                            val target = sameGroup[relationId] ?: continue
+                            val target = sameGroup[relationId] ?: byAtom[relationId]?.firstOrNull() ?: continue
                             val pair = if (star.atom.id < target.atom.id) {
                                 star.atom.id + "\u001f" + target.atom.id
                             } else {
                                 target.atom.id + "\u001f" + star.atom.id
                             }
-                            val key = (star.galaxyId ?: "FREE") + "\u001f" + pair
+                            val key = listOf(star.galaxyId.orEmpty(), target.galaxyId.orEmpty()).sorted().joinToString("\u001f") + pair
                             if (drawnRelations.add(key)) {
                                 val relationColor = if (star.galaxyId == null) {
                                     p.line2
@@ -441,7 +442,7 @@ internal fun MemoryStarMap(
                         } else {
                             p.accent
                         }
-                        val halo = star.radius * if (selectedStar) 3.8f else 2.7f
+                        val halo = star.radius * if (selectedStar) 5f else 3.8f
                         drawCircle(
                             brush = Brush.radialGradient(
                                 listOf(color.copy(alpha = if (selectedStar) .34f else .16f), color.copy(alpha = 0f)),
@@ -452,6 +453,7 @@ internal fun MemoryStarMap(
                             center = star.center,
                         )
                         drawCircle(color.copy(alpha = alpha), star.radius, star.center)
+                        drawCircle(Color.White.copy(alpha = alpha * .83f), star.radius * .42f, star.center)
                         if (selectedStar) {
                             drawCircle(
                                 color = p.gold.copy(alpha = .78f),
@@ -462,7 +464,22 @@ internal fun MemoryStarMap(
                         }
                     }
                 }
-                if (atoms.isEmpty()) {
+                if (galaxies.isNotEmpty() && selected == null) {
+                    Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState())
+                        .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (focused != null) {
+                            QuietAction("全部星系", { changeGalaxy(null) })
+                            IText(focused.name, t.label, Modifier.align(Alignment.CenterVertically))
+                        } else {
+                            galaxies.forEach { galaxy ->
+                                QuietAction(galaxy.name, { changeGalaxy(galaxy.id) },
+                                    modifier = Modifier.background(p.sheet, RoundedCornerShape(14.dp)),
+                                    color = galaxyColor(galaxy.colorKey, galaxy.id))
+                            }
+                        }
+                    }
+                }
+                if (atoms.isEmpty() || (focused != null && projected.isEmpty() && widthPx > 0)) {
                     IText("还没有记忆星", t.bodySmall, Modifier.align(androidx.compose.ui.Alignment.Center), color = p.ink2)
                 }
             }
@@ -474,83 +491,113 @@ internal fun MemoryStarMap(
                 exit = fadeOut(tween(0)),
             ) {
                 selected?.let { atom ->
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(p.sheet)
-                            .heightIn(max = 300.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Mono(atom.topic?.takeIf { it.isNotBlank() } ?: "UNASSIGNED ATOM", color = if (atom.pinned) p.gold else p.accent)
-                        IText(atom.statement, t.body)
-                        QuietAction("返回星图", { selectedId = null })
-                        val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
-                        Mono(counters, micro = true)
-                        atom.importance?.let { importance ->
-                            Mono("重要性 ${"%.2f".format(importance.coerceIn(0.0, 1.0))}", micro = true)
-                        }
-                        atom.occurredAt?.let { occurred ->
-                            Mono(
-                                "发生于 " + Instant.ofEpochMilli(occurred).atZone(zone).toLocalDate().toString(),
-                                micro = true,
-                            )
-                        } ?: Mono("发生时间未知", micro = true)
-                        atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
-                            IText("来源 · $source", t.bodySmall)
-                        }
-                        atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
-                            IText(excerpt, t.bodySmall, maxLines = 3)
-                        }
-                        atom.sourceRef
-                            ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
-                            ?.let { sourcePath ->
-                                QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
-                            }
-                        atom.sourceRef
-                            ?.takeIf {
-                                atom.sourceKind == "CHAT" &&
-                                    atom.state != MemoryAtomState.TOMBSTONED &&
-                                    it.isNotBlank()
-                            }
-                            ?.let { source ->
-                                val conversationId = source.substringBefore('#')
-                                val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
-                                QuietAction("回到来源消息", { onOpenChatSource(conversationId, messageId) })
-                            }
-                        if (atom.state != MemoryAtomState.TOMBSTONED) {
-                            MemoryGalaxyMembershipEditor(
-                                memoryId = memoryId,
-                                atom = atom,
-                            )
-                        }
-                        if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
-                            QuietAction(
-                                "编辑星星",
-                                {
-                                    editingId = atom.id
-                                    editTopic = atom.topic.orEmpty()
-                                    editStatement = atom.statement
-                                    editDate = atom.occurredAt
-                                        ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-                                },
-                            )
-                            QuietAction(
-                                "删除星星",
-                                {
-                                    onDeleteAtom(atom)
-                                    selectedId = null
-                                },
-                            )
-                        }
-                    }
+                    AtomDetails(
+                        memoryId = memoryId, atom = atom, modifier = Modifier.heightIn(max = detailLimit),
+                        onClose = { selectedId = null },
+                        onOpenMarkdownSource = onOpenMarkdownSource,
+                        onOpenChatSource = onOpenChatSource,
+                        onEdit = {
+                            editingId = atom.id
+                            editTopic = atom.topic.orEmpty()
+                            editStatement = atom.statement
+                            editDate = atom.occurredAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                        },
+                        onDelete = { onDeleteAtom(atom); selectedId = null },
+                    )
                 }
             }
         }
         }
+        }
     }
 }
+
+@Composable
+private fun AtomDetails(
+    memoryId: String,
+    atom: MemoryAtom,
+    modifier: Modifier,
+    onClose: () -> Unit,
+    onOpenMarkdownSource: (String) -> Unit,
+    onOpenChatSource: (String, String?) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val zone = remember { ZoneId.systemDefault() }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(p.sheet, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .padding(horizontal = 18.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IText(atom.topic?.takeIf(String::isNotBlank) ?: "原子记忆", t.title,
+                Modifier.weight(1f), color = if (atom.pinned) p.gold else p.accent, maxLines = 2)
+            QuietAction("返回星图", onClose)
+        }
+        HorizontalDivider(color = p.lineFaint)
+        val detailScroll = key(atom.id) { rememberScrollState() }
+        Column(Modifier.verticalScroll(detailScroll).padding(vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            IText(atom.statement, t.body)
+            val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
+            IText(counters, t.label)
+            atom.importance?.let { importance ->
+                IText("重要性 ${"%.2f".format(importance.coerceIn(0.0, 1.0))}", t.label)
+            }
+            atom.occurredAt?.let { occurred ->
+                Mono(
+                    "发生于 " + Instant.ofEpochMilli(occurred).atZone(zone).toLocalDate().toString(),
+                    micro = true,
+                )
+            } ?: Mono("发生时间未知", micro = true)
+            atom.sourceSummary?.takeIf { atom.sourceKind != "CHAT" && it.isNotBlank() }?.let { source ->
+                IText("来源 · $source", t.bodySmall)
+            }
+            atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
+                IText(excerpt, t.bodySmall, maxLines = 3)
+            }
+            atom.sourceRef
+                ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
+                ?.let { sourcePath ->
+                    QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
+                }
+            atom.sourceRef
+                ?.takeIf {
+                    atom.sourceKind == "CHAT" &&
+                        atom.state != MemoryAtomState.TOMBSTONED &&
+                        it.isNotBlank()
+                }
+                ?.let { source ->
+                    val conversationId = source.substringBefore('#')
+                    val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
+                    QuietAction("回到来源消息", { onOpenChatSource(conversationId, messageId) })
+                }
+            if (atom.state != MemoryAtomState.TOMBSTONED) {
+                MemoryGalaxyMembershipEditor(
+                    memoryId = memoryId,
+                    atom = atom,
+                )
+            }
+            if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
+                QuietAction(
+                    "编辑星星",
+                    onEdit,
+                )
+                QuietAction(
+                    "删除星星",
+                    onDelete,
+                )
+            }
+        }
+    }
+}
+
+private const val ARM_TURN = 10.053096f // 3.2π in the R1 atlas
+
+private fun spiralRadius(progress: Float): Float = exp(.22f * ARM_TURN * (progress - 1f))
 
 private fun projectMemoryAtom(
     atom: MemoryAtom,
@@ -597,9 +644,9 @@ private fun projectMemoryAtom(
         if (count <= 1) 0f else index.toFloat() / (count - 1).toFloat()
     }
 
-    val radial = .08f + timeProgress.toDouble().pow(.85).toFloat() * .90f
+    val radial = spiralRadius(timeProgress)
     val branch = (index and 1) * PI.toFloat()
-    val spin = radial * 5.35f
+    val spin = timeProgress * ARM_TURN
     val jitterKey = galaxyId?.let { "$it\u001f${atom.id}" } ?: atom.id
     val angleJitter = hashSigned(jitterKey, 0x13C6EF37) * .24f
     val radialJitter = hashSigned(jitterKey, 0x4A39B70D) * (.025f + radial * .07f)
@@ -670,12 +717,8 @@ private fun projectUnassignedAtom(
 
 private fun galaxyWorldCenter(galaxyId: String, index: Int, count: Int): GalaxyWorldPoint {
     if (count <= 1) return GalaxyWorldPoint(0f, 0f, 0f)
-    val angle = index.toFloat() / count.toFloat() * PI.toFloat() * 2f - PI.toFloat() / 2f
-    val ring = when {
-        count <= 3 -> .48f
-        count <= 5 -> .57f
-        else -> .63f
-    }
+    val angle = index * 2.399963f
+    val ring = .53f + .20f * ((index * .618034f) % 1f)
     return GalaxyWorldPoint(
         x = cos(angle) * ring,
         y = hashSigned(galaxyId, 0x66A4C217) * .08f,

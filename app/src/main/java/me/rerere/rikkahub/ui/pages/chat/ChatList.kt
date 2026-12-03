@@ -92,7 +92,7 @@ fun ChatList(
     assistant: Assistant,
     state: LazyListState,
     selectionState: ChatSelectionState,
-    fullConversation: suspend () -> Conversation = { conversation },
+
     loading: Boolean,
     compressing: Boolean = false,
     processingStatus: String? = null,
@@ -158,7 +158,7 @@ fun ChatList(
         onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
-        fullConversation = fullConversation,
+
     )
 }
 
@@ -217,7 +217,7 @@ private fun ChatListNormal(
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
-    fullConversation: suspend () -> Conversation,
+
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -256,9 +256,10 @@ private fun ChatListNormal(
     }
 
     // 聊天选择
+    androidx.activity.compose.BackHandler(enabled = selectionState.selecting) { selectionState.cancel() }
     val selectedItems = selectionState.selectedItems
     var showExportSheet by remember { mutableStateOf(false) }
-    var selectionStartTarget by remember { mutableStateOf<Uuid?>(null) }
+
 
     // 自动跟随键盘滚动
     ImeLazyListAutoScroller(lazyListState = state)
@@ -409,7 +410,7 @@ private fun ChatListNormal(
                                                 onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                             },
                                             onOpenReplyReference = onOpenReplyReference,
-                                            onShare = { selectionStartTarget = node.id },
+                                            onShare = { selectionState.start(listOf(node.id)) },
                                             onUpdate = onUpdateMessage,
                                             isFavorite = node.isFavorite,
                                             onToggleFavorite = { onToggleFavorite?.invoke(node) },
@@ -451,7 +452,7 @@ private fun ChatListNormal(
                                         onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                     },
                                     onOpenReplyReference = onOpenReplyReference,
-                                    onShare = { selectionStartTarget = node.id },
+                                    onShare = { selectionState.start(listOf(node.id)) },
                                     onUpdate = onUpdateMessage,
                                     isFavorite = node.isFavorite,
                                     onToggleFavorite = { onToggleFavorite?.invoke(node) },
@@ -580,18 +581,6 @@ private fun ChatListNormal(
                 },
             )
 
-            selectionStartTarget?.let { targetId ->
-                ChatSelectionStartDialog(
-                    onDismiss = { selectionStartTarget = null },
-                    onSelect = { preset ->
-                        selectionStartTarget = null
-                        scope.launch {
-                            val ids = fullConversation().messageNodes.map { it.id }
-                            selectionState.start(selectionIdsForPreset(ids, targetId, preset))
-                        }
-                    },
-                )
-            }
 
             val captureProgress = LocalScrollCaptureInProgress.current
 

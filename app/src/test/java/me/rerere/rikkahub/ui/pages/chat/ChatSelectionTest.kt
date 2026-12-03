@@ -8,17 +8,14 @@ class ChatSelectionTest {
     private val ids = List(4) { Uuid.random() }
 
     @Test
-    fun `custom preset starts with no preselected message`() {
-        assertEquals(emptyList<Uuid>(), selectionIdsForPreset(ids, ids[2], ChatSelectionPreset.CUSTOM))
-    }
-
-    @Test
-    fun `this-message preset selects only the pressed bubble`() {
-        assertEquals(listOf(ids[2]), selectionIdsForPreset(ids, ids[2], ChatSelectionPreset.THIS_MESSAGE))
-    }
-
-    @Test
-    fun `through-message preset selects the pressed bubble and everything above it`() {
-        assertEquals(ids.take(3), selectionIdsForPreset(ids, ids[2], ChatSelectionPreset.THROUGH_MESSAGE))
+    fun `selecting a bubble starts with just that node`() {
+        val state = ChatSelectionState()
+        state.start(listOf(ids[2]))
+        assertEquals(listOf(ids[2]), state.selectedItems.toList())
+        state.toggleAll(ids)
+        assertEquals(ids, state.selectedItems.toList())
+        state.cancel()
+        assertEquals(false, state.selecting)
+        assertEquals(emptyList<Uuid>(), state.selectedItems.toList())
     }
 }

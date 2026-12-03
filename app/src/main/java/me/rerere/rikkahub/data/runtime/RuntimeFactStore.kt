@@ -90,6 +90,11 @@ class RuntimeFactStore(
     private val database: AppDatabase,
     private val usageDao: UsageRecordDAO,
 ) : RuntimeUsageLink {
+    private val schemaLock = Any()
+
+    @Volatile
+    private var schemaReady = false
+
     suspend fun recordAttemptStarted(
         task: RuntimeTaskExecution,
         attempt: ModelAttemptFact,
@@ -266,7 +271,16 @@ class RuntimeFactStore(
     }
 
     private fun writableDb(): SupportSQLiteDatabase =
-        database.openHelper.writableDatabase.also(::ensureSchema)
+        database.openHelper.writableDatabase.also(::ensureSchemaOnce)
+
+    private fun ensureSchemaOnce(db: SupportSQLiteDatabase) {
+        if (schemaReady) return
+        synchronized(schemaLock) {
+            if (schemaReady) return
+            ensureSchema(db)
+            schemaReady = true
+        }
+    }
 
     private fun ensureSchema(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -352,7 +366,18 @@ class RuntimeFactStore(
     )
 
     private fun ensureColumn(db: SupportSQLiteDatabase, name: String, type: String) {
-        val exists = db.query("PRAGMA table_info(runtime_model_attempt_fact)").use { cursor ->
+        if (hasColumn(db, name)) return
+        try {
+            db.execSQL("ALTER TABLE runtime_model_attempt_fact ADD COLUMN $name $type")
+        } catch (failure: RuntimeException) {
+            // Another store can finish the same legacy-table upgrade between our PRAGMA and ALTER.
+            // Only swallow that race after the database proves the requested column now exists.
+            if (!hasColumn(db, name)) throw failure
+        }
+    }
+
+    private fun hasColumn(db: SupportSQLiteDatabase, name: String): Boolean =
+        db.query("PRAGMA table_info(runtime_model_attempt_fact)").use { cursor ->
             var found = false
             val nameIndex = cursor.getColumnIndex("name")
             while (cursor.moveToNext()) {
@@ -363,8 +388,6 @@ class RuntimeFactStore(
             }
             found
         }
-        if (!exists) db.execSQL("ALTER TABLE runtime_model_attempt_fact ADD COLUMN $name $type")
-    }
 }
 
 private fun UsageRecordEntity.toUsageFact() = RuntimeUsageFact(
