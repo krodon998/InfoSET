@@ -17,10 +17,21 @@ internal data class ArchiveRollbackSnapshot(
     val batchId: String,
     val layout: List<Uuid>,
     val removed: List<MessageNode>,
+    val patchedLayout: List<Uuid>? = null,
+    val patchedBaseline: ArchiveBatchBaseline? = null,
 ) {
     fun restore(current: Conversation): Conversation {
         check(current.assistantId == owner && current.id == conversationId)
         val originals = removed.associateBy { it.id }
+        if (patchedLayout != null) {
+            check(current.messageNodes.map { it.id } == patchedLayout) { "Window layout changed after patch" }
+            val patched = current.messageNodes.filter { it.id in originals }
+            check(ArchiveBatchBaseline.capture(patched) == patchedBaseline) { "Patched messages changed again" }
+            val live = current.messageNodes.associateBy { it.id }
+            return current.copy(messageNodes = layout.map { id ->
+                originals[id]?.copy(isFavorite = live.getValue(id).isFavorite) ?: live.getValue(id)
+            })
+        }
         val survivors = layout.filterNot(originals::containsKey)
         check(current.messageNodes.map { it.id } == survivors) {
             "The window layout changed after rollback"

@@ -50,6 +50,8 @@ import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
 import me.rerere.rikkahub.data.archive.ArchiveRollbackSnapshot
+import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
+import me.rerere.rikkahub.data.archive.patchArchiveBatch
 import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
 import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
@@ -495,6 +497,49 @@ class ConversationRepository(
             baseline.count == 0 -> "NO_ADDITIONS"
             else -> "UNCHANGED"
         }
+    }
+
+    internal suspend fun changeArchivePatch(
+        owner: Uuid, windowId: Uuid, reference: String, changes: List<ArchiveMessagePatch>?,
+        snapshots: ArchiveSnapshotStore,
+    ): String = database.withTransaction {
+        val receipt = requireNotNull(archiveImportReceipt(owner, reference))
+        val undo = changes == null
+        val expectedAction = if (undo) "archive_bulk_patch" else "archive_bulk_insert"
+        check(receipt.action == expectedAction && receipt.targetRef == windowId.toString())
+        if (undo) {
+            database.daddyHomeDao().completedPatchUndo(owner.toString(), DADDY_ACTOR_ID, "reference=$reference")
+                ?.let { return@withTransaction it }
+        }
+        val current = requireNotNull(getConversationById(windowId))
+        check(current.assistantId == owner)
+        val operation = java.util.UUID.randomUUID()
+        val updated = if (changes != null) {
+            val patched = current.patchArchiveBatch(reference, changes)
+            val next = patched.messageNodes.associateBy { it.id }
+            val changed = current.messageNodes.filter { it != next.getValue(it.id) }
+            val touched = changed.mapTo(hashSetOf()) { it.id }
+            val snapshot = ArchiveRollbackSnapshot(
+                owner, windowId, reference, current.messageNodes.map { it.id }, changed.map { it.copy(isFavorite = false) },
+                patched.messageNodes.map { it.id }, ArchiveBatchBaseline.capture(patched.messageNodes.filter { it.id in touched }),
+            )
+            snapshots.write(operation, snapshot)
+            check(snapshots.read(operation) == snapshot) { "Snapshot verification failed" }
+            patched
+        } else {
+            val snapshot = snapshots.read(java.util.UUID.fromString(reference))
+            check(snapshot.patchedLayout != null)
+            snapshot.restore(current)
+        }
+        if (updated != current) updateConversation(updated)
+        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operation.toString(), actorId = DADDY_ACTOR_ID,
+            action = if (undo) "archive_undo_patch" else "archive_bulk_patch",
+            capability = DaddyCapability.ARCHIVE_EDIT_VERSIONED.name, executionSource = "CHAT_TOOL",
+            sourceRef = owner.toString(), targetRef = windowId.toString(), result = "SUCCEEDED",
+            detail = "reference=$reference", occurredAt = System.currentTimeMillis(),
+        ))
+        operation.toString()
     }
 
     /** Caller excludes loaded chat sessions while Room serializes imports, source writes, FTS and receipts. */

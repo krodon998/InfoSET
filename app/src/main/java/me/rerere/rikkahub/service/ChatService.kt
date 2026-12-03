@@ -1948,16 +1948,29 @@ class ChatService(
         }
     }
 
+    private val archiveSnapshots by lazy {
+        me.rerere.rikkahub.data.archive.ArchiveSnapshotStore(java.io.File(context.noBackupFilesDir, "archive-rollback"))
+    }
+
+    internal suspend fun changeArchivePatch(
+        owner: Uuid, reference: String, changes: List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>?,
+    ): String {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, reference))
+        val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withSession(windowId) { session ->
+            session.changeUnloadedArchive {
+                conversationRepo.changeArchivePatch(owner, windowId, reference, changes, archiveSnapshots)
+            }
+        }
+    }
+
     internal suspend fun changeArchiveRollback(owner: Uuid, batchId: String, restore: Boolean): String {
         val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, batchId)?.takeIf {
             it.action == "archive_bulk_insert"
         })
         val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
-        val snapshots = me.rerere.rikkahub.data.archive.ArchiveSnapshotStore(
-            java.io.File(context.noBackupFilesDir, "archive-rollback"),
-        )
         return sessionManager.withSession(windowId) { session ->
-            session.changeUnloadedArchive { conversationRepo.changeArchiveRollback(owner, batchId, restore, snapshots) }
+            session.changeUnloadedArchive { conversationRepo.changeArchiveRollback(owner, batchId, restore, archiveSnapshots) }
         }
     }
 

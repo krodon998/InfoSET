@@ -4,6 +4,7 @@ import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
 import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
+import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
 import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
 import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.archive.archiveOrigin
@@ -363,6 +364,24 @@ class MessageFtsManagerTest {
         assertTrue(runCatching { edited.withoutUnchangedArchiveBatch("first", baseline) }.isFailure)
         assertTrue(runCatching { manuallyHidden.withoutUnchangedArchiveBatch("first", baseline) }.isFailure)
         val snapshots = ArchiveSnapshotStore(File(directory, "snapshots"))
+        val target = requireNotNull(archive.currentMessages.last().archiveOrigin).sourceMessageId
+        val patch = ArchiveMessagePatch(target, content = "patchedquartz", source = "corrected",
+            sequence = -1L, timePrecision = "UNKNOWN", metadata = buildJsonObject { put("project", "fixture") })
+        assertTrue(runCatching {
+            repository.changeArchivePatch(owner, first.id, "first", listOf(patch, patch.copy(sourceMessageId = "absent")), snapshots)
+        }.isFailure)
+        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        val changeId = repository.changeArchivePatch(owner, first.id, "first", listOf(patch), snapshots)
+        val patched = requireNotNull(repository.getConversationById(first.id))
+        assertEquals(target, patched.currentMessages.first().archiveOrigin?.sourceMessageId)
+        assertEquals("corrected", patched.currentMessages.first().archiveOrigin?.source)
+        assertEquals(null, patched.currentMessages.first().archiveOrigin?.sourceTimeEpochMillis)
+        assertTrue(repository.searchMessages("patchedquartz").isNotEmpty())
+        database.close()
+        open()
+        repository.changeArchivePatch(owner, first.id, changeId, null, snapshots)
+        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertTrue(repository.searchMessages("patchedquartz").isEmpty())
         val rollback = repository.changeArchiveRollback(owner, "first", false, snapshots)
         assertEquals(rollback, repository.changeArchiveRollback(owner, "first", false, snapshots))
         assertEquals("archive_rollback", repository.archiveImportReceipt(owner, rollback)?.action)

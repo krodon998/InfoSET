@@ -94,11 +94,11 @@ internal fun archiveImportReceiptTool(
                     put("rollbackInputState", archive.inspectArchiveRollback(assistant.id, id))
                 }
                 put("action", receipt.action)
-                if (receipt.action == "archive_bulk_insert") put("conversationId", receipt.targetRef)
+                if (receipt.action in setOf("archive_bulk_insert", "archive_bulk_patch", "archive_undo_patch")) put("conversationId", receipt.targetRef)
                 else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                receipt.detail?.let { put("counts", it) }
+                receipt.detail?.let { put(if (receipt.action.endsWith("patch")) "detail" else "counts", it) }
             }
         }.toString()))
     } },
@@ -166,6 +166,51 @@ internal fun archiveRollbackTool(
             put("operationId", id)
             put("batchId", batchId)
             put("restored", restore)
+        }.toString()))
+    } },
+)
+
+internal fun archiveBulkPatchTool(
+    assistant: Assistant,
+    home: DaddyHomeRepository,
+    chat: Lazy<me.rerere.rikkahub.service.ChatService>,
+) = Tool(
+    name = "archive_bulk_patch",
+    description = "Correct imported messages in a closed window by sourceMessageId. Use the original import operationId and changes, or undo=true with the patch operationId. Time changes require timePrecision and epoch-millisecond occurredAt except UNKNOWN. Supply sourceTime for approximate dates. Metadata merges into source metadata.",
+    parameters = {
+        fun typed(type: String) = buildJsonObject { put("type", type) }
+        InputSchema.Obj(properties = buildJsonObject {
+            put("operationId", typed("string"))
+            put("undo", typed("boolean"))
+            put("changes", buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject {
+                    put("type", "object")
+                    put("properties", buildJsonObject {
+                        for (key in listOf("sourceMessageId", "source", "content", "timePrecision", "sourceTime")) put(key, typed("string"))
+                        for (key in listOf("sequence", "occurredAt")) put(key, typed("integer"))
+                        put("metadata", typed("object"))
+                    })
+                    put("required", JsonArray(listOf(JsonPrimitive("sourceMessageId"))))
+                })
+            })
+        }, required = listOf("operationId"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
+        val obj = args.jsonObject
+        val reference = UUID.fromString(obj.getValue("operationId").jsonPrimitive.content).toString()
+        val undo = obj["undo"]?.jsonPrimitive?.boolean ?: false
+        require(undo == ("changes" !in obj))
+        val changes = obj["changes"]?.let {
+            Json.decodeFromJsonElement<List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>>(it)
+        }
+        val operation = chat.value.changeArchivePatch(assistant.id, reference, changes)
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("operationId", operation)
+            put("reference", reference)
+            put("undone", undo)
         }.toString()))
     } },
 )

@@ -1,0 +1,86 @@
+package me.rerere.rikkahub.data.archive
+
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.withDirectCorrection
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
+
+@Serializable
+internal data class ArchiveMessagePatch(
+    val sourceMessageId: String,
+    val content: String? = null,
+    val source: String? = null,
+    val sequence: Long? = null,
+    val metadata: JsonObject? = null,
+    val timePrecision: String? = null,
+    val occurredAt: Long? = null,
+    val sourceTime: String? = null,
+) {
+    fun apply(message: UIMessage): UIMessage {
+        val origin = requireNotNull(message.archiveOrigin)
+        require(source == null || source.isNotBlank())
+        require(timePrecision != null || (occurredAt == null && sourceTime == null))
+        val precision = timePrecision?.let { ArchiveTimePrecision.valueOf(it.uppercase()) }
+        if (precision != null) {
+            require((precision == ArchiveTimePrecision.UNKNOWN) == (occurredAt == null))
+            require(precision == ArchiveTimePrecision.UNKNOWN || precision == ArchiveTimePrecision.EXACT || !sourceTime.isNullOrBlank())
+        }
+        val nextOrigin = origin.copy(
+            source = source ?: origin.source,
+            sourceOrder = sequence ?: origin.sourceOrder,
+            sourceTimePrecision = precision ?: origin.sourceTimePrecision,
+            sourceTimeEpochMillis = if (precision == null) origin.sourceTimeEpochMillis else occurredAt,
+            sourceTime = if (precision == null) origin.sourceTime else sourceTime,
+            metadata = metadata?.let { patch ->
+                buildJsonObject {
+                    origin.metadata?.forEach { (key, value) -> put(key, value) }
+                    val prior = origin.metadata?.get("sourceMetadata") as? JsonObject
+                    put("sourceMetadata", JsonObject(prior.orEmpty() + patch))
+                }
+            } ?: origin.metadata,
+        )
+        val updated = if (content == null) message else {
+            val text = message.parts.singleOrNull() as? UIMessagePart.Text ?: error("Expected a text message")
+            if (text.text == content) message else message.withDirectCorrection(listOf(text.copy(text = content)))
+        }
+        return updated.copy(
+            annotations = updated.annotations.map { if (it == origin) nextOrigin else it },
+            createdAt = if (precision == null) updated.createdAt else kotlin.time.Instant.fromEpochMilliseconds(
+                occurredAt ?: 0L
+            ).toLocalDateTime(TimeZone.currentSystemDefault()),
+        )
+    }
+}
+
+internal fun Conversation.patchArchiveBatch(batch: String, changes: List<ArchiveMessagePatch>): Conversation {
+    val pending = changes.associateBy { it.sourceMessageId }.toMutableMap()
+    require(pending.isNotEmpty() && pending.size == changes.size)
+    val movedIds = mutableSetOf<kotlin.uuid.Uuid>()
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            val origin = message.archiveOrigin
+            if (origin == null || (origin.metadata?.get("batch") as? JsonPrimitive)?.content != batch) message
+            else pending.remove(origin.sourceMessageId)?.let { patch ->
+                if (patch.sequence != null && patch.sequence != origin.sourceOrder) movedIds.add(node.id)
+                patch.apply(message)
+            } ?: message
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    require(pending.isEmpty()) { "Some source messages were not found in the import batch" }
+    if (movedIds.isEmpty()) return copy(messageNodes = nodes)
+    // Imported nodes can move relative to each other. Keep local chat nodes in their existing slots.
+    val imported = nodes.filter { it.messages.firstOrNull()?.archiveOrigin != null }
+    val ordered = imported.sortedWith(compareBy<MessageNode> { it.messages.first().archiveOrigin!!.sourceOrder }.thenBy { it.id.toString() })
+    require(ordered.filterNot { it.id in movedIds } == imported.filterNot { it.id in movedIds }) {
+        "Reorder conflicts with the existing window order"
+    }
+    val sorted = ordered.iterator()
+    return copy(messageNodes = nodes.map { if (it.messages.firstOrNull()?.archiveOrigin != null) sorted.next() else it })
+}
