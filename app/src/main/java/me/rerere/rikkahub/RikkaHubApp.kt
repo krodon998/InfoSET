@@ -127,6 +127,9 @@ class RikkaHubApp : Application() {
         // Resume media generations interrupted by the last process death
         resumeMediaCreations()
         resumeMemoryConsolidation()
+        get<AppScope>().launch(Dispatchers.IO) {
+            me.rerere.rikkahub.service.observeMemorySyncSchedule(this@RikkaHubApp, get())
+        }
         resumeRecoveryScheduler(restored)
         resumeRuntime(restored)
         resumeCrossAppIncidentRecovery(restored)

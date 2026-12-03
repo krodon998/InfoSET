@@ -96,6 +96,7 @@ data class Settings(
     val habitatSetting: HabitatSetting = HabitatSetting(),
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
     val styleProfile: StyleProfile = StyleProfile(),
+    val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.model
 
+@kotlinx.serialization.Serializable
 data class MemoryAtom(
     val id: String,
     val memoryId: String,
@@ -36,6 +37,7 @@ data class MemoryAtom(
         get() = listOfNotNull(sourceKind, sourceRef).takeIf { it.isNotEmpty() }?.joinToString(":")
 }
 
+@kotlinx.serialization.Serializable
 enum class MemoryAtomState {
     ACTIVE,
     COOLING,

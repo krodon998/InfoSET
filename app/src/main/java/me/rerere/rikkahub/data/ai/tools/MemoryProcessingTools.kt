@@ -1,0 +1,125 @@
+package me.rerere.rikkahub.data.ai.tools
+
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.EmbeddingGenerationParams
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.UsageSource
+import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.datastore.*
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.repository.*
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import kotlin.math.sqrt
+import kotlin.uuid.Uuid
+
+internal val memoryStages = listOf(ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY_EMBED)
+
+internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<String>): Settings {
+    require(stage in memoryStages)
+    val pool = requireNotNull(modelRoutingPolicy.pools.find { it.operation == stage }) { "请先为此步骤选择候选模型" }
+    val byKey = pool.allowedCandidates.associateBy { "${it.providerId}/${it.modelId}" }
+    require(ordered.distinct().size == ordered.size && ordered.toSet() == byKey.keys) { "排序必须恰好包含本步骤已授权的所有候选" }
+    val priority = ordered.map(byKey::getValue)
+    if (pool.priority == priority) return this
+    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(version = modelRoutingPolicy.version + 1,
+        pools = modelRoutingPolicy.pools.map { if (it == pool) it.copy(priority = priority, version = it.version + 1) else it }))
+}
+
+internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(
+    name = "memory_stage_models",
+    description = "List authorized memory stage pools, or rank all candidates in one explicitly configured stage. First is preferred; the rest are fallbacks.",
+    parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("sync_order", buildJsonObject { put("type", "array"); put("description", "Rank already selected GitHub sync categories only."); put("items", buildJsonObject { put("type", "string") }) })
+        put("stage", buildJsonObject { put("type", "string"); put("enum", buildJsonArray { memoryStages.forEach { add(it.name) } }) })
+        put("priority", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+    }, required = emptyList()) },
+    execute = { args ->
+        val obj = args.jsonObject
+        obj["sync_order"]?.jsonArray?.let { array ->
+            home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+            val order = array.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
+            store.update { s -> s.updateMemorySync(library) { it.ranked(order) } }
+        }
+        obj["priority"]?.jsonArray?.let { list ->
+            home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+            val stage = ModelOperation.valueOf(obj.getValue("stage").jsonPrimitive.content)
+            store.update { it.rankMemoryStage(stage, list.map { id -> id.jsonPrimitive.content }) }
+        }
+        val settings = store.awaitLoaded()
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("sync_order", buildJsonArray { settings.memorySync[library]?.categories.orEmpty().forEach { add(it.name) } })
+            memoryStages.forEach { stage -> put(stage.name, buildJsonArray {
+                val pool = settings.effectiveModelPool(stage)
+                settings.resolveModelCandidates(stage).forEach { c -> add(buildJsonObject {
+                    put("key", "${c.ref.providerId}/${c.ref.modelId}"); put("model", c.model.modelId)
+                    put("priority", pool?.priority?.indexOf(c.ref)?.takeIf { it >= 0 }?.plus(1))
+                }) }
+            }) }
+        }.toString()))
+    },
+)
+
+internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, private val runtime: RuntimeModelExecutor) {
+    private data class Key(val library: String, val provider: String, val model: String, val atom: String, val text: String)
+    private val vectors = android.util.LruCache<Key, List<Float>>(1024)
+
+    fun tool(assistant: Assistant) = Tool(
+        name = "memory_vector_recall",
+        description = "Find semantically related memory atoms in the current library with the authorized embedding model. Returns matching atom IDs and sources.",
+        parameters = { InputSchema.Obj(properties = buildJsonObject {
+            put("query", buildJsonObject { put("type", "string") })
+        }, required = listOf("query")) },
+        execute = { args ->
+            val query = args.jsonObject.getValue("query").jsonPrimitive.content.trim()
+            require(query.isNotEmpty() && query.length <= 4096)
+            val library = assistant.memoryId
+            val records = atoms.observeAtoms(library).first().filter { it.state != MemoryAtomState.TOMBSTONED }
+            val task = "memory-vector:${Uuid.random()}"
+            val result = if (records.isEmpty()) emptyList() else runtime.executeSingleStep(
+                taskId = task, operation = ModelOperation.MEMORY_EMBED, checkpointRef = task,
+                usageTag = UsageTag(UsageSource.MEMORY, assistant.id),
+                request = { step ->
+                    val provider = step.providerSetting
+                    suspend fun embed(texts: List<String>): List<List<Float>> {
+                        val values = step.provider.generateEmbedding(provider, EmbeddingGenerationParams(step.model, texts)).embeddings
+                        require(values.size == texts.size && values.all { row -> row.isNotEmpty() && row.all(Float::isFinite) })
+                        return values
+                    }
+                    val cue = embed(listOf(query)).single()
+                    val providerKey = "${provider.id}/${provider::class.simpleName}"
+                    records.chunked(24).flatMap { batch ->
+                        val keys = batch.map { Key(library, providerKey, step.model.modelId, it.id, it.statement.take(4096)) }
+                        val missing = keys.filter { vectors.get(it) == null }
+                        if (missing.isNotEmpty()) {
+                            missing.zip(embed(missing.map { it.text })).forEach { (key, value) -> vectors.put(key, value) }
+                        }
+                        batch.zip(keys).mapNotNull { (atom, key) ->
+                            vectors.get(key)?.let { vec -> atom to cosine(cue, vec) }
+                        }
+                    }.sortedByDescending { it.second }.take(8)
+                },
+            )
+            listOf(UIMessagePart.Text(buildJsonArray {
+                result.forEach { (atom, score) ->
+                    if (atoms.getAtom(library, atom.id) == atom) add(buildJsonObject {
+                        put("id", atom.id); put("statement", atom.statement); put("score", score); put("source", atom.sourceRef)
+                    })
+                }
+            }.toString()))
+        },
+    )
+}
+
+internal fun cosine(a: List<Float>, b: List<Float>): Double {
+    require(a.size == b.size)
+    var dot = 0.0; var left = 0.0; var right = 0.0
+    for (i in a.indices) {
+        val x = a[i].toDouble(); val y = b[i].toDouble()
+        dot += x * y; left += x * x; right += y * y
+    }
+    return if (left == 0.0 || right == 0.0) 0.0 else dot / sqrt(left * right)
+}

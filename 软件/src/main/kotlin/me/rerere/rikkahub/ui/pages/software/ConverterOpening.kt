@@ -39,7 +39,7 @@ private const val openingHost = "opening.infoset.invalid"
 /** Renders packaged artwork. Only the native lock screen can grant access to either shell. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -> Unit) {
+fun ConverterOpening(config: OpeningSceneConfig, startInWorld: Boolean = false, onChoose: (software: Boolean) -> Unit) {
     // The native surface and HTML share the resolved scene's atmospheric fog colour.
     val ground = when (config.environment) {
         OpeningEnvironment.CLEAR_DAY -> "#c6d9e3"
@@ -150,6 +150,7 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
                 val reduced = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
                 loadUrl(Uri.Builder().scheme("https").authority(openingHost).path("/index.html")
                     .appendQueryParameter("scene", config.scene)
+                    .appendQueryParameter("entry", if (startInWorld) "world" else "converter")
                     .appendQueryParameter("weather", config.weather)
                     .appendQueryParameter("timeOfDay", config.timeOfDay)
                     .appendQueryParameter("palette", if (dark) "night" else "day")

@@ -137,7 +137,7 @@ fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelPoolSheet(
+internal fun ModelPoolSheet(
     operation: ModelOperation,
     settings: Settings,
     onDismiss: () -> Unit,
@@ -226,12 +226,15 @@ private fun ModelPoolSheet(
 }
 
 @Composable
-private fun ModelOperation.label(): String = when (this) {
+internal fun ModelOperation.label(): String = when (this) {
     ModelOperation.CHAT -> "Chat"
     ModelOperation.TITLE -> "Title"
     ModelOperation.SUGGESTION -> "Suggestion"
     ModelOperation.OCR -> "OCR"
-    ModelOperation.MEMORY -> "Memory"
+    ModelOperation.MEMORY -> "记忆 · 默认候选池"
+    ModelOperation.MEMORY_EXTRACT -> "原文提取与打标"
+    ModelOperation.MEMORY_ORGANIZE -> "原子整理与成段"
+    ModelOperation.MEMORY_EMBED -> "向量召回"
     ModelOperation.TOOL_REASONING -> "Tool reasoning"
     ModelOperation.BACKGROUND -> "Background"
     ModelOperation.TRANSLATION -> "Translation"

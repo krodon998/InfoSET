@@ -4,14 +4,17 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,53 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
-import me.rerere.ui.components.Tooltip
 import kotlin.uuid.Uuid
-
-internal enum class ChatSelectionPreset { CUSTOM, THIS_MESSAGE, THROUGH_MESSAGE }
-
-internal fun selectionIdsForPreset(
-    allIds: List<Uuid>,
-    targetId: Uuid,
-    preset: ChatSelectionPreset,
-): List<Uuid> = when (preset) {
-    ChatSelectionPreset.CUSTOM -> emptyList()
-    ChatSelectionPreset.THIS_MESSAGE -> listOf(targetId)
-    ChatSelectionPreset.THROUGH_MESSAGE -> allIds.indexOf(targetId)
-        .takeIf { it >= 0 }
-        ?.let { allIds.take(it + 1) }
-        .orEmpty()
-}
-
-@Composable
-internal fun ChatSelectionStartDialog(
-    onDismiss: () -> Unit,
-    onSelect: (ChatSelectionPreset) -> Unit,
-) {
-    val options = listOf(
-        ChatSelectionPreset.CUSTOM to "自定义",
-        ChatSelectionPreset.THIS_MESSAGE to "这条",
-        ChatSelectionPreset.THROUGH_MESSAGE to "多选上方消息",
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("多选") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                options.forEachIndexed { index, (preset, label) ->
-                    SegmentedListItem(
-                        onClick = { onSelect(preset) },
-                        shapes = ListItemDefaults.segmentedShapes(index, options.size),
-                    ) { Text(label) }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
 
 /**
  * 消息多选（用于导出）的状态。放在外面是为了让顶栏菜单也能直接进入多选。
@@ -128,34 +86,24 @@ internal fun ChatSelectionToolbar(
             targetOffsetY = { it * 2 },
         ),
     ) {
-        HorizontalFloatingToolbar(
-            expanded = true,
+        val software = LocalSoftwareSurface.current
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (software) Infoset.palette.paper else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, if (software) Infoset.palette.line2 else MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Tooltip(
-                tooltip = {
-                    Text(stringResource(R.string.chat_page_clear_selection))
+            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(onClick = state::cancel) {
+                    Icon(HugeIcons.Cancel01, stringResource(R.string.cancel))
                 }
-            ) {
-                IconButton(onClick = { state.cancel() }) {
-                    Icon(HugeIcons.Cancel01, null)
+                Text(stringResource(R.string.history_page_selected_count, state.selectedItems.size),
+                    style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { state.toggleAll(allIds) }) {
+                    Text(stringResource(if (state.isAllSelected(allIds)) R.string.chat_page_deselect_all else R.string.chat_page_select_all))
                 }
-            }
-            // 图标看不出是全选，直接写文字；全部选中时变成取消全选
-            TextButton(onClick = { state.toggleAll(allIds) }) {
-                Text(
-                    stringResource(
-                        if (state.isAllSelected(allIds)) R.string.chat_page_deselect_all
-                        else R.string.chat_page_select_all
-                    )
-                )
-            }
-            Tooltip(
-                tooltip = {
-                    Text(stringResource(R.string.confirm))
-                }
-            ) {
-                FilledIconButton(onClick = onConfirm) {
-                    Icon(HugeIcons.Tick01, null)
+                TextButton(onClick = onConfirm, enabled = state.selectedItems.isNotEmpty()) {
+                    Text("导出 / 删除")
                 }
             }
         }

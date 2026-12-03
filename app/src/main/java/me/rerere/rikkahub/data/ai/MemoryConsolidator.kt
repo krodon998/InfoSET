@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
@@ -25,6 +26,7 @@ import me.rerere.ai.ui.infoSetQuestionnaireMemoryCandidateText
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.ai.prompts.MemoryConsolidationConversation
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
+import me.rerere.rikkahub.data.ai.prompts.buildMemoryOrganizationPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
@@ -182,7 +184,7 @@ class MemoryConsolidator(
             .withinTranscriptBudget()
         val files = memoryRepository.getFiles(memoryId)
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
-        if (batches.isEmpty() && (!fullReview || files.isEmpty())) return null
+        if (batches.isEmpty() && !fullReview) return null
 
         val legacySelection = settings.consolidationModel(
             batches.firstOrNull()?.conversation,
@@ -209,7 +211,7 @@ class MemoryConsolidator(
             }
             .toMap()
         // MemoryAtom is canonical. Markdown remains a compatibility/manual-review adapter.
-        val tools = buildMemoryConsolidationAtomTools(
+        val extractionTools = buildMemoryConsolidationAtomTools(
             repository = atomicMemoryRepository,
             memoryId = memoryId,
             chatSourcesByMessageId = chatSourcesByMessageId,
@@ -223,7 +225,7 @@ class MemoryConsolidator(
             buildMemoryTools(memoryRepository, memoryId)
                 .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
             createMemoryConversationTools(conversationRepo, assistantIds)
-        val systemPrompt = buildMemoryConsolidationPrompt(fullReview)
+
 
         // Each agent model boundary is its own durable Runtime task. Consolidation business progress
         // stays authoritative in memory_consolidation, so a process restart can safely restart the
@@ -239,80 +241,103 @@ class MemoryConsolidator(
             assistantId = assistants.first().id,
             conversationId = batches.firstOrNull()?.conversation?.id,
         )
-        var routedStepIndex = 0
-        var routedPrepared: RuntimePreparedModelStep? = null
+        suspend fun runStage(operation: ModelOperation, systemPrompt: String, input: String,
+            tools: List<me.rerere.ai.core.Tool>, batchIndex: Int = 0): AgentEvent.Finished {
+            var routedStepIndex = 0
+            var routedPrepared: RuntimePreparedModelStep? = null
 
-        suspend fun prepareRoutedStep(): RuntimePreparedModelStep {
-            val taskId = "$runtimeRunKey:model:$routedStepIndex"
-            return runtimeModelExecutor.prepareStep(
-                taskId = taskId,
-                operation = ModelOperation.MEMORY,
-                stepKey = "model:0",
-                checkpointRef = taskId,
-                usageTag = usageTag,
-                preferredCandidate = preferredCandidate,
-                requiredAbilities = setOf(ModelAbility.TOOL),
-            )
-        }
-
-        val firstPrepared = prepareRoutedStep()
-        routedPrepared = firstPrepared
-        val hooks = object : AgentHooks {
-            override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
-                val prepared = routedPrepared ?: prepareRoutedStep().also { routedPrepared = it }
-                val requestModel = prepared.model.copy(tools = emptySet())
-                val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, reasoningLevel)
-                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
-                val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
-                    .filter { it.isNotBlank() }
-                    .joinToString("\n")
-                return StepRequest(
-                    messages = listOf(UIMessage.system(system)) + messages,
-                    params = params,
-                    provider = prepared.provider,
-                    providerSetting = prepared.providerSetting,
+            suspend fun prepareRoutedStep(): RuntimePreparedModelStep {
+                val taskId = "$runtimeRunKey:${operation.name}:$batchIndex:$routedStepIndex"
+                return runtimeModelExecutor.prepareStep(
+                    taskId = taskId,
+                    operation = operation,
+                    stepKey = "model:0",
+                    checkpointRef = taskId,
+                    usageTag = usageTag,
+                    preferredCandidate = preferredCandidate,
+                    requiredAbilities = setOf(ModelAbility.TOOL),
                 )
             }
 
-            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
-                val prepared = routedPrepared ?: return false
-                runtimeModelExecutor.finishFailed(prepared.attempt.id, error)
-                routedPrepared = null
-                return true
-            }
-
-            override suspend fun onStepCommitted(message: UIMessage) {
-                val prepared = routedPrepared ?: return
-                runtimeModelExecutor.finishSingleStepSucceeded(
-                    taskId = prepared.execution.taskId,
-                    attemptId = prepared.attempt.id,
-                )
-                routedPrepared = null
-                routedStepIndex += 1
-            }
-        }
-
-        val finished = runAgent(
-            request = AgentRequest(
-                provider = firstPrepared.provider,
-                providerSetting = firstPrepared.providerSetting,
-                messages = listOf(
-                    UIMessage.user(
-                        buildMemoryConsolidationInput(
-                            files = files,
-                            conversations = batches.map { it.input },
-                        )
+            val firstPrepared = prepareRoutedStep()
+            routedPrepared = firstPrepared
+            val hooks = object : AgentHooks {
+                override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
+                    val prepared = routedPrepared ?: prepareRoutedStep().also { routedPrepared = it }
+                    val requestModel = prepared.model.copy(tools = emptySet())
+                    val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, reasoningLevel)
+                    runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
+                    val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                    return StepRequest(
+                        messages = listOf(UIMessage.system(system)) + messages,
+                        params = params,
+                        provider = prepared.provider,
+                        providerSetting = prepared.providerSetting,
                     )
+                }
+
+                override suspend fun onStepRequestFailed(error: Throwable): Boolean {
+                    val prepared = routedPrepared ?: return false
+                    runtimeModelExecutor.finishFailed(prepared.attempt.id, error)
+                    routedPrepared = null
+                    return true
+                }
+
+                override suspend fun onStepCommitted(message: UIMessage) {
+                    val prepared = routedPrepared ?: return
+                    runtimeModelExecutor.finishSingleStepSucceeded(
+                        taskId = prepared.execution.taskId,
+                        attemptId = prepared.attempt.id,
+                    )
+                    routedPrepared = null
+                    routedStepIndex += 1
+                }
+            }
+
+            val finished = runAgent(
+                request = AgentRequest(
+                    provider = firstPrepared.provider,
+                    providerSetting = firstPrepared.providerSetting,
+                    messages = listOf(
+                        UIMessage.user(input),
+                    ),
+                    tools = tools,
+                    stream = false,
+                    maxSteps = MAX_STEPS,
+                    retry = RetryPolicy.NONE,
                 ),
-                tools = tools,
-                stream = false,
-                maxSteps = MAX_STEPS,
-                retry = RetryPolicy.NONE,
-            ),
-            hooks = hooks,
-        ).filterIsInstance<AgentEvent.Finished>().single()
-        if (finished.reason == AgentFinishReason.StepLimitReached) {
-            Logging.log(TAG, "consolidate $memoryId: stopped after $MAX_STEPS steps")
+                hooks = hooks,
+            ).filterIsInstance<AgentEvent.Finished>().single()
+            check(finished.reason != AgentFinishReason.StepLimitReached) { "记忆处理达到本步调用上限" }
+            return finished
+        }
+        val extracted = if (batches.isEmpty()) emptyList() else runStage(
+            ModelOperation.MEMORY_EXTRACT, buildMemoryConsolidationPrompt(false),
+            buildMemoryConsolidationInput(files, batches.map { it.input }),
+            extractionTools.filter { it.name !in MemoryToolNames.WRITES },
+        ).message.getTools()
+        val changed = extracted.mapNotNull { it.memoryAtomWriteId() }.toSet()
+        val atoms = atomicMemoryRepository.observeAtoms(memoryId).first()
+            .filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
+                it.sourceKind != "MARKDOWN" && (fullReview || it.id in changed ||
+                it.sourceRef in chatSourcesByMessageId.values) }
+        if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
+        val groups = atoms.sortedBy { it.id }.chunked(40).ifEmpty {
+            if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
+        }
+        val organizationTools = buildMemoryTools(memoryRepository, memoryId) +
+            buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, allowStructureChanges = false)
+        val organized = groups.flatMapIndexed { index, group ->
+            val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
+            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] ${it.statement}" }
+            runStage(
+                ModelOperation.MEMORY_ORGANIZE,
+                buildMemoryOrganizationPrompt(fullReview),
+                buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
+                organizationTools, batchIndex = index,
+            ).message.getTools()
         }
 
         // 生成中途失败会抛出，走不到这里：进度不推进，下次连同新的轮次一起重试
@@ -320,7 +345,7 @@ class MemoryConsolidator(
             batch.pending.consolidatedThrough?.let { advance(batch.conversation.id, it) } == true
         }
 
-        val steps = finished.message.getTools()
+        val steps = extracted + organized
         val touched = steps.mapNotNull { it.memoryWritePath() }
             .map { MemoryFile.normalizePath(it) ?: it }
             .distinct()

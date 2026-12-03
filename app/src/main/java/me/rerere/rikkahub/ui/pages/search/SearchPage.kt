@@ -68,6 +68,7 @@ import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.toLocalDateTime
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.ui.context.LocalSettings
 
 @Composable
 fun SearchPage(vm: SearchVM = koinViewModel()) {
@@ -151,7 +152,7 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (software) 4.dp else 8.dp),
             ) {
                 items(ArchiveSearchMode.entries) { mode ->
                     val selected = vm.searchMode == mode
@@ -175,7 +176,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                     ) {
                         Text(
                             stringResource(mode.labelRes()),
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = if (software) Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                else Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            style = if (software) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,
                         )
                     }
                 }
@@ -429,7 +432,6 @@ private fun SearchResultItem(
     onClick: () -> Unit,
 ) {
     val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
-    val untitled = stringResource(R.string.search_page_untitled)
     val snippetText = buildAnnotatedString {
         val snippet = result.snippet
         var index = 0
@@ -453,7 +455,7 @@ private fun SearchResultItem(
     }
 
     SearchCard(
-        title = result.title.ifBlank { untitled },
+        title = searchWindowTitle(result.title, result.assistantId),
         preview = snippetText.toString(),
         time = result.updateAt.toLocalDateTime(),
         version = archiveVersionLabel(result.branchIndex, result.branchCount, result.selectedBranch),
@@ -467,12 +469,19 @@ private fun ArchiveResultItem(
     onClick: () -> Unit,
 ) {
     SearchCard(
-        title = result.title.ifBlank { stringResource(R.string.search_page_untitled) },
+        title = searchWindowTitle(result.title, result.assistantId),
         preview = result.preview,
         time = result.displayTime,
         version = archiveVersionLabel(result.branchIndex, result.branchCount, result.selectedBranch),
         onClick = onClick,
     )
+}
+
+@Composable
+private fun searchWindowTitle(title: String, assistantId: String?): String {
+    if (title.isNotBlank()) return title
+    val owner = LocalSettings.current.assistants.firstOrNull { it.id.toString() == assistantId }
+    return owner?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.assistant_page_default_assistant)
 }
 
 @Composable

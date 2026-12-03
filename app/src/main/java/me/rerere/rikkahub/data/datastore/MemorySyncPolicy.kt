@@ -1,0 +1,28 @@
+package me.rerere.rikkahub.data.datastore
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MemorySyncCategory(val label: String) { LEDGER("长期账本"), ATOMS("原子记忆"), GALAXIES("星系与归属") }
+
+@Serializable
+data class MemorySyncPolicy(
+    val enabled: Boolean = false,
+    val categories: List<MemorySyncCategory> = emptyList(),
+    val startHour: Int = 0,
+    val endHour: Int = 7,
+) {
+    fun permits(hour: Int) = enabled && when {
+        startHour == endHour -> true
+        startHour < endHour -> hour in startHour until endHour
+        else -> hour >= startHour || hour < endHour
+    }
+
+    fun ranked(order: List<MemorySyncCategory>): MemorySyncPolicy {
+        require(order.size == categories.size && order.toSet() == categories.toSet()) { "只能重排隐已勾选的类别" }
+        return copy(categories = order)
+    }
+}
+
+fun Settings.updateMemorySync(id: String, edit: (MemorySyncPolicy) -> MemorySyncPolicy): Settings =
+    copy(memorySync = memorySync + (id to edit(memorySync[id] ?: MemorySyncPolicy())))

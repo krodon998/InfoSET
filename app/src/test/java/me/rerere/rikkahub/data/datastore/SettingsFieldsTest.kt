@@ -78,6 +78,7 @@ class SettingsFieldsTest {
         assertEquals(DEFAULT_ASSISTANT_ID, settings.assistantId)
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)
         assertEquals(null, settings.selectedASRProviderId)
+        assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
@@ -123,6 +124,7 @@ private val SAMPLE = Settings(
     developerMode = true,
     infoOsSettings = InfoOsSettings(boldText = true),
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
+    memorySync = mapOf("sample" to MemorySyncPolicy(true, listOf(MemorySyncCategory.LEDGER), 23, 6)),
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
     contextConfiguration = ContextConfiguration(slots = listOf(ContextSlot(id = "sample", content = "sample"))),
@@ -198,6 +200,7 @@ private val STORED_KEYS = setOf(
     "developer_mode",
     "info_os_settings",
     "model_routing_policy",
+    "memory_sync",
     "habitat_setting",
     "favorite_models",
     "chat_model",

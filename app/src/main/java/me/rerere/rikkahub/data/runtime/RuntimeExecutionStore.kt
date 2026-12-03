@@ -41,6 +41,7 @@ data class ModelRoutingSnapshot(
     val candidates: List<ModelCandidateRef>,
     val createdAt: Long,
     val preferredCandidate: ModelCandidateRef? = null,
+    val priority: List<ModelCandidateRef> = emptyList(),
     val requiredAbilities: List<ModelAbility> = emptyList(),
     val requiredInputModalities: List<Modality> = emptyList(),
 )

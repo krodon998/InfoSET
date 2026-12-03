@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.ui.test.assertIsDisplayed
 import android.content.Intent
 import android.view.MotionEvent
 import android.view.InputDevice
@@ -305,6 +306,8 @@ class ConverterJourneyTest {
                 awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
                 compose.onNode(canvas).performTouchInput { click(center) }
                 awaitNode(hasText("打开来源"))
+                compose.onNode(hasText("星系归属", substring = true)).performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText("返回星图")).assertIsDisplayed()
                 compose.onNode(hasText("打开来源")).performScrollTo().performClick()
                 awaitNode(hasText("Body A", substring = true))
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -591,9 +594,25 @@ class ConverterJourneyTest {
             capture("core")
             compose.onNode(axis("chat")).performClick()
             compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")
-            compose.waitUntil(10_000) { compose.onAllNodes(axis("home")).fetchSemanticsNodes().isEmpty() }
+            // The rail remains painted behind the IME so dismissing it cannot expose an empty strip.
+            // Its semantics still exist while the keyboard physically covers the tabs.
+            fun imeTop(): Int? {
+                var top: Int? = null
+                activity.onActivity { host ->
+                    val view = host.window.decorView
+                    val insets = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+                    val ime = androidx.core.view.WindowInsetsCompat.Type.ime()
+                    if (insets?.isVisible(ime) == true) top = view.height - insets.getInsets(ime).bottom
+                }
+                return top
+            }
+            compose.waitUntil(10_000) {
+                val top = imeTop()
+                top != null && compose.onNode(axis("home")).fetchSemanticsNode().boundsInWindow.top >= top
+            }
             capture("keyboard")
             shell("input keyevent KEYCODE_BACK")
+            compose.waitUntil(10_000) { imeTop() == null }
             awaitNode(axis("home"))
             compose.onNode(axis("memory")).performClick()
             val map = hasTestTag("memory.galaxy.overview")

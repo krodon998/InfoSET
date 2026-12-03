@@ -21,6 +21,9 @@ enum class ModelOperation {
     SUGGESTION,
     OCR,
     MEMORY,
+    MEMORY_EXTRACT,
+    MEMORY_ORGANIZE,
+    MEMORY_EMBED,
     TOOL_REASONING,
     BACKGROUND,
     TRANSLATION,
@@ -34,6 +37,7 @@ data class OperationModelPool(
     val allowedCandidates: List<ModelCandidateRef> = emptyList(),
     /** Per-operation generation; a task freezes this together with the global policy version. */
     val version: Long = 1L,
+    val priority: List<ModelCandidateRef> = emptyList(),
 )
 
 @Serializable
@@ -50,8 +54,9 @@ data class ResolvedModelCandidate(
 )
 
 fun Model.supportsOperation(operation: ModelOperation): Boolean = when (operation) {
+    ModelOperation.MEMORY_EMBED -> type == ModelType.EMBEDDING
     ModelOperation.OCR -> type == ModelType.CHAT && Modality.IMAGE in inputModalities
-    ModelOperation.MEMORY,
+    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY,
     ModelOperation.TOOL_REASONING,
     -> type == ModelType.CHAT && ModelAbility.TOOL in abilities
     else -> type == ModelType.CHAT
@@ -63,8 +68,13 @@ fun Model.supportsOperation(operation: ModelOperation): Boolean = when (operatio
  * An explicit pool stays authoritative even when every member is temporarily unavailable. A
  * missing pool falls back to the legacy role model so existing installs keep working.
  */
+fun Settings.effectiveModelPool(operation: ModelOperation): OperationModelPool? =
+    modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
+        ?: if (operation == ModelOperation.MEMORY_EXTRACT || operation == ModelOperation.MEMORY_ORGANIZE)
+            modelRoutingPolicy.pools.firstOrNull { it.operation == ModelOperation.MEMORY } else null
+
 fun Settings.resolveModelCandidates(operation: ModelOperation): List<ResolvedModelCandidate> {
-    val explicit = modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
+    val explicit = effectiveModelPool(operation)
     val refs = explicit?.allowedCandidates ?: legacyCandidate(operation)?.let(::listOf).orEmpty()
     return refs.mapNotNull { ref ->
         val provider = providers.firstOrNull { it.id == ref.providerId } ?: return@mapNotNull null
@@ -93,6 +103,7 @@ fun Settings.withOperationModelPool(
                 OperationModelPool(
                     operation = operation,
                     allowedCandidates = normalized,
+                    priority = existing?.priority.orEmpty().filter { it in normalized },
                     version = (existing?.version ?: 0L) + 1L,
                 ),
         )
@@ -118,7 +129,8 @@ private fun Settings.legacyCandidate(operation: ModelOperation): ModelCandidateR
         ModelOperation.COMPRESSION,
         -> fastModelId
         ModelOperation.OCR -> ocrModelId
-        ModelOperation.MEMORY,
+        ModelOperation.MEMORY_EMBED -> return null
+        ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY,
         ModelOperation.TOOL_REASONING,
         -> memoryModelId ?: fastModelId
         ModelOperation.TRANSLATION -> translateModeId
