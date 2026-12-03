@@ -939,11 +939,11 @@ private fun UIMessage.archiveIdentity(): String {
 private fun mergeArchiveMessage(existing: UIMessage, incoming: UIMessage): UIMessage {
     val currentOrigin = existing.archiveOrigin
     val incomingOrigin = incoming.archiveOrigin
+    val mergedOrigin = mergeArchiveOrigin(currentOrigin, incomingOrigin)
     val annotations = existing.annotations.filterNot { it is UIMessageAnnotation.ArchiveOrigin } +
-        listOfNotNull(incomingOrigin ?: currentOrigin)
+        listOfNotNull(mergedOrigin)
     val improvedTime = currentOrigin != null && incomingOrigin != null &&
-        currentOrigin.sourceTimePrecision != me.rerere.ai.ui.ArchiveTimePrecision.EXACT &&
-        incomingOrigin.sourceTimePrecision == me.rerere.ai.ui.ArchiveTimePrecision.EXACT
+        incomingOrigin.sourceTimePrecision.rank() > currentOrigin.sourceTimePrecision.rank()
     return existing.copy(
         parts = mergeArchiveParts(existing.parts, incoming.parts),
         annotations = annotations,
@@ -951,6 +951,42 @@ private fun mergeArchiveMessage(existing: UIMessage, incoming: UIMessage): UIMes
         modelSnapshot = existing.modelSnapshot ?: incoming.modelSnapshot,
         providerSnapshot = existing.providerSnapshot ?: incoming.providerSnapshot,
     )
+}
+
+private fun mergeArchiveOrigin(
+    current: UIMessageAnnotation.ArchiveOrigin?,
+    incoming: UIMessageAnnotation.ArchiveOrigin?,
+): UIMessageAnnotation.ArchiveOrigin? {
+    if (current == null) return incoming
+    if (incoming == null) return current
+    val betterTime = if (incoming.sourceTimePrecision.rank() > current.sourceTimePrecision.rank()) {
+        incoming
+    } else {
+        current
+    }
+    val metadata = when {
+        current.metadata == null -> incoming.metadata
+        incoming.metadata == null -> current.metadata
+        else -> kotlinx.serialization.json.JsonObject(current.metadata + incoming.metadata)
+    }
+    return incoming.copy(
+        sourceConversationTitle = incoming.sourceConversationTitle ?: current.sourceConversationTitle,
+        sourceParentNodeId = incoming.sourceParentNodeId ?: current.sourceParentNodeId,
+        sourceChildNodeIds = incoming.sourceChildNodeIds.ifEmpty { current.sourceChildNodeIds },
+        sourceBranchIds = incoming.sourceBranchIds.ifEmpty { current.sourceBranchIds },
+        sourceTime = betterTime.sourceTime,
+        sourceTimeEpochMillis = betterTime.sourceTimeEpochMillis,
+        sourceTimePrecision = betterTime.sourceTimePrecision,
+        sourceUpdateTime = incoming.sourceUpdateTime ?: current.sourceUpdateTime,
+        model = incoming.model ?: current.model,
+        metadata = metadata,
+    )
+}
+
+private fun me.rerere.ai.ui.ArchiveTimePrecision.rank(): Int = when (this) {
+    me.rerere.ai.ui.ArchiveTimePrecision.UNKNOWN -> 0
+    me.rerere.ai.ui.ArchiveTimePrecision.DATE -> 1
+    me.rerere.ai.ui.ArchiveTimePrecision.EXACT -> 2
 }
 
 private fun mergeArchiveParts(

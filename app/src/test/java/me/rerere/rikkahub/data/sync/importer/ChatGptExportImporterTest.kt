@@ -5,6 +5,7 @@ import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.mergeArchiveConversation
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.projectArchive
@@ -102,6 +103,49 @@ class ChatGptExportImporterTest {
     }
 
     @Test
+    fun `later export enriches source metadata without changing body or downgrading time`() = runBlocking {
+        val original = parseSingle(archive("[${conversationA(includeNewBranch = false)}]"), Uuid.random())
+        val message = original.messageNodes.flatMap { it.messages }.first()
+        val origin = message.archiveOrigin!!
+        val exactOrigin = origin.copy(
+            sourceTime = "2026-12-03T07:00:00Z",
+            sourceTimeEpochMillis = 1_764_742_800_000L,
+            sourceTimePrecision = ArchiveTimePrecision.EXACT,
+            model = "gpt-enriched",
+        )
+        val enrichedIncoming = original.replaceMessage(
+            message.copy(
+                parts = listOf(UIMessagePart.Text("rewritten upstream body")),
+                annotations = listOf(exactOrigin),
+            )
+        )
+        val enriched = mergeArchiveConversation(original, enrichedIncoming).conversation
+        val enrichedMessage = enriched.messageNodes.flatMap { it.messages }.first { it.id == message.id }
+        assertEquals("hello", enrichedMessage.toText())
+        assertEquals(ArchiveTimePrecision.EXACT, enrichedMessage.archiveOrigin!!.sourceTimePrecision)
+        assertEquals("gpt-enriched", enrichedMessage.archiveOrigin!!.model)
+
+        val degradedIncoming = enriched.replaceMessage(
+            enrichedMessage.copy(
+                parts = listOf(UIMessagePart.Text("another upstream rewrite")),
+                annotations = listOf(
+                    exactOrigin.copy(
+                        sourceTime = null,
+                        sourceTimeEpochMillis = null,
+                        sourceTimePrecision = ArchiveTimePrecision.UNKNOWN,
+                        model = null,
+                    )
+                ),
+            )
+        )
+        val retained = mergeArchiveConversation(enriched, degradedIncoming).conversation
+            .messageNodes.flatMap { it.messages }.first { it.id == message.id }
+        assertEquals("hello", retained.toText())
+        assertEquals(ArchiveTimePrecision.EXACT, retained.archiveOrigin!!.sourceTimePrecision)
+        assertEquals("gpt-enriched", retained.archiveOrigin!!.model)
+    }
+
+    @Test
     fun `parser identity is deterministic and keeps raw text unchanged`() = runBlocking {
         val zip = archive("[${conversationB()}]")
         val assistant = Uuid.random()
@@ -125,6 +169,14 @@ class ChatGptExportImporterTest {
         assistant,
         ArchiveAttachmentResolver { _, _ -> null },
     ).conversations.single()
+
+    private fun Conversation.replaceMessage(message: me.rerere.ai.ui.UIMessage): Conversation = copy(
+        messageNodes = messageNodes.map { node ->
+            if (node.messages.none { it.id == message.id }) node else node.copy(
+                messages = node.messages.map { current -> if (current.id == message.id) message else current }
+            )
+        }
+    )
 
     private fun conversationA(includeNewBranch: Boolean): String {
         val extra = if (includeNewBranch) """,
