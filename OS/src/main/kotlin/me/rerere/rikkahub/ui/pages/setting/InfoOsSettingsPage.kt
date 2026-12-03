@@ -506,6 +506,12 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
+                            onClick = { navController.navigate(Screen.ContextWorkbench) },
+                            headlineContent = { Text("上下文编排") },
+                            supportingContent = { Text("Prompt Slots · 顺序 · 预算 · Preset · 最小上下文") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.Assistant) },
                             headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_assistant_desc)) },

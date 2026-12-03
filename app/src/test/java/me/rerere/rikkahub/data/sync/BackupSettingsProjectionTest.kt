@@ -43,4 +43,23 @@ class BackupSettingsProjectionTest {
         assertEquals("false", portable.getValue("webServerEnabled").toString())
         assertTrue(settings.toString().contains("fixture-private-key"))
     }
+
+    @Test fun contextSlotsPresetsHistoryAndOrderSurvivePortableProjection() {
+        val settings = Json.parseToJsonElement(
+            """{
+                "contextConfiguration": {
+                    "slots": [{"id":"slot-a","name":"A","content":"keep","order":30,"enabled":true}],
+                    "presets": [{"id":"preset-a","name":"省钱","slots":[{"slotId":"slot-a","enabled":false,"order":3}]}],
+                    "activePresetId":"preset-a",
+                    "minimalMode":true,
+                    "version":7,
+                    "history":[{"id":"h1","actor":"Aire","reason":"budget","changedSlots":["slot-a"]}]
+                }
+            }""".trimIndent()
+        ).jsonObject
+
+        val portable = BackupSettingsProjection.export(settings)
+
+        assertEquals(settings.getValue("contextConfiguration"), portable.getValue("contextConfiguration"))
+    }
 }

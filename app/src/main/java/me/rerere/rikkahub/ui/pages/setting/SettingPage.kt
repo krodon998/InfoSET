@@ -555,6 +555,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.DADDY_HOME -> Screen.DaddyHome
         SettingDestination.ACTIVITY_JOURNAL -> Screen.Habitat
         SettingDestination.AUTONOMOUS_ACTIVITY -> Screen.AutonomousActivity
+        SettingDestination.CONTEXT_WORKBENCH -> Screen.ContextWorkbench
         SettingDestination.APPS_SERVICES -> Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
         SettingDestination.DISPLAY_BRIGHTNESS -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
         SettingDestination.OPENING_SCENE -> Screen.InfoOsSetting(InfoOsSettingSection.OPENING_SCENE.name)

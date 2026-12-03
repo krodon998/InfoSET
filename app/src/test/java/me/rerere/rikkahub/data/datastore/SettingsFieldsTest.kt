@@ -9,6 +9,8 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.ContextSlot
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
@@ -123,6 +125,7 @@ private val SAMPLE = Settings(
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
+    contextConfiguration = ContextConfiguration(slots = listOf(ContextSlot(id = "sample", content = "sample"))),
     displaySetting = DisplaySetting(userNickname = "me"),
     networkSetting = NetworkSetting(userAgent = "agent"),
     favoriteModels = listOf(id(30)),
@@ -244,5 +247,6 @@ private val STORED_KEYS = setOf(
     "backup_reminder_config",
     "autonomous_activity_policy",
     "style_profile",
+    "context_configuration",
     "sponsor_alert_dismissed_at",
 )

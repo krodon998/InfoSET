@@ -16,6 +16,7 @@ enum class ContextLayerKind(val insertionOrder: Int, val retentionPriority: Int)
     CORE_BOND(10, 900),
     USER_PROFILE(20, 700),
     STYLE_PROFILE(30, 680),
+    CUSTOM_PROMPT(35, 820),
     PROJECT_CONTEXT(40, 850),
     LONG_TERM_MEMORY_SUMMARY(50, 550),
     RETRIEVED_EVIDENCE(60, 720),
@@ -65,6 +66,12 @@ data class ContextItem(
     val content: String = contextText(messages),
     val semanticKey: String = contextSemanticKey(content, provenance),
     val sourceTimestamp: Long? = null,
+    val slotId: String? = null,
+    val insertionPoint: ContextInsertionPoint? = null,
+    val mappedRole: ContextSlotRole? = null,
+    val depth: Int = 0,
+    val cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
+    val trimmedFromTokens: Int? = null,
 ) {
     val sourceType get() = provenance.sourceType
     val sourceId get() = provenance.sourceId
@@ -214,6 +221,12 @@ object ContextComposer {
         content: String = contextText(messages),
         semanticKey: String = contextSemanticKey(content, provenance),
         sourceTimestamp: Long? = null,
+        slotId: String? = null,
+        insertionPoint: ContextInsertionPoint? = null,
+        mappedRole: ContextSlotRole? = null,
+        depth: Int = 0,
+        cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
+        trimmedFromTokens: Int? = null,
     ) = ContextItem(
         id = id,
         layer = layer,
@@ -231,6 +244,12 @@ object ContextComposer {
         content = content,
         semanticKey = semanticKey.ifBlank { contextSemanticKey(content, provenance) },
         sourceTimestamp = sourceTimestamp,
+        slotId = slotId,
+        insertionPoint = insertionPoint,
+        mappedRole = mappedRole,
+        depth = depth,
+        cachePolicy = cachePolicy,
+        trimmedFromTokens = trimmedFromTokens,
     )
 
     /** Split persisted history into checkpoint, complete earlier turns, and the active user turn. */

@@ -17,6 +17,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -266,6 +267,7 @@ internal fun ChatMessageCopySheet(
                     MessageDetailRow("本次输入", usage.promptTokens.toString())
                     MessageDetailRow("本次输出", usage.completionTokens.toString())
                     MessageDetailRow("缓存读取", usage.cachedTokens.toString())
+                    MessageDetailRow("未缓存输入", (usage.promptTokens - usage.cachedTokens).coerceAtLeast(0).toString())
                     MessageDetailRow("缓存写入", usage.cacheWriteTokens.toString())
                     MessageDetailRow("推理 Token", usage.reasoningTokens.toString())
                 }
@@ -301,6 +303,9 @@ internal fun ChatMessageCopySheet(
                     if (block.selectionReason.isNotBlank()) {
                         MessageDetailRow("入选原因", block.selectionReason)
                     }
+                    if (block.enabled && block.estimatedTokens > 0) {
+                        MessageDetailRow("关闭此层预计节省", "约 ${block.estimatedTokens} token")
+                    }
                     block.items.forEach { item ->
                         MessageDetailRow(
                             "↳ ${item.contentKind} · #${item.insertionOrder}",
@@ -311,6 +316,38 @@ internal fun ChatMessageCopySheet(
                             },
                         )
                         MessageDetailRow("为什么", item.selectionReason)
+                        item.slotId?.let { MessageDetailRow("Slot", it) }
+                        item.insertionPoint?.let { point ->
+                            MessageDetailRow(
+                                "映射",
+                                listOfNotNull(item.mappedRole, point, item.providerTarget).joinToString(" · "),
+                            )
+                        }
+                        MessageDetailRow("缓存策略", item.cachePolicy)
+                        item.trimmedFromTokens?.let { original ->
+                            MessageDetailRow("预算裁剪", "$original → ${item.estimatedTokens} token")
+                        }
+                        if (item.content.isNotBlank()) {
+                            var contentExpanded by remember(message.id, item.id) { mutableStateOf(false) }
+                            TextButton(onClick = { contentExpanded = !contentExpanded }) {
+                                Text(if (contentExpanded) "收起实际内容" else "查看实际内容")
+                            }
+                            if (contentExpanded) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    SelectionContainer {
+                                        Text(
+                                            item.content,
+                                            modifier = Modifier.padding(12.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         ContextSourceButton(
                             provenance = item.provenance,
                             onOpenChat = { source ->

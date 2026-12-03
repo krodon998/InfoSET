@@ -15,6 +15,7 @@ enum class SettingDestination {
     DADDY_HOME,
     ACTIVITY_JOURNAL,
     AUTONOMOUS_ACTIVITY,
+    CONTEXT_WORKBENCH,
     APPS_SERVICES,
     DISPLAY_BRIGHTNESS,
     OPENING_SCENE,
@@ -87,6 +88,13 @@ object SettingCatalog {
     val entries: List<SettingSearchEntry> = listOf(
         entry("infoos.account", R.string.infoos_settings_account, SettingDestination.ACCOUNT,
             R.string.infoos_settings_account, aliases = setOf("账号", "account")),
+        entry(
+            "aire.context_workbench",
+            R.string.context_workbench_title,
+            SettingDestination.CONTEXT_WORKBENCH,
+            aire,
+            aliases = setOf("上下文编排", "prompt slots", "context layers", "最小上下文", "提示词插槽"),
+        ),
         entry("infoos.personal_info", R.string.infoos_settings_personal_info, SettingDestination.PERSONAL_INFO,
             R.string.infoos_settings_account, aliases = setOf("个人信息", "personal information")),
         entry("infoos.display_name", R.string.infoos_settings_display_name, SettingDestination.PERSONAL_INFO,

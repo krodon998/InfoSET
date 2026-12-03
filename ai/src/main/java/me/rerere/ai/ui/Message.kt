@@ -348,6 +348,13 @@ data class ContextItemSnapshot(
     val relevance: Float? = null,
     val providerTarget: String? = null,
     val provenance: ContextProvenanceSnapshot,
+    val content: String = "",
+    val slotId: String? = null,
+    val insertionPoint: String? = null,
+    val mappedRole: String? = null,
+    val depth: Int = 0,
+    val cachePolicy: String = "FOLLOW_PROVIDER",
+    val trimmedFromTokens: Int? = null,
 )
 
 @Serializable

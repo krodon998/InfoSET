@@ -163,6 +163,7 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.AutonomousActivitySettingsPage
+import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
 import me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferencePage
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
@@ -981,6 +982,10 @@ class RouteActivity : ComponentActivity() {
                                 AutonomousActivitySettingsPage()
                             }
 
+                            entry<Screen.ContextWorkbench> {
+                                ContextWorkbenchPage()
+                            }
+
                             entry<Screen.ActivityJournal> {
                                 ActivityJournalPage()
                             }
@@ -1444,6 +1449,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object AutonomousActivity : Screen
+
+    @Serializable
+    data object ContextWorkbench : Screen
 
     @Serializable
     data object ActivityJournal : Screen

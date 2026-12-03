@@ -11,6 +11,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
@@ -73,6 +74,7 @@ class ChatToolFactory(
     private val skillManager: SkillManager,
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val settingsStore: SettingsStore,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -130,6 +132,7 @@ class ChatToolFactory(
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
             addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
             addAll(buildHabitatMaintenanceTools(crossAppOperationRepository, daddyHome))
+            addAll(buildContextWorkbenchTools(assistant, settingsStore, daddyHome))
             addAll(buildObjectReferenceTools(assistant = assistant, repository = objectReferenceRepository))
             addAll(buildCrossAppOperationTools(assistant = assistant, repository = crossAppOperationRepository))
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
