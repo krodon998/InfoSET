@@ -8,6 +8,14 @@ import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.archive.archiveOrigin
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
+import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import me.rerere.ai.core.MessageRole
@@ -359,6 +367,49 @@ class MessageFtsManagerTest {
         assertTrue(repository.searchMessages("archive").isEmpty())
         assertTrue(repository.searchMessages("earliest").isNotEmpty())
         assertEquals("CHANGED", repository.inspectArchiveRollback(owner, "first"))
+    }
+
+    @Test(timeout = 120_000)
+    fun chatArchiveToolEnforcesGrantsAndReportsThousandRowsOnReplay() = runBlocking {
+        val assistant = Assistant(id = assistantId)
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        val settings = Settings(assistants = listOf(assistant))
+        val insert = archiveBulkInsertTool(assistant, { settings }, repository, home)
+        suspend fun invoke(tool: Tool, args: JsonObject): JsonObject {
+            val response = tool.execute(args).single() as UIMessagePart.Text
+            return Json.parseToJsonElement(response.text).jsonObject
+        }
+        val batch = buildJsonObject {
+            put("source", "fixture")
+            put("conversationId", "historical-window")
+            put("messages", buildJsonArray {
+                for (ordinal in 1000 downTo 1) add(buildJsonObject {
+                    put("sequence", ordinal)
+                    put("role", "user")
+                    put("content", "synthetic row $ordinal")
+                    put("occurredAt", 1_735_689_600_000L)
+                    put("timePrecision", "WINDOW_ANCHOR")
+                    put("sourceTime", "January 2025 window")
+                })
+            })
+        }
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        assertTrue(runCatching { invoke(insert, batch) }.isFailure)
+        assertEquals(0, repository.countConversations())
+        home.grant(DaddyCapability.ARCHIVE_APPEND)
+        val first = invoke(insert, batch)
+        assertEquals(1000, first.getValue("inserted").jsonPrimitive.int)
+        val replay = invoke(insert, batch)
+        assertEquals(0, replay.getValue("inserted").jsonPrimitive.int)
+        assertEquals(1000, replay.getValue("existing").jsonPrimitive.int)
+        val receipt = archiveImportReceiptTool(assistant, repository, home)
+        val lookup = buildJsonObject { put("operationId", first.getValue("operationId")) }
+        assertTrue(runCatching { invoke(receipt, lookup) }.isFailure)
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        assertEquals("UNCHANGED", invoke(receipt, lookup).getValue("rollbackInputState").jsonPrimitive.content)
+        val stored = requireNotNull(repository.getConversationById(Uuid.parse(first.getValue("conversationId").jsonPrimitive.content)))
+        assertEquals((1L..1000L).toList(), stored.currentMessages.map { it.archiveOrigin?.sourceOrder })
+        assertTrue(stored.currentMessages.all { it.archiveOrigin?.sourceTimePrecision == ArchiveTimePrecision.WINDOW_ANCHOR })
     }
 
     private fun archiveConversation(

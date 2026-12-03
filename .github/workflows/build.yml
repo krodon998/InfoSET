@@ -337,7 +337,8 @@ jobs:
                          if case.get("classname", "").endswith(".MessageFtsManagerTest")}
           if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
                   "manualRebuildUsesCanonicalPublicText",
-                  "bulkToolImportsThousandHistoricalMessagesAndKeepsEarlierBatchesInOrder"} <= vault_cases:
+                  "bulkToolImportsThousandHistoricalMessagesAndKeepsEarlierBatchesInOrder",
+                  "chatArchiveToolEnforcesGrantsAndReportsThousandRowsOnReplay"} <= vault_cases:
               raise SystemExit("vault search regression cases were not executed")
 
           export_cases = {case.get("name", "").split("[")[0] for case in cases
@@ -360,7 +361,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 92, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 93, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

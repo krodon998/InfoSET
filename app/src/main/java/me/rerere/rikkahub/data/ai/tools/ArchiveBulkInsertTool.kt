@@ -6,7 +6,7 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -16,7 +16,7 @@ import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
 import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
 import java.util.UUID
 
-internal fun archiveBulkInsertTool(assistant: Assistant, settings: SettingsStore, archive: ConversationRepository, home: DaddyHomeRepository) = Tool(
+internal fun archiveBulkInsertTool(assistant: Assistant, loadSettings: suspend () -> Settings, archive: ConversationRepository, home: DaddyHomeRepository) = Tool(
     name = "archive_bulk_insert",
     description = "Append historical messages to a stable source window. Reuse source and conversationId on subsequent calls. Sequence is the original ordinal within the whole window. occurredAt is epoch milliseconds of the event or best known anchor. Supply sourceTime for DATE, RANGE or WINDOW_ANCHOR. Omit occurredAt for UNKNOWN. Only new source messages are inserted.",
     parameters = {
@@ -49,7 +49,7 @@ internal fun archiveBulkInsertTool(assistant: Assistant, settings: SettingsStore
         val batch = archiveInputWindow(assistant.id, obj.getValue("source").jsonPrimitive.content, window,
             obj["title"]?.jsonPrimitive?.content ?: window,
             Json.decodeFromJsonElement<List<ArchiveInputMessage>>(obj.getValue("messages")), op, now)
-        val bound = batch.bindConfig(settings.awaitLoaded())
+        val bound = batch.bindConfig(loadSettings())
         home.requireCapability(DaddyCapability.ARCHIVE_APPEND)
         val result = archive.appendArchiveToolBatch(bound, op, now)
         listOf(UIMessagePart.Text(buildJsonObject {
