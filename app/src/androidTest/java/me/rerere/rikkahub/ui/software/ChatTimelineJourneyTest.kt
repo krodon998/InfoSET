@@ -513,12 +513,28 @@ class ChatTimelineJourneyTest {
                     try { inst.sendPointerSync(event) } finally { event.recycle() }
                 }
                 compose.waitUntil(5_000) { compose.onAllNodes(hasText("永久删除这条消息？")).fetchSemanticsNodes().isEmpty() }
-                openMenu()
-                compose.onNode(edit).performClick()
-                compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(corrected)
-                compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                val composer = hasTestTag("chat_input")
+                val draft = "还未发送的草稿"
+                compose.onNode(composer, useUnmergedTree = true).performTextReplacement(draft)
+                fun openEditor() {
+                    openMenu()
+                    compose.onNode(edit).performClick()
+                    awaitNode(hasText("编辑消息"))
+                }
+                val editor = hasSetTextAction() and hasText(original.toText())
+                openEditor()
+                compose.onNode(editor).performTextReplacement("取消这次修改")
+                compose.onNode(hasText("取消") and hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
+                awaitNode(bubble)
+                openEditor()
+                val editorBounds = compose.onNode(editor).fetchSemanticsNode().boundsInWindow
+                assertTrue(editorBounds.height > context.resources.displayMetrics.heightPixels * .4f)
+                captureJourneyWindow("chat-message-editor.png")
+                compose.onNode(editor).performTextReplacement(corrected)
+                compose.onNode(hasText("保存") and hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
                 val savedText = hasText(corrected) and hasAnyAncestor(hasTestTag("chat.node.${chat.messageNodes.single().id}"))
                 awaitNode(savedText)
+                compose.onNode(composer and hasText(draft), useUnmergedTree = true).assertExists()
                 val repo = koin.get<ConversationRepository>()
                 compose.waitUntil(10_000) {
                     runBlocking { repo.getConversationById(chat.id) }?.currentMessages?.singleOrNull()?.toText() == corrected
