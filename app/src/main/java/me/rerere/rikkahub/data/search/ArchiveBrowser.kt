@@ -214,6 +214,8 @@ private fun UIMessage.result(
     displayTime = when (provenance.timePrecision) {
         ArchiveTimePrecision.EXACT -> createdAt.toString().replace('T', ' ')
         ArchiveTimePrecision.DATE -> provenance.sourceTime ?: createdAt.date.toString()
+        ArchiveTimePrecision.RANGE -> provenance.sourceTime ?: "日期范围"
+        ArchiveTimePrecision.WINDOW_ANCHOR -> "窗口起点 · " + provenance.sourceTime.orEmpty()
         ArchiveTimePrecision.UNKNOWN -> "time unknown"
     },
     )

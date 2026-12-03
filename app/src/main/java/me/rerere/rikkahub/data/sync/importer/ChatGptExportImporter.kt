@@ -434,7 +434,7 @@ object ChatGptExportImporter : ConversationArchiveImporter {
         ArchiveTimePrecision.DATE -> raw?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             ?.let { LocalDateTime(it.year, it.monthNumber, it.dayOfMonth, 0, 0) }
             ?: UNKNOWN_LOCAL_TIME
-        ArchiveTimePrecision.EXACT -> epochMillis?.let(KotlinInstant::fromEpochMilliseconds)
+        ArchiveTimePrecision.RANGE, ArchiveTimePrecision.WINDOW_ANCHOR, ArchiveTimePrecision.EXACT -> epochMillis?.let(KotlinInstant::fromEpochMilliseconds)
             ?.toLocalDateTime(TimeZone.currentSystemDefault()) ?: UNKNOWN_LOCAL_TIME
         ArchiveTimePrecision.UNKNOWN -> UNKNOWN_LOCAL_TIME
     }

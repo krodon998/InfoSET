@@ -102,6 +102,12 @@ enum class ArchiveTimePrecision {
     @SerialName("exact")
     EXACT,
 
+    @SerialName("window_anchor")
+    WINDOW_ANCHOR,
+
+    @SerialName("range")
+    RANGE,
+
     @SerialName("date")
     DATE,
 

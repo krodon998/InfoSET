@@ -43,6 +43,8 @@ internal fun formatChatTimelineTime(
     val origin = message.archiveOrigin
     return when (origin?.sourceTimePrecision) {
         ArchiveTimePrecision.DATE -> origin.sourceTime ?: message.createdAt.date.toString()
+        ArchiveTimePrecision.RANGE -> origin.sourceTime ?: "日期范围"
+        ArchiveTimePrecision.WINDOW_ANCHOR -> "窗口起点 · " + origin.sourceTime.orEmpty()
         ArchiveTimePrecision.UNKNOWN -> "time unknown"
         ArchiveTimePrecision.EXACT, null -> formatChatTimelineTime(message.createdAt, today)
     }

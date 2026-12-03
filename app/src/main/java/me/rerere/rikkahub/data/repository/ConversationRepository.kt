@@ -469,6 +469,40 @@ class ConversationRepository(
             ArchiveImportMergeResult(newConversations, newMessages, existingMessages)
         }
 
+    /** Chat tools append only missing source IDs. A retry cannot replace edits or move a batch's ownership. */
+    internal suspend fun appendArchiveToolBatch(window: Conversation, operationId: String, now: Long): ArchiveImportMergeResult =
+        database.withTransaction {
+            val existing = getConversationById(window.id)
+            check(existing == null || existing.assistantId == window.assistantId)
+            val known = existing?.messageNodes.orEmpty().mapTo(hashSetOf()) { it.id }
+            val additions = window.messageNodes.filterNot { it.id in known }
+            val merged = when {
+                existing == null -> mergeArchiveImport(listOf(window))
+                additions.isEmpty() -> ArchiveImportMergeResult(0, 0, 0)
+                else -> {
+                    val combined = (existing.messageNodes + additions).sortedWith(
+                        compareBy<MessageNode> { it.messages.firstOrNull()?.archiveOrigin?.sourceOrder ?: Long.MAX_VALUE }
+                            .thenBy { it.id.toString() }
+                    )
+                    updateConversation(existing.copy(
+                        messageNodes = combined,
+                        createAt = minOf(existing.createAt, window.createAt),
+                        updateAt = maxOf(existing.updateAt, window.updateAt),
+                    ))
+                    ArchiveImportMergeResult(0, additions.size, 0)
+                }
+            }
+            val result = merged.copy(existingMessages = window.messageNodes.size - additions.size)
+            database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = operationId, actorId = DADDY_ACTOR_ID, action = "archive_bulk_insert",
+                capability = DaddyCapability.ARCHIVE_APPEND.name, executionSource = "CHAT_TOOL",
+                sourceRef = window.assistantId.toString(), targetRef = window.id.toString(),
+                result = "SUCCEEDED", detail = "inserted=" + result.newMessages + ", existing=" + result.existingMessages,
+                occurredAt = now,
+            ))
+            result
+        }
+
     suspend fun archiveAttachmentUrls(conversationIds: Collection<Uuid>): Map<String, String> {
         val result = linkedMapOf<String, String>()
         conversationIds.forEach { id ->
@@ -987,8 +1021,10 @@ private fun mergeArchiveOrigin(
 
 private fun me.rerere.ai.ui.ArchiveTimePrecision.rank(): Int = when (this) {
     me.rerere.ai.ui.ArchiveTimePrecision.UNKNOWN -> 0
-    me.rerere.ai.ui.ArchiveTimePrecision.DATE -> 1
-    me.rerere.ai.ui.ArchiveTimePrecision.EXACT -> 2
+    me.rerere.ai.ui.ArchiveTimePrecision.WINDOW_ANCHOR -> 1
+    me.rerere.ai.ui.ArchiveTimePrecision.RANGE -> 2
+    me.rerere.ai.ui.ArchiveTimePrecision.DATE -> 3
+    me.rerere.ai.ui.ArchiveTimePrecision.EXACT -> 4
 }
 
 private fun mergeArchiveParts(

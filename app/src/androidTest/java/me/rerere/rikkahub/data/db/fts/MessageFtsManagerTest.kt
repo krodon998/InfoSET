@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.db.fts
 
+import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
+import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.cancel
@@ -298,6 +301,31 @@ class MessageFtsManagerTest {
         assertTrue(runCatching { repository.mergeArchiveImport(listOf(shouldRollback, invalid)) }.isFailure)
         assertEquals(null, repository.getConversationById(shouldRollback.id))
         assertTrue(repository.searchMessages("mustnotpersist").isEmpty())
+    }
+
+    @Test(timeout = 120_000)
+    fun bulkToolImportsThousandHistoricalMessagesAndKeepsEarlierBatchesInOrder() = runBlocking {
+        val owner = Uuid.random()
+        val january2025 = 1_735_689_600_000L
+        val rows = (1L..1000L).map { ordinal ->
+            ArchiveInputMessage(ordinal, "user", "archive row " + ordinal,
+                occurredAt = january2025.takeIf { ordinal % 2L == 0L })
+        }
+        fun window(input: List<ArchiveInputMessage>, batch: String) =
+            archiveInputWindow(owner, "legacy", "source-window", "Original", input, batch, 10L)
+        val first = window(rows.reversed(), "first")
+        assertEquals(1000, repository.appendArchiveToolBatch(first, "first", 10).newMessages)
+        val retry = window(rows, "retry")
+        assertEquals(1000, repository.appendArchiveToolBatch(retry, "retry", 11).existingMessages)
+        val extra = window(listOf(ArchiveInputMessage(0, "assistant", "earliest")), "earlier")
+        assertEquals(1, repository.appendArchiveToolBatch(extra, "earlier", 12).newMessages)
+        val archive = requireNotNull(repository.getConversationById(first.id))
+        val origins = archive.currentMessages.map { requireNotNull(it.archiveOrigin) }
+        assertEquals((0L..1000L).toList(), origins.map { it.sourceOrder })
+        assertEquals(january2025, origins.last().sourceTimeEpochMillis)
+        assertEquals(ArchiveTimePrecision.UNKNOWN, origins[1].sourceTimePrecision)
+        assertEquals(null, origins[1].sourceTimeEpochMillis)
+        assertEquals("first", origins[1].metadata?.get("batch")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
     }
 
     private fun archiveConversation(
