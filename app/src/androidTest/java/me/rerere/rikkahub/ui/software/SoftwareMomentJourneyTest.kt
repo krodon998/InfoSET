@@ -29,7 +29,6 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.ui.pages.software.LocalMomentFiles
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -115,9 +114,14 @@ class SoftwareMomentJourneyTest {
         compose.onNode(hasText("寄信")).performClick()
         awaitText("写信")
         compose.onNode(hasText("写信")).performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
+        compose.onNodeWithContentDescription("标题").performTextInput("合成标题")
+        compose.onNodeWithContentDescription("正文").performTextInput("合成的已寄原文")
         compose.onNode(hasText("装信封")).performClick()
         awaitText("确认寄出")
+        compose.onNodeWithContentDescription("返回编辑").performClick()
+        awaitText("合成的已寄原文")
+        compose.onNode(hasText("装信封")).performClick()
+        awaitText("合成标题")
         check(runBlocking { mailbox.observeSentByUserTo("synthetic-recipient").first() }.isEmpty())
         compose.onNode(hasText("确认寄出")).performClick()
         val sentCard = hasText("已寄给 Aire")

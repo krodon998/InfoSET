@@ -1,5 +1,27 @@
 package me.rerere.rikkahub.ui.pages.mailbox
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.time.LocalDate
+import java.time.ZoneOffset
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -21,7 +43,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
@@ -226,7 +247,7 @@ fun MailboxPage(
             drawerState = drawer,
             gesturesEnabled = drawer.isOpen,
             drawerContent = {
-                ModalDrawerSheet(drawerContainerColor = Infoset.palette.paper) {
+                ModalDrawerSheet(modifier = Modifier.width(minOf(248.dp, LocalConfiguration.current.screenWidthDp.dp * .64f)), drawerContainerColor = Infoset.palette.paper) {
                     if (drawer.currentValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open) {
                         Text(strings.title, Modifier.padding(20.dp), style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
                         NavigationDrawerItem(label = { Text("收信") }, selected = !sending && section == MailboxSection.Ready,
@@ -357,6 +378,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
                     if (letter == null) {
                         IText("正在读取原文…", Infoset.type.bodySmall)
                     } else {
+                        IText(letter.title, Infoset.type.title)
                         IText("收件人 · $recipientLabel", Infoset.type.bodySmall)
                         IText(
                             "寄出 · " + sentLetterTime.format(Instant.ofEpochMilli(letter.writtenAt).atZone(zone)),
@@ -379,61 +401,111 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
 
 @Composable
 private fun WriteFutureLetter(dao: MailboxLetterDAO, recipientId: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val zone = ZoneId.systemDefault()
+    var title by rememberSaveable(recipientId) { mutableStateOf("") }
     var body by rememberSaveable(recipientId) { mutableStateOf("") }
-    var date by rememberSaveable(recipientId) { mutableStateOf(java.time.LocalDate.now(zone).plusDays(1)) }
+    var date by rememberSaveable(recipientId) { mutableStateOf(LocalDate.now(zone).plusDays(1)) }
+    var calendarOpen by rememberSaveable { mutableStateOf(false) }
     var sealing by rememberSaveable(recipientId) { mutableStateOf(false) }
     val recipient = LocalSettings.current.assistants.firstOrNull { it.id.toString() == recipientId }?.name?.ifBlank { "Aire" } ?: "Aire"
     val palette = Infoset.palette
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = { if (!saving) { if (sealing) sealing = false else onDismiss() } }, containerColor = Infoset.palette.paper,
-        title = { IText(if (sealing) "装信封" else "写给" + recipient + "的未来信", Infoset.type.title) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (sealing) {
-                Ornament(Modifier.fillMaxWidth().height(136.dp)) {
-                    val pad = 5.dp.toPx()
-                    envelope(Rect(pad, pad, size.width - pad, size.height - pad), EnvelopeLook(tone = SealTone.Sealed, printed = true),
-                        palette, archivePaper(palette))
-                }
-                IText("收件人 · " + recipient, Infoset.type.body)
-                IText("可拆日期 · " + date, Infoset.type.bodySmall)
-            } else {
-                OutlinedTextField(body, { body = it }, enabled = !saving, label = { Text("正文") })
-                QuietAction("可拆日期 · $date", {
-                    android.app.DatePickerDialog(context, { _, y, m, d -> date = java.time.LocalDate.of(y, m + 1, d) },
-                        date.year, date.monthValue - 1, date.dayOfMonth).apply {
-                        datePicker.minDate = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                    }.show()
-                }, enabled = !saving)
+    val back = { if (!saving) { if (sealing) sealing = false else onDismiss() } }
+    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(palette.base).systemBarsPadding().imePadding().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundBack(back, if (sealing) "返回编辑" else "返回信箱")
+                IText(if (sealing) "装信封" else "写信", Infoset.type.section, Modifier.weight(1f))
+                QuietAction(if (sealing) "确认寄出" else "装信封", {
+                    if (!saving && body.isNotBlank()) {
+                        if (!date.isAfter(LocalDate.now(zone))) {
+                            failed = true
+                            sealing = false
+                        } else if (!sealing) {
+                            sealing = true
+                        } else {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    dao.sendFromUser(body, date.atStartOfDay(zone).toInstant().toEpochMilli(), recipientId, title = title)
+                                    onDismiss()
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    failed = true
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        }
+                    }
+                }, enabled = !saving && body.isNotBlank(), color = palette.accent)
             }
-            IText("寄出后正文和可拆日期固定。", Infoset.type.bodySmall)
-            if (failed) IText("未寄出，请检查日期后重试。", Infoset.type.bodySmall)
-        } },
-        confirmButton = { QuietAction(if (sealing) "确认寄出" else "装信封", {
-            if (!sealing) {
-                sealing = true
-            } else if (!saving) {
-                saving = true
-                val unlock = date.atStartOfDay(zone).toInstant().toEpochMilli()
-                scope.launch {
-                    try {
-                        dao.sendFromUser(body, unlock, recipientId)
-                        onDismiss()
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    } finally {
-                        saving = false
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IText("收件人 · $recipient", Infoset.type.label)
+                if (sealing) {
+                    IText("可拆信日 · $date", Infoset.type.bodySmall)
+                    Ornament(Modifier.fillMaxWidth().height(160.dp)) {
+                        val pad = 5.dp.toPx()
+                        envelope(Rect(pad, pad, size.width - pad, size.height - pad), EnvelopeLook(tone = SealTone.Sealed, printed = true),
+                            palette, archivePaper(palette))
+                    }
+                    if (title.isNotBlank()) IText(title, Infoset.type.title)
+                    IText("寄出后正文和可拆信日固定。", Infoset.type.bodySmall)
+                } else {
+                    QuietAction("可拆信日 · $date", { calendarOpen = true }, color = palette.accent)
+                    Column(Modifier.fillMaxWidth().background(palette.paper).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LetterTextField(title, { title = it }, "标题", singleLine = true)
+                        LetterTextField(body, { body = it }, "正文", singleLine = false)
                     }
                 }
+                if (failed) IText("未寄出，请检查可拆信日后重试。", Infoset.type.bodySmall)
             }
-        }, enabled = !saving && body.isNotBlank()) },
-        dismissButton = { QuietAction(if (sealing) "返回编辑" else "取消", { if (sealing) sealing = false else onDismiss() }, enabled = !saving) },
+        }
+    }
+    if (calendarOpen) {
+        val tomorrow = LocalDate.now(zone).plusDays(1)
+        val allowedDates = remember(tomorrow) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) =
+                    !Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isBefore(tomorrow)
+            }
+        }
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = allowedDates,
+        )
+        DatePickerDialog(
+            onDismissRequest = { calendarOpen = false },
+            colors = DatePickerDefaults.colors(containerColor = palette.paper),
+            confirmButton = {
+                QuietAction("确定日期", {
+                    picker.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+                    failed = false
+                    calendarOpen = false
+                }, enabled = picker.selectedDateMillis?.let(allowedDates::isSelectableDate) == true)
+            },
+            dismissButton = { QuietAction("取消", { calendarOpen = false }) },
+        ) { DatePicker(state = picker, showModeToggle = false, colors = DatePickerDefaults.colors(containerColor = palette.paper)) }
+    }
+}
+
+@Composable
+private fun LetterTextField(value: String, update: (String) -> Unit, label: String, singleLine: Boolean) {
+    val style = if (singleLine) Infoset.type.title else Infoset.type.body
+    BasicTextField(
+        value = value, onValueChange = update, singleLine = singleLine,
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (singleLine) 48.dp else 180.dp)
+            .semantics { contentDescription = label },
+        textStyle = style.copy(color = Infoset.palette.ink),
+        cursorBrush = SolidColor(Infoset.palette.accent),
+        decorationBox = { field -> Box {
+            if (value.isEmpty()) IText(label, style, color = Infoset.palette.ink2)
+            field()
+        } },
     )
 }
 
