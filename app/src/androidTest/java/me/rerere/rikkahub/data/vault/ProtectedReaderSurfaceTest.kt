@@ -1,11 +1,16 @@
 package me.rerere.rikkahub.data.vault
 
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -60,7 +65,24 @@ class ProtectedReaderSurfaceTest {
             compose.waitUntil(5000) { compose.onAllNodesWithText("Fixture revision $version").fetchSemanticsNodes().isNotEmpty() }
         }
         read(1)
-        compose.onNodeWithText("关闭").performClick()
+        compose.onNodeWithText("关闭").assertDoesNotExist()
+        val visibleFrame = compose.runOnIdle {
+            Rect().also { compose.activity.window.decorView.getWindowVisibleDisplayFrame(it) }
+        }
+        val downTime = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val tap = MotionEvent.obtain(
+                downTime, SystemClock.uptimeMillis(), action,
+                visibleFrame.exactCenterX(), visibleFrame.top + 2f, 0,
+            )
+            try {
+                tap.source = InputDevice.SOURCE_TOUCHSCREEN
+                InstrumentationRegistry.getInstrumentation().sendPointerSync(tap)
+            } finally {
+                tap.recycle()
+            }
+        }
+        compose.waitUntil(5000) { !visible.value }
         compose.onNodeWithText("Fixture revision 1").assertDoesNotExist()
         compose.runOnIdle {
             revision++
