@@ -697,11 +697,15 @@ class ChatRequestFactory(
                 modeInjections = turn.settings.modeInjections,
                 lorebooks = turn.settings.lorebooks,
             ).forEach { injection ->
-                val storedSlot = resolvedSlots.firstOrNull { it.id == "prompt-injection:${injection.id}" }
+                val slotId = "prompt-injection:${injection.id}"
+                val hasStoredSlot = turn.settings.contextConfiguration.slots.any { it.id == slotId }
+                val storedSlot = resolvedSlots.firstOrNull { it.id == slotId }
                 val configuredContent = (
                     storedSlot?.content?.takeIf(String::isNotBlank) ?: injection.content
                     ).limitContextSlot(storedSlot?.contentLimitTokens())
-                val configuredEnabled = storedSlot?.enabled ?: true
+                // Once materialized, scope/activation/preset resolution owns whether this source is present.
+                // A legacy source without a stored Slot keeps its existing behaviour until the user saves it.
+                val configuredEnabled = if (hasStoredSlot) storedSlot?.enabled == true else true
                 if (configuredEnabled && configuredContent.isNotBlank()) {
                     add(
                         ContextComposer.item(
