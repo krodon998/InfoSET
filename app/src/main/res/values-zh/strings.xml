@@ -560,6 +560,9 @@
   <string name="prompt_page_edit_lorebook">编辑世界书</string>
   <string name="prompt_page_edit_mode_injection">编辑模式注入</string>
   <string name="prompt_page_empty_hint">点击下方按钮添加</string>
+  <string name="mode_rule_globally_disabled">全局已禁用</string>
+  <string name="mode_rule_global_switch">全局启用此规则</string>
+  <string name="mode_rule_disabled_hint">全局已禁用，可在「管理」中启用。</string>
   <string name="prompt_page_enabled">启用</string>
   <string name="prompt_page_entries_count_format">%d 条目</string>
   <string name="prompt_page_entries_format">条目（%d）</string>

@@ -565,6 +565,9 @@
   <string name="prompt_page_edit_lorebook">Edit Lorebook</string>
   <string name="prompt_page_edit_mode_injection">Edit Mode Injection</string>
   <string name="prompt_page_empty_hint">Click the button below to add</string>
+  <string name="mode_rule_globally_disabled">Globally disabled</string>
+  <string name="mode_rule_global_switch">Enable this rule globally</string>
+  <string name="mode_rule_disabled_hint">Disabled globally. Enable this rule in Manage.</string>
   <string name="prompt_page_enabled">Enabled</string>
   <string name="prompt_page_entries_count_format">%d entries</string>
   <string name="prompt_page_entries_format">Entries (%d)</string>

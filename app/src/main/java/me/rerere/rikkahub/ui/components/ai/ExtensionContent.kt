@@ -62,7 +62,9 @@ fun ModeInjectionsContent(
     ) { injection, shapes ->
         ExtensionListItem(
             title = injection.name.ifBlank { stringResource(R.string.extension_content_unnamed) },
-            checked = selectedIds.contains(injection.id),
+            checked = injection.isActiveFor(selectedIds),
+            enabled = injection.enabled,
+            description = if (injection.enabled) "" else stringResource(R.string.mode_rule_disabled_hint),
             onCheckedChange = { checked -> onToggle(injection.id, checked) },
             shapes = shapes,
             colors = colors,
@@ -188,12 +190,14 @@ private fun ExtensionListItem(
     onCheckedChange: (Boolean) -> Unit,
     shapes: ListItemShapes,
     colors: ListItemColors,
+    enabled: Boolean = true,
     description: String = "",
     // 技能等的描述可能很长，完整内容在管理页看
     descriptionMaxLines: Int = 3,
 ) {
     SegmentedListItem(
         checked = checked,
+        enabled = enabled,
         onCheckedChange = onCheckedChange,
         shapes = shapes,
         colors = colors,
@@ -208,7 +212,7 @@ private fun ExtensionListItem(
         } else null,
         trailingContent = {
             // 整行都能点击切换，开关只用来显示状态
-            Switch(checked = checked, onCheckedChange = null)
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         },
     ) {
         Text(title)

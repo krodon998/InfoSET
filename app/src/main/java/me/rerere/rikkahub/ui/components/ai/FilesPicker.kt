@@ -294,7 +294,7 @@ internal fun FilesPicker(
                     // Extensions (Quick Messages + Prompt Injections + Skills)
                     val activeCount =
                         assistant.quickMessageIds.size +
-                            assistant.modeInjectionIds.size +
+                            settings.modeInjections.count { it.isActiveFor(assistant.modeInjectionIds) } +
                             assistant.lorebookIds.size +
                             assistant.enabledSkills.size
                     SegmentedListItem(

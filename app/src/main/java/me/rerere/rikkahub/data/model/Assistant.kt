@@ -199,7 +199,9 @@ sealed class PromptInjection {
         override val content: String = "",
         override val injectDepth: Int = 4,
         override val role: MessageRole = MessageRole.USER,
-    ) : PromptInjection()
+    ) : PromptInjection() {
+        fun isActiveFor(selectedIds: Set<Uuid>): Boolean = enabled && id in selectedIds
+    }
 
     /**
      * 正则注入 - 基于内容匹配触发（世界书）

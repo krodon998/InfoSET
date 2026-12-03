@@ -354,7 +354,7 @@ private fun ModeInjectionCard(
                     }
                     if (!injection.enabled) {
                         Tag(type = TagType.WARNING) {
-                            Text(stringResource(R.string.prompt_page_disabled))
+                            Text(stringResource(R.string.mode_rule_globally_disabled))
                         }
                     }
                 }
@@ -460,7 +460,7 @@ private fun ModeInjectionEditSheet(
                 )
 
                 FormItem(
-                    label = { Text(stringResource(R.string.prompt_page_enabled)) },
+                    label = { Text(stringResource(R.string.mode_rule_global_switch)) },
                     tail = {
                         Switch(
                             checked = injection.enabled,

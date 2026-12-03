@@ -72,7 +72,7 @@ internal fun collectInjections(
 
     // 1. 获取关联的 ModeInjection
     modeInjections
-        .filter { it.enabled && assistant.modeInjectionIds.contains(it.id) }
+        .filter { it.isActiveFor(assistant.modeInjectionIds) }
         .forEach { injections.add(it) }
 
     // 2. 获取关联的 Lorebook 中被触发的 RegexInjection
