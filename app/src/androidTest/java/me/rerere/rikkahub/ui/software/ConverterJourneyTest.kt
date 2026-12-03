@@ -253,6 +253,8 @@ class ConverterJourneyTest {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val store = GlobalContext.get().get<SettingsStore>()
         val files = GlobalContext.get().get<me.rerere.rikkahub.data.repository.MemoryRepository>()
+        val galaxies = GlobalContext.get().get<me.rerere.rikkahub.data.repository.MemoryGalaxyRepository>()
+        val atoms = GlobalContext.get().get<me.rerere.rikkahub.data.repository.AtomicMemoryRepository>()
         val previous = runBlocking { store.awaitLoaded().assistantId }
         val first = me.rerere.rikkahub.data.model.Assistant(name = "Synthetic A", useGlobalMemory = false)
         val second = me.rerere.rikkahub.data.model.Assistant(name = "Synthetic B", useGlobalMemory = false)
@@ -304,6 +306,16 @@ class ConverterJourneyTest {
                 compose.onNode(axis).performClick()
                 val canvas = hasTestTag("memory.galaxy.canvas")
                 awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
+                awaitNode(hasText("游离星 · 1"))
+                runBlocking {
+                    val owner = first.id.toString()
+                    val atom = atoms.getAtoms(owner).single()
+                    val galaxy = galaxies.create(owner, "Fixture galaxy", owner)
+                    galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                }
+                awaitNode(hasText("星系总览 · 1"))
+                compose.onNode(hasText("Fixture galaxy")).performClick()
+                awaitNode(hasText("全部星系"))
                 compose.onNode(canvas).performTouchInput { click(center) }
                 awaitNode(hasText("打开来源"))
                 compose.onNode(hasText("星系归属", substring = true)).performScrollTo().assertIsDisplayed()
@@ -332,6 +344,7 @@ class ConverterJourneyTest {
             runBlocking {
                 store.update { settings -> settings.copy(assistantId = previous,
                     assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
+                galaxies.deleteAll(first.id.toString())
                 files.deleteFilesOfAssistant(first.id.toString())
                 files.deleteFilesOfAssistant(second.id.toString())
                 files.deleteFile(sharedLibrary, path)
