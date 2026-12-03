@@ -41,6 +41,7 @@ import me.rerere.rikkahub.data.search.SettingsAppLocalSearchStateStore
 import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
+import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
 import me.rerere.workspace.ProotShellRunner
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
@@ -227,5 +228,8 @@ val repositoryModule = module {
 
     single {
         DeepSeekMigrator(get(), get(), get(), get())
+    }
+    single {
+        ChatGptExportMigrator(get(), get(), get(), get())
     }
 }

@@ -6,6 +6,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.FilesRepository
@@ -32,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.file.Files
+import kotlinx.datetime.LocalDateTime
 import kotlin.uuid.Uuid
 
 @RunWith(AndroidJUnit4::class)
@@ -237,6 +240,96 @@ class MessageFtsManagerTest {
         repository.rebuildAllIndexes { current, total -> progress.add(current to total) }
         assertEquals(listOf(1 to 1), progress)
         assertSearchBoundary(fixture)
+    }
+
+    @Test(timeout = 90_000)
+    fun archiveImportIsIdempotentSearchableNavigableOrderedAndAtomic() = runBlocking {
+        val earlier = archiveConversation(
+            sourceConversationId = "chatgpt-window-earlier",
+            sourceNodeId = "node-earlier",
+            sourceMessageId = "message-earlier",
+            text = "archivecanaryearlier",
+            epochMillis = 1_704_067_200_000L,
+            sourceOrder = 1,
+        )
+        val later = archiveConversation(
+            sourceConversationId = "chatgpt-window-later",
+            sourceNodeId = "node-later",
+            sourceMessageId = "message-later",
+            text = "archivecanarylater",
+            epochMillis = 1_704_153_600_000L,
+            sourceOrder = 2,
+        )
+
+        val first = repository.mergeArchiveImport(listOf(earlier, later))
+        assertEquals(2, first.newConversations)
+        assertEquals(2, first.newMessages)
+        assertEquals(0, first.existingMessages)
+
+        val repeated = repository.mergeArchiveImport(listOf(earlier, later))
+        assertEquals(0, repeated.newConversations)
+        assertEquals(0, repeated.newMessages)
+        assertEquals(2, repeated.existingMessages)
+        val searchHit = repository.searchMessages("archivecanarylater").single()
+        assertEquals(later.id.toString(), searchHit.conversationId)
+
+        val timeline = repository.browseArchive(ArchiveBrowseKind.MESSAGE)
+            .filter { it.provenance.source == "chatgpt" }
+        assertEquals(listOf("message-later", "message-earlier"), timeline.map { it.provenance.sourceMessageId })
+        val target = timeline.first().target
+        assertEquals("chatgpt-window-later", target.provenance.conversation)
+        assertEquals("node-later", target.provenance.sourceNodeId)
+        assertEquals("message-later", target.provenance.sourceMessageId)
+        assertEquals(later.id.toString(), target.localConversationId)
+        assertEquals(later.messageNodes.single().currentMessage.id.toString(), target.localMessageId)
+
+        val shouldRollback = archiveConversation(
+            sourceConversationId = "chatgpt-window-rollback",
+            sourceNodeId = "node-rollback",
+            sourceMessageId = "message-rollback",
+            text = "mustnotpersist",
+            epochMillis = 1_704_240_000_000L,
+            sourceOrder = 3,
+        )
+        val invalid = conversation("invalid", UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Image("data:image/png;base64,AA==")),
+        ))
+        assertTrue(runCatching { repository.mergeArchiveImport(listOf(shouldRollback, invalid)) }.isFailure)
+        assertEquals(null, repository.getConversationById(shouldRollback.id))
+        assertTrue(repository.searchMessages("mustnotpersist").isEmpty())
+    }
+
+    private fun archiveConversation(
+        sourceConversationId: String,
+        sourceNodeId: String,
+        sourceMessageId: String,
+        text: String,
+        epochMillis: Long,
+        sourceOrder: Long,
+    ): Conversation {
+        val message = UIMessage.user(text).copy(
+            createdAt = LocalDateTime(2024, 1, sourceOrder.toInt(), 0, 0),
+            annotations = listOf(
+                UIMessageAnnotation.ArchiveOrigin(
+                    source = "chatgpt",
+                    sourceConversationId = sourceConversationId,
+                    sourceConversationTitle = sourceConversationId,
+                    sourceNodeId = sourceNodeId,
+                    sourceMessageId = sourceMessageId,
+                    sourceOrder = sourceOrder,
+                    sourceTime = "2024-01-0${sourceOrder}T00:00:00Z",
+                    sourceTimeEpochMillis = epochMillis,
+                    sourceTimePrecision = ArchiveTimePrecision.EXACT,
+                    frontend = "ChatGPT",
+                )
+            ),
+        )
+        return Conversation(
+            assistantId = assistantId,
+            title = sourceConversationId,
+            messageNodes = listOf(MessageNode.of(message)),
+        )
     }
 
     private fun conversation(title: String, vararg messages: UIMessage) = Conversation(

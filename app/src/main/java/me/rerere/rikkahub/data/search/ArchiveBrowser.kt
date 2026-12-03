@@ -8,6 +8,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
+import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.rikkahub.data.archive.ArchiveMessageTarget
+import me.rerere.rikkahub.data.archive.ArchiveProvenance
+import me.rerere.rikkahub.data.archive.archiveProvenance
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.model.Conversation
 
@@ -31,6 +35,9 @@ data class ArchiveBrowseResult(
     val branchIndex: Int = 0,
     val branchCount: Int = 1,
     val selectedBranch: Boolean = true,
+    val provenance: ArchiveProvenance,
+    val target: ArchiveMessageTarget,
+    val displayTime: String,
 )
 
 private val URL_REGEX = Regex("""https?://[^\s<>()\[\]{}]+""", RegexOption.IGNORE_CASE)
@@ -167,7 +174,11 @@ fun Conversation.projectArchive(
     }
 }.distinctBy { result ->
     listOf(result.conversationId, result.messageId, result.partId.orEmpty(), result.preview)
-}.sortedByDescending(ArchiveBrowseResult::createdAt)
+}.sortedWith(
+    compareByDescending<ArchiveBrowseResult> { it.provenance.messageTimeEpochMillis != null }
+        .thenByDescending { it.provenance.messageTimeEpochMillis ?: Long.MIN_VALUE }
+        .thenByDescending { it.provenance.sourceOrder }
+)
 
 private fun UIMessage.result(
     conversation: Conversation,
@@ -178,7 +189,9 @@ private fun UIMessage.result(
     branchIndex: Int,
     branchCount: Int,
     selectedBranch: Boolean,
-) = ArchiveBrowseResult(
+) : ArchiveBrowseResult {
+    val provenance = archiveProvenance(conversation.id.toString())
+    return ArchiveBrowseResult(
     kind = kind,
     conversationId = conversation.id.toString(),
     nodeId = nodeId,
@@ -190,7 +203,19 @@ private fun UIMessage.result(
     branchIndex = branchIndex,
     branchCount = branchCount,
     selectedBranch = selectedBranch,
-)
+    provenance = provenance,
+    target = ArchiveMessageTarget(
+        provenance = provenance,
+        localConversationId = conversation.id.toString(),
+        localMessageId = id.toString(),
+    ),
+    displayTime = when (provenance.timePrecision) {
+        ArchiveTimePrecision.EXACT -> createdAt.toString().replace('T', ' ')
+        ArchiveTimePrecision.DATE -> provenance.sourceTime ?: createdAt.date.toString()
+        ArchiveTimePrecision.UNKNOWN -> "time unknown"
+    },
+    )
+}
 
 private fun UIMessage.archivePreview(): String {
     val text = parts.filterIsInstance<UIMessagePart.Text>()

@@ -5,6 +5,9 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toJavaLocalDateTime
+import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.archive.archiveOrigin
 
 internal const val CHAT_TIME_SEPARATOR_GAP_MINUTES = 5L
 
@@ -30,5 +33,17 @@ internal fun formatChatTimelineTime(
         date == today.minusDays(1) -> "昨天 $clock"
         date.year == today.year -> time.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
         else -> time.format(DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm"))
+    }
+}
+
+internal fun formatChatTimelineTime(
+    message: UIMessage,
+    today: LocalDate = LocalDate.now(),
+): String {
+    val origin = message.archiveOrigin
+    return when (origin?.sourceTimePrecision) {
+        ArchiveTimePrecision.DATE -> origin.sourceTime ?: message.createdAt.date.toString()
+        ArchiveTimePrecision.UNKNOWN -> "time unknown"
+        ArchiveTimePrecision.EXACT, null -> formatChatTimelineTime(message.createdAt, today)
     }
 }

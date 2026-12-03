@@ -1983,6 +1983,15 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_terminal_mounts_unavailable">已挂载的文件夹不可用：%1$s。请在工作区设置中修复或移除它们。</string>
   <string name="workspace_terminal_start_failed">无法启动终端</string>
   <string name="backup_page_import_from_deepseek">从 DeepSeek 导入</string>
+  <string name="backup_page_import_from_chatgpt">导入 ChatGPT 数据导出</string>
+  <string name="backup_page_import_chatgpt_desc">直接选择官方完整 ZIP。InfoSET 会自动找到 conversations.json，先预览，再只向原文档案增量补入新窗口、消息、分支和附件。</string>
+  <string name="backup_page_import_chatgpt_preview_title">ChatGPT 数据导出</string>
+  <string name="backup_page_import_chatgpt_preview_summary">发现：\n• %1$d 个窗口\n• %2$d 条消息\n• %3$d 个附件\n\n异常：\n• %4$d 条消息没有精确时间</string>
+  <string name="backup_page_import_chatgpt_confirm">确认导入</string>
+  <string name="backup_page_import_chatgpt_complete">ChatGPT 数据导出</string>
+  <string name="backup_page_import_chatgpt_result_summary">发现：\n• %1$d 个窗口\n• %2$d 条消息\n• %3$d 个附件\n\n本次新增：\n• %4$d 个窗口\n• %5$d 条消息\n• %6$d 个附件\n\n已存在：\n• %7$d 条消息\n\n异常：\n• %8$d 个附件缺失\n• %9$d 条消息没有精确时间</string>
+  <string name="backup_page_import_chatgpt_details">查看详情</string>
+  <string name="backup_page_import_chatgpt_details_summary">跳过已存在消息：%1$d\n复用已存在附件：%2$d\n原附件未包含／未恢复：%3$d\n仅日期或时间未知消息：%4$d</string>
   <string name="backup_page_import_deepseek_desc">仅将 DeepSeek 导出 ZIP 中每个聊天的当前分支导入当前助手，包括思考过程和附件。已存在的会话会跳过。</string>
   <string name="backup_page_import_deepseek_read_error">无法读取 DeepSeek 导出文件</string>
   <string name="backup_page_import_deepseek_complete">DeepSeek 导入完成</string>
