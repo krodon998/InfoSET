@@ -26,6 +26,7 @@ import me.rerere.ai.ui.infoSetQuestionnaireMemoryCandidateText
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.ai.prompts.MemoryConsolidationConversation
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
+import me.rerere.rikkahub.data.ai.prompts.buildMemoryOrganizationPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
@@ -183,7 +184,7 @@ class MemoryConsolidator(
             .withinTranscriptBudget()
         val files = memoryRepository.getFiles(memoryId)
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
-        if (batches.isEmpty() && (!fullReview || files.isEmpty())) return null
+        if (batches.isEmpty() && !fullReview) return null
 
         val legacySelection = settings.consolidationModel(
             batches.firstOrNull()?.conversation,
@@ -241,12 +242,12 @@ class MemoryConsolidator(
             conversationId = batches.firstOrNull()?.conversation?.id,
         )
         suspend fun runStage(operation: ModelOperation, systemPrompt: String, input: String,
-            tools: List<me.rerere.ai.core.Tool>): AgentEvent.Finished {
+            tools: List<me.rerere.ai.core.Tool>, batchIndex: Int = 0): AgentEvent.Finished {
             var routedStepIndex = 0
             var routedPrepared: RuntimePreparedModelStep? = null
 
             suspend fun prepareRoutedStep(): RuntimePreparedModelStep {
-                val taskId = "$runtimeRunKey:${operation.name}:$routedStepIndex"
+                val taskId = "$runtimeRunKey:${operation.name}:$batchIndex:$routedStepIndex"
                 return runtimeModelExecutor.prepareStep(
                     taskId = taskId,
                     operation = operation,
@@ -322,16 +323,22 @@ class MemoryConsolidator(
             .filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
                 it.sourceKind != "MARKDOWN" && (fullReview || it.id in changed ||
                 it.sourceRef in chatSourcesByMessageId.values) }
-        val organized = if (atoms.isEmpty() && !fullReview) emptyList() else runStage(
-            ModelOperation.MEMORY_ORGANIZE,
-            buildMemoryConsolidationPrompt(true) + "\nUse the supplied atoms as evidence. Organize durable facts into concise readable memory paragraphs. Keep atom IDs and source references. Read before editing existing files.",
-            buildMemoryConsolidationInput(files, emptyList()) + "\n" +
-                atoms.sortedByDescending { it.updatedAt }.take(160).joinToString("\n") {
-                    "${it.id} [${it.sourceRef.orEmpty()}] ${it.statement}"
-                },
-            buildMemoryTools(memoryRepository, memoryId) +
-                buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, allowStructureChanges = false),
-        ).message.getTools()
+        if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
+        val groups = atoms.sortedBy { it.id }.chunked(40).ifEmpty {
+            if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
+        }
+        val organizationTools = buildMemoryTools(memoryRepository, memoryId) +
+            buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, allowStructureChanges = false)
+        val organized = groups.flatMapIndexed { index, group ->
+            val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
+            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] ${it.statement}" }
+            runStage(
+                ModelOperation.MEMORY_ORGANIZE,
+                buildMemoryOrganizationPrompt(fullReview),
+                buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
+                organizationTools, batchIndex = index,
+            ).message.getTools()
+        }
 
         // 生成中途失败会抛出，走不到这里：进度不推进，下次连同新的轮次一起重试
         val advanced = batches.filter { batch ->
