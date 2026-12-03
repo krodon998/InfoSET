@@ -56,6 +56,12 @@ interface DaddyHomeDAO {
     )
     suspend fun archiveImportReceipt(id: String, actorId: String, owner: String): ActorAuditEventEntity?
 
+    @Query(
+        "SELECT detail FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +
+            "AND source_ref = :owner AND action = 'archive_batch_baseline' AND execution_source = 'CHAT_TOOL'"
+    )
+    suspend fun archiveBatchBaseline(id: String, actorId: String, owner: String): String?
+
     @Query("SELECT * FROM actor_audit_event WHERE actor_id = :actorId ORDER BY occurred_at DESC LIMIT :limit")
     fun observeRecentAudit(actorId: String, limit: Int = 100): Flow<List<ActorAuditEventEntity>>
 

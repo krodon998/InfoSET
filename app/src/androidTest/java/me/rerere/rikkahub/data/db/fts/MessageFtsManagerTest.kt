@@ -4,6 +4,7 @@ import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
 import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
+import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.archive.archiveOrigin
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -339,6 +340,25 @@ class MessageFtsManagerTest {
         assertEquals(ArchiveTimePrecision.UNKNOWN, origins[1].sourceTimePrecision)
         assertEquals(null, origins[1].sourceTimeEpochMillis)
         assertEquals("first", origins[1].metadata?.get("batch")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
+        assertEquals("NO_ADDITIONS", repository.inspectArchiveRollback(owner, "retry"))
+        assertEquals("NOT_FOUND", repository.inspectArchiveRollback(Uuid.random(), "first"))
+        database.close()
+        open()
+        assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
+        val baseline = requireNotNull(repository.archiveBatchBaseline(owner, "first"))
+        val editedNode = archive.messageNodes.last()
+        val edited = archive.copy(messageNodes = archive.messageNodes.dropLast(1) + editedNode.copy(
+            messages = listOf(editedNode.currentMessage.copy(parts = listOf(UIMessagePart.Text("later edit")))),
+        ))
+        assertTrue(runCatching { edited.withoutUnchangedArchiveBatch("first", baseline) }.isFailure)
+        assertTrue(runCatching { manuallyHidden.withoutUnchangedArchiveBatch("first", baseline) }.isFailure)
+        val removed = archive.withoutUnchangedArchiveBatch("first", baseline)
+        repository.updateConversation(removed)
+        assertEquals(extra.currentMessages, repository.getConversationById(first.id)?.currentMessages)
+        assertTrue(repository.searchMessages("archive").isEmpty())
+        assertTrue(repository.searchMessages("earliest").isNotEmpty())
+        assertEquals("CHANGED", repository.inspectArchiveRollback(owner, "first"))
     }
 
     private fun archiveConversation(

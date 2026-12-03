@@ -49,6 +49,8 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
+import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
+import me.rerere.rikkahub.data.archive.archiveBatchNodes
 import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
@@ -472,6 +474,23 @@ class ConversationRepository(
     internal suspend fun archiveImportReceipt(assistantId: Uuid, operationId: String) =
         database.daddyHomeDao().archiveImportReceipt(operationId, DADDY_ACTOR_ID, assistantId.toString())
 
+    internal suspend fun archiveBatchBaseline(assistantId: Uuid, batchId: String): ArchiveBatchBaseline? =
+        database.daddyHomeDao().archiveBatchBaseline("baseline/$batchId", DADDY_ACTOR_ID, assistantId.toString())
+            ?.let { JsonInstant.decodeFromString<ArchiveBatchBaseline>(it) }
+
+    internal suspend fun inspectArchiveRollback(assistantId: Uuid, batchId: String): String = database.withTransaction {
+        val receipt = archiveImportReceipt(assistantId, batchId)?.takeIf { it.action == "archive_bulk_insert" }
+            ?: return@withTransaction "NOT_FOUND"
+        val baseline = archiveBatchBaseline(assistantId, batchId) ?: return@withTransaction "LEGACY_NO_BASELINE"
+        val window = getConversationById(Uuid.parse(requireNotNull(receipt.targetRef)))
+            ?.takeIf { it.assistantId == assistantId } ?: return@withTransaction "WINDOW_MISSING"
+        when {
+            baseline != ArchiveBatchBaseline.capture(window.archiveBatchNodes(batchId)) -> "CHANGED"
+            baseline.count == 0 -> "NO_ADDITIONS"
+            else -> "UNCHANGED"
+        }
+    }
+
     /** Chat tools append only missing source IDs. A retry cannot replace edits or move a batch's ownership. */
     internal suspend fun appendArchiveToolBatch(window: Conversation, operationId: String, now: Long): ArchiveImportMergeResult =
         database.withTransaction {
@@ -495,6 +514,16 @@ class ConversationRepository(
                     ArchiveImportMergeResult(0, additions.size, 0)
                 }
             }
+            // Hash the persisted projection, whose vault sealing and serialization also apply on readback.
+            val snapshot = requireNotNull(getConversationById(window.id)).archiveBatchNodes(operationId)
+            check(snapshot.size == additions.size)
+            database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = "baseline/$operationId", actorId = DADDY_ACTOR_ID, action = "archive_batch_baseline",
+                capability = DaddyCapability.ARCHIVE_APPEND.name, executionSource = "CHAT_TOOL",
+                sourceRef = window.assistantId.toString(), targetRef = window.id.toString(),
+                result = "SUCCEEDED", detail = JsonInstant.encodeToString(ArchiveBatchBaseline.capture(snapshot)),
+                occurredAt = now,
+            ))
             val result = merged.copy(existingMessages = window.messageNodes.size - additions.size)
             database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
                 id = operationId, actorId = DADDY_ACTOR_ID, action = "archive_bulk_insert",

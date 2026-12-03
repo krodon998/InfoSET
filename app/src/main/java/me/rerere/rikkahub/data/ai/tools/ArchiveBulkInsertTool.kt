@@ -90,6 +90,9 @@ internal fun archiveImportReceiptTool(
                 put("operationId", receipt.id)
                 put("actor", receipt.actorId)
                 put("source", receipt.executionSource)
+                if (receipt.action == "archive_bulk_insert") {
+                    put("rollbackInputState", archive.inspectArchiveRollback(assistant.id, id))
+                }
                 put("action", receipt.action)
                 if (receipt.action == "archive_bulk_insert") put("conversationId", receipt.targetRef)
                 else put("batchId", receipt.targetRef)
