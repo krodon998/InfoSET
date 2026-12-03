@@ -383,6 +383,10 @@ class ChatTimelineJourneyTest {
                 val reply = hasText("Original: seven blue umbrellas rest by the pool.")
                 awaitNode(reply)
                 compose.onNode(reply).performTouchInput { doubleClick() }
+                compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
+                compose.onNode(hasText("原始结构")).performClick()
+                compose.onNode(hasText("复制 JSON")).assertIsDisplayed()
+                compose.onNode(hasText("调用详情")).performClick()
                 awaitNode(hasText("本轮上下文"))
                 val decisions = hasTestTag("context.resolutions.RETRIEVED_EVIDENCE")
                 compose.onNode(decisions).performScrollTo().performClick()

@@ -169,7 +169,7 @@ fun infoSetQuestionnaireNotice(questionnaire: InfoSetQuestionnaire): UIMessagePa
     questionnaire.validate()
     return UIMessagePart.Notice(
         title = "选择",
-        text = questionnaire.modelFacingText(),
+        text = "问卷已正式发送（${questionnaire.id}），等待作答。\n" + questionnaire.modelFacingText(),
         metadata = questionnaireMetadata(
             questionnaireId = questionnaire.id,
             phase = INFOSET_QUESTIONNAIRE_PHASE_PROMPT,

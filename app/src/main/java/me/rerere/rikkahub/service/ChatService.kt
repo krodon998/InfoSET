@@ -43,6 +43,8 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice
 import me.rerere.ai.ui.infoSetQuestionnaireNotice
+import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.infoSetTapNotice
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.ai.ui.isPermanentlyDeleted
@@ -729,6 +731,10 @@ class ChatService(
 
                 val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
                 val processedContent = queued.parts.replaceUserRegexes(assistant)
+                val event = processedContent.singleOrNull() as? UIMessagePart.Notice
+                if (event != null && session.state.value.currentMessages.hasQuestionnaireEvent(event)) {
+                    return@launchGenerationJob
+                }
 
                 // 添加消息到列表
                 val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
@@ -815,6 +821,16 @@ class ChatService(
         }
         session.setJob(job)
         return job
+    }
+
+    private fun List<UIMessage>.hasQuestionnaireEvent(notice: UIMessagePart.Notice): Boolean {
+        val promptId = notice.infoSetQuestionnaireOrNull()?.id
+        val answerId = notice.infoSetQuestionnaireAnswerOrNull()?.questionnaireId
+        if (promptId == null && answerId == null) return false
+        return asSequence().flatMap { it.parts.asSequence() }.filterIsInstance<UIMessagePart.Notice>().any {
+            (promptId != null && it.infoSetQuestionnaireOrNull()?.id == promptId) ||
+                (answerId != null && it.infoSetQuestionnaireAnswerOrNull()?.questionnaireId == answerId)
+        }
     }
 
     private fun List<UIMessagePart.Notice>.toNoticeNode() =

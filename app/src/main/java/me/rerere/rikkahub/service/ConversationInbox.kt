@@ -83,7 +83,7 @@ class ConversationInbox {
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
     ) {
-        if (parts.isEmptyInputMessage()) {
+        if (parts.isEmptyInputMessage() && parts.none { it is UIMessagePart.Notice }) {
             reply?.complete(null)
             return
         }

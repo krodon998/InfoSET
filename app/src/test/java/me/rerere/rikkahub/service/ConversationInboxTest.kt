@@ -23,6 +23,24 @@ class ConversationInboxTest {
     private fun notice(name: String) = UIMessagePart.Notice(title = name, text = "<notice>$name</notice>")
 
     @Test
+    fun `structured questionnaire events survive the input queue with their response policy`() {
+        val inbox = ConversationInbox()
+        val form = me.rerere.ai.ui.createInfoSetQuestionnaire(
+            "Aire", "隐", me.rerere.ai.ui.InfoSetQuestionnaireType.FREE_TEXT, "你想做什么？")
+        val prompt = me.rerere.ai.ui.infoSetQuestionnaireNotice(form)
+        val answer = me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice(form,
+            me.rerere.ai.ui.createInfoSetQuestionnaireAnswer(form, "隐", freeText = "画画"))
+        inbox.enqueue(listOf(prompt), answer = false)
+        inbox.enqueue(listOf(answer), answer = true)
+        val posted = requireNotNull(inbox.nextMessage())
+        assertEquals(listOf(prompt), posted.parts)
+        assertFalse(posted.answer)
+        val submitted = requireNotNull(inbox.nextMessage())
+        assertEquals(listOf(answer), submitted.parts)
+        assertTrue(submitted.answer)
+    }
+
+    @Test
     fun `editing a voice message preserves its reply observer and queue position`() {
         val queue = ConversationInbox()
         val reply = CompletableDeferred<String?>()

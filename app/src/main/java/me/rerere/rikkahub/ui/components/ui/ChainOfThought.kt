@@ -83,7 +83,7 @@ fun <T> ChainOfThought(
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(horizontal = 10.dp, vertical = 2.dp)
                 .animateContentSize(
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
                 ),
@@ -134,7 +134,7 @@ fun <T> ChainOfThought(
                                 steps.size - collapsedVisibleCount
                             )
                         },
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -340,7 +340,7 @@ private class ChainOfThoughtScopeImpl(
                             Modifier
                         }
                     )
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -428,7 +428,7 @@ private class ChainOfThoughtScopeImpl(
                                 )
                             }
                         }
-                        .padding(start = 32.dp, top = 4.dp, bottom = 8.dp)
+                        .padding(start = 32.dp, top = 2.dp, bottom = 4.dp)
                 ) {
                     content()
                 }

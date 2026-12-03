@@ -69,17 +69,19 @@ internal enum class SetAxis(val label: String) {
 internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis) -> Unit, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 980.dp
-        val show = primary && !(selected == SetAxis.CHAT && WindowInsets.ime.getBottom(LocalDensity.current) > 0)
-        Row(Modifier.fillMaxSize()) {
-            if (wide && show) SoftwareVisualHost {
-                AxisRail(selected, select, wide = true)
-
+        if (primary && !wide && selected == SetAxis.CHAT) {
+            // The composer and the tab rail share one bottom inset throughout the IME animation.
+            val railInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = 68.dp))
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(railInsets))) { content() }
+            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                Box(Modifier.align(Alignment.BottomCenter)) { SoftwareVisualHost { AxisRail(selected, select, wide = false) } }
             }
-            Column(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-                if (!wide && show) SoftwareVisualHost {
-                    AxisRail(selected, select, wide = false)
-
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                if (wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = true) }
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) { content() }
+                    if (!wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = false) }
                 }
             }
         }

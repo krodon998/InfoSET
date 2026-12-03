@@ -108,8 +108,10 @@ fun ChatQuestionnaireDraftCard(
 ) {
     val handler = LocalChatQuestionnaireHandler.current
     val alreadyCommitted = handler?.promptFor?.invoke(questionnaire.id) != null
-    var commitRequested by remember(questionnaire.id) { mutableStateOf(false) }
-    val locked = alreadyCommitted || commitRequested
+    if (alreadyCommitted) {
+        Text("问卷已正式发送", modifier = modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium)
+        return
+    }
     var question by rememberSaveable(questionnaire.id) { mutableStateOf(questionnaire.question) }
     var optionLabels by rememberSaveable(questionnaire.id) {
         mutableStateOf(questionnaire.options.map { it.label })
@@ -142,7 +144,6 @@ fun ChatQuestionnaireDraftCard(
             OutlinedTextField(
                 value = question,
                 onValueChange = { question = it },
-                enabled = !locked,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("题目") },
                 minLines = 2,
@@ -158,7 +159,6 @@ fun ChatQuestionnaireDraftCard(
                         onValueChange = { next ->
                             optionLabels = optionLabels.toMutableList().also { it[index] = next }
                         },
-                        enabled = !locked,
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("选项 " + (index + 1)) },
                         singleLine = true,
@@ -179,20 +179,11 @@ fun ChatQuestionnaireDraftCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (locked) {
-                    Text("已正式发送", style = MaterialTheme.typography.labelMedium)
-                } else {
-                    Button(
-                        enabled = handler?.onCommitDraft != null && revised != null,
-                        onClick = {
-                            revised?.let { value ->
-                                commitRequested = true
-                                handler?.onCommitDraft?.invoke(value)
-                            }
-                        },
-                    ) {
-                        Text("正式发送")
-                    }
+                Button(
+                    enabled = handler?.onCommitDraft != null && revised != null,
+                    onClick = { revised?.let { handler?.onCommitDraft?.invoke(it) } },
+                ) {
+                    Text("正式发送")
                 }
             }
         }
@@ -205,10 +196,7 @@ fun ChatQuestionnaireCard(
     modifier: Modifier = Modifier,
 ) {
     val handler = LocalChatQuestionnaireHandler.current
-    var locallySubmitted by remember(questionnaire.id) {
-        mutableStateOf(handler?.answerFor?.invoke(questionnaire.id))
-    }
-    val submittedAnswer = locallySubmitted
+    val submittedAnswer = handler?.answerFor?.invoke(questionnaire.id)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -239,7 +227,6 @@ fun ChatQuestionnaireCard(
                     submissionEnabled = handler != null,
                     onSubmit = { answer ->
                         handler?.onSubmit?.invoke(questionnaire, answer)
-                        locallySubmitted = answer
                     },
                 )
             }

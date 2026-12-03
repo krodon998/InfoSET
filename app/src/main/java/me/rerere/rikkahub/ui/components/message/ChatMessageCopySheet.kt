@@ -1,14 +1,5 @@
 package me.rerere.rikkahub.ui.components.message
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,13 +18,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,8 +52,6 @@ import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
-import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.utils.writeClipboardText
 import java.util.Locale
 
@@ -104,9 +92,11 @@ internal fun ChatMessageCopySheet(
     var error by remember(message.id, target) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var showRawStructure by remember(message.id, target) { mutableStateOf(false) }
+    var rawTab by rememberSaveable(message.id.toString()) { mutableStateOf(false) }
+    val originalScroll = rememberScrollState()
+    val callScroll = rememberScrollState()
+    val rawScroll = rememberScrollState()
     val paper = LocalSoftwareSurface.current
-    val animateDetails = paper && !systemReducedMotion()
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -144,8 +134,16 @@ internal fun ChatMessageCopySheet(
                 }
             }
 
+            if (showDetails) {
+                androidx.compose.material3.PrimaryTabRow(selectedTabIndex = if (rawTab) 1 else 0) {
+                    listOf("调用详情", "原始结构").forEachIndexed { index, title ->
+                        androidx.compose.material3.Tab(selected = rawTab == (index == 1),
+                            onClick = { rawTab = index == 1 }, text = { Text(title) })
+                    }
+                }
+            }
             Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(if (!showDetails) originalScroll else if (rawTab) rawScroll else callScroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) content@{
                 if (!showDetails) {
@@ -205,6 +203,13 @@ internal fun ChatMessageCopySheet(
                     return@content
                 }
                 val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
+                if (rawTab) {
+                    TextButton(onClick = { context.writeClipboardText(details.rawJson) }) { Text("复制 JSON") }
+                    SelectionContainer {
+                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                    }
+                    return@content
+                }
                 Text("调用详情", style = MaterialTheme.typography.titleMedium)
                 MessageDetailRow("消息 ID", details.messageId)
                 MessageDetailRow("角色", details.role)
@@ -307,38 +312,6 @@ internal fun ChatMessageCopySheet(
                             val sent = if (decision.retainedInRequest) "入选本轮" else "随后被预算裁剪"
                             MessageDetailRow("裁决原因", "${decision.reason} · $sent · 预计节省 ${decision.savedTokens} token")
                         }
-                    }
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("原始结构", style = MaterialTheme.typography.titleMedium)
-                    Row {
-                        TextButton(onClick = { context.writeClipboardText(details.rawJson) }) { Text("复制 JSON") }
-                        TextButton(onClick = { showRawStructure = !showRawStructure }) {
-                            Text(if (showRawStructure) "收起" else "展开")
-                        }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = showRawStructure,
-                    enter = if (animateDetails) expandVertically(tween(InfosetMotion.SHORT, easing = InfosetMotion.Out), expandFrom = Alignment.Top) +
-                        fadeIn(tween(InfosetMotion.MICRO)) else EnterTransition.None,
-                    exit = if (animateDetails) shrinkVertically(tween(InfosetMotion.MICRO, easing = InfosetMotion.In), shrinkTowards = Alignment.Top) +
-                        fadeOut(tween(InfosetMotion.MICRO)) else ExitTransition.None,
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = details.rawJson,
-                            modifier = if (paper) Modifier.fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.small)
-                                .padding(12.dp) else Modifier,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        )
                     }
                 }
             }
