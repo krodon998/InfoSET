@@ -595,7 +595,23 @@ class ConverterJourneyTest {
             shell("input keyevent KEYCODE_BACK")
             awaitNode(axis("home"))
             compose.onNode(axis("memory")).performClick()
-            awaitNode(hasTestTag("memory.galaxy.overview"))
+            val map = hasTestTag("memory.galaxy.overview")
+            val settingsGear = hasTestTag("memory.galaxy.settings")
+            val managementBack = hasTestTag("memory.management.back")
+            awaitNode(map)
+            val fullMapBounds = compose.onNode(map).fetchSemanticsNode().boundsInRoot
+            fun checkMapReturn(action: () -> Unit) {
+                compose.onNode(settingsGear).performClick()
+                awaitNode(managementBack)
+                action()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(managementBack).fetchSemanticsNodes().isEmpty() &&
+                        compose.onAllNodes(map).fetchSemanticsNodes().singleOrNull()?.boundsInRoot == fullMapBounds
+                }
+            }
+            checkMapReturn { compose.onNode(managementBack).performClick() }
+            checkMapReturn { back() }
+            checkMapReturn { compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).performClick() }
             compose.onNode(axis("home")).assertDoesNotExist()
             back()
             awaitNode(hasTestTag("software.timeline"))

@@ -379,31 +379,6 @@ private fun ArmillaryInstrument(
         val cx = width * .5f
         val cy = height * .5f
         val span = minOf(width, height)
-        fun interpolate(start: androidx.compose.ui.unit.Dp, end: androidx.compose.ui.unit.Dp) =
-            start + (end - start) * progress
-        val cardWidth = minOf(112.dp, width * .28f)
-        // The whole 48 dp planet touch target stays inside the two label columns.
-        val availableRadius = (cx - cardWidth - 24.dp).coerceAtLeast(0.dp)
-        val concentricRadius = minOf(span * .38f, availableRadius)
-        val expandedRadius = minOf(span * .212f, availableRadius)
-        fun radius(ring: Int) = interpolate(
-            concentricRadius * ((.14f + ring * .08f) / .38f),
-            expandedRadius * ((.17f + ring * .014f) / .212f),
-        )
-        fun centerY(ring: Int) = interpolate(cy, height * (.15f + ring * .23f))
-        fun radiusY(ring: Int) = radius(ring) * cos(1.22173f * progress)
-        val accent = Infoset.palette.accent
-        val faint = Infoset.palette.lineFaint
-        Canvas(Modifier.fillMaxSize()) {
-            drawLine(faint, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
-            for (ring in 0..3) {
-                val rx = radius(ring).toPx()
-                val ry = radiusY(ring).toPx()
-                val y = centerY(ring).toPx()
-                drawOval(ink, Offset(center.x - rx, y - ry), Size(rx * 2, ry * 2), style = Stroke(1.dp.toPx()))
-            }
-            drawCircle(accent, 3.dp.toPx(), Offset(center.x, interpolate(cy, height * .04f).toPx()))
-        }
         val nodes = listOf(
             OrbitNode("星核 / Daddy Home", "星核", 0, -.72f, true, projection.core) { open(Screen.DaddyHome) },
             OrbitNode("设置 / Runtime", "运行", 0, .82f, false, projection.runtime) { open(Screen.Setting) },
@@ -416,6 +391,48 @@ private fun ArmillaryInstrument(
             OrbitNode("万象", "总导航", 3, 1.65f, true, "当前") { setExpanded(true) },
         )
         val (leftNodes, rightNodes) = nodes.partition { it.left }
+        val sideWidth = minOf(112.dp, width * .28f)
+        val gutterRadius = (cx - sideWidth - 24.dp).coerceAtLeast(0.dp)
+        val upperLeft = leftNodes.count { it.ring < 2 }
+        val upperRight = rightNodes.count { it.ring < 2 }
+        val upperRows = maxOf(upperLeft, upperRight)
+        val lowerRows = maxOf(leftNodes.size - upperLeft, rightNodes.size - upperRight)
+        val rowHeight = (height * .12f).coerceIn(58.dp, 78.dp)
+        val bankRadius = minOf(span * .38f, (height - rowHeight * (upperRows + lowerRows)) * .5f - 24.dp)
+        val useBanks = bankRadius > gutterRadius
+        val outer = if (useBanks) bankRadius else minOf(span * .38f, gutterRadius)
+        val compactY = if (useBanks) cy + rowHeight * ((upperRows - lowerRows) * .5f) else cy
+        // First tuck the circles between the side columns, then spread the rings and labels.
+        val tuck = if (useBanks) (progress / .4f).coerceIn(0f, 1f) else 0f
+        val spread = if (useBanks) ((progress - .4f) / .6f).coerceIn(0f, 1f) else progress
+        val compactWidth = if (useBanks) minOf(180.dp, width * .46f) else sideWidth
+        val cardWidth = compactWidth + (sideWidth - compactWidth) * tuck
+        val tuckedRadius = outer + (minOf(outer, gutterRadius) - outer) * tuck
+        val expandedRadius = minOf(span * .212f, gutterRadius)
+        fun radius(ring: Int): androidx.compose.ui.unit.Dp {
+            val compact = tuckedRadius * when (ring) {
+                0 -> .26f
+                1 -> .48f
+                2 -> .74f
+                else -> 1f
+            }
+            val separated = expandedRadius * ((.17f + ring * .014f) / .212f)
+            return compact + (separated - compact) * spread
+        }
+        fun centerY(ring: Int) = compactY + (height * (.15f + ring * .23f) - compactY) * spread
+        fun radiusY(ring: Int) = radius(ring) * cos(1.22173f * progress)
+        val accent = Infoset.palette.accent
+        val faint = Infoset.palette.lineFaint
+        Canvas(Modifier.fillMaxSize()) {
+            drawLine(faint, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+            for (ring in 0..3) {
+                val rx = radius(ring).toPx()
+                val ry = radiusY(ring).toPx()
+                val y = centerY(ring).toPx()
+                drawOval(ink, Offset(center.x - rx, y - ry), Size(rx * 2, ry * 2), style = Stroke(1.dp.toPx()))
+            }
+            drawCircle(accent, 3.dp.toPx(), Offset(center.x, (compactY + (height * .04f - compactY) * spread).toPx()))
+        }
         val palette = Infoset.palette
         for ((index, node) in nodes.withIndex()) {
             val ring = node.ring
@@ -429,8 +446,17 @@ private fun ArmillaryInstrument(
                 else -> accent
             }
             val side = if (node.left) leftNodes else rightNodes
-            val slotHeight = height / side.size
-            val labelY = slotHeight * side.indexOf(node)
+            val indexOnSide = side.indexOf(node)
+            val expandedSlot = height / side.size
+            val sideY = expandedSlot * indexOnSide
+            val upperCount = if (node.left) upperLeft else upperRight
+            val bankY = if (node.ring < 2) {
+                compactY - outer - 24.dp - rowHeight * (upperCount - indexOnSide)
+            } else {
+                compactY + outer + 24.dp + rowHeight * (indexOnSide - upperCount)
+            }
+            val slotHeight = if (useBanks) rowHeight + (expandedSlot - rowHeight) * spread else expandedSlot
+            val labelY = if (useBanks) bankY + (sideY - bankY) * spread else sideY
             val labelX = if (node.left) 0.dp else width - cardWidth
             val endX = if (node.left) cardWidth else labelX
             Canvas(Modifier.fillMaxSize()) {

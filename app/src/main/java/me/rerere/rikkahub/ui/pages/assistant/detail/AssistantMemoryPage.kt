@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -78,7 +79,6 @@ import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
-import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ItemAction
@@ -133,7 +133,12 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState { MemoryTab.entries.size }
     val scope = rememberCoroutineScope()
-    val overview = pagerState.currentPage == MemoryTab.OVERVIEW.ordinal
+    // Keep the tabs (and their click coroutine) mounted until the pager has landed.
+    val overview = pagerState.settledPage == MemoryTab.OVERVIEW.ordinal
+    val returnToMap: () -> Unit = {
+        scope.launch { pagerState.scrollToPage(MemoryTab.OVERVIEW.ordinal) }
+    }
+    BackHandler(enabled = !overview, onBack = returnToMap)
 
     Scaffold(
         topBar = {
@@ -142,7 +147,9 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                     Text(stringResource(R.string.memory_universe_title))
                 },
                 navigationIcon = {
-                    BackButton()
+                    SoftwareVisualHost {
+                        RoundBack(returnToMap, stringResource(R.string.back), Modifier.testTag("memory.management.back"))
+                    }
                 },
                 actions = {
                     if (MemoryTab.entries[pagerState.currentPage] == MemoryTab.FILES) {
