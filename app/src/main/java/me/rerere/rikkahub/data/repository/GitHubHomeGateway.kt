@@ -55,6 +55,22 @@ class GitHubHomeGateway(
     private val homeRepository: DaddyHomeRepository,
     private val workspaceRepository: WorkspaceRepository,
 ) {
+    suspend fun memoryBinding(): GitHubRepositoryBindingEntity {
+        val account = accountManager.requireCredential()
+        return requireNotNull(homeRepository.findRepositoryBinding(account.accountId, "krodon998", "Aire-memory")) {
+            "请在星核绑定当前 GitHub 账号的 krodon998/Aire-memory 仓库"
+        }
+    }
+
+    suspend fun resolveRevision(bindingId: String, branch: String): String {
+        val binding = requireBinding(bindingId)
+        homeRepository.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, binding.scope)
+        return auditedRequest("GITHUB_REVISION_READ", DaddyCapability.GITHUB_REPOSITORY_READ,
+            binding, "GET", "${apiUrl(binding)}/commits/${encode(branch)}") { body ->
+            JsonInstant.parseToJsonElement(body).jsonObject.getValue("sha").toString().trim('"')
+        }
+    }
+
     suspend fun inspectRepository(bindingId: String): GitHubRepositorySnapshot {
         val binding = requireBinding(bindingId)
         val scope = binding.scope
@@ -295,6 +311,7 @@ class GitHubHomeGateway(
         decode: (String) -> T,
     ): T {
         val credential = accountManager.requireCredential()
+        check(credential.accountId == binding.accountId) { "GitHub 账号与仓库绑定不一致" }
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "${credential.tokenType} ${credential.accessToken}")

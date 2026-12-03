@@ -75,6 +75,7 @@ class ChatToolFactory(
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val settingsStore: SettingsStore,
+    private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -126,6 +127,7 @@ class ChatToolFactory(
                     )
                 )
             }
+            add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             addAll(questionnaireTools)
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))

@@ -115,6 +115,7 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            github = get(),
             daddyHome = get(),
             context = get(),
             memoryRepository = get(),
