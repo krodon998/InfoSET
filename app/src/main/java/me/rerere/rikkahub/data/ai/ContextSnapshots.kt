@@ -45,7 +45,10 @@ internal fun CompiledContext.toSnapshots(providerMappings: Map<String, String>):
                     relevance = item.relevance,
                     providerTarget = providerMappings[item.id],
                     provenance = item.provenance.toSnapshot(),
-                    content = item.content,
+                    // Canonical Archive raw text is opened through provenance instead of copied
+                    // into every assistant message snapshot. Rules/summaries/runtime Slot bodies
+                    // may be snapshotted so historical prompt configuration stays inspectable.
+                    content = item.content.takeUnless { item.contentKind == ContextContentKind.RAW }.orEmpty(),
                     slotId = item.slotId,
                     insertionPoint = item.insertionPoint?.name,
                     mappedRole = item.mappedRole?.name,
