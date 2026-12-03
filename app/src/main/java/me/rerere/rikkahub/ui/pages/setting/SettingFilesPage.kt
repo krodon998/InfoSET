@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -416,7 +417,7 @@ private fun FileItem(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(FileItemCorner),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.medium else RoundedCornerShape(FileItemCorner),
         color = CustomColors.listItemColors.containerColor,
     ) {
         Column {
@@ -426,7 +427,7 @@ private fun FileItem(
                     .aspectRatio(4f / 3f)
                     .padding(FileItemPreviewInset)
                     // 预览图内缩一圈，圆角跟着减小，和卡片外沿保持同心
-                    .clip(RoundedCornerShape(FileItemCorner - FileItemPreviewInset))
+                    .clip(if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(FileItemCorner - FileItemPreviewInset))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 if (file.mimeType.startsWith("image/")) {
@@ -443,7 +444,7 @@ private fun FileItem(
                             .size(64.dp)
                             .background(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = MaterialShapes.Cookie9Sided.toShape(),
+                                shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else MaterialShapes.Cookie9Sided.toShape(),
                             ),
                         contentAlignment = Alignment.Center
                     ) {

@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.data.archive
 
 import kotlinx.serialization.Serializable
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
 
 /**
  * Stable origin metadata for one message in the future unified timeline.
@@ -18,6 +23,16 @@ data class ArchiveProvenance(
     val frontend: String,
     val sourceMessageId: String?,
     val sourceOrder: Long,
+    val sourceNodeId: String? = null,
+    val sourceParentNodeId: String? = null,
+    val sourceChildNodeIds: List<String> = emptyList(),
+    val sourceBranchIds: List<String> = emptyList(),
+    val timePrecision: ArchiveTimePrecision = if (messageTimeEpochMillis == null) {
+        ArchiveTimePrecision.UNKNOWN
+    } else {
+        ArchiveTimePrecision.EXACT
+    },
+    val sourceTime: String? = null,
 )
 
 /** A stable target used when the unified timeline opens the original conversation. */
@@ -27,3 +42,41 @@ data class ArchiveMessageTarget(
     val localConversationId: String?,
     val localMessageId: String?,
 )
+
+val UIMessage.archiveOrigin: UIMessageAnnotation.ArchiveOrigin?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.ArchiveOrigin>().lastOrNull()
+
+fun UIMessage.archiveProvenance(localConversationId: String): ArchiveProvenance {
+    val origin = archiveOrigin
+    return if (origin == null) {
+        ArchiveProvenance(
+            source = "infoset",
+            conversation = localConversationId,
+            messageTimeEpochMillis = createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds(),
+            branch = null,
+            model = modelSnapshot?.displayName,
+            frontend = "InfoSET",
+            sourceMessageId = id.toString(),
+            sourceOrder = 0,
+            timePrecision = ArchiveTimePrecision.EXACT,
+            sourceTime = createdAt.toString(),
+        )
+    } else {
+        ArchiveProvenance(
+            source = origin.source,
+            conversation = origin.sourceConversationId,
+            messageTimeEpochMillis = origin.sourceTimeEpochMillis,
+            branch = origin.sourceBranchIds.singleOrNull(),
+            model = origin.model,
+            frontend = origin.frontend,
+            sourceMessageId = origin.sourceMessageId,
+            sourceOrder = origin.sourceOrder,
+            sourceNodeId = origin.sourceNodeId,
+            sourceParentNodeId = origin.sourceParentNodeId,
+            sourceChildNodeIds = origin.sourceChildNodeIds,
+            sourceBranchIds = origin.sourceBranchIds,
+            timePrecision = origin.sourceTimePrecision,
+            sourceTime = origin.sourceTime,
+        )
+    }
+}

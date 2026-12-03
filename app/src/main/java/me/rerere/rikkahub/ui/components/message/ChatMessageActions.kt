@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -307,6 +312,7 @@ internal fun ChatMessageContextMenu(
     onRegenerate: () -> Unit,
     onReply: () -> Unit,
     onReact: () -> Unit,
+    onMultiSelect: () -> Unit,
     onTranslate: (() -> Unit)?,
     onEdit: () -> Unit,
     onFork: () -> Unit,
@@ -354,17 +360,19 @@ internal fun ChatMessageContextMenu(
         }
     }
 
+    val paper = LocalSoftwareSurface.current
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
             modifier = Modifier.width(300.dp),
+            border = if (paper) BorderStroke(.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 8.dp,
+            tonalElevation = if (paper) 0.dp else 8.dp,
         ) {
-            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -389,8 +397,10 @@ internal fun ChatMessageContextMenu(
                         onRegenerate,
                     )
                 }
+                if (paper) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
                 ListAction(HugeIcons.Smile, "回应", onClick = onReact)
+                ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
                 if (onTranslate != null) {
                     ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
                 }

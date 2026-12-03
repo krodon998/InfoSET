@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +19,8 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -151,7 +156,11 @@ private fun ModelPoolSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheet = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -161,12 +170,18 @@ private fun ModelPoolSheet(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+            LazyColumn(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates")) {
                 options.forEach { (provider, model, ref) ->
                     item("candidate:${provider.id}:${model.id}") {
                         val checked = ref in selected
                         val runtimeStatus = availability.status(provider)
                         ListItem(
+                            modifier = Modifier.toggleable(
+                                value = checked,
+                                enabled = checked || runtimeStatus.ready,
+                                role = Role.Checkbox,
+                                onValueChange = { value -> selected = if (value) selected + ref else selected - ref },
+                            ),
                             headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
                             supportingContent = {
                                 Text(buildString {
@@ -185,9 +200,7 @@ private fun ModelPoolSheet(
                                     // An unavailable candidate cannot be newly authorized here, while
                                     // an already-selected one remains removable from the frozen policy.
                                     enabled = checked || runtimeStatus.ready,
-                                    onCheckedChange = { value ->
-                                        selected = if (value) selected + ref else selected - ref
-                                    },
+                                    onCheckedChange = null,
                                 )
                             },
                         )

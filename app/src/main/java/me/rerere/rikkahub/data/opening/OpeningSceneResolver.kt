@@ -9,69 +9,79 @@ enum class OpeningMode { RANDOM, FIXED, AI, REAL_WEATHER }
 @Serializable
 data class OpeningChoice(val id: String, val mode: OpeningMode = OpeningMode.RANDOM)
 
-@Serializable
-data class OpeningPreferences(
-    val scene: OpeningChoice = OpeningChoice("lodge"),
-    val weather: OpeningChoice = OpeningChoice("sunbreak"),
-    val trace: OpeningChoice = OpeningChoice("draft"),
-)
-
 object OpeningOptions {
-    val scenes = mapOf("lodge" to "跨山溪的廊屋", "tide" to "潮汐观测站", "coast" to "海边小别墅",
-        "duplex" to "双层小公寓", "villa" to "泳池别墅", "garden" to "池塘花园", "studio" to "阁楼工作间",
-        "glass" to "临水温室", "train" to "夜车卧铺", "roof" to "旧城屋顶厨房")
-    val weather = mapOf("sunbreak" to "雨后晨光", "sunshower" to "太阳雨", "downpour" to "昏暗大雨",
-        "thunder" to "雷雨", "dawn" to "晨光", "dusk" to "暮光", "gale" to "乌云大风",
-        "snowdawn" to "大雪初晨", "snownight" to "雪夜")
-    val traces = mapOf("draft" to "摊开的设计稿", "notes" to "写了一半的手记", "scraps" to "散开的废纸")
+    val weather = mapOf("clear" to "晴", "after_rain" to "雨后晴", "downpour" to "大雨", "snow" to "大雪")
+    val times = mapOf("day" to "白日", "dusk" to "黄昏", "night" to "夜晚")
 }
 
-data class OpeningSuggestion(val scene: String? = null, val weather: String? = null, val trace: String? = null)
+data class OpeningSuggestion(val scene: String? = null, val weather: String? = null, val timeOfDay: String? = null)
 
 /** Providers expose already authorized, cached snapshots. Null means no current result. */
 fun interface OpeningAiSource { fun current(): OpeningSuggestion? }
 
 fun interface OpeningWeatherSource { fun current(): OpeningWeatherObservation? }
 
-enum class OpeningSky { CLEARING_AFTER_RAIN, SUNSHOWER, HEAVY_RAIN, THUNDERSTORM, SUNRISE, SUNSET, HIGH_WIND, SNOW, OTHER }
+enum class OpeningSky { CLEAR, CLEARING_AFTER_RAIN, SUNSHOWER, HEAVY_RAIN, THUNDERSTORM, SUNRISE, SUNSET, HIGH_WIND, SNOW, OTHER }
 
-data class OpeningWeatherObservation(val sky: OpeningSky, val isNight: Boolean = false)
+data class OpeningWeatherObservation(val sky: OpeningSky, val isNight: Boolean = false, val isDusk: Boolean = false)
 
-fun OpeningWeatherObservation.toOpeningWeatherId(): String? = when (sky) {
-    OpeningSky.CLEARING_AFTER_RAIN -> "sunbreak"
-    OpeningSky.SUNSHOWER -> "sunshower"
-    OpeningSky.HEAVY_RAIN -> "downpour"
-    OpeningSky.THUNDERSTORM -> "thunder"
-    OpeningSky.SUNRISE -> "dawn"
-    OpeningSky.SUNSET -> "dusk"
-    OpeningSky.HIGH_WIND -> "gale"
-    OpeningSky.SNOW -> if (isNight) "snownight" else "snowdawn"
-    OpeningSky.OTHER -> null
+fun OpeningWeatherObservation.environment(): OpeningEnvironment? {
+    val time = when {
+        isDusk -> "dusk"
+        isNight -> "night"
+        else -> "day"
+    }
+    return when (sky) {
+        OpeningSky.CLEAR -> OpeningEnvironment.find("clear", time)
+        OpeningSky.CLEARING_AFTER_RAIN -> OpeningEnvironment.find("after_rain", time)
+        OpeningSky.HEAVY_RAIN, OpeningSky.THUNDERSTORM -> OpeningEnvironment.DOWNPOUR_NIGHT
+        OpeningSky.SUNRISE -> OpeningEnvironment.CLEAR_DAY
+        OpeningSky.SUNSET -> OpeningEnvironment.CLEAR_DUSK
+        OpeningSky.SNOW -> OpeningEnvironment.find("snow", time)
+        OpeningSky.SUNSHOWER, OpeningSky.HIGH_WIND, OpeningSky.OTHER -> null
+    }
 }
 
 enum class OpeningSource { FIXED, RANDOM, AI, REAL_WEATHER, FALLBACK }
 
 data class OpeningSceneConfig(
-    val scene: String, val weather: String, val trace: String,
-    val sceneSource: OpeningSource, val weatherSource: OpeningSource, val traceSource: OpeningSource,
-) : java.io.Serializable
+    val scene: String, val environment: OpeningEnvironment,
+    val sceneSource: OpeningSource, val weatherSource: OpeningSource,
+) : java.io.Serializable {
+    val weather get() = environment.weather
+    val timeOfDay get() = environment.timeOfDay
+}
 
 class OpeningSceneResolver(
+    val catalog: OpeningMapCatalog,
     private val ai: OpeningAiSource? = null,
     private val weather: OpeningWeatherSource? = null,
     private val random: Random = Random.Default,
 ) {
     fun resolve(prefs: OpeningPreferences): OpeningSceneConfig {
-        val suggestion = if (listOf(prefs.scene, prefs.weather, prefs.trace).any { it.mode == OpeningMode.AI }) {
+        val suggestion = if (OpeningMode.AI in listOf(prefs.scene.mode, prefs.environmentMode)) {
             available { ai?.current() }
         } else null
-        val observed = if (prefs.weather.mode == OpeningMode.REAL_WEATHER) {
-            available { weather?.current()?.toOpeningWeatherId() }
-        } else null
-        val scene = select(prefs.scene, OpeningOptions.scenes, suggestion?.scene)
-        val climate = select(prefs.weather, OpeningOptions.weather, suggestion?.weather, observed)
-        val trace = select(prefs.trace, OpeningOptions.traces, suggestion?.trace)
-        return OpeningSceneConfig(scene.first, climate.first, trace.first, scene.second, climate.second, trace.second)
+        val preferred = catalog.preferred(prefs.scene.id)
+        val scene = when (prefs.scene.mode) {
+            OpeningMode.RANDOM -> catalog.maps.random(random) to OpeningSource.RANDOM
+            OpeningMode.FIXED -> preferred to if (preferred.id == prefs.scene.id) OpeningSource.FIXED else OpeningSource.FALLBACK
+            OpeningMode.AI -> catalog.maps.firstOrNull { it.id == suggestion?.scene }?.let { it to OpeningSource.AI }
+                ?: (preferred to OpeningSource.FALLBACK)
+            OpeningMode.REAL_WEATHER -> preferred to OpeningSource.FALLBACK
+        }
+        val map = scene.first
+        val backup = map.fit(prefs.environment)
+        val climate = when (prefs.environmentMode) {
+            OpeningMode.RANDOM -> map.environments.random(random) to OpeningSource.RANDOM
+            OpeningMode.FIXED -> backup to OpeningSource.FIXED
+            OpeningMode.AI -> OpeningEnvironment.find(suggestion?.weather, suggestion?.timeOfDay) to OpeningSource.AI
+            OpeningMode.REAL_WEATHER -> available { weather?.current()?.environment() } to OpeningSource.REAL_WEATHER
+        }
+        val candidate = climate.first
+        val resolved = if (candidate != null && candidate in map.environments) candidate to climate.second
+            else backup to OpeningSource.FALLBACK
+        return OpeningSceneConfig(map.id, resolved.first, scene.second, resolved.second)
     }
 
     private fun <T> available(read: () -> T?): T? = try {
@@ -82,14 +92,4 @@ class OpeningSceneResolver(
         null
     }
 
-    private fun select(choice: OpeningChoice, options: Map<String, String>, suggestion: String?, observation: String? = null): Pair<String, OpeningSource> {
-        val (id, source) = when (choice.mode) {
-            OpeningMode.RANDOM -> return options.keys.random(random) to OpeningSource.RANDOM
-            OpeningMode.FIXED -> choice.id to OpeningSource.FIXED
-            OpeningMode.AI -> suggestion to OpeningSource.AI
-            OpeningMode.REAL_WEATHER -> observation to OpeningSource.REAL_WEATHER
-        }
-        return if (id != null && id in options) id to source
-        else (choice.id.takeIf { it in options } ?: options.keys.first()) to OpeningSource.FALLBACK
-    }
 }

@@ -63,80 +63,40 @@ const smooth = (x) => {
   },
   pi = Math.PI,
   TAU = pi * 2;
-const places = {
-  lodge: "跨山溪的廊屋",
-  tide: "潮汐观测站",
-  coast: "海边小别墅",
-  duplex: "双层小公寓",
-  villa: "泳池别墅",
-  garden: "池塘花园",
-  studio: "阁楼工作间",
-  glass: "临水温室",
-  train: "夜车卧铺",
-  roof: "旧城屋顶厨房",
-};
-const climates = {
-  sunbreak: ["太阳雨刚停的低晨光", "#597c89", "#f4dbab", 1.08, 0, 0, 0.26],
-  sunshower: ["太阳雨", "#6799ad", "#f7d8a0", 1.16, 0.37, 0, 0.3],
-  downpour: ["昏暗大雨", "#1d303c", "#79898a", 0.69, 1, 0, 0.59],
-  thunder: ["雷雨", "#1f273a", "#72768d", 0.65, 0.88, 0, 0.78],
-  dawn: ["晨光", "#8296a2", "#ffdfae", 1.17, 0, 0, 0.16],
-  dusk: ["暮光", "#5e5977", "#edaf93", 0.96, 0, 0, 0.22],
-  gale: ["乌云大风", "#414f5a", "#9ba4a0", 0.83, 0, 0, 1],
-  snowdawn: ["大雪初晨", "#91a6b7", "#e2dfd2", 1.1, 0, 0.89, 0.48],
-  snownight: ["雪夜", "#152038", "#677b98", 0.66, 0, 0.67, 0.39],
-};
-const traces = {
-  draft: "摊开的设计稿",
-  notes: "写了一半的手记",
-  scraps: "散开的废纸",
-};
-const allowed = (options, key) => Object.hasOwn(options, key);
-const pick = (choices) => choices[Math.floor(Math.random() * choices.length)];
-const previousSceneKey = "infoset.last-opening-scene";
-let previousScene;
-try {
-  if (!nativeHost) previousScene = localStorage.getItem(previousSceneKey);
-} catch {}
+const places = Object.fromEntries(Object.entries(window.openingMaps).map(([id, map]) => [id, map.name]));
+const mapEnvironments = Object.fromEntries(Object.entries(window.openingMaps).map(([id, map]) =>
+  [id, map.environments.map(([weather, timeOfDay]) => ({ weather, timeOfDay }))]));
+const weatherNames = { clear: "晴", after_rain: "雨后晴", downpour: "大雨", snow: "大雪" };
+const timeNames = { day: "白日", dusk: "黄昏", night: "夜晚" };
+const pick = choices => choices[Math.floor(Math.random() * choices.length)];
+const published = id => Object.hasOwn(places, id);
 
-function chooseGift(input = {}) {
-  const moods = {
-    quiet: ["lodge", "sunbreak"],
-    curious: ["glass", "sunshower"],
-    homesick: ["studio", "dusk"],
-    wandering: ["train", "snownight"],
-  };
-  const holidays = {
-    春节: ["roof", "dawn"],
-    中秋: ["garden", "dusk"],
-    圣诞节: ["duplex", "snownight"],
-  };
-  const themed =
-    (allowed(holidays, input.holiday) && holidays[input.holiday]) ||
-    (allowed(moods, input.mood) && moods[input.mood]);
-  const scene = params.get("scene") || input.scene,
-    weather = params.get("weather") || input.weather || input.realWeather,
-    trace = params.get("trace") || input.trace;
-  return {
-    scene: allowed(places, scene)
-      ? scene
-      : themed?.[0] || pick(Object.keys(places).filter((key) => key !== previousScene)),
-    weather: allowed(climates, weather)
-      ? weather
-      : themed?.[1] || pick(Object.keys(climates)),
-    trace: allowed(traces, trace) ? trace : pick(Object.keys(traces)),
-  };
+function matchingEnvironment(scene, weather, timeOfDay) {
+  return mapEnvironments[scene].find(e => e.weather === weather && e.timeOfDay === timeOfDay);
 }
-// The native host supplies a fully resolved config. Studio-only choices stay in the preview.
+function fitEnvironment(scene, weather, timeOfDay) {
+  return matchingEnvironment(scene, weather, timeOfDay) || mapEnvironments[scene].find(e => e.weather === weather) ||
+    mapEnvironments[scene][0];
+}
+function editEnvironment(scene, current, key, value) {
+  const next = { ...current, [key]: value };
+  return matchingEnvironment(scene, next.weather, next.timeOfDay) ||
+    mapEnvironments[scene].find(e => e[key] === value) || current;
+}
+function chooseGift(input = {}) {
+  const requested = params.get("scene") || input.scene;
+  const scene = published(requested) ? requested : pick(Object.keys(places));
+  const weather = params.get("weather") || input.weather || input.realWeather;
+  const time = params.get("timeOfDay") || input.timeOfDay;
+  const env = weather ? fitEnvironment(scene, weather, time) :
+    mapEnvironments[scene].find(e => e.timeOfDay === time) || pick(mapEnvironments[scene]);
+  return { scene, ...env };
+}
+const nativeScene = published(params.get("scene")) ? params.get("scene") : Object.keys(places)[0];
 let gift = nativeHost
-    ? { scene: params.get("scene"), weather: params.get("weather"), trace: params.get("trace") }
+    ? { scene: nativeScene, ...fitEnvironment(nativeScene, params.get("weather"), params.get("timeOfDay")) }
     : chooseGift(window.INFOSET_GIFT),
-  place = gift.scene,
-  weather = gift.weather,
-  sky = climates[weather];
-try {
-  if (!nativeHost) localStorage.setItem(previousSceneKey, place);
-} catch {}
+  place = gift.scene;
 let seed = 30611;
 function random() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -367,7 +327,8 @@ let worldYaw = 0,
   shot = null,
   stage = null,
   loadId = 0;
-const image = new Image();
+const inspectView = { zoom: 1, left: 0, top: 0 };
+
 const seeds = Array.from({ length: 185 }, () => [
   random(),
   random(),
@@ -900,12 +861,11 @@ function focusPass(source, clock, transfer) {
 const ORBIT_FRACTIONS = [-1, 0, 1, 2, 3, 4].map((n) => (0.4 + 0.3 * 2 ** n) / 5.2);
 const HOME_NODES = [
   // ring, angle (deg), gold — same order and values as SoftwareHomePage.kt homeNodes()
-  [4, -140, false],
-  [4, -40, false],
-  [4, 150, false],
-  [4, 30, false],
-  [5, 128, false],
-  [5, 52, true],
+  [4, -118, false],
+  [5, -38, true],
+  [3, 147, false],
+  [1, 22, false],
+  [2, -155, false],
 ];
 const REST_SPIN = 0.44,
   REST_BINARY = 0.62;
@@ -1542,19 +1502,19 @@ function frame(ms) {
       w: W,
       h: H,
       d: D,
+      inspectView,
       azimuth: yaw + 0.53 + worldYaw * world,
       elevation: pitch - 0.44 + worldPitch * world,
-      clock:
-        clock +
-        (phase === "landing" && route === "face" && !reduce
-          ? (ms - entry) / 1000
-          : 0),
+      clock,
+      environment: route === "face" && !reduce && t >= 1
+        ? -Math.max(.00001, (ms-entry)/1000 - 1.45) : clock,
       world,
       solid,
       ghost,
       point: route === "point",
     });
     pen.drawImage(frame3d, 0, 0, W, H);
+    if (fx.style.visibility) fx.style.removeProperty("visibility");
     focusPass(frame3d, a, route === "line" ? t : 0);
     setVisibleFaces();
     if (!reduce && !route) formation(a);
@@ -1691,6 +1651,19 @@ const pointers = new Map();
 let drag = null,
   lastTap = null,
   hold = 0;
+// The image coordinate beneath the starting midpoint follows the fingers.
+function pinchStart() {
+  const [a, b] = [...pointers.values()];
+  const view = inspectView;
+  drag = {
+    pinch: true, length: Math.max(1, dist(a,b)), zoom: view.zoom,
+    anchorX: view.left + (a[0]+b[0]) / (2*W*view.zoom),
+    anchorY: view.top + (a[1]+b[1]) / (2*H*view.zoom),
+  };
+  lastTap = null;
+  edgeScrub = 0;
+  wake();
+}
 function contactDown(e) {
   touched = true;
   if (phase === "landing") {
@@ -1698,18 +1671,14 @@ function contactDown(e) {
     drag = { world: true, x: e.clientX, y: e.clientY };
     return;
   }
-  if (phase !== "inspect") return;
+  if (phase !== "inspect" && phase !== "birth") return;
   const p = [e.clientX, e.clientY];
   pointers.set(e.pointerId, p);
-  if (pointers.size === 2) {
-    const [a, b] = [...pointers.values()];
-    drag = {
-      pinch: true,
-      length: dist(a, b),
-      face: pointOnFace((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
-    };
+  if (pointers.size >= 2) {
+    if (pointers.size === 2) pinchStart();
     return;
   }
+  if (phase === "birth") return;
   drag = { start: p, prev: p, geo: nearGeometry(...p), type: "" };
 }
 function contactMove(e) {
@@ -1730,24 +1699,27 @@ function contactMove(e) {
   pointers.set(e.pointerId, p);
   if (drag.pinch) {
     const [a, b] = [...pointers.values()];
-    if (
-      a &&
-      b &&
-      drag.face !== undefined &&
-      dist(a, b) > drag.length * 1.18 + 4
-    )
-      begin("face", drag.face);
+    if (a && b) {
+      const zoom = clamp(drag.zoom * dist(a,b) / drag.length, 1, 5);
+      const limit = 1 - 1/zoom;
+      inspectView.zoom = zoom;
+      inspectView.left = clamp(drag.anchorX - (a[0]+b[0])/(2*W*zoom), 0, limit);
+      inspectView.top = clamp(drag.anchorY - (a[1]+b[1])/(2*H*zoom), 0, limit);
+      wake();
+    }
     return;
   }
   const dx = p[0] - drag.start[0],
     dy = p[1] - drag.start[1],
     len = Math.hypot(dx, dy),
     edge = drag.geo.edge;
-  if (!drag.type && len > 5)
+  if (!drag.type && len > 5) {
+    lastTap = null;
     drag.type =
       edge && Math.abs(dx * edge.ax + dy * edge.ay) > len * 0.83
         ? "edge"
         : "orbit";
+  }
   if (drag.type === "edge") {
     const v = dx * edge.ax + dy * edge.ay;
     slideForward = v >= 0;
@@ -1763,6 +1735,17 @@ function contactMove(e) {
 }
 function contactUp(e) {
   clearTimeout(hold);
+  if (drag?.pinch) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (pointers.size >= 2) pinchStart();
+    else {
+      const next = pointers.values().next().value;
+      // A remaining finger can orbit immediately. Its lift is never a tap.
+      drag = next && phase === "inspect"
+        ? { start:next, prev:next, geo:{}, type:"orbit" } : null;
+    }
+    return;
+  }
   // Android can coalesce the last moves. The release carries the actual end
   // position, including the final distance along the edge selected on down.
   if (phase === "inspect" && pointers.has(e.pointerId) && drag?.geo?.edge &&
@@ -1797,6 +1780,7 @@ function cancelContacts() {
   clearTimeout(hold);
   drag = null;
   pointers.clear();
+  lastTap = null;
   edgeScrub = 0;
   wake();
 }
@@ -1858,6 +1842,7 @@ addEventListener("visibilitychange", () => {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     clearTimeout(hold);
+    lastTap = null;
     drag = null;
     pointers.clear();
     edgeScrub = 0;
@@ -1871,49 +1856,53 @@ addEventListener("visibilitychange", () => {
     wake();
   }
 });
-image.onload = async () => {
+async function loadGift() {
   const id = ++loadId;
-  if (!stage) {
-    const k = Math.max(W / image.width, H / image.height);
-    pen.drawImage(
-      image,
-      (W - k * image.width) / 2,
-      (H - k * image.height) / 2,
-      k * image.width,
-      k * image.height,
-    );
-  }
+  ConverterWorld.invalidate();
   try {
-    const next = await ConverterWorld.load(place, weather, gift.trace, image);
-    if (id !== loadId || !next) return;
+    let plate;
+    if (ConverterWorld.needsPlate(place)) {
+      plate = new Image();
+      plate.src = window.INFOSET_PREVIEW_PLATES?.[place] || "scenes/" + place + ".webp";
+      await plate.decode();
+      if (id !== loadId) return;
+    }
+    const next = await ConverterWorld.load(gift, plate);
+    if (!next || id !== loadId) return;
     stage = next;
     ConverterWorld.resize(stage, W, H, D);
     start = performance.now();
     phase = "birth";
     wake();
-  } catch (e) {
-    console.error("Converter scene unavailable", e);
-    if (id === loadId) {
-      announce.textContent = "三维场景载入失败";
-      if (nativeHost) notifyHost("point");
-    }
+  } catch (error) {
+    if (id !== loadId) return;
+    console.error("Converter scene unavailable", error);
+    announce.textContent = "三维场景载入失败";
+    if (nativeHost) notifyHost("point");
   }
-};
-image.onerror = () => {
-  if (nativeHost) notifyHost("point");
-  else announce.textContent = "场景载入失败";
-};
+}
+
+addEventListener("pagehide", event => {
+  if (event.persisted) return;
+  ++loadId;
+  cancelAnimationFrame(raf);
+  clearTimeout(hold);
+  stage = null;
+  ConverterWorld.release();
+});
 
 // Retain the existing hidden fitting room and host API. Normal opens go straight to the gift.
 function changeGift(next) {
   if (!next) return;
-  const scene = allowed(places, next.scene) ? next.scene : place;
-  const climate = allowed(climates, next.weather) ? next.weather : weather;
-  const trace = allowed(traces, next.trace) ? next.trace : gift.trace;
-  gift = { scene, weather: climate, trace };
+  const scene = published(next.scene) ? next.scene : place;
+  if (next.weather && next.timeOfDay && !matchingEnvironment(scene, next.weather, next.timeOfDay)) return;
+  const current = fitEnvironment(scene, gift.weather, gift.timeOfDay);
+  const env = matchingEnvironment(scene, next.weather, next.timeOfDay) ||
+    (next.weather ? editEnvironment(scene, current, "weather", next.weather) : editEnvironment(scene, current, "timeOfDay", next.timeOfDay));
+  clearTimeout(hold);
+  touched = false;
+  gift = { scene, ...env };
   place = scene;
-  weather = climate;
-  sky = climates[climate];
   route = "";
   phase = "loading";
   pathCache = null;
@@ -1923,9 +1912,10 @@ function changeGift(next) {
   lastTap = null;
   yaw = -0.53;
   pitch = 0.44;
+  Object.assign(inspectView, {zoom:1, left:0, top:0});
   worldYaw = worldPitch = edgeScrub = 0;
   pointers.clear();
-  image.src = "scenes/" + place + ".webp";
+  void loadGift();
 }
 window.InfoSETGift = Object.freeze({
   get current() {
@@ -1941,8 +1931,8 @@ function openStudio() {
   dialog.append(form);
   for (const [key, label, items] of [
     ["scene", "地点", places],
-    ["weather", "天气", climates],
-    ["trace", "桌面痕迹", traces],
+    ["weather", "天气", weatherNames],
+    ["timeOfDay", "时段", timeNames],
   ]) {
     const row = document.createElement("label"),
       select = document.createElement("select");
@@ -1960,6 +1950,37 @@ function openStudio() {
     row.append(select);
     form.append(row);
   }
+  const fields = form.elements;
+  const output = document.createElement("output");
+  const refresh = env => {
+    fields.weather.value = env.weather;
+    fields.timeOfDay.value = env.timeOfDay;
+    for (const [key, labels, other, otherLabels] of [
+      ["weather", weatherNames, "timeOfDay", timeNames], ["timeOfDay", timeNames, "weather", weatherNames],
+    ]) {
+      fields[key].replaceChildren();
+      for (const id of Object.keys(labels).filter(id => mapEnvironments[fields.scene.value].some(e => e[key] === id))) {
+        const option = new Option(labels[id], id, false, id === env[key]);
+        fields[key].add(option);
+        const next = editEnvironment(fields.scene.value, env, key, option.value);
+        option.text = labels[option.value] + (env[other] === next[other] ? "" : " · 同时切到" + otherLabels[next[other]]);
+      }
+    }
+    output.textContent = ["scene", "weather", "timeOfDay"].map(key => key + "=" + fields[key].value).join(" · ");
+  };
+  let selected = fitEnvironment(gift.scene, gift.weather, gift.timeOfDay);
+  form.onchange = e => {
+    const key = e.target.name;
+    if (key === "scene") selected = fitEnvironment(fields.scene.value, selected.weather, selected.timeOfDay);
+    else if (key === "weather" || key === "timeOfDay") selected = editEnvironment(fields.scene.value, selected, key, e.target.value);
+    refresh(selected);
+  };
+  const randomize = document.createElement("button");
+  randomize.type = "button";
+  randomize.textContent = "随机天气与时段";
+  randomize.onclick = () => { selected = pick(mapEnvironments[fields.scene.value]); refresh(selected); };
+  form.append(output, randomize);
+  refresh(selected);
   const submit = document.createElement("button");
   submit.textContent = "观看组合";
   form.append(submit);
@@ -1985,4 +2006,4 @@ addEventListener("keydown", (e) => {
 });
 if (!nativeHost && location.hash === "#studio") openStudio();
 resize();
-image.src = "scenes/" + place + ".webp";
+void loadGift();

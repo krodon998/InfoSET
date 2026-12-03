@@ -219,7 +219,7 @@
   <string name="cancel_edit">取消編輯</string>
   <string name="chain_of_thought_collapse">收合</string>
   <string name="chain_of_thought_show_more_steps">顯示更多 %d 個步驟</string>
-  <string name="chat_input_placeholder">輸入訊息與AI聊天</string>
+  <string name="chat_input_placeholder">輸入訊息</string>
   <string name="chat_input_unsupported_file_type">不支援的檔案類型：%s</string>
   <string name="chat_input_file_read_failed">檔案讀取失敗：%s</string>
   <string name="chat_message_add_favorite">加入最愛</string>
@@ -473,10 +473,14 @@
   <string name="prompt_page_edit_lorebook">編輯 Lorebook</string>
   <string name="prompt_page_edit_mode_injection">編輯模式注入</string>
   <string name="prompt_page_empty_hint">點擊下方按鈕以新增</string>
+  <string name="mode_rule_globally_disabled">全域已停用</string>
+  <string name="mode_rule_global_switch">全域啟用此規則</string>
+  <string name="mode_rule_disabled_hint">全域已停用，可在「管理」中啟用。</string>
   <string name="prompt_page_enabled">已啟用</string>
   <string name="prompt_page_entries_count_format">%d 個項目</string>
   <string name="prompt_page_entries_format">項目（%d）</string>
-  <string name="prompt_page_inject_depth">注入深度</string>
+  <string name="prompt_page_inject_depth">倒數第幾則訊息</string>
+  <string name="prompt_page_inject_depth_hint">填 1 表示在最新訊息前，填 2 表示在上一則訊息前。</string>
   <string name="prompt_page_injection_content">注入內容</string>
   <string name="prompt_page_injection_position">注射位置</string>
   <string name="prompt_page_injection_role">注入角色</string>
@@ -489,7 +493,7 @@
   <string name="prompt_page_name">名稱</string>
   <string name="prompt_page_new_keyword">新關鍵字</string>
   <string name="prompt_page_position_after_system">系統提示之後</string>
-  <string name="prompt_page_position_at_depth">在深度</string>
+  <string name="prompt_page_position_at_depth">在倒數第 N 則訊息前</string>
   <string name="prompt_page_position_before_system">系統提示之前</string>
   <string name="prompt_page_position_bottom_of_chat">最新訊息之前</string>
   <string name="prompt_page_position_top_of_chat">聊天頂端</string>
@@ -1957,4 +1961,6 @@
   <string name="setting_search_placeholder">搜尋設定</string>
   <string name="setting_search_clear">清除設定搜尋</string>
   <string name="setting_search_no_results">找不到相關設定</string>
+  <string name="infoos_settings_aire_intelligence">Aire</string>
+  <string name="aire_activity_journal">前往棲所查看活動紀錄</string>
 </resources>

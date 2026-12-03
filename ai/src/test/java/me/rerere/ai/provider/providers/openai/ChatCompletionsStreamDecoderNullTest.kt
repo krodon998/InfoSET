@@ -7,6 +7,18 @@ import org.junit.Test
 
 class ChatCompletionsStreamDecoderNullTest {
     @Test
+    fun `terminal metadata marks response model as provider evidence`() {
+        val decoder = ChatCompletionsStreamDecoder()
+        decoder.accept(SseEvent(data = """{"id":"r-model","model":"gpt-resolved","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+
+        val finish = decoder.accept(SseEvent(data = "[DONE]")).chunks.last() as StreamChunk.Finish
+
+        assertEquals("r-model", finish.responseId)
+        assertEquals("gpt-resolved", finish.model)
+        assertEquals("response.model", finish.modelEvidenceSource)
+    }
+
+    @Test
     fun `explicit null fields from compatible relays do not break decoding`() {
         val decoder = ChatCompletionsStreamDecoder()
         val lines = listOf(

@@ -34,7 +34,10 @@ class OAuthLoopbackCallbackServerTest {
                         "&client_id=oaiapp_123&scope=openid%20offline_access"
                 ).use { response ->
                     assertEquals(200, response.code)
-                    assertTrue(response.body.string().contains("Authorization complete"))
+                    val html = response.body.string()
+                    assertTrue(html.contains("<title>Authorization complete · InfoSET</title>"))
+                    assertTrue(html.contains("return to InfoSET"))
+                    assertFalse(html.contains("RikkaHub"))
                 }
             }
 

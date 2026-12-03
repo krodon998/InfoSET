@@ -55,6 +55,8 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -66,6 +68,8 @@ import kotlin.uuid.Uuid
 @Composable
 fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     val navController = LocalNavController.current
+    val software = LocalSoftwareSurface.current
+    val palette = Infoset.palette
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     // null 表示不在多选状态
@@ -132,7 +136,15 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                             )
                         }
                     }
-                }
+                },
+                colors = if (software) {
+                    androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                        containerColor = palette.base,
+                        titleContentColor = palette.ink,
+                        navigationIconContentColor = palette.ink,
+                        actionIconContentColor = palette.ink,
+                    )
+                } else androidx.compose.material3.TopAppBarDefaults.topAppBarColors(),
             )
         },
         bottomBar = {
@@ -144,7 +156,8 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     onDelete = { showDeleteSelectedDialog = true },
                 )
             }
-        }
+        },
+        containerColor = if (software) palette.base else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
         LazyColumn(
             contentPadding = contentPadding + PaddingValues(16.dp),
@@ -159,7 +172,13 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                         if (selected != null) {
                             toggleSelection(conversation.id)
                         } else {
-                            navigateToChatPage(navController, conversation.id)
+                            val origin = conversation.config?.forkOrigin
+                            navigateToChatPage(
+                                navigator = navController,
+                                chatId = conversation.id,
+                                nodeId = origin?.childNode,
+                                partId = origin?.partId,
+                            )
                         }
                     },
                     onLongClick = {
@@ -180,7 +199,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
 
     RikkaConfirmDialog(
         show = showDeleteSelectedDialog,
-        title = stringResource(R.string.confirm_delete),
+        title = stringResource(R.string.history_page_delete_window_title),
         confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
@@ -226,15 +245,20 @@ private fun HistorySelectionBar(
     onExit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val software = LocalSoftwareSurface.current
+    val palette = Infoset.palette
     Surface(
         modifier = Modifier
             .navigationBarsPadding()
             .padding(horizontal = 8.dp)
             .padding(bottom = 8.dp)
             .fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.largeIncreased,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        color = if (software) palette.paper else MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.largeIncreased,
+        border = BorderStroke(
+            1.dp,
+            if (software) palette.line2 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
     ) {
         Row(
             modifier = Modifier.padding(8.dp),
@@ -260,7 +284,7 @@ private fun HistorySelectionBar(
             ) {
                 Icon(HugeIcons.Delete01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(stringResource(R.string.delete))
+                Text(stringResource(R.string.history_page_delete_window))
             }
         }
     }
@@ -278,11 +302,28 @@ private fun ConversationItem(
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(25)
+    val software = LocalSoftwareSurface.current
+    val palette = Infoset.palette
+    val shape = if (software) MaterialTheme.shapes.small else RoundedCornerShape(25)
+    val branch = conversation.config?.forkOrigin != null
+    val displayTitle = if (branch && (
+            conversation.title.isBlank() || conversation.title.matches(Regex("""^\(\d+\)$"""))
+        )
+    ) {
+        stringResource(R.string.history_page_untitled_branch)
+    } else {
+        conversation.title
+    }
     Surface(
-        tonalElevation = 2.dp,
-        color = if (selected == true) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (software) 0.dp else 2.dp,
+        color = when {
+            software && selected == true -> palette.lineFaint
+            software -> palette.paper
+            selected == true -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surface
+        },
         shape = shape,
+        border = if (software) BorderStroke(1.dp, if (selected == true) palette.accent else palette.line2) else null,
         modifier = modifier
             .clip(shape)
             .combinedClickable(
@@ -307,7 +348,7 @@ private fun ConversationItem(
                         )
                     }
                     Text(
-                        text = conversation.title.ifBlank { stringResource(R.string.history_page_new_conversation) }
+                        text = displayTitle.ifBlank { stringResource(R.string.history_page_new_conversation) }
                             .trim(),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -316,7 +357,13 @@ private fun ConversationItem(
                 }
             },
             supportingContent = {
-                Text(conversation.createAt.toLocalDateTime())
+                Text(
+                    stringResource(
+                        if (branch) R.string.history_page_branch_window
+                        else R.string.history_page_independent_window,
+                        conversation.createAt.toLocalDateTime(),
+                    )
+                )
             },
             trailingContent = {
                 if (selected != null) {

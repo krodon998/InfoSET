@@ -168,6 +168,7 @@ data class MessageReaction(
     val emoji: String,
     @Serializable(with = InstantSerializer::class)
     val createdAt: Instant = Instant.now(),
+    val segmentIndex: Int? = null,
 )
 
 /**

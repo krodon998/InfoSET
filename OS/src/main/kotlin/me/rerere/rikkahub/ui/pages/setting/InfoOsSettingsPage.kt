@@ -27,6 +27,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -204,10 +207,13 @@ fun InfoOsSettingsPage(
         mutableStateOf(formatMinutes(info.darkAppearanceMinutes))
     }
 
+    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(stringResource(section.titleRes(detail))) },
+                title = { OsSettingText(stringResource(section.titleRes(detail)),
+                    osOnly = section == InfoOsSettingSection.HOME_DOCK || section == InfoOsSettingSection.DESKTOP_FOLDERS ||
+                        section == InfoOsSettingSection.WALLPAPER) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -217,7 +223,7 @@ fun InfoOsSettingsPage(
     ) { contentPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = contentPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (section) {
@@ -484,9 +490,25 @@ fun InfoOsSettingsPage(
                 InfoOsSettingSection.AIRE_INTELLIGENCE -> item {
                     CardGroup {
                         item(
+                            onClick = { navController.navigate(Screen.DaddyHome) },
+                            supportingContent = { Text("GitHub 账号、权限、受控仓库与活动审计") },
+                            headlineContent = { Text(stringResource(R.string.aire_daddy_home)) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.Habitat) },
+                            supportingContent = { Text("日／周／月活动、工具、结果与产出") },
+                            headlineContent = { Text(stringResource(R.string.aire_activity_journal)) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.AutonomousActivity) },
                             headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
                             supportingContent = { Text("heartbeat · 活跃时段 · 暂停与每日额度") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.ContextWorkbench) },
+                            headlineContent = { Text("上下文编排") },
+                            supportingContent = { Text("Prompt Slots · 顺序 · 预算 · Preset · 最小上下文") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -715,9 +737,9 @@ fun InfoOsSettingsPage(
                     CardGroup {
                         item(
                             onClick = { showGridDialog = true },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_desktop_layout)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_desktop_layout)) },
                             supportingContent = {
-                                Text(
+                                OsSettingText(
                                     desktopLayoutSummary(info.homeGrid, info.dockVisible)
                                 )
                             },
@@ -726,23 +748,23 @@ fun InfoOsSettingsPage(
                         switchItem(
                             checked = info.layoutLocked,
                             onCheckedChange = { value -> updateInfo { it.copy(layoutLocked = value) } },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_lock_layout)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_lock_layout)) },
                         )
                         item(
                             onClick = { navigate(InfoOsSettingSection.DESKTOP_FOLDERS) },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_desktop_folders)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_desktop_folders)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         switchItem(
                             checked = info.largeAppIcons,
                             onCheckedChange = { value -> updateInfo { it.copy(largeAppIcons = value) } },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_large_icons)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_large_icons)) },
                         )
                         item(
                             onClick = { showPlacementDialog = true },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_new_apps)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_new_apps)) },
                             trailingContent = {
-                                CardGroupValue(
+                                OsSettingValue(
                                     stringResource(
                                         if (info.newAppPlacement == NewAppPlacement.DRAWER_ONLY) {
                                             R.string.infoos_settings_drawer_only
@@ -756,22 +778,23 @@ fun InfoOsSettingsPage(
                         switchItem(
                             checked = info.dockVisible,
                             onCheckedChange = { value -> updateInfo { it.copy(dockVisible = value) } },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_show_dock)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_show_dock)) },
+                            supportingContent = { OsSettingText(stringResource(R.string.dock_extra_row_hint)) },
                         )
                         if (info.dockVisible) {
                             switchItem(
                                 checked = info.dockShowsAppDrawer,
                                 onCheckedChange = { value -> updateInfo { it.copy(dockShowsAppDrawer = value) } },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_drawer_entry)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_drawer_entry)) },
                             )
                             switchItem(
                                 checked = info.dockShowsSuggestions,
                                 onCheckedChange = { value -> updateInfo { it.copy(dockShowsSuggestions = value) } },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_suggestions)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_suggestions)) },
                             )
                             formItem(
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_dock_scale)) },
-                                trailingContent = { CardGroupValue("${(info.dockScale * 100).roundToInt()}%") },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_dock_scale)) },
+                                trailingContent = { OsSettingValue("${(info.dockScale * 100).roundToInt()}%") },
                             ) {
                                 Slider(
                                     value = info.dockScale,
@@ -781,9 +804,9 @@ fun InfoOsSettingsPage(
                             }
                             item(
                                 onClick = { showMaterialDialog = true },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_material)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_material)) },
                                 trailingContent = {
-                                    CardGroupValue(
+                                    OsSettingValue(
                                         stringResource(
                                             if (info.dockMaterial == DockMaterial.FROSTED_GLASS) {
                                                 R.string.infoos_settings_frosted_glass
@@ -795,8 +818,8 @@ fun InfoOsSettingsPage(
                                 },
                             )
                             formItem(
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_transparency)) },
-                                trailingContent = { CardGroupValue("${info.dockTransparencyPercent}%") },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_transparency)) },
+                                trailingContent = { OsSettingValue("${info.dockTransparencyPercent}%") },
                             ) {
                                 Slider(
                                     value = info.dockTransparencyPercent.toFloat(),
@@ -807,8 +830,8 @@ fun InfoOsSettingsPage(
                                 )
                             }
                             formItem(
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_effect_strength)) },
-                                trailingContent = { CardGroupValue("${info.dockEffectStrengthPercent}%") },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_effect_strength)) },
+                                trailingContent = { OsSettingValue("${info.dockEffectStrengthPercent}%") },
                             ) {
                                 Slider(
                                     value = info.dockEffectStrengthPercent.toFloat(),
@@ -822,12 +845,12 @@ fun InfoOsSettingsPage(
                         switchItem(
                             checked = info.homeBadges,
                             onCheckedChange = { value -> updateInfo { it.copy(homeBadges = value) } },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_home_badges)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_home_badges)) },
                         )
                         switchItem(
                             checked = info.dockBadges,
                             onCheckedChange = { value -> updateInfo { it.copy(dockBadges = value) } },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_dock_badges)) },
+                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_dock_badges)) },
                         )
                     }
                 }
@@ -835,21 +858,21 @@ fun InfoOsSettingsPage(
                 InfoOsSettingSection.DESKTOP_FOLDERS -> item {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Button(onClick = { showNewFolderDialog = true }) {
-                            Text(stringResource(R.string.infoos_settings_new_folder))
+                            OsSettingText(stringResource(R.string.infoos_settings_new_folder))
                         }
                         if (info.desktopFolders.isEmpty()) {
-                            Text(stringResource(R.string.infoos_settings_no_folders))
+                            OsSettingText(stringResource(R.string.infoos_settings_no_folders))
                         }
                         info.desktopFolders.forEach { folder ->
-                            CardGroup(title = { Text(folder.name) }) {
+                            CardGroup(title = { OsSettingText(folder.name) }) {
                                 item(
                                     onClick = {
                                         editingFolderId = folder.id
                                         showFolderCoverDialog = true
                                     },
-                                    headlineContent = { Text(stringResource(R.string.infoos_settings_folder_cover_size)) },
+                                    headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_folder_cover_size)) },
                                     trailingContent = {
-                                        CardGroupValue("${folder.coverSize.columns} × ${folder.coverSize.rows}")
+                                        OsSettingValue("${folder.coverSize.columns} × ${folder.coverSize.rows}")
                                     },
                                 )
                                 item(
@@ -857,9 +880,9 @@ fun InfoOsSettingsPage(
                                         editingFolderId = folder.id
                                         showFolderGridDialog = true
                                     },
-                                    headlineContent = { Text(stringResource(R.string.infoos_settings_folder_expanded_grid)) },
+                                    headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_folder_expanded_grid)) },
                                     trailingContent = {
-                                        CardGroupValue("${folder.expandedGrid.columns} × ${folder.expandedGrid.rows}")
+                                        OsSettingValue("${folder.expandedGrid.columns} × ${folder.expandedGrid.rows}")
                                     },
                                 )
                                 listOf("chat", "memory", "mailbox", "habitat", "settings").forEach { appId ->
@@ -882,14 +905,14 @@ fun InfoOsSettingsPage(
                                                 })
                                             }
                                         },
-                                        headlineContent = { Text(stringResource(appId.notificationTitleRes())) },
+                                        headlineContent = { OsSettingText(stringResource(appId.notificationTitleRes())) },
                                     )
                                 }
                                 item(
                                     onClick = {
                                         updateInfo { current -> deleteDesktopFolder(current, folder.id) }
                                     },
-                                    headlineContent = { Text(stringResource(R.string.delete)) },
+                                    headlineContent = { OsSettingText(stringResource(R.string.delete)) },
                                 )
                             }
                         }
@@ -898,27 +921,27 @@ fun InfoOsSettingsPage(
 
                 InfoOsSettingSection.WALLPAPER -> {
                     item {
-                        CardGroup(title = { Text(stringResource(R.string.infoos_settings_add_wallpaper)) }) {
+                        CardGroup(title = { OsSettingText(stringResource(R.string.infoos_settings_add_wallpaper)) }) {
                             item(
                                 onClick = {
                                     wallpaperTarget = WallpaperTarget.LOCK
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_lock_wallpaper)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_lock_wallpaper)) },
                             )
                             item(
                                 onClick = {
                                     wallpaperTarget = WallpaperTarget.HOME
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_home_wallpaper)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_home_wallpaper)) },
                             )
                             item(
                                 onClick = {
                                     wallpaperTarget = WallpaperTarget.BOTH
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_both_wallpapers)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_both_wallpapers)) },
                             )
                         }
                     }
@@ -926,7 +949,7 @@ fun InfoOsSettingsPage(
                         CardGroup {
                             formItem(
                                 headlineContent = {
-                                    Text(
+                                    OsSettingText(
                                         if (wallpaper.id == info.activeWallpaperId) {
                                             stringResource(R.string.infoos_settings_current)
                                         } else {
@@ -958,12 +981,12 @@ fun InfoOsSettingsPage(
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (wallpaper.id != info.activeWallpaperId) {
                                         Button(onClick = { updateInfo { it.copy(activeWallpaperId = wallpaper.id) } }) {
-                                            Text(stringResource(R.string.infoos_settings_apply))
+                                            OsSettingText(stringResource(R.string.infoos_settings_apply))
                                         }
                                     }
                                     OutlinedButton(onClick = {
                                         customizingWallpaperId = if (customizingWallpaperId == wallpaper.id) null else wallpaper.id
-                                    }) { Text(stringResource(R.string.infoos_settings_customize)) }
+                                    }) { OsSettingText(stringResource(R.string.infoos_settings_customize)) }
                                     OutlinedButton(onClick = {
                                         updateInfo { current ->
                                             current.copy(
@@ -971,7 +994,7 @@ fun InfoOsSettingsPage(
                                                 activeWallpaperId = current.activeWallpaperId.takeUnless { it == wallpaper.id }.orEmpty(),
                                             )
                                         }
-                                    }) { Text(stringResource(R.string.delete)) }
+                                    }) { OsSettingText(stringResource(R.string.delete)) }
                                 }
                                 if (customizingWallpaperId == wallpaper.id) {
                                     WallpaperTransformControls(
@@ -1100,6 +1123,7 @@ fun InfoOsSettingsPage(
     if (showGridDialog) {
         ChoiceDialog(
             title = stringResource(R.string.infoos_settings_desktop_layout),
+            osOnly = true,
             options = HomeGrid.entries,
             selected = info.homeGrid,
             label = { "${it.columns} × ${it.dockRows}" },
@@ -1143,6 +1167,7 @@ fun InfoOsSettingsPage(
     if (showPlacementDialog) {
         ChoiceDialog(
             title = stringResource(R.string.infoos_settings_new_apps),
+            osOnly = true,
             options = NewAppPlacement.entries,
             selected = info.newAppPlacement,
             label = {
@@ -1158,6 +1183,7 @@ fun InfoOsSettingsPage(
     if (showMaterialDialog) {
         ChoiceDialog(
             title = stringResource(R.string.infoos_settings_material),
+            osOnly = true,
             options = DockMaterial.entries,
             selected = info.dockMaterial,
             label = {
@@ -1227,6 +1253,7 @@ fun InfoOsSettingsPage(
         val folder = info.desktopFolders.find { it.id == editingFolderId }
         ChoiceDialog(
             title = stringResource(R.string.infoos_settings_folder_cover_size),
+            osOnly = true,
             options = FolderCoverSize.entries,
             selected = folder?.coverSize ?: FolderCoverSize.ONE_BY_ONE,
             label = { "${it.columns} × ${it.rows}" },
@@ -1244,6 +1271,7 @@ fun InfoOsSettingsPage(
         val folder = info.desktopFolders.find { it.id == editingFolderId }
         ChoiceDialog(
             title = stringResource(R.string.infoos_settings_folder_expanded_grid),
+            osOnly = true,
             options = FolderGrid.entries,
             selected = folder?.expandedGrid ?: FolderGrid.THREE_BY_THREE,
             label = { "${it.columns} × ${it.rows}" },
@@ -1337,7 +1365,7 @@ private fun WallpaperTransformControls(
     wallpaper: InfoOsWallpaper,
     onChange: (InfoOsWallpaper) -> Unit,
 ) {
-    Text(stringResource(R.string.infoos_settings_lock_screen), style = MaterialTheme.typography.titleSmall)
+    OsSettingText(stringResource(R.string.infoos_settings_lock_screen), style = MaterialTheme.typography.titleSmall)
     TransformSlider(stringResource(R.string.infoos_settings_scale), wallpaper.lockScale, 1f..2.5f) {
         onChange(wallpaper.copy(lockScale = it))
     }
@@ -1347,7 +1375,7 @@ private fun WallpaperTransformControls(
     TransformSlider(stringResource(R.string.infoos_settings_vertical_position), wallpaper.lockOffsetY, -300f..300f) {
         onChange(wallpaper.copy(lockOffsetY = it))
     }
-    Text(stringResource(R.string.infoos_settings_home_screen), style = MaterialTheme.typography.titleSmall)
+    OsSettingText(stringResource(R.string.infoos_settings_home_screen), style = MaterialTheme.typography.titleSmall)
     TransformSlider(stringResource(R.string.infoos_settings_scale), wallpaper.homeScale, 1f..2.5f) {
         onChange(wallpaper.copy(homeScale = it))
     }
@@ -1366,12 +1394,13 @@ private fun TransformSlider(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
-    Text(label, style = MaterialTheme.typography.bodySmall)
+    OsSettingText(label, style = MaterialTheme.typography.bodySmall)
     Slider(value = value, onValueChange = onChange, valueRange = range)
 }
 
 @Composable
 private fun <T> ChoiceDialog(
+    osOnly: Boolean = false,
     title: String,
     options: List<T>,
     selected: T,
@@ -1381,7 +1410,7 @@ private fun <T> ChoiceDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { OsSettingText(title, osOnly) },
         text = {
             Column {
                 options.forEach { option ->
@@ -1396,7 +1425,7 @@ private fun <T> ChoiceDialog(
                                 onDismiss()
                             },
                         )
-                        Text(label(option))
+                        OsSettingText(label(option), osOnly)
                     }
                 }
             }
@@ -1443,9 +1472,9 @@ internal fun formatMinutes(value: Int): String = "%02d:%02d".format(value / 60, 
 
 internal fun desktopLayoutSummary(grid: HomeGrid, dockVisible: Boolean): String =
     if (dockVisible) {
-        "${grid.columns} × (${grid.dockRows} + 1)"
+        "${grid.columns} × ${grid.homeRows(true)}"
     } else {
-        "${grid.columns} × (${grid.dockRows + 1} - 1)"
+        "${grid.columns} × (${grid.dockRows} + 1)"
     }
 
 internal fun orderPastAvatars(
@@ -1462,4 +1491,15 @@ internal fun parseMinutes(value: String): Int? {
     val minute = parts.getOrNull(1)?.toIntOrNull() ?: return null
     if (parts.size != 2 || hour !in 0..23 || minute !in 0..59) return null
     return hour * 60 + minute
+}
+
+@Composable
+internal fun OsSettingText(text: String, osOnly: Boolean = true, style: TextStyle = LocalTextStyle.current) {
+    val software = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
+    Text(text, modifier = Modifier.alpha(if (osOnly && software) .7f else 1f), style = style)
+}
+
+@Composable
+private fun OsSettingValue(text: String) {
+    CardGroupValue(text, textAlpha = if (me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current) .7f else 1f)
 }

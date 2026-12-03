@@ -1,5 +1,6 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
+  <string name="context_workbench_title">上下文编排</string>
   <string name="about_page_github">Github</string>
   <string name="about_page_license">License</string>
   <string name="about_page_system">系统</string>
@@ -87,7 +88,13 @@
   <string name="assistant_page_chat_background">聊天背景</string>
   <string name="assistant_page_chat_background_desc">设置助手聊天页面的背景图片</string>
   <string name="assistant_page_chat_model">聊天模型</string>
-  <string name="assistant_page_chat_model_desc">设置助手的默认聊天模型，如果不设置，则使用全局默认聊天模型</string>
+  <string name="assistant_page_chat_model_desc">设置该助手新聊天窗口的首选模型；存在 Chat 候选池时，只能从池内选择。</string>
+  <string name="assistant_page_chat_model_follow_global">跟随模型调度 · Chat</string>
+  <string name="assistant_page_chat_model_effective">当前生效路径</string>
+  <string name="assistant_page_chat_model_assistant_preferred">助手首选 · %1$s；已有窗口保留各自固定的首选模型。</string>
+  <string name="assistant_page_chat_model_global_preferred">全局 Chat 首选 · %1$s；已有窗口保留各自固定的首选模型。</string>
+  <string name="assistant_page_chat_model_pool_preferred">Chat 候选池为硬边界 · 优先 %1$s · 共 %2$d 个候选</string>
+  <string name="assistant_page_chat_model_pool_controlled">Chat 候选池为硬边界 · 当前首选不在池内 · 共 %1$d 个候选</string>
   <string name="assistant_page_clone">复制</string>
   <string name="assistant_page_confirm">确定</string>
   <string name="assistant_page_creative">创造</string>
@@ -304,7 +311,7 @@
   <string name="cancel_edit">取消编辑</string>
   <string name="chain_of_thought_collapse">收起</string>
   <string name="chain_of_thought_show_more_steps">再显示 %d 步</string>
-  <string name="chat_input_placeholder">输入消息与AI聊天</string>
+  <string name="chat_input_placeholder">输入消息</string>
   <string name="chat_input_unsupported_file_type">不支持的文件类型：%s</string>
   <string name="chat_input_file_read_failed">文件读取失败：%s</string>
   <string name="chat_message_add_favorite">添加收藏</string>
@@ -444,13 +451,13 @@
   <string name="history_page_cancel">取消</string>
   <string name="history_page_delete">删除</string>
   <string name="history_page_delete_all">删除全部</string>
-  <string name="history_page_delete_all_confirmation">确定要删除所有对话吗？此操作无法撤销。</string>
-  <string name="history_page_delete_all_conversations">删除全部对话</string>
+  <string name="history_page_delete_all_confirmation">全部聊天窗口及其中的消息、分支和附件都会被永久删除。</string>
+  <string name="history_page_delete_all_conversations">永久删除全部窗口？</string>
   <string name="history_page_new_conversation">新对话</string>
   <string name="history_page_pin">置顶</string>
   <string name="history_page_search">搜索</string>
   <string name="history_page_search_messages">搜索消息</string>
-  <string name="history_page_title">聊天历史</string>
+  <string name="history_page_title">原文档案</string>
   <string name="history_page_undo">撤销</string>
   <string name="history_page_unpin">取消置顶</string>
   <string name="imggen_page_aspect_ratio">图片比例</string>
@@ -560,10 +567,14 @@
   <string name="prompt_page_edit_lorebook">编辑世界书</string>
   <string name="prompt_page_edit_mode_injection">编辑模式注入</string>
   <string name="prompt_page_empty_hint">点击下方按钮添加</string>
+  <string name="mode_rule_globally_disabled">全局已禁用</string>
+  <string name="mode_rule_global_switch">全局启用此规则</string>
+  <string name="mode_rule_disabled_hint">全局已禁用，可在「管理」中启用。</string>
   <string name="prompt_page_enabled">启用</string>
   <string name="prompt_page_entries_count_format">%d 条目</string>
   <string name="prompt_page_entries_format">条目（%d）</string>
-  <string name="prompt_page_inject_depth">注入深度</string>
+  <string name="prompt_page_inject_depth">倒数第几条消息</string>
+  <string name="prompt_page_inject_depth_hint">填 1 表示在最新消息前，填 2 表示在上一条消息前。</string>
   <string name="prompt_page_injection_content">注入内容</string>
   <string name="prompt_page_injection_position">注入位置</string>
   <string name="prompt_page_injection_role">注入角色</string>
@@ -576,7 +587,7 @@
   <string name="prompt_page_name">名称</string>
   <string name="prompt_page_new_keyword">新关键词</string>
   <string name="prompt_page_position_after_system">系统提示词后</string>
-  <string name="prompt_page_position_at_depth">在深度</string>
+  <string name="prompt_page_position_at_depth">在倒数第 N 条消息前</string>
   <string name="prompt_page_position_before_system">系统提示词前</string>
   <string name="prompt_page_position_bottom_of_chat">最新消息前</string>
   <string name="prompt_page_position_top_of_chat">对话开头</string>
@@ -1912,7 +1923,12 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="history_page_select">选择</string>
   <string name="history_page_selected_count">已选择 %1$d 项</string>
   <string name="history_page_exit_selection">退出选择</string>
-  <string name="history_page_delete_selected_text">选中的 %1$d 个对话将被删除。此操作无法撤销。</string>
+  <string name="history_page_delete_selected_text">选中的 %1$d 个窗口会被永久删除，其中全部消息版本与附件一并清除；未选中的其他窗口保留。</string>
+  <string name="history_page_delete_window_title">永久删除窗口与消息？</string>
+  <string name="history_page_delete_window">删除窗口</string>
+  <string name="history_page_untitled_branch">未命名分支</string>
+  <string name="history_page_branch_window">分支窗口 · 从原消息处分出 · %1$s</string>
+  <string name="history_page_independent_window">独立窗口 · %1$s</string>
   <string name="chat_page_conversation_map">对话地图</string>
   <string name="chat_page_delete_conversation_confirm">删除此对话？此操作无法撤销。</string>
   <string name="chat_page_export_failed">导出失败：%1$s</string>
@@ -1979,6 +1995,15 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_terminal_mounts_unavailable">已挂载的文件夹不可用：%1$s。请在工作区设置中修复或移除它们。</string>
   <string name="workspace_terminal_start_failed">无法启动终端</string>
   <string name="backup_page_import_from_deepseek">从 DeepSeek 导入</string>
+  <string name="backup_page_import_from_chatgpt">导入 ChatGPT 数据导出</string>
+  <string name="backup_page_import_chatgpt_desc">直接选择官方完整 ZIP。InfoSET 会自动找到 conversations.json，先预览，再只向原文档案增量补入新窗口、消息、分支和附件。</string>
+  <string name="backup_page_import_chatgpt_preview_title">ChatGPT 数据导出</string>
+  <string name="backup_page_import_chatgpt_preview_summary">发现：\n• %1$d 个窗口\n• %2$d 条消息\n• %3$d 个附件\n\n异常：\n• %4$d 条消息没有精确时间</string>
+  <string name="backup_page_import_chatgpt_confirm">确认导入</string>
+  <string name="backup_page_import_chatgpt_complete">ChatGPT 数据导出</string>
+  <string name="backup_page_import_chatgpt_result_summary">发现：\n• %1$d 个窗口\n• %2$d 条消息\n• %3$d 个附件\n\n本次新增：\n• %4$d 个窗口\n• %5$d 条消息\n• %6$d 个附件\n\n已存在：\n• %7$d 条消息\n\n异常：\n• %8$d 个附件缺失\n• %9$d 条消息没有精确时间</string>
+  <string name="backup_page_import_chatgpt_details">查看详情</string>
+  <string name="backup_page_import_chatgpt_details_summary">跳过已存在消息：%1$d\n复用已存在附件：%2$d\n原附件未包含／未恢复：%3$d\n仅日期或时间未知消息：%4$d</string>
   <string name="backup_page_import_deepseek_desc">仅将 DeepSeek 导出 ZIP 中每个聊天的当前分支导入当前助手，包括思考过程和附件。已存在的会话会跳过。</string>
   <string name="backup_page_import_deepseek_read_error">无法读取 DeepSeek 导出文件</string>
   <string name="backup_page_import_deepseek_complete">DeepSeek 导入完成</string>
@@ -2050,7 +2075,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_settings_personal_info">个人信息</string>
   <string name="infoos_settings_login_security">登录与安全</string>
   <string name="infoos_settings_general">通用</string>
-  <string name="infoos_settings_aire_intelligence">Aire 与智能</string>
+  <string name="infoos_settings_aire_intelligence">Aire</string>
   <string name="infoos_settings_autonomous_activity">自主活动</string>
   <string name="infoos_settings_apps_services">App 与服务</string>
   <string name="infoos_settings_software_update">软件更新</string>
@@ -2183,4 +2208,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_mcp_page_safe_retry_desc">仅在重复执行幂等且安全时自动续办。</string>
   <string name="runtime_status_waiting_tool">正在等待工具…</string>
   <string name="runtime_status_waiting_confirmation">正在等待确认…</string>
+  <string name="backup_app_types">应用数据类型</string>
+  <string name="aire_daddy_home">Daddy 回家</string>
+  <string name="aire_activity_journal">去栖所看活动记录</string>
+  <string name="assistant_style_tab">表达风格</string>
+  <string name="prompt_edit_fullscreen">全屏编辑</string>
+  <string name="prompt_character_count">%1$d 字</string>
+  <string name="dock_extra_row_hint">关闭 Dock 后，桌面多出一行。</string>
 </resources>

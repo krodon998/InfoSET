@@ -14,6 +14,8 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -90,6 +94,8 @@ fun InfoSetLockScreenPage(
     onUnlock: (software: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     openSoftwareOnEntry: Boolean = false,
+    leavingForSoftware: Boolean = false,
+    onOsFaceVisible: (Boolean) -> Unit = {},
     onEntryHandled: (needsPasscode: Boolean) -> Unit = {},
 ) {
     val activeWallpaper = infoOsSettings.wallpapers.find { it.id == infoOsSettings.activeWallpaperId }
@@ -98,33 +104,98 @@ fun InfoSetLockScreenPage(
     val density = LocalDensity.current
     val unlockThresholdPx = with(density) { 88.dp.toPx() }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var showAuthentication by remember { mutableStateOf(false) }
-    var passcode by remember { mutableStateOf("") }
-    var passcodeError by remember { mutableStateOf(false) }
+    var pendingSoftware by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val showAuthentication = pendingSoftware != null
+    val unlock by rememberUpdatedState(onUnlock)
 
-    var softwareRequested by remember { mutableStateOf(false) }
+    fun finishAuthentication() {
+        val software = pendingSoftware ?: return
+        pendingSoftware = null
+        unlock(software)
+    }
 
     fun requestUnlock(software: Boolean = false) {
-        if (showAuthentication) return
-        softwareRequested = software
+        if (pendingSoftware != null) {
+            if (software) pendingSoftware = true
+            return
+        }
         if (infoOsSettings.passcodeHash.isBlank()) {
-            onUnlock(softwareRequested)
+            unlock(software)
             return
         }
         val canSkip = infoOsSettings.requirePasscode == RequirePasscode.AFTER_MINUTES &&
             infoOsSettings.lastLeftAtEpochMillis > 0L &&
             System.currentTimeMillis() - infoOsSettings.lastLeftAtEpochMillis <
             infoOsSettings.requirePasscodeAfterMinutes * 60_000L
-        if (canSkip) onUnlock(softwareRequested) else showAuthentication = true
+        if (canSkip) unlock(software) else pendingSoftware = software
     }
 
     LaunchedEffect(openSoftwareOnEntry) {
         if (openSoftwareOnEntry) {
             requestUnlock(software = true)
-            onEntryHandled(showAuthentication)
+            onEntryHandled(pendingSoftware != null)
         }
     }
 
+    val activity = view.context.getActivity()
+    val hasBiometricPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.USE_BIOMETRIC,
+    ) == PackageManager.PERMISSION_GRANTED
+    val hasFingerprintFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+    DisposableEffect(pendingSoftware, infoOsSettings.fingerprintEnabled, activity) {
+        val signal = CancellationSignal()
+        if (showAuthentication && shouldAttemptBiometric(
+                enabled = infoOsSettings.fingerprintEnabled,
+                sdkInt = Build.VERSION.SDK_INT,
+                permissionGranted = hasBiometricPermission,
+                fingerprintFeaturePresent = hasFingerprintFeature,
+                activityAvailable = activity != null,
+            )
+        ) {
+            runCatching {
+                BiometricPrompt.Builder(activity!!)
+                    .setTitle(context.getString(R.string.infoos_lock_fingerprint_title))
+                    .setNegativeButton(
+                        context.getString(R.string.infoos_lock_use_password),
+                        activity.mainExecutor,
+                    ) { _, _ -> }
+                    .build()
+                    .authenticate(
+                        signal,
+                        activity.mainExecutor,
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                                if (!signal.isCanceled) finishAuthentication()
+                            }
+                        },
+                    )
+            }
+        }
+        onDispose { signal.cancel() }
+    }
+
+    if (openSoftwareOnEntry || pendingSoftware == true || leavingForSoftware) {
+        val colors = androidx.compose.material3.MaterialTheme.colorScheme
+        Column(
+            modifier.fillMaxSize().background(colors.surface).statusBarsPadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(16.dp).testTag("software.entry.gate"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Text("此间", style = androidx.compose.material3.MaterialTheme.typography.headlineLarge, color = colors.onSurface)
+            if (pendingSoftware == true) {
+                Text(stringResource(R.string.infoos_lock_enter_password), color = colors.onSurfaceVariant)
+                EntryPasscodeForm(infoOsSettings, colors.onSurface, colors.surfaceContainerHigh, ::finishAuthentication)
+            }
+        }
+        return
+    }
+
+    DisposableEffect(Unit) {
+        onOsFaceVisible(true)
+        onDispose { onOsFaceVisible(false) }
+    }
     val dragState = rememberDraggableState { delta ->
         dragOffsetY = (dragOffsetY + delta).coerceAtMost(0f)
     }
@@ -181,51 +252,12 @@ fun InfoSetLockScreenPage(
         }
     }
 
-    val activity = view.context.getActivity()
-    val hasBiometricPermission = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.USE_BIOMETRIC,
-    ) == PackageManager.PERMISSION_GRANTED
-    val hasFingerprintFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
-    LaunchedEffect(showAuthentication, infoOsSettings.fingerprintEnabled) {
-        if (showAuthentication && shouldAttemptBiometric(
-                enabled = infoOsSettings.fingerprintEnabled,
-                sdkInt = Build.VERSION.SDK_INT,
-                permissionGranted = hasBiometricPermission,
-                fingerprintFeaturePresent = hasFingerprintFeature,
-                activityAvailable = activity != null,
-            )
-        ) {
-            runCatching {
-                BiometricPrompt.Builder(activity!!)
-                    .setTitle(context.getString(R.string.infoos_lock_fingerprint_title))
-                    .setNegativeButton(
-                        context.getString(R.string.infoos_lock_use_password),
-                        activity.mainExecutor,
-                    ) { _, _ -> }
-                    .build()
-                    .authenticate(
-                        CancellationSignal(),
-                        activity.mainExecutor,
-                        object : BiometricPrompt.AuthenticationCallback() {
-                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                                showAuthentication = false
-                                onUnlock(softwareRequested)
-                            }
-                        },
-                    )
-            }
-        }
-    }
     if (!view.isInEditMode && activity != null) {
         DisposableEffect(view, activity) {
             val controller = WindowCompat.getInsetsController(activity.window, view)
-            val previousLightStatusBars = controller.isAppearanceLightStatusBars
             val previousLightNavigationBars = controller.isAppearanceLightNavigationBars
-            controller.isAppearanceLightStatusBars = true
             controller.isAppearanceLightNavigationBars = true
             onDispose {
-                controller.isAppearanceLightStatusBars = previousLightStatusBars
                 controller.isAppearanceLightNavigationBars = previousLightNavigationBars
             }
         }
@@ -377,7 +409,7 @@ fun InfoSetLockScreenPage(
 
                 TextButton(
                     onClick = { requestUnlock(software = true) },
-                    enabled = !showAuthentication,
+                    enabled = pendingSoftware != true,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("打开 Infoset 软件", color = LockInk)
@@ -448,33 +480,7 @@ fun InfoSetLockScreenPage(
                         style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
                         color = LockInk,
                     )
-                    InfoOsPasscodePad(
-                        passcodeLength = passcode.length,
-                        isError = passcodeError,
-                        onDigit = { digit ->
-                            if (passcode.length < 6) passcode += digit
-                            passcodeError = false
-                        },
-                        onDelete = {
-                            passcode = passcode.dropLast(1)
-                            passcodeError = false
-                        },
-                        onSubmit = {
-                            val salt = runCatching {
-                                Base64.getDecoder().decode(infoOsSettings.passcodeSalt)
-                            }.getOrDefault(ByteArray(0))
-                            if (
-                                salt.isNotEmpty() &&
-                                hashPasscode(passcode, salt) == infoOsSettings.passcodeHash
-                            ) {
-                                showAuthentication = false
-                                passcode = ""
-                                onUnlock(softwareRequested)
-                            } else {
-                                passcodeError = true
-                            }
-                        },
-                    )
+                    EntryPasscodeForm(infoOsSettings, onVerified = ::finishAuthentication)
                 }
             }
         }
@@ -482,8 +488,49 @@ fun InfoSetLockScreenPage(
 }
 
 @Composable
+private fun EntryPasscodeForm(
+    infoOsSettings: InfoOsSettings,
+    ink: Color = LockInk,
+    keyColor: Color = Color.White.copy(alpha = 0.62f),
+    onVerified: () -> Unit,
+) {
+    var passcode by remember { mutableStateOf("") }
+    var passcodeError by remember { mutableStateOf(false) }
+    InfoOsPasscodePad(
+        passcodeLength = passcode.length,
+        ink = ink,
+        keyColor = keyColor,
+        isError = passcodeError,
+        onDigit = { digit ->
+            if (passcode.length < 6) passcode += digit
+            passcodeError = false
+        },
+        onDelete = {
+            passcode = passcode.dropLast(1)
+            passcodeError = false
+        },
+        onSubmit = {
+            val salt = runCatching {
+                Base64.getDecoder().decode(infoOsSettings.passcodeSalt)
+            }.getOrDefault(ByteArray(0))
+            if (
+                salt.isNotEmpty() &&
+                hashPasscode(passcode, salt) == infoOsSettings.passcodeHash
+            ) {
+                onVerified()
+            } else {
+                passcode = ""
+                passcodeError = true
+            }
+        },
+    )
+}
+
+@Composable
 private fun InfoOsPasscodePad(
     passcodeLength: Int,
+    ink: Color,
+    keyColor: Color,
     isError: Boolean,
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
@@ -496,7 +543,7 @@ private fun InfoOsPasscodePad(
         repeat(6) { index ->
             Box(
                 Modifier.size(12.dp).clip(CircleShape).background(
-                    if (index < passcodeLength) LockInk else LockInk.copy(alpha = 0.16f)
+                    if (index < passcodeLength) ink else ink.copy(alpha = 0.16f)
                 )
             )
         }
@@ -528,11 +575,11 @@ private fun InfoOsPasscodePad(
                                 }
                             },
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = keyColor,
                         tonalElevation = 1.dp,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(key, color = LockInk, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+                            Text(key, color = ink, fontSize = 24.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +46,7 @@ fun ChatMessageNotices(
     message: UIMessage,
     onRetry: (() -> Unit)?,
     onDelete: () -> Unit,
+    onMultiSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -67,16 +69,23 @@ fun ChatMessageNotices(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         questionnaireNotices.forEach { questionnaire ->
-            ChatQuestionnaireCard(questionnaire = questionnaire)
+            ChatQuestionnaireCard(
+                questionnaire = questionnaire,
+                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onMultiSelect),
+            )
         }
         questionnaireAnswers.forEach { answer ->
-            ChatQuestionnaireAnswerCard(answer = answer)
+            ChatQuestionnaireAnswerCard(
+                answer = answer,
+                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onMultiSelect),
+            )
         }
 
         if (genericNotices.isNotEmpty()) {
             Surface(
-                onClick = { expanded = !expanded },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(onClick = { expanded = !expanded }, onLongClick = onMultiSelect),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {

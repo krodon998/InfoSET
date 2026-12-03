@@ -9,6 +9,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -17,10 +20,12 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -30,14 +35,23 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.deleteMessage
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.service.ChatService
@@ -57,6 +71,83 @@ class ChatTimelineJourneyTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun consecutivePermanentDeletionsLeaveNoRowOrGapBetweenSurvivingBubbles() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
+        val messages = (1..5).map { UIMessage.user("消息" + it) }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner).updateCurrentMessages(messages)
+        val deleted = chat.deleteMessage(messages[2].id)!!.deleteMessage(messages[3].id)!!
+        withPrimaryChat(deleted) {
+            awaitNode(hasText("消息5"))
+            compose.onNode(hasText("此消息已永久删除")).assertDoesNotExist()
+            fun bounds(label: String) = compose.onNode(hasText(label)).fetchSemanticsNode().boundsInRoot
+            val first = bounds("消息1")
+            val second = bounds("消息2")
+            val last = bounds("消息5")
+            assertEquals(second.top - first.bottom, last.top - second.bottom, 1f)
+        }
+    }
+
+    @Test
+    fun expandingFloatingReplyFromHomeOpensPrimaryChatAndFitsShortTextOnOneLine() {
+        val assistantId = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
+        val chat = Conversation.ofId(Uuid.random(), assistantId = assistantId).updateCurrentMessages(
+            listOf(UIMessage.user("测试"), UIMessage.assistant("收到，测试正常。")),
+        )
+        withPrimaryChat(chat) { scenario ->
+            compose.onNode(hasTestTag("software.axis.home")).performClick()
+            scenario.onActivity { activity ->
+                activity.startActivity(me.rerere.rikkahub.floatingConversationIntent(activity, chat.id.toString()))
+            }
+            val reply = hasText("收到，测试正常。")
+            awaitNode(reply)
+            compose.onNode(hasTestTag("software.axis.chat")).assertIsDisplayed()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNode(reply, useUnmergedTree = true).performSemanticsAction(
+                androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult,
+            ) { get -> get(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+        }
+    }
+
+    @Test
+    fun softwareChatPlacesPortraitsBesideBubblesWithModelIconsHidden() {
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val assistant = Assistant(name = "Fixture", avatar = Avatar.Emoji("🌙"), useAssistantAvatar = true)
+        val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id).updateCurrentMessages(
+            listOf(UIMessage.user("第一句"), UIMessage.user("第二句"), UIMessage.assistant("回复")),
+        )
+        try {
+            runBlocking { store.update { it.copy(
+                assistants = it.assistants + assistant, assistantId = assistant.id,
+                displaySetting = it.displaySetting.copy(showUserAvatar = true, showModelIcon = false,
+                    showModelName = false, showAssistantBubble = true, userAvatar = Avatar.Emoji("☀️"),
+                    userNickname = "隐藏的己方名称"),
+            ) } }
+            withPrimaryChat(chat) {
+                for ((index, node) in chat.messageNodes.withIndex()) {
+                    val inRow = hasAnyAncestor(hasTestTag("chat.node.${node.id}"))
+                    val incoming = index == chat.messageNodes.lastIndex
+                    val avatar = inRow and hasText(if (incoming) "🌙" else "☀️")
+                    val bubble = inRow and hasTestTag("chat.bubble")
+                    awaitNode(avatar)
+                    val portrait = compose.onNode(avatar).fetchSemanticsNode().boundsInRoot
+                    val frame = compose.onNode(bubble).fetchSemanticsNode().boundsInRoot
+                    assertTrue(portrait.top < frame.bottom && frame.top < portrait.bottom)
+                    assertTrue(if (incoming) portrait.right <= frame.left else frame.right <= portrait.left)
+                }
+                compose.onNode(hasText("隐藏的己方名称")).assertDoesNotExist()
+                runBlocking { store.update { it.copy(displaySetting = it.displaySetting.copy(showAssistantBubble = false)) } }
+                awaitNode(hasTestTag("chat.plainText"))
+                compose.onNode(hasText("🌙")).assertIsDisplayed()
+            }
+        } finally {
+            runBlocking { store.update { it.copy(assistants = previous.assistants, assistantId = previous.assistantId,
+                displaySetting = previous.displaySetting) } }
+        }
     }
 
     @Test
@@ -107,6 +198,7 @@ class ChatTimelineJourneyTest {
                     assertEquals(0, indexOf(oldStart))
                     assertEquals(-1, indexOf(oldStart - 1))
                     retryTop = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                    compose.captureJourneyFrame("chat-history-retry.png")
                     restorePage()
                     compose.onNode(retry).performClick()
                 }
@@ -149,6 +241,95 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun longModeReopensAndReachesTheProviderFromALongConversation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val mode = PromptInjection.ModeInjection(name = "Vivo long-mode check")
+        val content = "VIVO-RULE-BEGIN\n" + "每一段都保留原文。\n".repeat(1024) + "VIVO-RULE-END"
+        val model = Model(modelId = "vivo-long-mode")
+        val provider = ProviderSetting.OpenAI(name = "Vivo test", models = listOf(model),
+            apiKey = "fixture", baseUrl = "http://127.0.0.1:18645/v1")
+        val history = (1..224).map { UIMessage.user("历史行 " + it) }
+        val conversation = Conversation.ofId(Uuid.random(), assistantId = previous.assistantId)
+            .copy(config = ConversationConfig(chatModelId = model.id), modeInjectionIds = setOf(mode.id))
+            .updateCurrentMessages(history)
+        fun clickNode(node: SemanticsMatcher) {
+            awaitNode(node)
+            compose.onNode(node).performClick()
+        }
+        try {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(providers = listOf(provider), chatModelId = model.id,
+                        modeInjections = settings.modeInjections + mode, enableAutoTitle = false, enableSuggestion = false,
+                        assistants = settings.assistants.map {
+                            if (it.id == previous.assistantId) it.copy(streamOutput = false, modeInjectionIds = setOf(mode.id),
+                                contextTokenBudgetOverride = 48_000) else it
+                        })
+                }
+            }
+            val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                clickNode(hasText("打开 Infoset 软件"))
+                clickNode(hasTestTag("software.axis.armillary"))
+                compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
+                val search = hasTestTag("software.armillary.search")
+                awaitNode(search)
+                compose.onNode(search).performTextReplacement("runtime")
+                compose.onNode(search).performImeAction()
+                clickNode(hasText("设置 / Provider / Runtime", substring = true))
+                clickNode(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
+                val input = hasSetTextAction() and hasAnyAncestor(hasTestTag("settings.root"))
+                awaitNode(input)
+                compose.onNode(input).performTextReplacement("模式注入")
+                clickNode(hasTestTag("settings.result.extensions.mode_injections"))
+                val fullscreen = hasText(context.getString(R.string.prompt_edit_fullscreen))
+                clickNode(hasText(mode.name))
+                clickNode(fullscreen)
+                val editor = hasTestTag("prompt.mode.content")
+                awaitNode(editor)
+                compose.onNode(editor).performTextReplacement(content)
+                clickNode(hasText(context.getString(R.string.prompt_page_confirm)))
+                compose.waitUntil(15_000) {
+                    runBlocking { store.awaitLoaded() }.modeInjections.first { it.id == mode.id }.content == content
+                }
+                clickNode(hasText(mode.name))
+                clickNode(fullscreen)
+                awaitNode(editor)
+                assertEquals(content, compose.onNode(editor).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            }
+            withPrimaryChat(conversation) {
+                val timeline = hasTestTag("chat.timeline")
+                val dialog = hasText(context.getString(R.string.chat_page_compress_context_title))
+                awaitNode(hasText("历史行 224"))
+                compose.onNode(dialog).assertDoesNotExist()
+                compose.onNode(timeline).performScrollToIndex(8)
+                compose.onNode(timeline).performTouchInput { swipeDown() }
+                compose.onNode(dialog).assertDoesNotExist()
+                val field = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
+                field.performTextReplacement("VIVO-CONTINUE")
+                compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                val receipt = "Long mode received in full."
+                val repository = GlobalContext.get().get<ConversationRepository>()
+                fun receiptNode() = runBlocking { repository.getConversationById(conversation.id) }
+                    ?.messageNodes?.lastOrNull { it.currentMessage.toText() == receipt }
+                compose.waitUntil(30_000) { receiptNode() != null }
+                compose.onNode(dialog).assertDoesNotExist()
+                // Reading history can keep the viewport anchored away from the reply.
+                compose.onNode(timeline).performScrollToKey(requireNotNull(receiptNode()).id)
+                awaitNode(hasText(receipt))
+                compose.onNode(hasText(receipt)).assertIsDisplayed()
+                compose.onNode(dialog).assertDoesNotExist()
+                Log.i("ChatHistory", "Saved and reopened " + content.length + " characters; HTTP fixture validated the whole rule after 224 messages")
+            }
+        } finally {
+            runBlocking { store.update { previous } }
+        }
+    }
+
+    @Test
     fun archiveSearchOpensOlderUnselectedMessage() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val keyword = "archivetimelineprobe"
@@ -183,6 +364,96 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun switchProviderRecallArchiveAndOpenOriginal() {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val repository = koin.get<ConversationRepository>()
+        val oldSettings = runBlocking { store.awaitLoaded() }
+        val gpt = Model(modelId = "gpt-fixture", displayName = "GPT Responses fixture")
+        val deepSeek = Model(modelId = "deepseek-fixture", displayName = "DeepSeek Chat fixture", abilities = listOf(ModelAbility.TOOL))
+        val url = "http://127.0.0.1:18645/v1"
+        val providers = listOf(
+            ProviderSetting.OpenAI(name = "GPT", models = listOf(gpt), apiKey = "fixture", baseUrl = url, useResponseApi = true),
+            ProviderSetting.OpenAI(name = "DeepSeek", models = listOf(deepSeek), apiKey = "fixture", baseUrl = url),
+        )
+        val original = "VILLASPRIG: seven blue umbrellas rest by the pool."
+        fun fact(text: String, day: Int) = UIMessage.user(text).copy(
+            createdAt = kotlinx.datetime.LocalDateTime(2025, 1, day, 12, 0),
+        )
+        val source = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
+            .copy(title = "旧聊天原文")
+            .updateCurrentMessages(listOf(
+                fact(original, 3), fact(original, 2), fact("VILLASPRIG: the old red scarf.", 1),
+            ) + (1..76).map { UIMessage.user("旧消息 $it") })
+        val chat = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
+            .copy(title = "模型切换验收", config = ConversationConfig(chatModelId = gpt.id))
+            .updateCurrentMessages(listOf(UIMessage.assistant("Ready for a question.")))
+        try {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(
+                        providers = providers, chatModelId = gpt.id, favoriteModels = emptyList(),
+                        enableAutoTitle = false, enableSuggestion = false, enableAutoCompress = false,
+                        assistants = settings.assistants.map { assistant ->
+                            if (assistant.id == chat.assistantId) assistant.copy(
+                                enableMemory = true, streamOutput = false, autoConsolidateMemory = false,
+                            ) else assistant
+                        },
+                    )
+                }
+                repository.insertConversation(source)
+            }
+            withPrimaryChat(chat) {
+                fun send(text: String) {
+                    val input = hasTestTag("chat_input")
+                    compose.waitUntil(25_000) {
+                        compose.onAllNodes(input, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNode(input, useUnmergedTree = true).performTextReplacement(text)
+                    compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                }
+                send("Find VILLASPRIG")
+                awaitNode(hasText("I found the earlier entry."))
+                compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true).performTouchInput { click() }
+                val model = hasText(deepSeek.displayName)
+                awaitNode(model)
+                compose.onNode(model).performClick()
+                compose.waitUntil(10_000) {
+                    runBlocking { repository.getConversationById(chat.id) }?.config?.chatModelId == deepSeek.id
+                }
+                send("VILLASPRIG?")
+                val reply = hasText("Original: seven blue umbrellas rest by the pool.")
+                awaitNode(reply)
+                compose.onNode(reply).performTouchInput { doubleClick() }
+                compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
+                compose.onNode(hasText("原始结构")).performClick()
+                compose.onNode(hasText("复制 JSON")).assertIsDisplayed()
+                compose.onNode(hasText("调用详情")).performClick()
+                awaitNode(hasText("本轮上下文"))
+                val decisions = hasTestTag("context.resolutions.RETRIEVED_EVIDENCE")
+                compose.onNode(decisions).performScrollTo().performClick()
+                awaitNode(hasText("merged"))
+                awaitNode(hasText("dropped_conflict"))
+                compose.onNode(decisions).performClick()
+                val link = hasText("打开原聊天 · conversation_archive")
+                awaitNode(link)
+                compose.onNode(link).performScrollTo()
+                captureJourneyWindow("recall-inspector.png")
+                compose.onNode(link).performClick()
+                val archived = hasText(original) and hasAnyAncestor(hasTestTag("chat.node.${source.messageNodes.first().id}"))
+                awaitNode(archived)
+                compose.onNode(archived).assertIsDisplayed()
+                captureJourneyWindow("recall-original.png")
+            }
+        } finally {
+            runBlocking {
+                koin.get<ChatService>().deleteConversation(source.id)
+                store.update { oldSettings }
+            }
+        }
+    }
+
+    @Test
     fun longPressAssistantBubbleAndCorrectWithoutModel() {
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
@@ -195,11 +466,54 @@ class ChatTimelineJourneyTest {
             runBlocking { store.update { it.copy(providers = emptyList()) } }
             assertTrue(runBlocking { store.awaitLoaded() }.getChatModelOf(chat) == null)
             withPrimaryChat(chat) {
-                awaitNode(hasText(original.toText()))
-                compose.onNode(hasText(original.toText())).performTouchInput { longClick() }
+                val bubble = hasText(original.toText())
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val edit = hasText(context.getString(me.rerere.rikkahub.R.string.edit))
-                awaitNode(edit)
+                fun back() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                fun openMenu() {
+                    awaitNode(bubble)
+                    compose.onNode(bubble).performTouchInput { longClick() }
+                    awaitNode(edit)
+                }
+                awaitNode(bubble)
+                compose.captureJourneyFrame("chat-timeline.png")
+                compose.onNode(bubble).performTouchInput { doubleClick() }
+                awaitNode(hasText("原始内容"))
+                captureJourneyWindow("chat-details.png")
+                compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
+                compose.onNode(hasText("原始结构")).performClick()
+                awaitNode(hasText("复制 JSON"))
+                captureJourneyWindow("chat-details-expanded.png")
+                back()
+                openMenu()
+                captureJourneyWindow("chat-menu.png")
+                compose.onNode(hasText("回应")).performClick()
+                awaitNode(hasText("💙"))
+                captureJourneyWindow("chat-reactions.png")
+                back()
+                openMenu()
+                compose.onNode(hasText("隐藏 / 删除")).performClick()
+                awaitNode(hasText("永久删除"))
+                val hideBounds = compose.onNode(hasText("隐藏")).fetchSemanticsNode().boundsInRoot
+                val deleteBounds = compose.onNode(hasText("永久删除")).fetchSemanticsNode().boundsInRoot
+                assertEquals(hideBounds.center.y, deleteBounds.center.y, 1f)
+                assertTrue(hideBounds.right <= deleteBounds.left)
+                captureJourneyWindow("chat-hide-delete.png")
+                compose.onNode(hasText("永久删除")).performClick()
+                awaitNode(hasText("永久删除这条消息？"))
+                captureJourneyWindow("chat-confirm.png")
+                // Tap the dimmed area above the dialog and verify the original survives.
+                val inst = InstrumentationRegistry.getInstrumentation()
+                val now = android.os.SystemClock.uptimeMillis()
+                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                    val metrics = context.resources.displayMetrics
+                    val event = android.view.MotionEvent.obtain(now, android.os.SystemClock.uptimeMillis(), action,
+                        metrics.widthPixels / 2f, metrics.heightPixels * .16f, 0)
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try { inst.sendPointerSync(event) } finally { event.recycle() }
+                }
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText("永久删除这条消息？")).fetchSemanticsNodes().isEmpty() }
+                openMenu()
                 compose.onNode(edit).performClick()
                 compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(corrected)
                 compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
@@ -232,7 +546,7 @@ class ChatTimelineJourneyTest {
         var lastImeHeight = 0
         var stableSince = 0L
         // The Android keyboard animates on the system clock, independently of Compose's test clock.
-        compose.waitUntil(timeoutMillis = 15_000) {
+        compose.waitUntil(timeoutMillis = 30_000) {
             var imeHeight = 0
             scenario.onActivity { activity ->
                 val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
@@ -268,7 +582,11 @@ class ChatTimelineJourneyTest {
                 val back = hasTestTag("chat.branch.switch.${fork.messageNodes.first().id}")
                 val title = hasTestTag("chat.branch.title")
                 awaitNode(start)
-                compose.onNode(input, useUnmergedTree = true).performClick().performTextReplacement("原路草稿")
+                compose.onNode(input, useUnmergedTree = true).performTouchInput { click() }.performTextReplacement("原路草稿")
+                scenario.onActivity { activity ->
+                    WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                        .show(WindowInsetsCompat.Type.ime())
+                }
                 val inputBounds = awaitSettledInput(scenario, keyboardOpen = true)
                 val bar = compose.onNode(hasTestTag("chat.topbar"), useUnmergedTree = true)
                 val barBounds = bar.fetchSemanticsNode().boundsInRoot
@@ -286,23 +604,24 @@ class ChatTimelineJourneyTest {
                 val userX = requireNotNull(rowX(source.messageNodes.first()))
                 val assistantX = requireNotNull(rowX(source.messageNodes.last()))
                 val mode = if (software) "SET" else "OS"
-                compose.captureJourneyFrame("CHAT-013-$mode-start.png")
+                captureJourneyWindow("CHAT-013-$mode-start.png")
                 compose.mainClock.autoAdvance = false
                 try {
                     compose.onNode(start).performClick()
                     advanceUntil("both speakers leave in opposite directions") {
                         val u = rowX(source.messageNodes.first())
                         val a = rowX(source.messageNodes.last())
-                        u != null && a != null && u > userX + 1 && a < assistantX - 1
+                        u != null && a != null && u > userX + barBounds.width * .08f && a < assistantX - 1
                     }
-                    compose.captureJourneyFrame("CHAT-013-$mode-leaving.png")
+                    captureJourneyWindow("CHAT-013-$mode-leaving.png")
                     assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
                     assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                     advanceUntil("target route enters from both edges") {
                         val u = rowX(destination.messageNodes.first())
                         val a = rowX(destination.messageNodes.last())
-                        u != null && a != null && u > userX + 1 && a < assistantX - 1 && rowX(source.messageNodes.first()) == null
+                        u != null && a != null && u - userX in 1f..(barBounds.width * .16f) && a < assistantX - 1 && rowX(source.messageNodes.first()) == null
                     }
+                    captureJourneyWindow("CHAT-013-$mode-entering.png")
                     assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
                     assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 } finally {
@@ -311,7 +630,7 @@ class ChatTimelineJourneyTest {
                 awaitNode(back)
                 compose.onNode(title and hasText(fork.title)).assertIsDisplayed()
                 compose.onNode(hasText("支路的后续")).assertIsDisplayed()
-                compose.captureJourneyFrame("CHAT-013-$mode-arrived.png")
+                captureJourneyWindow("CHAT-013-$mode-arrived.png")
                 compose.onNode(hasText("原路的后续")).assertDoesNotExist()
                 assertEquals(inputBounds, compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
                 compose.onNode(hasText("原路草稿")).assertDoesNotExist()

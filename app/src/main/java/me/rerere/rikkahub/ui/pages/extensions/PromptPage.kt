@@ -62,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -130,9 +131,11 @@ private enum class PromptTab(
 }
 
 @Composable
-fun PromptPage(vm: PromptVM = koinViewModel()) {
+fun PromptPage(vm: PromptVM = koinViewModel(), openLorebooks: Boolean = false) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val pagerState = rememberPagerState { PromptTab.entries.size }
+    val pagerState = rememberPagerState(
+        initialPage = if (openLorebooks) PromptTab.LOREBOOKS.ordinal else PromptTab.MODE_INJECTIONS.ordinal,
+    ) { PromptTab.entries.size }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -353,7 +356,7 @@ private fun ModeInjectionCard(
                     }
                     if (!injection.enabled) {
                         Tag(type = TagType.WARNING) {
-                            Text(stringResource(R.string.prompt_page_disabled))
+                            Text(stringResource(R.string.mode_rule_globally_disabled))
                         }
                     }
                 }
@@ -407,6 +410,7 @@ private fun ModeInjectionEditSheet(
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
+    var fullEditor by rememberSaveable(injection.id.toString()) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -436,7 +440,15 @@ private fun ModeInjectionEditSheet(
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
-            Column(
+            if (fullEditor) {
+                OutlinedTextField(
+                    value = injection.content,
+                    onValueChange = { onEdit(injection.copy(content = it)) },
+                    label = { Text(stringResource(R.string.prompt_page_injection_content)) },
+                    modifier = Modifier.fillMaxWidth().weight(1f).testTag("prompt.mode.content"),
+                    supportingText = { Text(stringResource(R.string.prompt_character_count, injection.content.length)) },
+                )
+            } else Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
@@ -450,7 +462,7 @@ private fun ModeInjectionEditSheet(
                 )
 
                 FormItem(
-                    label = { Text(stringResource(R.string.prompt_page_enabled)) },
+                    label = { Text(stringResource(R.string.mode_rule_global_switch)) },
                     tail = {
                         Switch(
                             checked = injection.enabled,
@@ -485,6 +497,7 @@ private fun ModeInjectionEditSheet(
                             it.toIntOrNull()?.let { d -> onEdit(injection.copy(injectDepth = d)) }
                         },
                         label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
+                        supportingText = { Text(stringResource(R.string.prompt_page_inject_depth_hint)) },
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
@@ -510,6 +523,7 @@ private fun ModeInjectionEditSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp),
+                    supportingText = { Text(stringResource(R.string.prompt_character_count, injection.content.length)) },
                     minLines = 5
                 )
             }
@@ -518,6 +532,9 @@ private fun ModeInjectionEditSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
+                if (!fullEditor) {
+                    TextButton(onClick = { fullEditor = true }) { Text(stringResource(R.string.prompt_edit_fullscreen)) }
+                }
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.prompt_page_cancel))
                 }
@@ -1086,6 +1103,7 @@ private fun RegexInjectionEditDialog(
                             it.toIntOrNull()?.let { d -> onEdit(entry.copy(injectDepth = d)) }
                         },
                         label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
+                        supportingText = { Text(stringResource(R.string.prompt_page_inject_depth_hint)) },
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )

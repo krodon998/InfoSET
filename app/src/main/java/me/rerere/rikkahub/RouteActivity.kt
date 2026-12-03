@@ -1,13 +1,18 @@
 package me.rerere.rikkahub
 
 import me.rerere.rikkahub.data.opening.OpeningSceneResolver
+import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
+import me.rerere.rikkahub.data.opening.shouldShowOpening
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +25,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -50,14 +57,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
+import me.rerere.rikkahub.ui.pages.software.shouldSnapAxisSwitch
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.navigation3.runtime.NavKey
@@ -123,6 +133,7 @@ import me.rerere.rikkahub.ui.pages.software.MomentPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
 import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
@@ -152,6 +163,7 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.AutonomousActivitySettingsPage
+import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
 import me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferencePage
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
@@ -184,6 +196,8 @@ import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
+import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.openUsageAccessSettings
@@ -193,9 +207,11 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 private const val TAG = "RouteActivity"
+private const val ACTION_FLOATING_CONVERSATION = "com.infoset.app.action.FLOATING_CONVERSATION"
 private const val ACTION_TRANSLATE = "com.infoset.app.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "com.infoset.app.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
+private const val OPENING_LAST_SHOWN_DATE = "infoset.opening.lastShownDate"
 
 /** 打开指定会话的聊天页 */
 fun conversationIntent(context: Context, conversationId: String): Intent =
@@ -204,12 +220,17 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
         putExtra(EXTRA_CONVERSATION_ID, conversationId)
     }
 
+internal fun floatingConversationIntent(context: Context, conversationId: String): Intent =
+    conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION)
+
 class RouteActivity : ComponentActivity() {
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private val mediaCreationRepository by inject<MediaCreationRepository>()
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
+    private var openSoftwareChat: ((Screen.Chat) -> Unit)? = null
+    private var floatingEntryRequested by mutableStateOf(false)
     private var shellUnlocked = false
 
     // Volume key listener registry — last registered handler wins
@@ -228,8 +249,13 @@ class RouteActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private var darkStatusBarIcons: Boolean? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT) { resources ->
+            darkStatusBarIcons?.not() ?:
+                ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+        })
         disableNavigationBarContrast()
         super.onCreate(savedInstanceState)
         if (CrashHandler.hasCrashed(this)) {
@@ -294,6 +320,7 @@ class RouteActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent) {
         if (!shellUnlocked) {
+            if (intent.action == ACTION_FLOATING_CONVERSATION) floatingEntryRequested = true
             pendingIntents.addLast(intent)
             return
         }
@@ -317,6 +344,9 @@ class RouteActivity : ComponentActivity() {
             )
             else -> mediaCreationDestination(intent)
                 ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
+        }
+        if (destination is Screen.Chat && intent.action == ACTION_FLOATING_CONVERSATION) {
+            openSoftwareChat?.let { open -> open(destination); return }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
             backStack.add(destination)
@@ -374,8 +404,12 @@ class RouteActivity : ComponentActivity() {
 
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
-        var axis by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf(SetAxis.HOME) }
-        var axisOrigin by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf<SetAxis?>(null) }
+        var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
+        var instantAxisSwitch by remember { mutableStateOf(false) }
+        LaunchedEffect(instantAxisSwitch) {
+            if (instantAxisSwitch) instantAxisSwitch = false
+        }
+        var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
         fun returnFromAxis() {
             axis = axisOrigin ?: SetAxis.HOME
             axisOrigin = null
@@ -383,22 +417,58 @@ class RouteActivity : ComponentActivity() {
         val selectedMemoryLibrary = settings.selectedSetMemoryLibrary()
         val stacks = buildMap {
             put(SetAxis.HOME, shellStack)
-            if (inSet) androidx.compose.runtime.key(settings.assistantId.toString()) {
-                put(SetAxis.CHAT, rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart))
-                androidx.compose.runtime.key(selectedMemoryLibrary) {
-                    put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
+            if (inSet) {
+                val chatStack = rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart)
+                val memoryRoot = Screen.AssistantMemory(settings.assistantId.toString())
+                val memoryStack = rememberNavBackStack(Screen.SoftwareHome, memoryRoot)
+                var owner by rememberSaveable { mutableStateOf(settings.assistantId.toString()) }
+                val libraryKey = selectedMemoryLibrary
+                var library by rememberSaveable { mutableStateOf(libraryKey) }
+                LaunchedEffect(settings.assistantId, libraryKey) {
+                    val changedOwner = owner != settings.assistantId.toString()
+                    fun resetOwnedRoot(stack: MutableList<NavKey>, root: NavKey) {
+                        val keepFrom = if (Screen.Assistant in stack) {
+                            stack.indexOfFirst { it == Screen.Setting || it == Screen.Assistant }
+                        } else -1
+                        val managing = if (keepFrom < 0) emptyList() else stack.drop(keepFrom)
+                        stack.clear()
+                        stack.addAll(listOf(Screen.SoftwareHome, root) + managing)
+                    }
+                    if (changedOwner) resetOwnedRoot(chatStack, Screen.SetChatStart)
+                    if (changedOwner || library != libraryKey) resetOwnedRoot(memoryStack, memoryRoot)
+                    owner = settings.assistantId.toString()
+                    library = libraryKey
                 }
-                put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.DaddyHome))
+                put(SetAxis.CHAT, chatStack)
+                put(SetAxis.MEMORY, memoryStack)
+                val habitatStack = rememberNavBackStack(Screen.SoftwareHome, Screen.Habitat)
+                LaunchedEffect(habitatStack) {
+                    if (habitatStack.getOrNull(1) == Screen.DaddyHome) habitatStack[1] = Screen.Habitat
+                }
+                put(SetAxis.CORE, habitatStack)
                 put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
             }
         }
         val backStack = stacks.getValue(axis)
+        fun selectSoftwareChat(chat: Screen.Chat) {
+            val chatStack = stacks.getValue(SetAxis.CHAT)
+            while (chatStack.size > 2) chatStack.removeLastOrNull()
+            if (chatStack.size == 1) chatStack.add(chat) else if (chatStack[1] != chat) chatStack[1] = chat
+            if (axis != SetAxis.CHAT) axisOrigin = axis
+            axis = SetAxis.CHAT
+        }
+        fun returnFromAxisRoot(): Boolean {
+            val atRoot = if (axis == SetAxis.HOME) axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
+                else backStack.size == 2
+            if (atRoot) returnFromAxis()
+            return atRoot
+        }
         LaunchedEffect(axis, backStack.size) {
             if (axis != SetAxis.HOME && backStack.size == 1) {
                 backStack.add(when (axis) {
                     SetAxis.CHAT -> Screen.SetChatStart
                     SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
-                    SetAxis.CORE -> Screen.DaddyHome
+                    SetAxis.CORE -> Screen.Habitat
                     SetAxis.ARMILLARY -> Screen.SetArmillary
                     SetAxis.HOME -> return@LaunchedEffect
                 })
@@ -419,16 +489,60 @@ class RouteActivity : ComponentActivity() {
         }
         SideEffect {
             navStack = backStack
+            openSoftwareChat = if (inSet) ::selectSoftwareChat else null
             if (shellUnlocked) drainPendingIntents()
         }
 
+        val activeScreen = backStack.lastOrNull()
+        val observation = when (activeScreen) {
+            is Screen.AssistantMemory -> !activeScreen.management
+            Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
+            else -> false
+        }
+        var openingDarkIcons by remember { mutableStateOf<Boolean?>(null) }
+        var lockFaceVisible by remember { mutableStateOf(false) }
+        val darkTheme = LocalDarkMode.current
+        val useDarkIcons = when {
+            activeScreen == Screen.LockScreen && openingDarkIcons != null -> openingDarkIcons == true
+            activeScreen == Screen.LockScreen && lockFaceVisible -> true
+            inSet && observation -> false
+            activeScreen is Screen.WorkspaceTerminal && !settings.infoOsSettings.automaticAppearance -> false
+            else -> !darkTheme
+        }
+        // Only the foreground route owns the activity status bar, including during overlapping transitions.
+        SideEffect {
+            darkStatusBarIcons = useDarkIcons
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (controller.isAppearanceLightStatusBars != useDarkIcons) {
+                controller.isAppearanceLightStatusBars = useDarkIcons
+            }
+        }
+        val density = LocalDensity.current
+        val nearOffset = with(density) { 10.dp.roundToPx() }
+        val farOffset = with(density) { 14.dp.roundToPx() }
+        fun softwareTransition(back: Boolean): androidx.compose.animation.ContentTransform {
+            if (systemReducedMotion()) return EnterTransition.None togetherWith ExitTransition.None
+            val motion = InfosetMotion
+            val incoming = fadeIn(tween(motion.MID, delayMillis = motion.SHORT / 2, easing = motion.Out)) +
+                slideInVertically(tween(motion.MID, delayMillis = motion.SHORT / 2, easing = motion.Out)) {
+                    if (back) -nearOffset else farOffset
+                }
+            val outgoing = fadeOut(tween(motion.SHORT, easing = motion.In)) +
+                slideOutVertically(tween(motion.SHORT, easing = motion.In)) { if (back) farOffset else -nearOffset } +
+                scaleOut(tween(motion.SHORT, easing = motion.In), targetScale = .985f)
+            return incoming togetherWith outgoing
+        }
+        SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {
         SharedTransitionLayout {
             CompositionLocalProvider(
-                LocalNavController provides Navigator(backStack) { originId ->
+                LocalNavController provides Navigator(backStack, onOriginPopped = { originId ->
                     lifecycleScope.launch {
                         navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
                     }
-                },
+                }, onSurfaceBack = ::returnFromAxisRoot, onOpenChatSurface = if (inSet) ({ chat ->
+                    selectSoftwareChat(chat)
+                    true
+                }) else null),
                 LocalSharedTransitionScope provides this,
                 LocalSettings provides settings,
                 LocalToaster provides toastState,
@@ -447,11 +561,35 @@ class RouteActivity : ComponentActivity() {
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) {
-                                var opening by rememberSaveable {
-                                    mutableStateOf(intent.action == Intent.ACTION_MAIN || intent.action == null)
+                                val mainLaunch = intent.action == Intent.ACTION_MAIN || intent.action == null
+                                val openingFrequency = settings.infoOsSettings.opening.displayFrequency
+                                val today = remember { java.time.LocalDate.now().toString() }
+                                val showOpeningOnLaunch = remember(mainLaunch, openingFrequency, today) {
+                                    mainLaunch && shouldShowOpening(
+                                        frequency = openingFrequency,
+                                        lastShownDate = readStringPreference(OPENING_LAST_SHOWN_DATE),
+                                        today = today,
+                                    )
+                                }
+                                var opening by rememberSaveable(openingFrequency) {
+                                    mutableStateOf(showOpeningOnLaunch)
                                 }
                                 var openingEntry by rememberSaveable { mutableStateOf(0) }
-                                var requestSoftware by rememberSaveable { mutableStateOf(false) }
+                                var requestSoftware by rememberSaveable(openingFrequency) {
+                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch)
+                                }
+                                LaunchedEffect(opening, openingFrequency, today) {
+                                    if (opening && openingFrequency == OpeningDisplayFrequency.DAILY_FIRST) {
+                                        writeStringPreference(OPENING_LAST_SHOWN_DATE, today)
+                                    }
+                                }
+                                LaunchedEffect(floatingEntryRequested) {
+                                    if (floatingEntryRequested) {
+                                        opening = false
+                                        requestSoftware = true
+                                        floatingEntryRequested = false
+                                    }
+                                }
                                 // Keep the last rendered horizon above the gate while the existing
                                 // lock policy runs. A required PIN takes the foreground immediately.
                                 var holdHorizon by remember { mutableStateOf(false) }
@@ -464,14 +602,20 @@ class RouteActivity : ComponentActivity() {
                                 Box(Modifier.fillMaxSize()) {
                                     if (!opening && !settings.init) {
                                         BackHandler {
-                                            requestSoftware = false
-                                            holdHorizon = false
-                                            openingEntry++
-                                            opening = true
+                                            if (!showOpeningOnLaunch) {
+                                                this@RouteActivity.finish()
+                                            } else {
+                                                requestSoftware = false
+                                                holdHorizon = false
+                                                openingEntry++
+                                                opening = true
+                                            }
                                         }
                                         InfoSetLockScreenPage(
                                             infoOsSettings = settings.infoOsSettings,
                                             openSoftwareOnEntry = requestSoftware,
+                                            leavingForSoftware = currentScreen == Screen.SoftwareHome,
+                                            onOsFaceVisible = { lockFaceVisible = it },
                                             onEntryHandled = { needsPasscode ->
                                                 requestSoftware = false
                                                 if (needsPasscode) holdHorizon = false
@@ -480,7 +624,7 @@ class RouteActivity : ComponentActivity() {
                                                 if (backStack.lastOrNull() == Screen.LockScreen) {
                                                     shellUnlocked = true
                                                     backStack.add(if (software) Screen.SoftwareHome else Screen.Desktop)
-                                                    drainPendingIntents()
+                                                    // Dispatch after the unlocked shell installs its primary tab stacks.
                                                 }
                                             }
                                         )
@@ -490,6 +634,12 @@ class RouteActivity : ComponentActivity() {
                                     if ((opening || holdHorizon) && !settings.init) {
                                         val resolver = koinInject<OpeningSceneResolver>()
                                         val config = rememberSaveable(openingEntry) { resolver.resolve(settings.infoOsSettings.opening) }
+                                        if (opening) {
+                                            androidx.compose.runtime.DisposableEffect(config) {
+                                                openingDarkIcons = config.timeOfDay == "day"
+                                                onDispose { openingDarkIcons = null }
+                                            }
+                                        }
                                         key(openingEntry) {
                                             ConverterOpening(config, onChoose = { software ->
                                                 if (opening) {
@@ -550,7 +700,10 @@ class RouteActivity : ComponentActivity() {
                                     SoftwareHomePage(
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onOpenHabitat = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CORE
+                                            }
                                         },
                                         onOpenMailbox = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
@@ -566,11 +719,7 @@ class RouteActivity : ComponentActivity() {
                                         },
                                         onOpenConversation = { id ->
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                val chatStack = stacks.getValue(SetAxis.CHAT)
-                                                while (chatStack.size > 1) chatStack.removeLastOrNull()
-                                                chatStack.add(Screen.Chat(id))
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CHAT
+                                                selectSoftwareChat(Screen.Chat(id))
                                             }
                                         },
                                         onOpenLetter = { id ->
@@ -583,10 +732,7 @@ class RouteActivity : ComponentActivity() {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.CrossAppOperations)
                                         },
                                         onOpenRuntime = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CORE
-                                            }
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.DaddyHome)
                                         },
                                         onOpenArmillary = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
@@ -690,13 +836,15 @@ class RouteActivity : ComponentActivity() {
                                     axis = it
                                 })
                             }
-                            entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
+                            entry<Screen.Habitat> {
+                                me.rerere.rikkahub.ui.pages.home.HabitatPage(isAxisRoot = axis == SetAxis.CORE && backStack.size == 2)
+                            }
                             entry<Screen.HabitatSettings> { me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage() }
                             entry<Screen.HabitatMaintenance> { me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage() }
 
                             entry<Screen.Mailbox> {
                                 MailboxPage(
-                                    outgoingRecipientId = settings.assistantId.toString().takeIf { Screen.SoftwareHome in backStack },
+                                    outgoingRecipientId = settings.assistantId.toString(),
                                     onOpenLetter = { id -> backStack.add(Screen.MailboxLetter(id)) }
                                 )
                             }
@@ -777,9 +925,16 @@ class RouteActivity : ComponentActivity() {
                                 AssistantPromptPage(key.id)
                             }
 
-                            entry<Screen.AssistantMemory> { key ->
+                            entry<Screen.AssistantMemory>(
+                                metadata = NavDisplay.transitionSpec { EnterTransition.None togetherWith ExitTransition.None } +
+                                    NavDisplay.popTransitionSpec { EnterTransition.None togetherWith ExitTransition.None }
+                            ) { key ->
                                 if (axis != SetAxis.MEMORY || (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
-                                    AssistantMemoryPage(key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY })
+                                    AssistantMemoryPage(
+                                        key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY },
+                                        management = key.management,
+                                        isAxisRoot = axis == SetAxis.MEMORY && !key.management && backStack.size == 2,
+                                    )
                                 } else Text("记忆来源暂不可用")
                             }
 
@@ -825,6 +980,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.AutonomousActivity> {
                                 AutonomousActivitySettingsPage()
+                            }
+
+                            entry<Screen.ContextWorkbench> {
+                                ContextWorkbenchPage()
                             }
 
                             entry<Screen.ActivityJournal> {
@@ -1001,6 +1160,10 @@ class RouteActivity : ComponentActivity() {
                                 PromptPage()
                             }
 
+                            entry<Screen.Lorebooks> {
+                                PromptPage(openLorebooks = true)
+                            }
+
                             entry<Screen.Skills> {
                                 SkillsPage()
                             }
@@ -1042,31 +1205,44 @@ class RouteActivity : ComponentActivity() {
                             }
                     }
                     val entries = stacks.mapValues { (tab, stack) ->
-                        androidx.compose.runtime.key(tab, if (tab == SetAxis.HOME) "" else settings.assistantId.toString()) {
+                        androidx.compose.runtime.key(tab) {
                             rememberDecoratedNavEntries(stack, listOf(
                                 rememberSaveableStateHolderNavEntryDecorator(),
                                 rememberViewModelStoreNavEntryDecorator()
                             ), provider)
                         }
                     }
-                    val visibleEntries = if (axis == SetAxis.HOME) entries.getValue(axis)
-                        else entries.getValue(SetAxis.HOME) + entries.getValue(axis).drop(1)
+                    val shellEntries = entries.getValue(SetAxis.HOME)
+                    // Predictive back paints the preceding entry before it commits the navigation.
+                    // Put the real directory underneath a surface opened from its globe.
+                    val directoryEntries = if (axisOrigin == SetAxis.ARMILLARY && axis != SetAxis.ARMILLARY)
+                        entries.getValue(SetAxis.ARMILLARY).drop(1) else emptyList()
+                    val visibleEntries = when {
+                        axis != SetAxis.HOME -> shellEntries + directoryEntries + entries.getValue(axis).drop(1)
+                        directoryEntries.isNotEmpty() -> {
+                            val home = shellStack.indexOf(Screen.SoftwareHome).coerceAtLeast(0)
+                            shellEntries.take(home) + directoryEntries + shellEntries.drop(home)
+                        }
+                        else -> shellEntries
+                    }
                     val primaryVisible = inSet && when (axis) {
                         SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
                         SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
-                        SetAxis.MEMORY -> backStack.size == 2 && backStack.last() is Screen.AssistantMemory
-                        SetAxis.CORE -> backStack.lastOrNull() == Screen.DaddyHome
+                        SetAxis.MEMORY -> backStack.size == 2 && (activeScreen as? Screen.AssistantMemory)?.management == false
+                        SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
-                    SetAxisFrame(axis, primaryVisible, { axisOrigin = null; axis = it }) {
+                    SetAxisFrame(axis, primaryVisible, { target ->
+                        instantAxisSwitch = shouldSnapAxisSwitch(axis, target)
+                        axisOrigin = null
+                        axis = target
+                    }) {
                         NavDisplay(
                             entries = visibleEntries,
                             modifier = Modifier.fillMaxSize(),
                             // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
                             onBack = {
-                                if (axis != SetAxis.HOME && backStack.size == 2) {
-                                    returnFromAxis()
-                                } else if (backStack.size > 1) {
+                                if (!returnFromAxisRoot() && backStack.size > 1) {
                                     if (backStack.lastOrNull().isPresentationRoot()) {
                                         shellUnlocked = false
                                     }
@@ -1082,18 +1258,24 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             transitionSpec = {
-                                if (backStack.size == 1) fadeIn() togetherWith fadeOut()
+                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
+                                else if (inSet) softwareTransition(back = false)
+                                else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                                 else {
                                     slideInHorizontally { it } togetherWith
                                         slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
                                 }
                             },
                             popTransitionSpec = {
-                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
+                                else if (inSet) softwareTransition(back = true)
+                                else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                             predictivePopTransitionSpec = {
-                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
+                                else if (inSet) softwareTransition(back = true)
+                                else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                         )
@@ -1152,6 +1334,7 @@ class RouteActivity : ComponentActivity() {
                 }
             }
         }
+        }
     }
 }
 
@@ -1202,6 +1385,11 @@ sealed interface Screen : NavKey {
         val messageId: String? = null,
         val partId: String? = null,
         val branchOffset: Int? = null,
+        // Navigation 3 keeps outgoing entries alive during branch animations. A quick A -> B -> A
+        // switch must therefore use a fresh key for the returning branch instead of reusing the
+        // still-disposing A key. Ordinary chat destinations keep their historical value equality.
+        @kotlinx.serialization.Transient
+        val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
     ) : Screen
 
     @Serializable
@@ -1229,7 +1417,7 @@ sealed interface Screen : NavKey {
     data class AssistantPrompt(val id: String) : Screen
 
     @Serializable
-    data class AssistantMemory(val id: String) : Screen
+    data class AssistantMemory(val id: String, val management: Boolean = false) : Screen
 
     /** 记忆库 [memoryId] 里的一个文件，[path] 为 null 时新建 */
     @Serializable
@@ -1261,6 +1449,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object AutonomousActivity : Screen
+
+    @Serializable
+    data object ContextWorkbench : Screen
 
     @Serializable
     data object ActivityJournal : Screen
@@ -1387,6 +1578,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Prompts : Screen
+
+    @Serializable
+    data object Lorebooks : Screen
 
     @Serializable
     data object Skills : Screen

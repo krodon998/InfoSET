@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -205,7 +206,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     }
                 },
                 singleLine = true,
-                shape = CircleShape,
+                shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else CircleShape,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
@@ -225,6 +226,12 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 state = lazyListState,
             ) {
+                if (filteredProviders.isEmpty() && searchQuery.isNotBlank()) {
+                    item {
+                        Text(stringResource(R.string.setting_search_no_results), style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp))
+                    }
+                }
                 items(filteredProviders, key = { it.id }) { provider ->
                     ReorderableItem(
                         state = reorderableState,
@@ -668,7 +675,7 @@ private fun ProviderItem(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (provider.enabled) {
                 CustomColors.listItemColors.containerColor

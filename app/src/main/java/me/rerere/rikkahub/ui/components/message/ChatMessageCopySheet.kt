@@ -5,12 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -18,44 +17,99 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberBottomSheetState
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.derivedMessageSegments
+import me.rerere.ai.ui.parseMessageBreaks
+import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.utils.writeClipboardText
 import java.util.Locale
+import org.koin.compose.koinInject
 
 @Composable
 internal fun ChatMessageCopySheet(
     message: UIMessage,
     target: MessageBubbleTarget = MessageBubbleTarget(),
-    onEdit: (() -> Unit)? = null,
+    onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
+    val navController = LocalNavController.current
     val settings = LocalSettings.current
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val runtimeDetail by produceState<RuntimeTaskDetail?>(
+        initialValue = null,
+        key1 = message.runtimeTaskId,
+        key2 = message.modelCalls,
+    ) {
+        value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
+    }
     val modelName = remember(settings.providers, message.modelId, message.modelSnapshot) {
         settings.findModelById(message.modelId)?.let { it.displayName.ifBlank { it.modelId } }
             ?: message.modelSnapshot?.displayName
     }
-    val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
-    var showRawStructure by remember { mutableStateOf(false) }
+    val display = settings.displaySetting
+    val originalText = remember(message, target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments) {
+        message.textForBubbleTarget(target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments)
+    }
+    val partIndex = target.partIndex
+    val part = partIndex?.let { message.parts.getOrNull(it) as? UIMessagePart.Text }
+    val editRange = remember(message, target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments) {
+        if (part == null) null
+        else if (target.segmentIndex == null || message.role != MessageRole.ASSISTANT || !display.enableAssistantMessageBreaks) part.text.indices
+        else {
+            val segments = message.derivedMessageSegments(true, maxSegments = display.messageBreakMaxSegments)
+            val localIndex = segments.filter { it.sourcePartIndex == partIndex }.indexOfFirst { it.index == target.segmentIndex }
+            parseMessageBreaks(part.text, maxSegments = display.messageBreakMaxSegments, includeSourceRanges = true)
+                .sourceRanges.getOrNull(localIndex)
+        }
+    }
+    var showDetails by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(false) }
+    var editPart by remember(message.id, target) { mutableStateOf<UIMessagePart.Text?>(null) }
+    var selectedRange by remember(message.id, target) { mutableStateOf(IntRange.EMPTY) }
+    var draft by remember(message.id, target) { mutableStateOf("") }
+    var error by remember(message.id, target) { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var rawTab by rememberSaveable(message.id.toString()) { mutableStateOf(false) }
+    val originalScroll = rememberScrollState()
+    val callScroll = rememberScrollState()
+    val rawScroll = rememberScrollState()
+    val paper = LocalSoftwareSurface.current
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -65,7 +119,7 @@ internal fun ChatMessageCopySheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(horizontal = if (paper) 22.dp else 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header
@@ -79,92 +133,132 @@ internal fun ChatMessageCopySheet(
                         onDismissRequest()
                     }
                 ) {
-                    Icon(HugeIcons.Cancel01, null)
+                    Icon(HugeIcons.Cancel01, contentDescription = "关闭消息详情")
                 }
 
                 Text(
                     text = "消息详情",
+                    modifier = if (paper) Modifier.weight(1f).padding(start = 4.dp) else Modifier,
                     style = MaterialTheme.typography.headlineSmall,
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = {
-                            context.writeClipboardText(
-                                message.textForBubbleTarget(
-                                    target = target,
-                                    breaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
-                                    maxSegments = settings.displaySetting.messageBreakMaxSegments,
-                                )
-                            )
-                        }
-                    ) {
-                        Icon(HugeIcons.Copy01, contentDescription = stringResource(R.string.copy))
-                    }
-                    if (onEdit != null) {
-                        IconButton(
-                            onClick = {
-                                onDismissRequest()
-                                onEdit()
-                            }
-                        ) {
-                            Icon(HugeIcons.Edit01, contentDescription = stringResource(R.string.edit))
-                        }
-                    }
+                IconButton(onClick = { showDetails = !showDetails }, enabled = editPart == null) {
+                    Icon(HugeIcons.InformationCircle, contentDescription = if (showDetails) "返回原始内容" else "查看调用详情和原始结构")
                 }
             }
 
-            // Content
-            val rawText = message.textForBubbleTarget(
-                target = target,
-                breaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
-                maxSegments = settings.displaySetting.messageBreakMaxSegments,
-            )
-            Text("原始内容", style = MaterialTheme.typography.titleMedium)
-
-            if (rawText.isBlank()) {
-                // No text content available
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.no_text_content_to_copy),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                SelectionContainer {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 240.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(text = rawText, style = MaterialTheme.typography.bodyMedium)
+            if (showDetails) {
+                androidx.compose.material3.PrimaryTabRow(selectedTabIndex = if (rawTab) 1 else 0) {
+                    listOf("调用详情", "原始结构").forEachIndexed { index, title ->
+                        androidx.compose.material3.Tab(selected = rawTab == (index == 1),
+                            onClick = { rawTab = index == 1 }, text = { Text(title) })
                     }
                 }
             }
-
-            HorizontalDivider()
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(if (!showDetails) originalScroll else if (rawTab) rawScroll else callScroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            ) content@{
+                if (!showDetails) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("原始内容", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        if (editPart == null) {
+                            IconButton(onClick = { context.writeClipboardText(originalText) }) {
+                                Icon(HugeIcons.Copy01, contentDescription = stringResource(R.string.copy))
+                            }
+                            if (onCorrectText != null && part != null && editRange != null) {
+                                IconButton(onClick = {
+                                    editPart = part
+                                    selectedRange = editRange
+                                    draft = part.text.substring(editRange)
+                                    error = null
+                                }) {
+                                    Icon(HugeIcons.Edit01, contentDescription = stringResource(R.string.edit))
+                                }
+                            }
+                        }
+                    }
+
+                    val expected = editPart
+                    if (expected != null && partIndex != null && onCorrectText != null) {
+                        OutlinedTextField(
+                            value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("编辑原文") }, minLines = 3, enabled = !saving,
+                        )
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { editPart = null }, enabled = !saving) { Text(stringResource(R.string.cancel)) }
+                            TextButton(
+                                enabled = !saving && draft.isNotBlank() && draft != expected.text.substring(selectedRange),
+                                onClick = {
+                                    saving = true
+                                    scope.launch {
+                                        try {
+                                            val replacement = expected.text.replaceRange(selectedRange, draft)
+                                            if (onCorrectText(message.id, partIndex, expected, replacement)) editPart = null
+                                            else error = "原文已变化，请取消后重新编辑"
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = "保存失败，请重试"
+                                        } finally {
+                                            saving = false
+                                        }
+                                    }
+                                },
+                            ) { Text(stringResource(R.string.chat_page_save)) }
+                        }
+                    } else if (originalText.isBlank()) {
+                        Text(stringResource(R.string.no_text_content_to_copy), style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        SelectionContainer { Text(originalText, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    return@content
+                }
+                val details = remember(message, modelName, runtimeDetail) {
+                    message.toChatMessageDetailSnapshot(modelName, runtimeDetail)
+                }
+                if (rawTab) {
+                    TextButton(onClick = { context.writeClipboardText(details.rawJson) }) { Text("复制 JSON") }
+                    SelectionContainer {
+                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                    }
+                    return@content
+                }
                 Text("调用详情", style = MaterialTheme.typography.titleMedium)
+                details.modelCalls.lastOrNull()?.let { call ->
+                    Text("模型与调用", style = MaterialTheme.typography.titleMedium)
+                    MessageDetailRow("配置模型", call.configuredModel)
+                    MessageDetailRow("请求模型", call.requestedModel)
+                    MessageDetailRow(
+                        "实际模型",
+                        call.actualModel?.let { "$it  ✓ Provider confirmed" }
+                            ?: "Provider 未回传，无法独立确认",
+                    )
+                    MessageDetailRow("Provider", call.providerName ?: call.providerId ?: "未知")
+                    MessageDetailRow(
+                        "Fallback",
+                        if (call.fallbackFrom != null && call.fallbackTo != null) {
+                            "${call.fallbackFrom} → ${call.fallbackTo}"
+                        } else {
+                            "无本地 fallback 记录"
+                        },
+                    )
+                    call.fallbackReason?.let { MessageDetailRow("原因", it.fallbackReasonLabel()) }
+                    val attemptNumber = details.attempts.indexOfFirst { it.id == call.attemptId }
+                        .takeIf { it >= 0 }?.plus(1)
+                        ?: details.modelCalls.indexOfFirst { it.attemptId == call.attemptId }.plus(1)
+                    MessageDetailRow("Attempt", attemptNumber.coerceAtLeast(1).toString())
+                    call.actualModelEvidenceSource?.let { MessageDetailRow("核验证据", it) }
+                }
                 MessageDetailRow("消息 ID", details.messageId)
                 MessageDetailRow("角色", details.role)
                 MessageDetailRow("创建时间", details.createdAt)
                 details.finishedAt?.let { MessageDetailRow("完成时间", it) }
-                details.provider?.let { MessageDetailRow("Provider", it) }
-                details.model?.let { MessageDetailRow("模型", it) }
+                if (details.modelCalls.isEmpty()) {
+                    details.provider?.let { MessageDetailRow("Provider 快照", it) }
+                    details.model?.let { MessageDetailRow("模型快照", it) }
+                }
                 details.reasoningLevel?.let { MessageDetailRow("思考力度", it) }
                 details.contextSegmentId?.let { MessageDetailRow("Context segment", it) }
                 if (details.stepCount > 1) MessageDetailRow("模型请求次数", details.stepCount.toString())
@@ -173,6 +267,7 @@ internal fun ChatMessageCopySheet(
                     MessageDetailRow("本次输入", usage.promptTokens.toString())
                     MessageDetailRow("本次输出", usage.completionTokens.toString())
                     MessageDetailRow("缓存读取", usage.cachedTokens.toString())
+                    MessageDetailRow("未缓存输入", (usage.promptTokens - usage.cachedTokens).coerceAtLeast(0).toString())
                     MessageDetailRow("缓存写入", usage.cacheWriteTokens.toString())
                     MessageDetailRow("推理 Token", usage.reasoningTokens.toString())
                 }
@@ -183,29 +278,168 @@ internal fun ChatMessageCopySheet(
                 details.estimatedCostMicros?.let {
                     MessageDetailRow("估算费用", "$" + "%.6f".format(Locale.US, it / 1_000_000.0).trimEnd('0').trimEnd('.'))
                 }
-                details.contextBlocks.forEach { block ->
-                    MessageDetailRow("Context · ${block.kind}", "${block.estimatedTokens} token · ${block.messageCount} 条")
+                if (details.attempts.isNotEmpty()) {
+                    Text("开发者调用记录", style = MaterialTheme.typography.titleMedium)
+                    details.attempts.forEachIndexed { index, attempt ->
+                        val requested = attempt.modelName
+                        val actual = attempt.actualModel ?: "Provider 未回传"
+                        MessageDetailRow(
+                            "Attempt ${index + 1}",
+                            "$requested → $actual · ${attempt.status}",
+                        )
+                        attempt.responseId?.let { MessageDetailRow("Response ID", it) }
+                        attempt.actualModelEvidenceSource?.let { MessageDetailRow("Evidence", it) }
+                        attempt.failureReason?.let { MessageDetailRow("失败原因", it.fallbackReasonLabel()) }
+                    }
                 }
-
-                HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("原始结构", style = MaterialTheme.typography.titleMedium)
-                    Row {
-                        TextButton(onClick = { context.writeClipboardText(details.rawJson) }) { Text("复制 JSON") }
-                        TextButton(onClick = { showRawStructure = !showRawStructure }) {
-                            Text(if (showRawStructure) "收起" else "展开")
+                if (details.contextBlocks.isNotEmpty()) {
+                    Text("本轮上下文", style = MaterialTheme.typography.titleMedium)
+                }
+                details.contextBlocks.sortedBy { it.insertionOrder }.forEach { block ->
+                    MessageDetailRow(
+                        "#${block.insertionOrder} · ${block.kind}",
+                        "${block.estimatedTokens} token · ${block.source.ifBlank { "legacy" }} · ${if (block.enabled) "启用" else "停用"}",
+                    )
+                    if (block.selectionReason.isNotBlank()) {
+                        MessageDetailRow("入选原因", block.selectionReason)
+                    }
+                    if (block.enabled && block.estimatedTokens > 0) {
+                        MessageDetailRow("关闭此层预计节省", "约 ${block.estimatedTokens} token")
+                    }
+                    block.items.forEach { item ->
+                        MessageDetailRow(
+                            "↳ ${item.contentKind} · #${item.insertionOrder}",
+                            buildString {
+                                append("${item.estimatedTokens} token · ${item.source}")
+                                item.relevance?.let { append(" · relevance ${"%.2f".format(Locale.US, it)}") }
+                                item.providerTarget?.let { append(" · $it") }
+                            },
+                        )
+                        MessageDetailRow("为什么", item.selectionReason)
+                        item.slotId?.let { MessageDetailRow("Slot", it) }
+                        item.insertionPoint?.let { point ->
+                            MessageDetailRow(
+                                "映射",
+                                listOfNotNull(item.mappedRole, point, item.providerTarget).joinToString(" · "),
+                            )
+                        }
+                        MessageDetailRow("缓存策略", item.cachePolicy)
+                        item.trimmedFromTokens?.let { original ->
+                            MessageDetailRow("预算裁剪", "$original → ${item.estimatedTokens} token")
+                        }
+                        if (item.content.isNotBlank()) {
+                            var contentExpanded by remember(message.id, item.id) { mutableStateOf(false) }
+                            TextButton(onClick = { contentExpanded = !contentExpanded }) {
+                                Text(if (contentExpanded) "收起实际内容" else "查看实际内容")
+                            }
+                            if (contentExpanded) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    SelectionContainer {
+                                        Text(
+                                            item.content,
+                                            modifier = Modifier.padding(12.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        ContextSourceButton(
+                            provenance = item.provenance,
+                            onOpenChat = { source ->
+                                onDismissRequest()
+                                navController.openChatSurface(
+                                    Screen.Chat(
+                                        id = source.conversationId.orEmpty(),
+                                        nodeId = source.nodeId,
+                                        messageId = source.messageId,
+                                        partId = source.partId,
+                                    )
+                                )
+                            },
+                            onOpenFile = { memoryId, path ->
+                                onDismissRequest()
+                                navController.navigate(Screen.MemoryFile(memoryId, path))
+                            },
+                        )
+                    }
+                    block.droppedCandidates.forEach { dropped ->
+                        MessageDetailRow(
+                            "裁剪 · ${dropped.layer}",
+                            "${dropped.estimatedTokens} token · ${dropped.reason} · ${dropped.source}",
+                        )
+                        ContextSourceButton(
+                            provenance = dropped.provenance,
+                            onOpenChat = { source ->
+                                onDismissRequest()
+                                navController.openChatSurface(
+                                    Screen.Chat(
+                                        id = source.conversationId.orEmpty(),
+                                        nodeId = source.nodeId,
+                                        messageId = source.messageId,
+                                        partId = source.partId,
+                                    )
+                                )
+                            },
+                            onOpenFile = { memoryId, path ->
+                                onDismissRequest()
+                                navController.navigate(Screen.MemoryFile(memoryId, path))
+                            },
+                        )
+                    }
+                    if (block.resolutions.isNotEmpty()) {
+                        var expanded by remember(message.id, block.kind) { mutableStateOf(false) }
+                        val savedTokens = block.resolutions.sumOf { it.savedTokens }
+                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("context.resolutions.${block.kind}")) {
+                            Text("语义裁决 · ${block.resolutions.size} 项 · 预计节省 $savedTokens token")
+                        }
+                        if (expanded) block.resolutions.forEach { decision ->
+                            MessageDetailRow(decision.status, decision.semanticKey)
+                            MessageDetailRow("原来源", "${decision.source.sourceType} · ${decision.source.sourceId}")
+                            MessageDetailRow("保留来源", "${decision.retainedSource.sourceType} · ${decision.retainedSource.sourceId}")
+                            val sent = if (decision.retainedInRequest) "入选本轮" else "随后被预算裁剪"
+                            MessageDetailRow("裁决原因", "${decision.reason} · $sent · 预计节省 ${decision.savedTokens} token")
                         }
                     }
                 }
-                if (showRawStructure) {
-                    SelectionContainer {
-                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+            }
+        }
+    }
+}
+
+private fun String.fallbackReasonLabel(): String = when (this) {
+    "MODEL_UNAVAILABLE" -> "model unavailable"
+    "RATE_LIMIT" -> "rate limit"
+    "AUTH" -> "authorization failed"
+    "NETWORK" -> "network failure"
+    "UNKNOWN" -> "provider request failed"
+    else -> this
+}
+
+@Composable
+private fun ContextSourceButton(
+    provenance: ContextProvenanceSnapshot,
+    onOpenChat: (ContextProvenanceSnapshot) -> Unit,
+    onOpenFile: (memoryId: String, path: String) -> Unit,
+) {
+    val fileRef = provenance.fileRef
+    when {
+        !provenance.conversationId.isNullOrBlank() -> {
+            TextButton(onClick = { onOpenChat(provenance) }) {
+                Text("打开原聊天 · ${provenance.sourceType}")
+            }
+        }
+        !fileRef.isNullOrBlank() && '|' in fileRef -> {
+            TextButton(
+                onClick = {
+                    onOpenFile(fileRef.substringBefore('|'), fileRef.substringAfter('|'))
+                },
+            ) {
+                Text("打开原文件 · ${fileRef.substringAfter('|')}")
             }
         }
     }

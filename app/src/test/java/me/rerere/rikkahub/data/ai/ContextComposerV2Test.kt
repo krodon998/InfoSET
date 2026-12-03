@@ -1,0 +1,401 @@
+package me.rerere.rikkahub.data.ai
+
+import me.rerere.ai.core.Tool
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.UIMessage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ContextComposerV2Test {
+    @Test
+    fun chineseRequestsSelectEnabledDeviceAndQuestionnaireTools() {
+        val screen = Tool("get_screen_time", "Read device usage") { emptyList() }
+        val card = Tool("infoset_questionnaire_present", "Draft a poll") { emptyList() }
+        val search = Tool("infoset_app_local_search", "Search one app") { emptyList() }
+        val request = "查看屏幕使用时间的工具，有没有？"
+        assertTrue(toolRelevance(screen, request, false) > toolRelevance(search, request, false))
+        assertTrue(toolRelevance(card, "使用问卷卡片", false) > 0f)
+        assertEquals(0f, toolRelevance(screen, "使用问卷卡片", false), 0f)
+    }
+
+    private fun claim(
+        id: String, kind: ContextLayerKind, text: String, priority: Int = 100,
+        time: Long? = null, key: String? = null, required: Boolean = false,
+    ): ContextItem {
+        val provenance = ContextProvenance(
+            when (kind) {
+                ContextLayerKind.RETRIEVED_EVIDENCE -> "conversation_archive"
+                ContextLayerKind.USER_PROFILE -> "memory_file"
+                else -> kind.name
+            }, id,
+        )
+        val type = when (kind) {
+            ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CURRENT_USER_MESSAGE -> ContextContentKind.RAW
+            ContextLayerKind.CHECKPOINT, ContextLayerKind.USER_PROFILE -> ContextContentKind.SUMMARY
+            ContextLayerKind.RUNTIME_STATE -> ContextContentKind.RUNTIME
+            ContextLayerKind.TOOL_CONTRACT -> ContextContentKind.TOOL
+            else -> ContextContentKind.RULE
+        }
+        val message = if (kind == ContextLayerKind.CURRENT_USER_MESSAGE) UIMessage.user(text) else UIMessage.system(text)
+        return ContextComposer.item(id = id, layer = kind, contentKind = type, source = id, selectionReason = "test",
+            provenance = provenance, messages = listOf(message), estimatedTokens = 10, content = text,
+            semanticKey = key ?: contextSemanticKey(text, provenance), priority = priority,
+            sourceTimestamp = time, required = required)
+    }
+
+    private fun compileClaims(items: List<ContextItem>, budget: Int = 200) = ContextComposer.compile(
+        items.groupBy { it.layer }.map { (kind, members) -> layer(kind, *members.toTypedArray()) }, budget,
+    )
+
+    @Test
+    fun longProjectRuleReachesTheProviderWithItsTailIntactAndReportsInsufficientBudget() {
+        val text = "每条设计决定都保留原文。\n".repeat(2048) + "最后一句：银色翅膀"
+        val message = UIMessage.system(text)
+        val rule = ContextComposer.item(id = "long-rule", layer = ContextLayerKind.PROJECT_CONTEXT,
+            contentKind = ContextContentKind.RULE, source = "prompt_injection", selectionReason = "active",
+            provenance = ContextProvenance("prompt_injection", "long-rule"), messages = listOf(message))
+        val kept = compileClaims(listOf(rule), rule.estimatedTokens + 1)
+        assertEquals(message, kept.selectedItems.single().messages.single())
+        assertEquals("token_budget", compileClaims(listOf(rule), 16).droppedCandidates.single().reason)
+    }
+
+    @Test
+    fun `source authority and archive freshness precede retrieval score and transient input`() {
+        val current = claim("user", ContextLayerKind.CURRENT_USER_MESSAGE, "门牌：蓝", required = true)
+        val project = claim("project", ContextLayerKind.PROJECT_CONTEXT, "门牌：绿")
+        val newer = claim("new", ContextLayerKind.RETRIEVED_EVIDENCE, "门牌：红", time = 20)
+        val older = claim("old", ContextLayerKind.RETRIEVED_EVIDENCE, "门牌：橙", priority = 900, time = 10)
+        val stable = claim("profile", ContextLayerKind.USER_PROFILE, "门牌：白")
+        val summary = claim("checkpoint", ContextLayerKind.CHECKPOINT, "门牌：黑")
+        val runtime = claim("runtime", ContextLayerKind.RUNTIME_STATE, "门牌：灰", priority = 9999)
+        val tool = claim("tool", ContextLayerKind.TOOL_CONTRACT, "门牌：紫", priority = 9998)
+        val ordered = listOf(current, project, newer, older, stable, summary, runtime, tool)
+        for (i in 0..5) {
+            val candidates = ordered.drop(i)
+            for (input in listOf(candidates, candidates.reversed())) {
+                val result = compileClaims(input)
+                assertEquals(candidates.first().id, result.selectedItems.single().id)
+                assertEquals(10 * (candidates.size - 1), result.resolutions.sumOf { it.savedTokens })
+                assertTrue(result.resolutions.all { it.retained.id == candidates.first().id })
+                assertEquals(candidates.size - 1, result.resolutions.count { it.status == ContextResolutionStatus.DROPPED_CONFLICT })
+            }
+        }
+    }
+
+    @Test
+    fun `exact content merges once per source before budgeting and keeps style separate`() {
+        val rule = claim("project", ContextLayerKind.PROJECT_CONTEXT, "使用短句", key = "rule:a")
+        val copy = claim("memo", ContextLayerKind.USER_PROFILE, "使用短句", key = "memo:b")
+        val style = claim("style", ContextLayerKind.STYLE_PROFILE, "使用短句", key = "rule:a")
+        val another = claim("other", ContextLayerKind.USER_PROFILE, "留下独立事实")
+        val result = compileClaims(listOf(copy, rule, rule, style, another), budget = 30)
+        assertEquals(setOf("project", "style", "other"), result.selectedItems.map { it.id }.toSet())
+        assertEquals(3, result.selectedItems.size)
+        assertEquals(1, result.resolutions.count { it.status == ContextResolutionStatus.MERGED })
+        assertEquals(1, result.resolutions.count { it.status == ContextResolutionStatus.DROPPED_DUPLICATE })
+        assertEquals(20, result.resolutions.sumOf { it.savedTokens })
+        val trace = result.toSnapshots(emptyMap()).flatMap { it.resolutions }
+        assertEquals("project", trace.single { it.status == "merged" }.retainedSource.sourceId)
+        assertEquals("memo:b", trace.single { it.status == "merged" }.semanticKey)
+        assertTrue(trace.all { it.retainedInRequest })
+        assertFalse(trace.toString().contains("使用短句"))
+    }
+
+    @Test
+    fun `budgeted winners are distinguished from semantic decisions and disabled layers cannot win`() {
+        val high = claim("disabled", ContextLayerKind.PROJECT_CONTEXT, "key=one")
+        val active = claim("enabled", ContextLayerKind.USER_PROFILE, "key=two")
+        val result = ContextComposer.compile(listOf(layer(high.layer, high).copy(enabled = false),
+            layer(active.layer, active)), totalTokenBudget = 0)
+        assertEquals("enabled", result.resolutions.single().retained.id)
+        assertFalse(result.toSnapshots(emptyMap()).flatMap { it.resolutions }.single().retainedInRequest)
+        assertEquals(setOf("layer_disabled", "token_budget"), result.droppedCandidates.map { it.reason }.toSet())
+    }
+
+    @Test
+    fun `unrelated prose and questions preserve separate real turns and distinct tools`() {
+        val history = ContextComposer.historyLayers(listOf(UIMessage.user("继续"), UIMessage.assistant("好"),
+            UIMessage.user("继续")), minimumRecentTurns = 2)
+        val items = history.recentRaw.items + history.currentUserMessage.items
+        val result = compileClaims(items)
+        assertEquals(3, result.selectedItems.sumOf { it.messages.size })
+        val source = ContextProvenance("chat", "1")
+        assertEquals("fact:我的暗号", contextSemanticKey("我的暗号是蓝伞。", source))
+        assertFalse(contextSemanticKey("我的暗号是什么？", source).startsWith("fact:"))
+        assertFalse(contextSemanticKey("first=one\nsecond=two", source).startsWith("fact:"))
+        assertFalse(contextSemanticKey("https://example.com", source).startsWith("fact:"))
+        val tools = listOf("calendar", "email").map { name ->
+            claim(name, ContextLayerKind.TOOL_CONTRACT, "$name schema", key = "tool:$name")
+        }
+        assertEquals(2, compileClaims(tools).selectedItems.size)
+    }
+
+    @Test
+    fun `a projected runtime item cannot supersede a fact or remove a whole historical exchange`() {
+        val fact = claim("stable", ContextLayerKind.USER_PROFILE, "color=blue")
+        val transient = claim("observation", ContextLayerKind.RETRIEVED_EVIDENCE, "color=red", priority = 9999)
+            .copy(contentKind = ContextContentKind.RUNTIME)
+        assertEquals("stable", compileClaims(listOf(transient, fact)).selectedItems.single().id)
+        val history = ContextComposer.historyLayers(
+            listOf(UIMessage.assistant("color=red"), UIMessage.assistant("a separate historical message"),
+                UIMessage.user("next question")), 1,
+        )
+        val rule = claim("rule", ContextLayerKind.PROJECT_CONTEXT, "color=blue")
+        val compiled = compileClaims(history.recentRaw.items + history.currentUserMessage.items + rule, 1_000)
+        assertTrue(compiled.selectedItems.flatMap { it.messages }.any { it.toText() == "a separate historical message" })
+    }
+
+    @Test
+    fun `budget order keeps current raw core project tools evidence checkpoint then summary`() {
+        val current = item("current", ContextLayerKind.CURRENT_USER_MESSAGE, 10, required = true)
+        val recent = item("recent", ContextLayerKind.RECENT_RAW, 10, priority = 950, required = true)
+        val core = item("core", ContextLayerKind.CORE_IDENTITY, 10)
+        val project = item("project", ContextLayerKind.PROJECT_CONTEXT, 10)
+        val tool = item("tool", ContextLayerKind.TOOL_CONTRACT, 10)
+        val raw = item("raw", ContextLayerKind.RETRIEVED_EVIDENCE, 10, priority = 780)
+        val checkpoint = item("checkpoint", ContextLayerKind.CHECKPOINT, 10)
+        val summary = item("summary", ContextLayerKind.LONG_TERM_MEMORY_SUMMARY, 10)
+
+        val compiled = ContextComposer.compile(
+            layers = listOf(
+                layer(ContextLayerKind.CORE_IDENTITY, core),
+                layer(ContextLayerKind.PROJECT_CONTEXT, project),
+                layer(ContextLayerKind.LONG_TERM_MEMORY_SUMMARY, summary),
+                layer(ContextLayerKind.RETRIEVED_EVIDENCE, raw),
+                layer(ContextLayerKind.CHECKPOINT, checkpoint),
+                layer(ContextLayerKind.RECENT_RAW, recent),
+                layer(ContextLayerKind.TOOL_CONTRACT, tool),
+                layer(ContextLayerKind.CURRENT_USER_MESSAGE, current),
+            ),
+            totalTokenBudget = 60,
+        )
+
+        assertEquals(setOf("current", "recent", "core", "project", "tool", "raw"), compiled.selectedItems.map { it.id }.toSet())
+        assertEquals(setOf("checkpoint", "summary"), compiled.droppedCandidates.map { it.item.id }.toSet())
+    }
+
+    @Test
+    fun `raw archive evidence wins over conflicting auxiliary summary`() {
+        val raw = item("raw", ContextLayerKind.RETRIEVED_EVIDENCE, 20, priority = 800)
+        val summary = item("summary", ContextLayerKind.LONG_TERM_MEMORY_SUMMARY, 20, priority = 550)
+        val current = item("current", ContextLayerKind.CURRENT_USER_MESSAGE, 10, required = true)
+
+        val compiled = ContextComposer.compile(
+            listOf(
+                layer(ContextLayerKind.LONG_TERM_MEMORY_SUMMARY, summary),
+                layer(ContextLayerKind.RETRIEVED_EVIDENCE, raw),
+                layer(ContextLayerKind.CURRENT_USER_MESSAGE, current),
+            ),
+            totalTokenBudget = 30,
+        )
+
+        assertTrue(compiled.selectedItems.any { it.id == "raw" })
+        assertFalse(compiled.selectedItems.any { it.id == "summary" })
+    }
+
+    @Test
+    fun `history keeps whole minimum turns and current turn under pressure`() {
+        val checkpoint = UIMessage.user("derived checkpoint").copy(isContextCheckpoint = true)
+        val messages = listOf(checkpoint) + (1..4).flatMap { turn ->
+            listOf(UIMessage.user("u$turn"), UIMessage.assistant("a$turn"))
+        }
+        val history = ContextComposer.historyLayers(messages, minimumRecentTurns = 3)
+        val compiled = ContextComposer.compile(
+            listOf(history.checkpoint, history.recentRaw, history.currentUserMessage),
+            totalTokenBudget = 1,
+        )
+
+        assertEquals(3, compiled.selectedItems.count { item ->
+            item.messages.any { it.role == MessageRole.USER && !it.isContextCheckpoint }
+        })
+        assertTrue(compiled.selectedItems.any { it.layer == ContextLayerKind.CURRENT_USER_MESSAGE })
+        assertTrue(compiled.droppedCandidates.any { it.item.layer == ContextLayerKind.CHECKPOINT })
+    }
+
+    @Test
+    fun `layer sub budget reports stable candidate drops`() {
+        val recall = ContextLayer(
+            kind = ContextLayerKind.RETRIEVED_EVIDENCE,
+            source = "archive",
+            selectionReason = "test",
+            tokenBudget = 20,
+            items = listOf(
+                item("high", ContextLayerKind.RETRIEVED_EVIDENCE, 20, priority = 800, relevance = 0.9f),
+                item("low", ContextLayerKind.RETRIEVED_EVIDENCE, 20, priority = 700, relevance = 0.2f),
+            ),
+        )
+
+        val first = ContextComposer.compile(listOf(recall), 100)
+        val second = ContextComposer.compile(listOf(recall), 100)
+
+        assertEquals(listOf("high"), first.selectedItems.map { it.id })
+        assertEquals(first.selectedItems.map { it.id }, second.selectedItems.map { it.id })
+        assertEquals("layer_token_budget", first.droppedCandidates.single().reason)
+    }
+
+    private fun item(
+        id: String,
+        kind: ContextLayerKind,
+        tokens: Int,
+        priority: Int = kind.retentionPriority,
+        relevance: Float? = null,
+        required: Boolean = false,
+    ) = ContextComposer.item(
+        id = id,
+        layer = kind,
+        contentKind = if (kind == ContextLayerKind.RETRIEVED_EVIDENCE) ContextContentKind.RAW else ContextContentKind.RULE,
+        source = "test",
+        selectionReason = "test",
+        provenance = ContextProvenance("test", id),
+        messages = listOf(UIMessage.system(id)),
+        estimatedTokens = tokens,
+        priority = priority,
+        relevance = relevance,
+        required = required,
+    )
+
+    private fun layer(kind: ContextLayerKind, vararg items: ContextItem) = ContextLayer(
+        kind = kind,
+        source = "test",
+        selectionReason = "test",
+        items = items.toList(),
+    )
+}
+
+class ContextProviderAdapterTest {
+    @Test
+    fun `all providers receive one identical compiled system prefix`() {
+        val compiled = ContextComposer.compile(
+            layers = listOf(
+                ContextLayer(
+                    kind = ContextLayerKind.CORE_IDENTITY,
+                    source = "assistant",
+                    selectionReason = "test",
+                    items = listOf(systemItem("core", ContextLayerKind.CORE_IDENTITY, "core identity")),
+                ),
+                ContextLayer(
+                    kind = ContextLayerKind.RETRIEVED_EVIDENCE,
+                    source = "archive",
+                    selectionReason = "test",
+                    items = listOf(systemItem("raw", ContextLayerKind.RETRIEVED_EVIDENCE, "verbatim old chat")),
+                ),
+                ContextLayer(
+                    kind = ContextLayerKind.CURRENT_USER_MESSAGE,
+                    source = "current",
+                    selectionReason = "test",
+                    items = listOf(
+                        ContextComposer.item(
+                            id = "current",
+                            layer = ContextLayerKind.CURRENT_USER_MESSAGE,
+                            contentKind = ContextContentKind.RAW,
+                            source = "current",
+                            selectionReason = "test",
+                            provenance = ContextProvenance("chat", "current"),
+                            messages = listOf(UIMessage.user("question")),
+                            required = true,
+                        )
+                    ),
+                ),
+            ),
+            totalTokenBudget = 1_000,
+        )
+        val providers = listOf(
+            ProviderSetting.OpenAI(name = "GPT", useResponseApi = true),
+            ProviderSetting.OpenAI(name = "DeepSeek", baseUrl = "https://api.deepseek.com/v1"),
+            ProviderSetting.Claude(),
+            ProviderSetting.Google(),
+        )
+
+        val projections = providers.map { ContextProviderAdapter.project(compiled, it) }
+        assertTrue(projections.all { projection -> projection.messages.count { it.role == MessageRole.SYSTEM } == 1 })
+        assertEquals(1, projections.map { it.messages.first().toText() }.distinct().size)
+        assertTrue(projections.all { it.messages.last().toText() == "question" })
+        assertEquals("instructions", projections[0].mappings["core"])
+        assertEquals("messages[0].system", projections[1].mappings["core"])
+        assertEquals("system", projections[2].mappings["core"])
+        assertEquals("systemInstruction", projections[3].mappings["core"])
+    }
+
+    @Test
+    fun `custom slot maps before current user and developer role is explicit`() {
+        val recent = ContextComposer.item(
+            id = "recent",
+            layer = ContextLayerKind.RECENT_RAW,
+            contentKind = ContextContentKind.RAW,
+            source = "chat",
+            selectionReason = "test",
+            provenance = ContextProvenance("chat", "recent"),
+            messages = listOf(UIMessage.user("old"), UIMessage.assistant("answer")),
+        )
+        val current = ContextComposer.item(
+            id = "current",
+            layer = ContextLayerKind.CURRENT_USER_MESSAGE,
+            contentKind = ContextContentKind.RAW,
+            source = "chat",
+            selectionReason = "test",
+            provenance = ContextProvenance("chat", "current"),
+            messages = listOf(UIMessage.user("now")),
+            required = true,
+        )
+        val beforeUser = ContextComposer.item(
+            id = "custom-before-user",
+            layer = ContextLayerKind.CUSTOM_PROMPT,
+            contentKind = ContextContentKind.RULE,
+            source = "context_slot",
+            selectionReason = "test",
+            provenance = ContextProvenance("context_slot", "slot"),
+            messages = listOf(UIMessage.system("temporary rule")),
+            insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER,
+            mappedRole = ContextSlotRole.DEVELOPER,
+        )
+        val compiled = ContextComposer.compile(
+            listOf(
+                ContextLayer(ContextLayerKind.CUSTOM_PROMPT, "slot", selectionReason = "test", items = listOf(beforeUser)),
+                ContextLayer(ContextLayerKind.RECENT_RAW, "chat", selectionReason = "test", items = listOf(recent)),
+                ContextLayer(ContextLayerKind.CURRENT_USER_MESSAGE, "chat", selectionReason = "test", items = listOf(current)),
+            ),
+            1_000,
+        )
+
+        val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
+
+        assertEquals(listOf("old", "answer", "temporary rule", "now"), projection.messages.map { it.toText() })
+        assertEquals("messages[2]", projection.mappings["custom-before-user"])
+    }
+
+    @Test
+    fun `developer equivalent maps to provider instructions with evidence label`() {
+        val developer = ContextComposer.item(
+            id = "developer",
+            layer = ContextLayerKind.CUSTOM_PROMPT,
+            contentKind = ContextContentKind.RULE,
+            source = "context_slot",
+            selectionReason = "test",
+            provenance = ContextProvenance("context_slot", "developer"),
+            messages = listOf(UIMessage.system("developer rule")),
+            insertionPoint = ContextInsertionPoint.DEVELOPER_EQUIVALENT,
+            mappedRole = ContextSlotRole.DEVELOPER,
+        )
+        val compiled = ContextComposer.compile(
+            listOf(ContextLayer(ContextLayerKind.CUSTOM_PROMPT, "slot", selectionReason = "test", items = listOf(developer))),
+            1_000,
+        )
+
+        val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
+
+        assertEquals("instructions (developer/equivalent mapped by adapter)", projection.mappings["developer"])
+    }
+
+    private fun systemItem(id: String, layer: ContextLayerKind, text: String) = ContextComposer.item(
+        id = id,
+        layer = layer,
+        contentKind = ContextContentKind.RULE,
+        source = "test",
+        selectionReason = "test",
+        provenance = ContextProvenance("test", id),
+        messages = listOf(UIMessage.system(text)),
+    )
+}

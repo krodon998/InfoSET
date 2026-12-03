@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Add01
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -199,6 +201,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("assistants.list")
                     .imePadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -422,9 +425,9 @@ private fun AssistantItem(
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag("assistant." + assistant.id),
         onClick = onEdit,
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = CustomColors.listItemColors.containerColor
         )
@@ -471,7 +474,7 @@ private fun AssistantItem(
                             val tag = settings.assistantTags.find { it.id == tagId }
                                 ?: return@fastForEach
                             Surface(
-                                shape = CircleShape,
+                                shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.extraSmall else CircleShape,
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                             ) {
                                 Text(

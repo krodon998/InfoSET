@@ -1,0 +1,396 @@
+package me.rerere.rikkahub.data.ai
+
+import kotlinx.serialization.Serializable
+import me.rerere.ai.core.MessageRole
+import java.util.UUID
+
+@Serializable
+enum class ContextSlotSourceType {
+    CORE_IDENTITY,
+    CORE_BOND,
+    USER_PROFILE,
+    STYLE_PROFILE,
+    MODE_INJECTION,
+    WORLDBOOK,
+    CUSTOM_PROMPT,
+    PROJECT_CONTEXT,
+    MEMORY_SUMMARY,
+    RETRIEVED_MEMORY,
+    CHECKPOINT,
+    RECENT_RAW,
+    TOOL_CONTRACT,
+    RUNTIME_STATE,
+    CURRENT_USER_MESSAGE,
+    PROVIDER_CONSTRAINT,
+}
+
+@Serializable
+enum class ContextSlotRole { SYSTEM, DEVELOPER, USER, ASSISTANT }
+
+@Serializable
+enum class ContextInsertionPoint {
+    SYSTEM_START,
+    SYSTEM_END,
+    DEVELOPER_EQUIVALENT,
+    BEFORE_RECENT,
+    AFTER_RECENT,
+    BEFORE_CURRENT_USER,
+    BEFORE_MESSAGE_DEPTH,
+    BEFORE_TOOL_CONTRACT,
+    AFTER_TOOL_CONTRACT,
+    BEFORE_RUNTIME,
+    AFTER_RUNTIME,
+}
+
+@Serializable
+enum class ContextCachePolicy { FOLLOW_PROVIDER, CACHEABLE, NO_CACHE }
+
+@Serializable
+enum class ContextSlotManager { SYSTEM, USER, AIRE, MIGRATION }
+
+@Serializable
+enum class ContextActivationKind {
+    ALWAYS,
+    CURRENT_PROJECT,
+    CURRENT_ASSISTANT,
+    CURRENT_MODE,
+    CURRENT_PROVIDER,
+    CURRENT_MODEL,
+    TOOL_ACTIVE,
+    MEMORY_RECALL_HAPPENED,
+}
+
+@Serializable
+data class ContextActivationCondition(
+    val kind: ContextActivationKind = ContextActivationKind.ALWAYS,
+    val value: String? = null,
+)
+
+@Serializable
+data class ContextSlotScope(
+    val global: Boolean = true,
+    val assistantId: String? = null,
+    val conversationId: String? = null,
+    val projectId: String? = null,
+    val modeId: String? = null,
+    val providerId: String? = null,
+    val modelId: String? = null,
+    val once: Boolean = false,
+)
+
+@Serializable
+data class ContextSlot(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "自定义 Prompt",
+    val enabled: Boolean = true,
+    val content: String = "",
+    val sourceType: ContextSlotSourceType = ContextSlotSourceType.CUSTOM_PROMPT,
+    val scope: ContextSlotScope = ContextSlotScope(),
+    val role: ContextSlotRole = ContextSlotRole.SYSTEM,
+    val priority: Int = 500,
+    val order: Int = 500,
+    val insertionPoint: ContextInsertionPoint = ContextInsertionPoint.SYSTEM_END,
+    val depth: Int = 0,
+    /** Optional sub-budget. Null means follow the global Context Composer budget. */
+    val tokenBudget: Int? = null,
+    /** Maximum tokens for this slot's own generated/editable body. */
+    val maxTokens: Int? = null,
+    val dropPriority: Int = 500,
+    val cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
+    val activationCondition: ContextActivationCondition = ContextActivationCondition(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = createdAt,
+    val managedBy: ContextSlotManager = ContextSlotManager.USER,
+    /** Dynamic slots may expose generated content while keeping the body read-only. */
+    val editable: Boolean = true,
+    /** Locked slots cannot be disabled, moved or removed by ordinary configuration. */
+    val locked: Boolean = false,
+    val version: Int = 1,
+)
+
+@Serializable
+data class ContextPresetSlotState(
+    val slotId: String,
+    val enabled: Boolean,
+    val order: Int,
+    val tokenBudget: Int? = null,
+    val maxTokens: Int? = null,
+    val scopeOverride: ContextSlotScope? = null,
+)
+
+@Serializable
+data class ContextPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val slots: List<ContextPresetSlotState>,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = createdAt,
+)
+
+@Serializable
+data class ContextConfigurationSnapshot(
+    val slots: List<ContextSlot>,
+    val presets: List<ContextPreset>,
+    val activePresetId: String?,
+    val minimalMode: Boolean,
+    val version: Int,
+)
+
+@Serializable
+data class ContextConfigurationChange(
+    val id: String = UUID.randomUUID().toString(),
+    val actor: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val before: ContextConfigurationSnapshot,
+    val after: ContextConfigurationSnapshot,
+    val changedSlots: List<String>,
+    val reason: String,
+    val source: String,
+    val preset: String? = null,
+    val version: Int,
+)
+
+@Serializable
+data class ContextConfiguration(
+    val slots: List<ContextSlot> = defaultContextSlots(),
+    val presets: List<ContextPreset> = emptyList(),
+    val activePresetId: String? = null,
+    val minimalMode: Boolean = false,
+    /** Incrementing this value has explicit force-reload semantics. */
+    val reloadGeneration: Long = 0,
+    val version: Int = 1,
+    val history: List<ContextConfigurationChange> = emptyList(),
+)
+
+data class ContextSlotEnvironment(
+    val assistantId: String,
+    val conversationId: String,
+    val projectId: String?,
+    val modeIds: Set<String>,
+    val providerId: String,
+    val modelId: String,
+    val activeToolNames: Set<String>,
+    val memoryRecallHappened: Boolean,
+)
+
+fun ContextConfiguration.snapshot() = ContextConfigurationSnapshot(
+    slots = slots,
+    presets = presets,
+    activePresetId = activePresetId,
+    minimalMode = minimalMode,
+    version = version,
+)
+
+fun ContextConfiguration.withRequiredDefaults(): ContextConfiguration {
+    val existing = slots.associateBy(ContextSlot::id)
+    val defaults = defaultContextSlots()
+    val merged = defaults.map { default ->
+        val stored = existing[default.id] ?: return@map default
+        if (default.locked) {
+            stored.copy(
+                enabled = true,
+                sourceType = default.sourceType,
+                scope = default.scope,
+                role = default.role,
+                order = default.order,
+                insertionPoint = default.insertionPoint,
+                editable = false,
+                locked = true,
+            )
+        } else {
+            stored
+        }
+    } +
+        slots.filter { it.id !in defaults.map(ContextSlot::id).toSet() }
+    return if (merged == slots) this else copy(slots = merged)
+}
+
+fun ContextConfiguration.normalized(): ContextConfiguration {
+    val required = withRequiredDefaults()
+    val normalizedSlots = required.slots.distinctBy(ContextSlot::id).map { slot ->
+        slot.copy(
+            name = slot.name.take(120),
+            content = slot.content.take(200_000),
+            priority = slot.priority.coerceIn(0, 1_000),
+            order = slot.order.coerceIn(-10_000, 10_000),
+            depth = slot.depth.coerceIn(0, 200),
+            tokenBudget = slot.tokenBudget?.coerceIn(0, 1_000_000),
+            maxTokens = slot.maxTokens?.coerceIn(0, 1_000_000),
+            dropPriority = slot.dropPriority.coerceIn(0, 1_000),
+            version = slot.version.coerceAtLeast(1),
+        )
+    }
+    return required.copy(
+        slots = normalizedSlots,
+        presets = required.presets.distinctBy(ContextPreset::id).take(100),
+        activePresetId = required.activePresetId?.takeIf { id -> required.presets.any { it.id == id } },
+        version = required.version.coerceAtLeast(1),
+        history = required.history.takeLast(20),
+    )
+}
+
+fun ContextConfiguration.changed(
+    actor: String,
+    reason: String,
+    source: String,
+    preset: String? = null,
+    transform: (ContextConfiguration) -> ContextConfiguration,
+): ContextConfiguration {
+    val before = snapshot()
+    val transformed = transform(this)
+    val nextVersion = version + 1
+    val after = transformed.copy(version = nextVersion).snapshot()
+    val oldById = before.slots.associateBy(ContextSlot::id)
+    val newById = after.slots.associateBy(ContextSlot::id)
+    val changedIds = (oldById.keys + newById.keys).filter { oldById[it] != newById[it] }.sorted()
+    val entry = ContextConfigurationChange(
+        actor = actor,
+        before = before,
+        after = after,
+        changedSlots = changedIds,
+        reason = reason,
+        source = source,
+        preset = preset,
+        version = nextVersion,
+    )
+    return transformed.copy(version = nextVersion, history = (history + entry).takeLast(20))
+}
+
+fun ContextConfiguration.rollbackLast(actor: String = "user"): ContextConfiguration {
+    val last = history.lastOrNull() ?: return this
+    val restored = last.before
+    return copy(
+        slots = restored.slots,
+        presets = restored.presets,
+        activePresetId = restored.activePresetId,
+        minimalMode = restored.minimalMode,
+        reloadGeneration = reloadGeneration + 1,
+        version = version + 1,
+        history = history.dropLast(1) + ContextConfigurationChange(
+            actor = actor,
+            before = snapshot(),
+            after = restored.copy(version = version + 1),
+            changedSlots = (slots.map(ContextSlot::id) + restored.slots.map(ContextSlot::id)).distinct(),
+            reason = "恢复上一版上下文配置",
+            source = "rollback",
+            version = version + 1,
+        ),
+    )
+}
+
+fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): List<ContextSlot> {
+    val preset = presets.find { it.id == activePresetId }
+    val overrides = preset?.slots.orEmpty().associateBy(ContextPresetSlotState::slotId)
+    return slots.map { slot ->
+        val override = overrides[slot.id]
+        if (override == null) slot else slot.copy(
+            enabled = override.enabled,
+            order = override.order,
+            tokenBudget = override.tokenBudget,
+            maxTokens = override.maxTokens,
+            scope = override.scopeOverride ?: slot.scope,
+        )
+    }.filter { slot -> slot.scope.matches(environment) && slot.activationCondition.matches(environment) }
+}
+
+fun ContextConfiguration.effectiveSlots(environment: ContextSlotEnvironment): List<ContextSlot> {
+    val resolved = resolvedSlots(environment).filter { it.locked || it.enabled }
+    if (!minimalMode) return resolved.sortedBy(ContextSlot::order)
+    val minimalSources = setOf(
+        ContextSlotSourceType.PROVIDER_CONSTRAINT,
+        ContextSlotSourceType.CORE_IDENTITY,
+        ContextSlotSourceType.CORE_BOND,
+        ContextSlotSourceType.RECENT_RAW,
+        ContextSlotSourceType.CURRENT_USER_MESSAGE,
+    )
+    return resolved.filter { it.sourceType in minimalSources }.sortedBy(ContextSlot::order)
+}
+
+private fun ContextSlotScope.matches(environment: ContextSlotEnvironment): Boolean {
+    if (assistantId != null && assistantId != environment.assistantId) return false
+    if (conversationId != null && conversationId != environment.conversationId) return false
+    if (projectId != null && projectId != environment.projectId) return false
+    if (modeId != null && modeId !in environment.modeIds) return false
+    if (providerId != null && providerId != environment.providerId) return false
+    if (modelId != null && modelId != environment.modelId) return false
+    return global || listOf(assistantId, conversationId, projectId, modeId, providerId, modelId).any { it != null } || once
+}
+
+private fun ContextActivationCondition.matches(environment: ContextSlotEnvironment): Boolean = when (kind) {
+    ContextActivationKind.ALWAYS -> true
+    ContextActivationKind.CURRENT_PROJECT -> value == null || value == environment.projectId
+    ContextActivationKind.CURRENT_ASSISTANT -> value == null || value == environment.assistantId
+    ContextActivationKind.CURRENT_MODE -> value == null || value in environment.modeIds
+    ContextActivationKind.CURRENT_PROVIDER -> value == null || value == environment.providerId
+    ContextActivationKind.CURRENT_MODEL -> value == null || value == environment.modelId
+    ContextActivationKind.TOOL_ACTIVE -> value == null || value in environment.activeToolNames
+    ContextActivationKind.MEMORY_RECALL_HAPPENED -> environment.memoryRecallHappened
+}
+
+fun ContextSlotRole.toMessageRole(): MessageRole = when (this) {
+    ContextSlotRole.SYSTEM, ContextSlotRole.DEVELOPER -> MessageRole.SYSTEM
+    ContextSlotRole.USER -> MessageRole.USER
+    ContextSlotRole.ASSISTANT -> MessageRole.ASSISTANT
+}
+
+fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
+    systemSlot("core_identity", "Core Identity / 仿官提示词", ContextSlotSourceType.CORE_IDENTITY, 0, editable = true, now = now),
+    systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now),
+    systemSlot("user_profile", "User Profile", ContextSlotSourceType.USER_PROFILE, 20, editable = false, now = now),
+    systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
+    systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),
+    systemSlot("memory_summary", "Memory Summary", ContextSlotSourceType.MEMORY_SUMMARY, 50, editable = false, now = now),
+    systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now),
+    systemSlot("checkpoint", "Checkpoint", ContextSlotSourceType.CHECKPOINT, 70, editable = false, now = now),
+    systemSlot("recent_raw", "Recent Raw", ContextSlotSourceType.RECENT_RAW, 80, editable = false, now = now),
+    systemSlot("tool_contract", "Tool Contract", ContextSlotSourceType.TOOL_CONTRACT, 90, editable = false, now = now),
+    systemSlot("runtime_state", "Runtime State", ContextSlotSourceType.RUNTIME_STATE, 100, editable = false, now = now),
+    systemSlot(
+        "current_user_message",
+        "Current User Message",
+        ContextSlotSourceType.CURRENT_USER_MESSAGE,
+        110,
+        editable = false,
+        locked = true,
+        now = now,
+    ),
+)
+
+private fun systemSlot(
+    id: String,
+    name: String,
+    sourceType: ContextSlotSourceType,
+    order: Int,
+    editable: Boolean,
+    locked: Boolean = false,
+    now: Long,
+) = ContextSlot(
+    id = id,
+    name = name,
+    sourceType = sourceType,
+    priority = sourceType.defaultLayerKind().retentionPriority,
+    dropPriority = sourceType.defaultLayerKind().retentionPriority,
+    order = order,
+    createdAt = now,
+    updatedAt = now,
+    managedBy = ContextSlotManager.SYSTEM,
+    editable = editable,
+    locked = locked,
+)
+
+fun ContextSlotSourceType.defaultLayerKind(): ContextLayerKind = when (this) {
+    ContextSlotSourceType.CORE_IDENTITY, ContextSlotSourceType.PROVIDER_CONSTRAINT -> ContextLayerKind.CORE_IDENTITY
+    ContextSlotSourceType.CORE_BOND -> ContextLayerKind.CORE_BOND
+    ContextSlotSourceType.USER_PROFILE -> ContextLayerKind.USER_PROFILE
+    ContextSlotSourceType.STYLE_PROFILE -> ContextLayerKind.STYLE_PROFILE
+    ContextSlotSourceType.MODE_INJECTION, ContextSlotSourceType.WORLDBOOK,
+    ContextSlotSourceType.CUSTOM_PROMPT -> ContextLayerKind.CUSTOM_PROMPT
+    ContextSlotSourceType.PROJECT_CONTEXT -> ContextLayerKind.PROJECT_CONTEXT
+    ContextSlotSourceType.MEMORY_SUMMARY -> ContextLayerKind.LONG_TERM_MEMORY_SUMMARY
+    ContextSlotSourceType.RETRIEVED_MEMORY -> ContextLayerKind.RETRIEVED_EVIDENCE
+    ContextSlotSourceType.CHECKPOINT -> ContextLayerKind.CHECKPOINT
+    ContextSlotSourceType.RECENT_RAW -> ContextLayerKind.RECENT_RAW
+    ContextSlotSourceType.TOOL_CONTRACT -> ContextLayerKind.TOOL_CONTRACT
+    ContextSlotSourceType.RUNTIME_STATE -> ContextLayerKind.RUNTIME_STATE
+    ContextSlotSourceType.CURRENT_USER_MESSAGE -> ContextLayerKind.CURRENT_USER_MESSAGE
+}

@@ -2,11 +2,14 @@
 
 package me.rerere.rikkahub.ui.pages.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -22,7 +25,12 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.vault.*
-import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.IdentityDot
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
+import me.rerere.rikkahub.ui.pages.software.visual.PrimaryCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import org.koin.compose.koinInject
 
 /**
@@ -31,6 +39,7 @@ import org.koin.compose.koinInject
  */
 @Composable
 fun HabitatPage(
+    isAxisRoot: Boolean = false,
     home: DaddyHomeRepository = koinInject(),
     room: me.rerere.rikkahub.data.repository.HabitatRoomRepository = koinInject(),
     references: me.rerere.rikkahub.data.repository.ObjectReferenceRepository = koinInject(),
@@ -221,20 +230,23 @@ fun HabitatPage(
             onOpenObject = ::openRoomObject,
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
-            onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
+            onOpenDaddyHome = {
+                if (isAxisRoot) nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) { launchSingleTop = true }
+                else nav.switchHabitatRoom(me.rerere.rikkahub.Screen.DaddyHome)
+            },
             onOpenAutonomousActivity = { nav.navigate(me.rerere.rikkahub.Screen.AutonomousActivity) },
             onOpenMaintenance = { nav.navigate(me.rerere.rikkahub.Screen.HabitatMaintenance) },
             onOpenSettings = { nav.navigate(me.rerere.rikkahub.Screen.HabitatSettings) },
             onOpenVault = { open = true },
             vaultLabel = "保险箱 · Aire 的私密记录",
-            onBack = { nav.popBackStack() },
+            onBack = if (isAxisRoot) null else nav::popBackStack,
             statusInset = statusInset,
-            bottomInset = navInset,
+            bottomInset = if (isAxisRoot) 0.dp else navInset,
             runtime = runtime,
             onOpenRuntimeFailure = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
         )
+        if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
     }
-    if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
 }
 
 @Composable
@@ -243,7 +255,6 @@ internal fun ProtectedVaultReader(
     home: DaddyHomeRepository = koinInject(),
     room: me.rerere.rikkahub.data.repository.HabitatRoomRepository = koinInject(),
     grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> = AireVaultGateway.grants,
-    actorControls: (@Composable (DaddyHomeRepository, VaultReadingGrant?) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val scopes = remember(home) { home.observeGrants() }.collectAsState(initial = emptyList())
@@ -289,46 +300,74 @@ internal fun ProtectedVaultReader(
     val permitted = active.filter { (it.expiresAt ?: Long.MAX_VALUE) > time }.map { it.capability }.containsAll(required)
     val validGrant = grant?.takeIf { it.expiresAt > time }
     LaunchedEffect(permitted, validGrant) { reading = false }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Surface(shape = MaterialTheme.shapes.extraLarge) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 550.dp).verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Aire 的私密记录", style = MaterialTheme.typography.titleLarge)
-                when {
-                    !permitted -> Text("暂不可访问。阅读需要 Daddy Home 的私密阅读与活动账本授权。")
-                    !foreground -> Text("受保护")
-                    reading && validGrant != null && target != null -> {
-                        var entry by remember(validGrant) { mutableStateOf<PrivateVaultEntry?>(null) }
-                        LaunchedEffect(validGrant, entrance) {
-                            try {
-                                entry = PrivateVaultReader(home, validGrant::read).open(target, entrance)
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { failed = true; reading = false }
-                        }
-                        entry?.title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-                        entry?.category?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                        Text(entry?.plaintext ?: "正在读取…")
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(dismissOnClickOutside = true, securePolicy = SecureFlagPolicy.SecureOn),
+    ) {
+        ObservationSurface {
+            val palette = Infoset.palette
+            val type = Infoset.type
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = palette.sheet,
+                border = BorderStroke(1.dp, palette.line),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 550.dp).verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        IdentityDot(aire = true)
+                        IText("Aire 的私密记录", type.section)
                     }
-                    validGrant != null -> Button(onClick = { failed = false; reading = true }) { Text("阅读获准的记录") }
-                    else -> Button(enabled = !busy, onClick = {
-                        busy = true
-                        failed = false
-                        scope.launch {
-                            try {
-                                check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
-                                val authorized = AireVaultGateway.authorize(context, persistedTarget)
-                                room.bindVaultSource(authorized.ref.id.toString())
-                                persistedTarget = authorized.ref
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { failed = true }
-                            finally { busy = false }
+                    HorizontalDivider(color = palette.line)
+                    when {
+                        !permitted -> IText("暂不可访问。阅读需要 Daddy Home 的私密阅读与活动账本授权。", type.body)
+                        !foreground -> IText("受保护", type.label)
+                        reading && validGrant != null && target != null -> {
+                            var entry by remember(validGrant) { mutableStateOf<PrivateVaultEntry?>(null) }
+                            LaunchedEffect(validGrant, entrance) {
+                                try {
+                                    entry = PrivateVaultReader(home, validGrant::read).open(target, entrance)
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { failed = true; reading = false }
+                            }
+                            entry?.title?.let { IText(it, type.title) }
+                            entry?.category?.let { IText(it, type.label) }
+                            IText(entry?.plaintext ?: "正在读取…", type.bodyDetail)
                         }
-                    }) { Text(if (busy) "等待授权…" else "申请阅读一条记录") }
+                        validGrant != null -> PrimaryCapsule(
+                            label = "阅读获准的记录",
+                            onClick = { failed = false; reading = true },
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                        )
+                        else -> PrimaryCapsule(
+                            label = if (busy) "等待授权…" else "申请阅读一条记录",
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            enabled = !busy,
+                            onClick = {
+                                busy = true
+                                failed = false
+                                scope.launch {
+                                    try {
+                                        check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
+                                        val authorized = AireVaultGateway.authorize(context, persistedTarget)
+                                        room.bindVaultSource(authorized.ref.id.toString())
+                                        persistedTarget = authorized.ref
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { failed = true }
+                                    finally { busy = false }
+                                }
+                            },
+                        )
+                    }
+                    if (failed) IText("记录暂不可访问，请重新授权或稍后重试。", type.bodySmall)
+                    if (validGrant != null) QuietAction(
+                        label = "结束阅读授权",
+                        onClick = { reading = false; AireVaultGateway.forget() },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
                 }
-                if (foreground && !reading) actorControls?.invoke(home, validGrant)
-                if (failed) Text("记录暂不可访问，请重新授权或稍后重试。")
-                if (validGrant != null) TextButton(onClick = { reading = false; AireVaultGateway.forget() }) { Text("结束阅读授权") }
-                TextButton(onClick = onClose) { Text("关闭") }
             }
         }
     }

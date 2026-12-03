@@ -1,6 +1,17 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import me.rerere.ai.ui.UIMessage
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
@@ -31,6 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.data.model.branchSwitches
+import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
@@ -70,9 +84,6 @@ import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
-import me.rerere.rikkahub.ui.pages.home.ProtectedVaultReader
-import me.rerere.rikkahub.data.vault.VaultEntrance
-import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.Screen
@@ -194,13 +205,47 @@ fun ChatPage(
 
     val chatListState = rememberLazyListState()
     val repository: ConversationRepository = koinInject()
-    val branches by remember(id, conversation.assistantId) {
-        repository.observeBranchSwitches(conversation.assistantId, id)
-    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val routes by remember(conversation.assistantId) {
+        repository.observeBranchMetadata(conversation.assistantId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val branches = remember(id, routes) { branchSwitches(id, routes) }
+    val relatives = remember(id, routes) { joinCandidates(id, routes) }
+    val currentBranch = routes.find { it.id == id }
+    var mergeOpen by rememberSaveable(id.toString()) { mutableStateOf(false) }
+    if (mergeOpen && currentBranch != null) {
+        BranchJoinDialog(currentBranch, relatives, onDismiss = { mergeOpen = false }) { main, side, note ->
+            repository.joinBranches(conversation.assistantId, main, side, "user:self", note)
+            mergeOpen = false
+            if (main != id) navController.switchChatBranch(id.toString(), Screen.Chat(id = main.toString()))
+        }
+    }
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
     val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
     var leaving by remember(id) { mutableStateOf(false) }
-    val branchUi = ChatBranchUi(branches, { slide.value }) { node, next ->
+    var rename by rememberSaveable(id.toString()) { mutableStateOf<String?>(null) }
+    var branchActions by rememberSaveable(id.toString()) { mutableStateOf<String?>(null) }
+    branchActions?.let { title ->
+        BranchActionsDialog(
+            title = title.ifBlank { "主线" },
+            canMerge = relatives.isNotEmpty(),
+            onDismiss = { branchActions = null },
+            onRename = { branchActions = null; rename = title },
+            onMerge = { branchActions = null; mergeOpen = true },
+        )
+    }
+    rename?.let { value ->
+        AlertDialog(
+            onDismissRequest = { rename = null }, title = { Text("更改分支名") },
+            text = { androidx.compose.material3.OutlinedTextField(value, { rename = it }, singleLine = true, label = { Text("分支名") }) },
+            confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { vm.updateTitle(value); rename = null }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { rename = null }) { Text("取消") } },
+        )
+    }
+    val branchUi = ChatBranchUi(
+        branches, { slide.value }, { branchActions = it },
+        joined = routes.filter { it.join?.mainId == id }.sortedBy { it.join?.createdAt },
+        archivedInto = currentBranch?.join?.mainId,
+    ) { node, next ->
         if (!leaving && arrived) {
             leaving = true
             scope.launch {
@@ -212,7 +257,7 @@ fun ChatPage(
                         val resumeTyping = inputState.composerFocused &&
                             ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
-                            id = next.conversationId.toString(), nodeId = next.nodeId.toString(), branchOffset = offset,
+                            id = next.conversationId.toString(), nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(), branchOffset = offset,
                         ))
                         if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
                     }
@@ -452,51 +497,16 @@ private fun ChatPageContent(
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
     lifecycleTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { lifecycleTarget = null },
-            title = { Text("处理这条消息") },
-            text = {
-                Text("隐藏后只从普通时间线移走，Archive 与模型历史仍保留；永久删除会清除正文、附件和引用快照。")
-            },
-            confirmButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            lifecycleTarget = null
-                            vm.hideMessage(target)
-                        }
-                    ) { Text("隐藏") }
-                    TextButton(
-                        onClick = {
-                            lifecycleTarget = null
-                            permanentDeleteTarget = target
-                        }
-                    ) { Text("永久删除…") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { lifecycleTarget = null }) { Text("取消") }
-            },
+        MessageRemovalDialog(
+            onDismiss = { lifecycleTarget = null },
+            onHide = { lifecycleTarget = null; vm.hideMessage(target) },
+            onDelete = { lifecycleTarget = null; permanentDeleteTarget = target },
         )
     }
     permanentDeleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { permanentDeleteTarget = null },
-            title = { Text("永久删除这条消息？") },
-            text = {
-                Text("正文与附件会被清除，普通搜索和 Archive 不再返回；稳定 messageId 墓碑会留下，旧引用只显示“原文已删除”。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        permanentDeleteTarget = null
-                        vm.permanentlyDeleteMessage(target)
-                    }
-                ) { Text("永久删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { permanentDeleteTarget = null }) { Text("取消") }
-            },
+        MessageRemovalDialog(
+            onDismiss = { permanentDeleteTarget = null },
+            onDelete = { permanentDeleteTarget = null; vm.permanentlyDeleteMessage(target) },
         )
     }
 
@@ -508,22 +518,21 @@ private fun ChatPageContent(
         Scaffold(
             topBar = {
                 TopBar(
-                    settings = setting,
-                    assistant = assistant,
-                    vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(setting, currentChatModel, assistant.id, conversation.id),
-                    hazeState = hazeState,
-                    showCapsuleBackground = listScrolledUnderTopBar,
-                    loading = loadingJob != null,
-                    processingStatus = processingStatus,
-                    activeRequestModel = activeRequestModel,
-                    currentChatModel = currentChatModel,
-                    aireMood = aireMood,
-                    aireMoment = aireMoment,
-                    onOpenMoment = { navController.navigate(Screen.SetMoments) },
-                    onOpenSettings = {
-                        navController.navigate(Screen.ChatSettings(assistant.id.toString()))
-                    },
-                )
+                        settings = setting,
+                        assistant = assistant,
+                        hazeState = hazeState,
+                        showCapsuleBackground = listScrolledUnderTopBar,
+                        loading = loadingJob != null,
+                        processingStatus = processingStatus,
+                        activeRequestModel = activeRequestModel,
+                        currentChatModel = currentChatModel,
+                        aireMood = aireMood,
+                        aireMoment = aireMoment,
+                        onOpenMoment = { navController.navigate(Screen.SetMoments) },
+                        onOpenSettings = {
+                            navController.navigate(Screen.ChatSettings(assistant.id.toString()))
+                        },
+                    )
             },
             bottomBar = {
                 val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
@@ -537,7 +546,12 @@ private fun ChatPageContent(
                         onDismiss = { showBackgroundTasks = false },
                     )
                 }
-                ChatInput(
+                val archivedInto = LocalChatBranchUi.current.archivedInto
+                if (archivedInto != null) {
+                    TextButton(onClick = { navController.switchChatBranch(conversation.id.toString(), Screen.Chat(id = archivedInto.toString())) }) {
+                        Text("已归档 · 查看主线")
+                    }
+                } else ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
                     onStopVoiceMode = vm.voiceSession::stop,
@@ -618,6 +632,7 @@ private fun ChatPageContent(
         ) { innerPadding ->
             CompositionLocalProvider(LocalChatQuestionnaireHandler provides questionnaireHandler) {
                 ChatList(
+                    assistant = assistant,
                     innerPadding = innerPadding,
                     conversation = conversation,
                     state = chatListState,
@@ -636,6 +651,7 @@ private fun ChatPageContent(
                     onRegenerate = {
                         vm.regenerateAtMessage(it)
                     },
+                    onCorrectText = vm::correctTextPart,
                     onEdit = {
                         inputState.editingMessage = it.id
                         inputState.setContents(it.parts)
@@ -651,6 +667,13 @@ private fun ChatPageContent(
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
                         lifecycleTarget = it
+                    }
+                },
+                onDeleteSelected = { messages ->
+                    if (loadingJob != null) {
+                        vm.showDeleteBlockedWhileGeneratingError()
+                    } else {
+                        vm.permanentlyDeleteMessages(messages)
                     }
                 },
                 onRestoreHidden = vm::restoreHiddenMessage,
@@ -688,11 +711,12 @@ private fun ChatPageContent(
                 onClearTranslation = { message ->
                     vm.clearTranslationField(message.id)
                 },
-                onToggleReaction = { node, targetPartId, emoji ->
+                onToggleReaction = { node, targetPartId, segmentIndex, emoji ->
                     vm.toggleMessageReaction(
                         nodeId = node.id,
                         messageId = node.currentMessage.id,
                         partId = targetPartId,
+                        segmentIndex = segmentIndex,
                         actorId = INFOSET_USER_ACTOR_ID,
                         actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
                         emoji = emoji,
@@ -843,7 +867,6 @@ private fun ChatFilesPickerSheet(
 
 @Composable
 private fun TopBar(
-    vaultBrain: me.rerere.rikkahub.data.vault.VaultBrain?,
     settings: Settings,
     assistant: Assistant,
     hazeState: HazeState,
@@ -857,11 +880,7 @@ private fun TopBar(
     onOpenMoment: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
     var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
-    if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, actorControls = { home, grant ->
-        me.rerere.rikkahub.ui.pages.home.VaultActorControls(vaultBrain, home, grant)
-    }, onClose = { vaultOpen = false })
     if (sharedStateOpen) {
         AlertDialog(
             onDismissRequest = { sharedStateOpen = false },
@@ -896,18 +915,20 @@ private fun TopBar(
                     style = MaterialTheme.typography.titleMedium,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val running = processingStatus ?: if (loading) "正在输入…" else ""
+                val running = processingStatus?.takeIf { it.isNotBlank() }
+                    ?: if (loading || activeRequestModel != null) "正在生成…" else ""
                 val sharedState = listOfNotNull(
                     aireMood,
                     aireMoment?.let { "Moment · $it" },
                 ).joinToString(" · ")
                 val activeModelLabel = activeRequestModel?.let {
-                    listOf(it.modelDisplayName, it.providerName)
+                    listOf(it.modelDisplayName.ifBlank { it.modelId }, it.providerName)
                         .filter(String::isNotBlank)
                         .distinct()
                         .joinToString(" · ")
                 }
                 val status = when {
+                    LocalSoftwareSurface.current -> sharedState.ifBlank { "查看此刻状态" }
                     running.isNotEmpty() && !activeModelLabel.isNullOrBlank() -> "$activeModelLabel · $running"
                     running.isNotEmpty() && currentChatModel != null -> "${currentChatModel.displayName} · $running"
                     running.isNotEmpty() -> running
@@ -930,7 +951,6 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
-                IconButton(onClick = { vaultOpen = true }) { Icon(HugeIcons.Key01, "受保护阅读") }
                 IconButton(
                     onClick = onOpenSettings,
                 ) {
@@ -939,4 +959,43 @@ private fun TopBar(
             }
         },
     )
+}
+
+
+@Composable
+private fun MessageRemovalDialog(onDismiss: () -> Unit, onDelete: () -> Unit, onHide: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val paper = if (LocalSoftwareSurface.current) me.rerere.rikkahub.ui.pages.software.visual.Infoset.palette else null
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = paper?.sheet ?: colors.surface,
+            border = BorderStroke(1.dp, paper?.line ?: colors.outlineVariant),
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (onHide != null) "处理这条消息" else "永久删除这条消息？", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (onHide != null) "隐藏后仍可在归档中查看，模型也会保留这条历史。永久删除会清除正文、附件和引用快照。"
+                    else "删除后，正文和附件将从时间线、搜索和归档中移除。已有引用将显示“原文已删除”。",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                    if (onHide != null) {
+                        OutlinedButton(onClick = onHide, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
+                            Text("隐藏", maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        modifier = if (onHide != null) Modifier.weight(1f) else Modifier,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
+                    ) {
+                        Text("永久删除", maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp))
+                    }
+                }
+            }
+        }
+    }
 }

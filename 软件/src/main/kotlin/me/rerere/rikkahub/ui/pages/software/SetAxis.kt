@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,30 +47,44 @@ import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
 import org.koin.compose.koinInject
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.context.LocalSettings
 
 internal enum class SetAxis(val label: String) {
-    HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("星核"), ARMILLARY("万象")
+    HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("栖所"), ARMILLARY("万象")
 }
+
+internal fun shouldSnapAxisSwitch(from: SetAxis, to: SetAxis): Boolean =
+    from == SetAxis.CHAT || to == SetAxis.CHAT
 
 @Composable
 internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis) -> Unit, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 980.dp
-        val show = primary && !(selected == SetAxis.CHAT && WindowInsets.ime.getBottom(LocalDensity.current) > 0)
-        Row(Modifier.fillMaxSize()) {
-            if (wide && show) SoftwareVisualHost {
-                AxisRail(selected, select, wide = true)
-
+        if (primary && !wide && selected == SetAxis.CHAT) {
+            // The composer and the tab rail share one bottom inset throughout the IME animation.
+            val railInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = 68.dp))
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(railInsets))) { content() }
+            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                Box(Modifier.align(Alignment.BottomCenter)) { SoftwareVisualHost { AxisRail(selected, select, wide = false) } }
             }
-            Column(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-                if (!wide && show) SoftwareVisualHost {
-                    AxisRail(selected, select, wide = false)
-
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                if (wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = true) }
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) { content() }
+                    if (!wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = false) }
                 }
             }
         }
@@ -75,8 +94,11 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
 @Composable
 private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean) {
     val palette = Infoset.palette
+    var previous by remember { mutableStateOf(selected) }
+    val instantChatSwitch = shouldSnapAxisSwitch(previous, selected)
+    LaunchedEffect(selected) { previous = selected }
     val at by animateFloatAsState(selected.ordinal.toFloat(),
-        if (Infoset.env.reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
+        if (Infoset.env.reducedMotion || instantChatSwitch) snap() else spring(dampingRatio = .75f, stiffness = 120f),
         label = "SET navigation axis")
     val frame = if (wide) Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().statusBarsPadding()
         else Modifier.fillMaxWidth().navigationBarsPadding()
@@ -137,8 +159,8 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         Column(Modifier.fillMaxSize().background(Infoset.palette.base).statusBarsPadding()
             .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            IText(tab.label, Infoset.type.heading)
             if (tab == SetAxis.CORE) {
+                IText(tab.label, Infoset.type.heading)
                 IText("设置与模型", Infoset.type.section)
                 DirectoryAction("软件设置") { open(Screen.Setting) }
                 DirectoryAction("助手与角色") { open(Screen.Assistant) }
@@ -158,7 +180,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText("权限与运行记录", Infoset.type.section)
                 IText(records?.let { if (it.isEmpty()) "暂无授权记录" else "授权记录 · ${it.size}" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看能力与授权") { open(Screen.DaddyHome) }
-                DirectoryAction("去栖所看活动记录") { open(Screen.Habitat) }
+                DirectoryAction("去栖所看活动记录") { switch(SetAxis.CORE) }
                 val operations = koinInject<CrossAppOperationRepository>()
                 val pending by remember(operations) { operations.observeWaitingForHumanCount() }
                     .collectAsStateWithLifecycle(initialValue = null)
@@ -166,34 +188,54 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText(pending?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看跨应用操作") { open(Screen.CrossAppOperations) }
             } else {
-                var expanded by rememberSaveable { mutableStateOf(false) }
+                val expanded = LocalSettings.current.infoOsSettings.armillaryExpanded
+                val store = koinInject<SettingsStore>()
+                val writes = koinInject<AppScope>()
                 var query by rememberSaveable { mutableStateOf("") }
-                val projection = rememberArmillaryProjection()
-                androidx.compose.material3.OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    label = { IText("找一个 Surface", Infoset.type.bodySmall) },
-                    modifier = Modifier.fillMaxWidth().testTag("software.armillary.search"),
-                )
-                if (query.isNotBlank()) {
-                    val matches = armillaryDestinations(open, switch, { query = "" })
-                        .filter { destination -> destination.matches(query) }
-                    if (matches.isEmpty()) {
-                        IText("没有匹配的功能入口。", Infoset.type.bodySmall, color = Infoset.palette.ink2)
-                    } else {
+                var searching by rememberSaveable { mutableStateOf(false) }
+                fun closeSearch() {
+                    searching = false
+                    query = ""
+                }
+                BackHandler(enabled = searching) { closeSearch() }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IText(tab.label, Infoset.type.heading, Modifier.weight(1f))
+                    androidx.compose.material3.IconButton(
+                        onClick = { if (searching) closeSearch() else searching = true },
+                        modifier = Modifier.testTag("software.armillary.searchToggle").semantics {
+                            contentDescription = if (searching) "收起搜索" else "搜索万象"
+                        },
+                    ) { GlyphIcon(if (searching) Glyph.Back else Glyph.Search, Infoset.palette.ink, size = 22.dp) }
+                }
+                if (searching) {
+                    val focus = remember { FocusRequester() }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        placeholder = { IText("搜索功能入口", Infoset.type.bodySmall) },
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("software.armillary.search"),
+                    )
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                    val projection = rememberArmillaryProjection()
+                    val destinations = armillaryDestinations(open, switch, ::closeSearch)
+                    val matches = destinations.filter { query.isBlank() || it.matches(query) }
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                        if (matches.isEmpty()) IText("没有匹配的功能入口。", Infoset.type.bodySmall)
                         matches.forEach { destination ->
                             DirectoryAction(
                                 destination.name + projection.statusFor(destination.key)?.let { " · " + it }.orEmpty(),
-                                destination.activate,
+                                { closeSearch(); destination.activate() },
                             )
                         }
                     }
-                    IText("这里只找功能入口，不搜索聊天、信箱、记忆或其他 App 正文。", Infoset.type.micro, color = Infoset.palette.ink2)
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    ArmillaryInstrument(expanded, { expanded = it }, open, switch, projection)
+                } else Box(Modifier.weight(1f).fillMaxWidth()) {
+                    ArmillaryInstrument(expanded, { next ->
+                        writes.launch {
+                            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)) }
+                        }
+                    }, open, switch)
                 }
             }
         }
@@ -201,14 +243,10 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
 }
 
 private data class OrbitNode(
-    val key: String,
     val name: String,
-    val domain: String,
     val ring: Int,
-    val angle: Float,
-    val left: Boolean,
-    val status: String?,
-    val activate: (() -> Unit)?,
+    val bearing: Int,
+    val activate: () -> Unit,
 )
 
 private data class ArmillaryProjection(
@@ -310,8 +348,8 @@ private fun armillaryDestinations(
     ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
-    ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { open(Screen.Habitat) },
-    ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { switch(SetAxis.CORE) },
+    ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { switch(SetAxis.CORE) },
+    ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { open(Screen.DaddyHome) },
     ArmillaryDestination("armillary", "万象", listOf("总导航", "directory", "万象")) { current() },
 )
 
@@ -321,10 +359,10 @@ private fun ArmillaryInstrument(
     setExpanded: (Boolean) -> Unit,
     open: (Screen) -> Unit,
     switch: (SetAxis) -> Unit,
-    projection: ArmillaryProjection,
 ) {
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion
+    val clock = rememberAmbientSeconds()
     val progress by animateFloatAsState(if (expanded) 1f else 0f, tween(if (reduced) 0 else 320), label = "万象四环")
     BoxWithConstraints(Modifier.fillMaxSize().testTag("software.armillary.instrument")
         .semantics {
@@ -356,85 +394,97 @@ private fun ArmillaryInstrument(
                 } while (point.pressed)
             }
         }) {
-        // The four surfaces share one coordinate system. Each label and its leader
-        // follow the same point while the orbital planes tilt and separate.
         val width = maxWidth
         val height = maxHeight
         val cx = width * .5f
         val cy = height * .5f
-        val span = minOf(width, height)
-        fun interpolate(start: androidx.compose.ui.unit.Dp, end: androidx.compose.ui.unit.Dp) =
-            start + (end - start) * progress
-        fun radius(ring: Int) = interpolate(span * (.14f + ring * .08f), span * (.17f + ring * .014f))
-        fun centerY(ring: Int) = interpolate(cy, height * (.15f + ring * .23f))
-        fun radiusY(ring: Int) = radius(ring) * (1f - .68f * progress)
-        val accent = Infoset.palette.accent
-        val faint = Infoset.palette.lineFaint
-        Canvas(Modifier.fillMaxSize()) {
-            drawLine(faint, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
-            for (ring in 0..3) {
-                val rx = radius(ring).toPx()
-                val ry = radiusY(ring).toPx()
-                val y = centerY(ring).toPx()
-                drawOval(ink, Offset(center.x - rx, y - ry), Size(rx * 2, ry * 2), style = Stroke(1.dp.toPx()))
-            }
-            drawCircle(accent, 3.dp.toPx(), Offset(center.x, interpolate(cy, height * .04f).toPx()))
-        }
+        val outer = minOf(width * .31f, height * .33f, 220.dp)
         val nodes = listOf(
-            OrbitNode("core", "星核 / Daddy Home", "星核", 0, -.72f, false, projection.core) { switch(SetAxis.CORE) },
-            OrbitNode("runtime", "设置 / Runtime", "运行", 0, .82f, false, projection.runtime) { open(Screen.Setting) },
-            OrbitNode("chat", "叙说", "叙说", 1, -2.18f, true, projection.chat) { switch(SetAxis.CHAT) },
-            OrbitNode("memory", "记忆之宇", "忆脉", 1, .82f, false, projection.memory) { switch(SetAxis.MEMORY) },
-            OrbitNode("moment", "此刻", "同轨", 2, -1.35f, false, projection.moment) { open(Screen.SetMoments) },
-            OrbitNode("mailbox", "信箱", "同轨", 2, .65f, false, projection.mailbox) { open(Screen.Mailbox) },
-            OrbitNode("home", "此间", "同轨", 2, 2.55f, true, projection.home) { switch(SetAxis.HOME) },
-            OrbitNode("habitat", "栖所", "生活", 3, -.65f, false, projection.habitat) { open(Screen.Habitat) },
-            OrbitNode("armillary", "万象", "总导航", 3, 1.65f, true, "当前") { setExpanded(true) },
+            OrbitNode("星核", 0, -118) { open(Screen.DaddyHome) },
+            OrbitNode("设置", 0, 60) { open(Screen.Setting) },
+            OrbitNode("记忆之宇", 1, -75) { switch(SetAxis.MEMORY) },
+            OrbitNode("叙说", 1, 138) { switch(SetAxis.CHAT) },
+            OrbitNode("此刻", 2, -28) { open(Screen.SetMoments) },
+            OrbitNode("信箱", 2, 12) { open(Screen.Mailbox) },
+            OrbitNode("此间", 2, 96) { switch(SetAxis.HOME) },
+            OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
+            OrbitNode("万象", 3, 175) { setExpanded(!expanded) },
         )
-        for (node in nodes) {
-            val ring = node.ring
-            val x = cx + radius(ring) * kotlin.math.cos(node.angle)
-            val y = centerY(ring) + radiusY(ring) * kotlin.math.sin(node.angle)
-            // In the concentric ring, 此刻 and 栖所 sit next to each other. Put
-            // their labels on opposite sides of their dots so each stays tappable.
-            val nearLeft = node.left || node.key == "moment"
-            val cardWidth = minOf(112.dp, width * .34f)
-            val nearX = if (nearLeft) x - cardWidth else x
-            // Keep each expanded label reachable. Only the two right-hand life nodes share a column.
-            val separatedLeft = node.left || node.key == "core"
-            val sideX = if (separatedLeft) 0.dp else width - cardWidth
-            val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
-            val nearY = y + when {
-                node.key == "moment" -> (-48).dp // Above the chat target on the same side.
-                node.angle < 0 -> (-23).dp
-                else -> 2.dp
+        val groups = nodes.groupBy { it.ring }
+        val groupNames = listOf("运行", "对话与记忆", "共同生活", "空间")
+        val compactRadii = listOf(.17f, .39f, .68f, 1f)
+        val columnWidth = minOf(100.dp, width * .235f)
+        val rowStep = minOf(38.dp, height / 16)
+        val palette = Infoset.palette
+        fun radius(i: Int) = androidx.compose.ui.unit.lerp(
+            outer * compactRadii[i], minOf(width, height) * (.19f + .014f * i), progress)
+        fun centerY(i: Int) = androidx.compose.ui.unit.lerp(cy, height * ((i + .5f) / 4f), progress)
+        fun radiusY(i: Int) = radius(i) * cos(1.22173f * progress)
+        val faintLine = palette.lineFaint
+        val accentColor = palette.accent
+        Canvas(Modifier.fillMaxSize()) {
+            drawLine(faintLine, Offset(center.x, 0f), Offset(center.x, size.height))
+            for (i in compactRadii.indices) {
+                val rx = radius(i).toPx()
+                val ry = radiusY(i).toPx()
+                val y = centerY(i).toPx()
+                drawOval(ink, Offset(center.x - rx, y - ry), Size(rx * 2, ry * 2), style = Stroke(.8.dp.toPx()))
+                repeat(48) { k ->
+                    val a = k * 6.283185f / 48
+                    val tick = if (k % 4 == 0) 2.dp.toPx() else 1.dp.toPx()
+                    val at = Offset(center.x + rx * cos(a), y + ry * sin(a))
+                    drawLine(ink.copy(alpha = ink.alpha * .55f), at, at + Offset(cos(a) * tick, sin(a) * tick))
+                }
             }
-            val rowOffset = when (node.key) {
-                "moment" -> (-32).dp
-                "mailbox" -> 32.dp
-                else -> 0.dp
+            drawCircle(accentColor, 2.8.dp.toPx(), Offset(center.x, androidx.compose.ui.unit.lerp(cy, 5.dp, progress).toPx()))
+        }
+        for ((ring, members) in groups) {
+            val right = ring % 2 == 0
+            val columnX = if (right) width - columnWidth else 0.dp
+            val firstY = height * ((ring + .5f) / 4f) - rowStep * ((members.size - 1) * .5f)
+            if (progress > .7f) {
+                Box(Modifier.offset(columnX, firstY - rowStep * .5f - 19.dp).width(columnWidth),
+                    contentAlignment = if (right) Alignment.CenterStart else Alignment.CenterEnd) {
+                    IText(groupNames[ring], Infoset.type.label, color = palette.ink2)
+                }
             }
-            val labelY = interpolate(nearY, centerY(ring) - 24.dp + rowOffset).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
-            val alignEnd = if (progress < .5f) nearLeft else separatedLeft
-            val endX = if (alignEnd) labelX + cardWidth else labelX
-            Canvas(Modifier.fillMaxSize()) {
-                drawLine(ink, Offset(x.toPx(), y.toPx()), Offset(endX.toPx(), (labelY + 24.dp).toPx()))
-                drawCircle(if (node.activate == null) ink else accent, 3.dp.toPx(), Offset(x.toPx(), y.toPx()))
-            }
-            val activate = node.activate
-            if (activate != null) Box(Modifier.offset(x - 24.dp, y - 24.dp).size(48.dp)
-                .clickable(role = Role.Button, onClickLabel = node.name, onClick = activate)
-                .semantics { contentDescription = node.name + "节点" })
-            Column(Modifier.offset(labelX, labelY).width(cardWidth).heightIn(min = 48.dp)
-                .then(if (activate != null) Modifier.clickable(role = Role.Button, onClick = activate) else Modifier)
-                .padding(horizontal = 3.dp), horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
-                verticalArrangement = Arrangement.Center) {
-                IText(node.domain, Infoset.type.mono, Modifier.background(Infoset.palette.base), color = Infoset.palette.ink2)
-                IText(node.name, Infoset.type.label, Modifier.background(Infoset.palette.base),
-                    color = if (node.activate == null) Infoset.palette.ink2 else accent)
-                node.status?.let { status ->
-                    IText(status, Infoset.type.micro, Modifier.background(Infoset.palette.base),
-                        color = Infoset.palette.ink2, maxLines = 2)
+            members.forEachIndexed { index, node ->
+                val bearing = node.bearing * .017453293f
+                val labelWidth = minOf(columnWidth, (node.name.length * 16 + 12).dp)
+                val compactX = (cx + minOf(width * .42f, outer + 50.dp) * cos(bearing) - labelWidth / 2)
+                    .coerceIn(0.dp, width - labelWidth)
+                val compactY = cy + minOf(height * .42f, outer + 54.dp) * sin(bearing)
+                val x = androidx.compose.ui.unit.lerp(compactX, if (right) columnX else columnWidth - labelWidth, progress)
+                val y = androidx.compose.ui.unit.lerp(compactY, firstY + rowStep * index, progress)
+                val period = 70f + ring * 23f
+                fun angle(): Float {
+                    val phase = if (reduced) 0f else clock.value % period * 6.283185f / period
+                    return bearing + sin(phase) * .035f + progress * (if (ring % 2 == 0) phase else -phase)
+                }
+                val body = when (ring) { 2 -> palette.steel; 3 -> palette.gold; else -> palette.accent }
+                Canvas(Modifier.fillMaxSize()) {
+                    val a = angle()
+                    val at = Offset((cx + radius(ring) * cos(a)).toPx(), (centerY(ring) + radiusY(ring) * sin(a)).toPx())
+                    val compactEnd = if (cos(bearing) > 0f) x else x + labelWidth
+                    val endX = androidx.compose.ui.unit.lerp(compactEnd, if (right) x else x + labelWidth, progress)
+                    val end = Offset(endX.toPx(), y.toPx())
+                    val elbow = Offset(at.x + (end.x - at.x) * .68f, end.y)
+                    drawLine(palette.line, at, elbow)
+                    drawLine(palette.line, elbow, end)
+                    val r = (4.5f + (index + ring) % 3).dp.toPx()
+                    drawCircle(Brush.radialGradient(listOf(Color.White, body, palette.ink),
+                        at - Offset(r * .3f, r * .3f), r * 1.55f), r, at)
+                }
+                Box(Modifier.offset {
+                    val a = angle()
+                    IntOffset((cx + radius(ring) * cos(a) - 20.dp).roundToPx(),
+                        (centerY(ring) + radiusY(ring) * sin(a) - 20.dp).roundToPx())
+                }.size(40.dp).clickable(role = Role.Button, onClick = node.activate)
+                    .semantics { contentDescription = node.name + "节点" })
+                Box(Modifier.zIndex(1f).offset(x, y - rowStep / 2).width(labelWidth).height(rowStep)
+                    .clickable(role = Role.Button, onClick = node.activate),
+                    contentAlignment = if (progress < .5f) Alignment.Center else if (right) Alignment.CenterStart else Alignment.CenterEnd) {
+                    IText(node.name, Infoset.type.body, color = palette.ink)
                 }
             }
         }

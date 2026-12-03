@@ -52,6 +52,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireDraftOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
@@ -93,7 +94,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
         label = {
             Text(
                 text = stringResource(R.string.chat_message_tool_call_generic, tool.toolName),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = 2,
@@ -118,7 +119,7 @@ fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice) {
         label = {
             Text(
                 text = notice.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -154,6 +155,16 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     if (tool.toolName == QuestionnaireToolNames.PRESENT && tool.isExecuted) {
+        val questionnaire = remember(tool) {
+            tool.output
+                .filterIsInstance<UIMessagePart.Notice>()
+                .mapNotNull { it.infoSetQuestionnaireOrNull() }
+                .firstOrNull()
+        }
+        if (questionnaire != null) {
+            ChatQuestionnaireCard(questionnaire = questionnaire)
+            return
+        }
         val draft = remember(tool) {
             tool.output
                 .filterIsInstance<UIMessagePart.Notice>()
@@ -231,7 +242,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         label = {
             Text(
                 text = renderer.title(context),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = effectiveLoading),
                 maxLines = 2,
@@ -473,7 +484,7 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                     R.string.chat_message_tool_ask_questions,
                     questions.size
                 ),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = 2,

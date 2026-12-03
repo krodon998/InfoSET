@@ -187,13 +187,21 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             item {
                 CardGroup {
                     switchItem(
-                        checked = displaySetting.showThinkingContent,
-                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showThinkingContent = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_thinking_content_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_thinking_content_title)) },
+                        checked = displaySetting.hideThinkingProcess,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(hideThinkingProcess = it)) },
+                        supportingContent = { Text(stringResource(R.string.interface_hide_reasoning_desc)) },
+                        headlineContent = { Text(stringResource(R.string.interface_hide_reasoning)) },
+                    )
+                    switchItem(
+                        checked = !displaySetting.showThinkingContent,
+                        enabled = !displaySetting.hideThinkingProcess,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showThinkingContent = !it)) },
+                        supportingContent = { Text(stringResource(R.string.interface_omit_reasoning_desc)) },
+                        headlineContent = { Text(stringResource(R.string.interface_omit_reasoning)) },
                     )
                     switchItem(
                         checked = displaySetting.autoCloseThinking,
+                        enabled = !displaySetting.hideThinkingProcess,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(autoCloseThinking = it)) },
                         supportingContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_title)) },

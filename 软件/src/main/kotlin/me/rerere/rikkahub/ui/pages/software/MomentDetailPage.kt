@@ -133,6 +133,7 @@ fun MomentDetailPage(
             )
         }
         MomentDetailScreen(
+            postId = postId,
             moment = moment,
             loading = state == MomentState.Loading,
             unavailableMessage = when (state) {

@@ -23,7 +23,7 @@ import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
-import me.rerere.rikkahub.ui.pages.software.visual.ChipSide
+import me.rerere.rikkahub.ui.pages.software.visual.HomeOrbit
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.HomeComposerState
 import me.rerere.rikkahub.ui.pages.software.visual.HomeNode
@@ -82,8 +82,8 @@ fun SoftwareHomePage(
     val list = rememberLazyListState()
     var rowsShown by rememberSaveable { mutableStateOf(false) }
     val reveal = remember { Animatable(if (rowsShown || systemReducedMotion()) 1f else 0f) }
-    LaunchedEffect(posts != null) {
-        if (posts == null || rowsShown) return@LaunchedEffect
+    LaunchedEffect(momentsOnly && posts == null) {
+        if ((momentsOnly && posts == null) || rowsShown) return@LaunchedEffect
         if (!systemReducedMotion()) reveal.animateTo(1f, tween(460, delayMillis = 120)) else reveal.snapTo(1f)
         rowsShown = true
     }
@@ -122,8 +122,8 @@ fun SoftwareHomePage(
     )
     val nowUnread = if (nowNotification.enabled) visibleNowSummary.total else 0
     val nowBadge = if (nowNotification.enabled && nowNotification.badge) nowUnread else 0
-    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, onOpenDaddyHome, nowBadge) {
-        homeNodes(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, onOpenDaddyHome, nowBadge)
+    val nodes = remember(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, nowBadge) {
+        homeNodes(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, nowBadge)
     }
     val today = moments.orEmpty().filter { isToday(it.publishedAt) }
     val annotations = listOf(
@@ -132,7 +132,7 @@ fun SoftwareHomePage(
             projection.nextLetterAt != null -> "下一封未来信"
             else -> "收信与寄信"
         }, projection.nextLetterAt?.let { "开启 · " + dayFmt.format(Date(it)) }),
-        Triple(nodes[1], "Aire 的生活痕迹", if (projection.todayActivityCount > 0) "今天 ${projection.todayActivityCount} 项活动" else "陈列 · 工作台 · 门"),
+        Triple(nodes[1], "Aire 的生活痕迹", if (projection.todayActivityCount > 0) "今天 ${projection.todayActivityCount} 项活动" else "生活陈列 · 地下机房"),
         Triple(
             nodes[2],
             when {
@@ -152,7 +152,6 @@ fun SoftwareHomePage(
         ),
         Triple(nodes[3], "主线时间河", "继续与 Aire 的对话"),
         Triple(nodes[4], "星系与原子记忆", "进入观察面"),
-        Triple(nodes[5], "身份 · 能力 · 执行", "授权与运行记录"),
     )
     fun openFrom(id: String) {
         anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String
@@ -168,7 +167,8 @@ fun SoftwareHomePage(
             bottomInset = navInset,
             nodes = nodes,
             annotations = annotations,
-            caption = "AIRE · 此间 · " + (projection.lastActivityAt?.let { "LAST TRACE " + timeLabel(it) } ?: "IN RESIDENCE"),
+            caption = projection.lastActivityAt?.let { "AIRE · 最近活动 · " + timeLabel(it) } ?: "AIRE · 此间",
+            activityTitle = projection.activities.maxByOrNull { it.startedAt }?.title,
             moments = moments,
             timelineFailed = vm.timelineFailed,
             demo = emptyList(),
@@ -233,22 +233,20 @@ fun SoftwareHomePage(
     }
 }
 
-/** Same order, rings and angles as opening.js HOME_NODES; the converter draws these discs. */
+/** The converter mirrors these five slots at the flat handoff frame. */
 internal fun homeNodes(
     mailbox: () -> Unit,
     habitat: () -> Unit,
     moment: () -> Unit,
     chat: () -> Unit,
     memory: () -> Unit,
-    daddy: () -> Unit,
     momentBadge: Int = 0,
 ) = listOf(
-    HomeNode("01", "信箱", 4, -140f, Glyph.Envelope, onClick = mailbox),
-    HomeNode("02", "栖所", 4, -40f, Glyph.Door, onClick = habitat),
-    HomeNode("03", "此刻", 4, 150f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
-    HomeNode("04", "叙说", 4, 30f, Glyph.River, onClick = chat),
-    HomeNode("05", "记忆之宇", 5, 128f, Glyph.Spiral, chip = ChipSide.Below, onClick = memory),
-    HomeNode("06", "Daddy Home", 5, 52f, Glyph.Core, gold = true, chip = ChipSide.Below, onClick = daddy),
+    HomeNode("信箱", HomeOrbit.Mail, -118f, Glyph.Envelope, onClick = mailbox),
+    HomeNode("栖所", HomeOrbit.Habitat, -38f, Glyph.Door, onClick = habitat),
+    HomeNode("此刻", HomeOrbit.Moment, 147f, Glyph.Moment, badgeCount = momentBadge, onClick = moment),
+    HomeNode("叙说", HomeOrbit.Chat, 22f, Glyph.River, onClick = chat),
+    HomeNode("记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral, onClick = memory),
 )
 
 private val dayFmt = SimpleDateFormat("MM.dd", Locale.getDefault())

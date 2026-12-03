@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -86,6 +87,7 @@ fun SettingAboutPage() {
             "💡", "🔥", "💥", "🚀", "⭐", "🌙"
         )
     }
+    val paper = LocalSoftwareSurface.current
     val logoLayers = rememberAppLogoLayers()
     // 表情从 logo 中心喷出，坐标要换算到 EmojiBurstHost 里
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -140,13 +142,13 @@ fun SettingAboutPage() {
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(136.dp)
+                                .size(if (paper) 84.dp else 136.dp)
                                 .semantics { contentDescription = "Logo" }
                                 .onGloballyPositioned { logoCoordinates = it }
                                 .graphicsLayer {
                                     scaleX = logoScale
                                     scaleY = logoScale
-                                    shape = logoMorphShape(shapePosition)
+                                    shape = if (paper) androidx.compose.foundation.shape.CircleShape else logoMorphShape(shapePosition)
                                     clip = true
                                 }
                                 .clickable(
@@ -167,7 +169,7 @@ fun SettingAboutPage() {
                         Text(
                             text = "InfoSET",
                             style = MaterialTheme.typography.headlineLargeEmphasized.copy(
-                                fontWeight = FontWeight.Black,
+                                fontWeight = if (paper) FontWeight.Medium else FontWeight.Black,
                             ),
                         )
                     }

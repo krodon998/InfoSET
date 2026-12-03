@@ -8,8 +8,13 @@ internal fun NavKey?.isPresentationRoot() = this == Screen.Desktop || this == Sc
 
 class Navigator(
     private val backStack: MutableList<NavKey>,
-    private val onOriginPopped: (String) -> Unit = {},
+    private val onOriginPopped: (String) -> Unit,
+    private val onSurfaceBack: () -> Boolean,
+    private val onOpenChatSurface: ((Screen.Chat) -> Boolean)? = null,
 ) {
+    constructor(backStack: MutableList<NavKey>, onOriginPopped: (String) -> Unit = {}) :
+        this(backStack, onOriginPopped, { false }, null)
+
     fun navigate(screen: Screen, builder: NavigateOptionsBuilder.() -> Unit = {}) {
         val options = NavigateOptionsBuilder().apply(builder)
 
@@ -53,6 +58,27 @@ class Navigator(
         backStack.add(screen)
     }
 
+    /** Open chat through the dedicated SET chat axis when the shell provides one. */
+    fun openChatSurface(chat: Screen.Chat) {
+        if (onOpenChatSurface?.invoke(chat) == true) return
+        replaceAppSurface(chat)
+    }
+
+    /** Habitat and the machine room share one place in the software back stack. */
+    fun switchHabitatRoom(target: Screen) {
+        require(target == Screen.Habitat || target == Screen.DaddyHome)
+        fun isRoom(key: NavKey?) = key == Screen.Habitat || key == Screen.DaddyHome || key == Screen.SetCore
+
+        if (Screen.SoftwareHome !in backStack || !isRoom(backStack.lastOrNull())) {
+            navigate(target) { launchSingleTop = true }
+            return
+        }
+        // A restored stack can contain several visits from before the two rooms switched in place.
+        val firstRoom = backStack.indexOfLast { !isRoom(it) } + 1
+        while (backStack.lastIndex > firstRoom) backStack.removeAt(backStack.lastIndex)
+        if (backStack[firstRoom] != target) backStack[firstRoom] = target
+    }
+
     fun switchChatBranch(sourceId: String, target: Screen.Chat): Boolean {
         if ((backStack.lastOrNull() as? Screen.Chat)?.id != sourceId) return false
         backStack[backStack.lastIndex] = target
@@ -60,6 +86,7 @@ class Navigator(
     }
 
     fun popBackStack() {
+        if (onSurfaceBack()) return
         if (backStack.size > 1) {
             removeLastAndCompleteOrigin()
         }

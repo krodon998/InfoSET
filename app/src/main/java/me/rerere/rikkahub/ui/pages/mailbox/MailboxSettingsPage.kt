@@ -1,37 +1,56 @@
 package me.rerere.rikkahub.ui.pages.mailbox
 
-import me.rerere.rikkahub.utils.plus
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
+import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
+import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.setting.SettingVM
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
 /**
  * Software-mode mailbox settings. This page only projects existing mailbox/settings/backup
@@ -47,6 +66,57 @@ fun MailboxSettingsPage(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val preference = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
+
+    val dao = koinInject<MailboxLetterDAO>()
+    val scheduler = koinInject<RecoverySchedulerRepository>()
+    val importer = remember(dao) { MailboxArchiveImporter(dao) }
+    val scope = rememberCoroutineScope()
+    var isImporting by remember { mutableStateOf(false) }
+    var importDialogTitle by remember { mutableStateOf<String?>(null) }
+    var importDialogMessage by remember { mutableStateOf<String?>(null) }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val readError = context.getString(R.string.mailbox_import_read_error)
+        isImporting = true
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri) ?: error(readError)
+                    val report = input.use { importer.importZip(it) }
+                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+                    report
+                }
+            }
+            result.onSuccess { report ->
+                importDialogTitle = context.getString(R.string.mailbox_import_complete_title)
+                importDialogMessage = context.getString(
+                    R.string.mailbox_import_complete_message,
+                    report.imported,
+                    report.duplicates,
+                    report.ignored,
+                )
+            }.onFailure { error ->
+                importDialogTitle = context.getString(R.string.mailbox_import_failed_title)
+                importDialogMessage = context.getString(
+                    R.string.mailbox_import_failed_message,
+                    error.message ?: readError,
+                )
+            }
+            isImporting = false
+        }
+    }
+
+    fun CardGroupScope.importLettersItem() {
+        item(
+            onClick = if (isImporting) null else {
+                { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+            },
+            headlineContent = { Text(if (isImporting) "正在导入…" else "导入历史信件") },
+            supportingContent = { Text("从 ZIP 文件追加信件，自动跳过重复内容。") },
+            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+        )
+    }
 
     fun updatePreference(transform: (InfoOsNotificationPreference) -> InfoOsNotificationPreference) {
         vm.updateSettings { latest ->
@@ -88,6 +158,7 @@ fun MailboxSettingsPage(
             when (section) {
                 "" -> item {
                     CardGroup {
+                        importLettersItem()
                         item(
                             onClick = { nav.navigate(Screen.MailboxSettings("data")) },
                             headlineContent = { Text("数据管理") },
@@ -131,12 +202,7 @@ fun MailboxSettingsPage(
                                 },
                                 trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                             )
-                            item(
-                                onClick = { nav.navigate(Screen.Mailbox) },
-                                headlineContent = { Text("历史信件导入") },
-                                supportingContent = { Text("回到信箱使用只追加导入；重复内容按稳定来源身份跳过。") },
-                                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                            )
+                            importLettersItem()
                         }
                     }
                 }
@@ -214,5 +280,26 @@ fun MailboxSettingsPage(
                 }
             }
         }
+    }
+
+    if (importDialogMessage != null) {
+        AlertDialog(
+            onDismissRequest = {
+                importDialogTitle = null
+                importDialogMessage = null
+            },
+            title = { Text(importDialogTitle.orEmpty()) },
+            text = { Text(importDialogMessage.orEmpty()) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        importDialogTitle = null
+                        importDialogMessage = null
+                    }
+                ) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+        )
     }
 }

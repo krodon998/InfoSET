@@ -221,15 +221,15 @@ fun DrawScope.binaryStar(c: Offset, a: Float, b: Float, phase: Float, palette: I
  * Six orbits. [sweep] per ring 0..1 lets the arrival Spectacle lay them out one by one.
  * The "today" ring (index 2) is dashed: its contents change every day.
  */
-fun DrawScope.orbits(g: HeroGeometry, palette: InfosetPalette, sweep: (Int) -> Float = { 1f }, todayRing: Int = 2) {
+fun DrawScope.orbits(g: HeroGeometry, palette: InfosetPalette, sweep: (Int) -> Float = { 1f }, todayRing: Int = 2, radii: List<Float> = g.radii, ink: Float = 1f) {
     val hair = .75.dp.toPx()
-    g.radii.forEachIndexed { i, radius ->
+    radii.forEachIndexed { i, radius ->
         if (i == 0) return@forEachIndexed // the core owns r(−1)
         val s = sweep(i)
         if (s <= 0f) return@forEachIndexed
-        val outer = i == g.radii.lastIndex
+        val outer = i == radii.lastIndex
         drawArc(
-            if (outer) palette.line2.copy(alpha = .62f) else palette.line.copy(alpha = if (i == todayRing) .9f else .66f),
+            if (outer) palette.line2.copy(alpha = .62f * ink) else palette.line.copy(alpha = (if (i == todayRing) .9f else .66f) * ink),
             -90f,
             360f * s,
             false,
@@ -273,11 +273,12 @@ fun DrawScope.tickRing(c: Offset, r: Float, palette: InfosetPalette, alpha: Floa
  * The vertical abyss column: deep sea blue at the top fading into the paper, a hairline axis and
  * a field of glints. It is "depth" on the life surface.
  */
-fun DrawScope.abyssColumn(cx: Float, top: Float, bottom: Float, width: Float, palette: InfosetPalette, glints: List<Offset>, twinkle: Float = 0f) {
+fun DrawScope.abyssColumn(cx: Float, top: Float, bottom: Float, width: Float, palette: InfosetPalette, glints: List<Offset>, twinkle: Float = 0f, feather: Float = 0f) {
     if (bottom <= top) return
     drawRect(
         Brush.verticalGradient(
-            0f to palette.abyss.copy(alpha = .96f),
+            0f to palette.abyss.copy(alpha = .96f * (1f - feather)),
+            .13f to palette.abyss.copy(alpha = .90f),
             .45f to Color(0xFF2C3F86).copy(alpha = .72f),
             .78f to palette.accent.copy(alpha = .20f),
             1f to Color.Transparent,

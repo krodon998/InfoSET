@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -33,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -43,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -101,6 +110,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     var searchQuery by remember { mutableStateOf("") }
     val context = LocalContext.current
     var searchActive by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     var recentSearchIds by remember {
         mutableStateOf(
             context.readStringPreference(SETTING_RECENT_SEARCH_PREF)
@@ -117,21 +127,46 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         recentSearchIds = (listOf(entry.id) + recentSearchIds.filterNot { it == entry.id }).take(6)
         context.writeStringPreference(SETTING_RECENT_SEARCH_PREF, recentSearchIds.joinToString("|"))
         val destination = entry.destination
-        if (destination == SettingDestination.ROOT) {
-            searchQuery = ""
-        } else {
+        searchActive = false
+        searchQuery = ""
+        if (destination != SettingDestination.ROOT) {
             navController.navigate(destination.screen)
         }
     }
 
+    LaunchedEffect(searchActive) {
+        if (searchActive) searchFocusRequester.requestFocus()
+    }
+    BackHandler(enabled = searchActive) {
+        searchQuery = ""
+        searchActive = false
+    }
+
+    val paper = LocalSoftwareSurface.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
-                    Text(text = stringResource(R.string.settings))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (LocalSoftwareSurface.current) GlyphIcon(Glyph.Core, MaterialTheme.colorScheme.primary, size = 24.dp)
+                        Text(text = stringResource(R.string.settings))
+                    }
                 },
                 navigationIcon = {
                     BackButton()
+                },
+                actions = {
+                    IconButton(onClick = {
+                        if (searchActive) searchQuery = ""
+                        searchActive = !searchActive
+                    }) {
+                        Icon(
+                            if (searchActive) HugeIcons.Cancel01 else HugeIcons.Search01,
+                            contentDescription = stringResource(
+                                if (searchActive) R.string.cancel else R.string.setting_search_placeholder
+                            ),
+                        )
+                    }
                 },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors
@@ -142,38 +177,40 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = innerPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            stickyHeader("settingsSearch") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { state ->
-                            searchActive = state.isFocused
-                            if (state.isFocused) {
-                                scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+            if (searchActive) {
+                stickyHeader("settingsSearch") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+                                }
+                            },
+                        placeholder = { Text(stringResource(R.string.setting_search_placeholder)) },
+                        leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        HugeIcons.Cancel01,
+                                        contentDescription = stringResource(R.string.setting_search_clear),
+                                    )
+                                }
                             }
+                        } else {
+                            null
                         },
-                    placeholder = { Text(stringResource(R.string.setting_search_placeholder)) },
-                    leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    HugeIcons.Cancel01,
-                                    contentDescription = stringResource(R.string.setting_search_clear),
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
-                )
+                        singleLine = true,
+                        shape = if (paper) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge,
+                    )
+                }
             }
 
             if (searchActive && searchQuery.isBlank() && recentSearchEntries.isNotEmpty()) {
@@ -191,7 +228,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                             recentSearchEntries.forEach { entry ->
                                 AssistChip(
                                     onClick = { open(entry) },
-                                    label = { Text(stringResource(entry.titleRes)) },
+                                    label = { OsSettingText(stringResource(entry.titleRes), entry.osOnly) },
                                 )
                             }
                         }
@@ -218,18 +255,16 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     items(searchResults, key = { "settingSearch:${it.id}" }) { result ->
                         Surface(
                             onClick = { open(result) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("settings.result.${result.id}"),
                             shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             ListItem(
-                                headlineContent = { Text(stringResource(result.titleRes)) },
+                                headlineContent = { OsSettingText(stringResource(result.titleRes), result.osOnly) },
                                 supportingContent = {
-                                    Text(
-                                        result.breadcrumbRes.joinToString(" › ") {
-                                            context.getString(it)
-                                        }
-                                    )
+                                    OsSettingText(result.breadcrumbRes.joinToString(" › ") {
+                                        context.getString(it)
+                                    }, result.osOnly)
                                 },
                                 leadingContent = { CardGroupIcon(HugeIcons.Search01) },
                                 trailingContent = {
@@ -275,18 +310,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.infoos_settings_local_profile)) },
                         headlineContent = { Text(stringResource(R.string.infoos_settings_account)) },
                     )
-                    item(
-                        onClick = { navController.navigate(Screen.DaddyHome) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("GitHub 账号、权限、受控仓库与活动审计") },
-                        headlineContent = { Text("Daddy 回家") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.ActivityJournal) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Bookshelf01, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("日／周／月活动、工具、结果与产出") },
-                        headlineContent = { Text("Daddy 的活动") },
-                    )
                 }
             }
 
@@ -322,12 +345,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.HOME_DOCK.name)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Package, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.infoos_settings_home_dock)) },
+                        headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_home_dock)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.WALLPAPER.name)) },
                         leadingContent = { CardGroupIcon(HugeIcons.ImageUpload, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.infoos_settings_wallpaper)) },
+                        headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_wallpaper)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.LOGIN_SECURITY.name)) },
@@ -529,7 +552,10 @@ private val SettingDestination.screen: Screen
         SettingDestination.INFOOS_GENERAL -> Screen.InfoOsSetting(InfoOsSettingSection.GENERAL.name)
         SettingDestination.SOFTWARE_UPDATE -> Screen.InfoOsSetting(InfoOsSettingSection.SOFTWARE_UPDATE.name)
         SettingDestination.AIRE_INTELLIGENCE -> Screen.InfoOsSetting(InfoOsSettingSection.AIRE_INTELLIGENCE.name)
+        SettingDestination.DADDY_HOME -> Screen.DaddyHome
+        SettingDestination.ACTIVITY_JOURNAL -> Screen.Habitat
         SettingDestination.AUTONOMOUS_ACTIVITY -> Screen.AutonomousActivity
+        SettingDestination.CONTEXT_WORKBENCH -> Screen.ContextWorkbench
         SettingDestination.APPS_SERVICES -> Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
         SettingDestination.DISPLAY_BRIGHTNESS -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
         SettingDestination.OPENING_SCENE -> Screen.InfoOsSetting(InfoOsSettingSection.OPENING_SCENE.name)
@@ -542,7 +568,6 @@ private val SettingDestination.screen: Screen
         SettingDestination.MAILBOX_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "mailbox")
         SettingDestination.MAILBOX_SETTINGS -> Screen.MailboxSettings()
         SettingDestination.SETTINGS_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "settings")
-        SettingDestination.PREFERENCES -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
         SettingDestination.THEME -> Screen.SettingPreferencesTheme
         SettingDestination.NOTIFICATIONS -> Screen.SettingPreferencesNotification
         SettingDestination.GENERAL -> Screen.SettingPreferencesGeneral
@@ -550,6 +575,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.NETWORK -> Screen.SettingPreferencesNetwork
         SettingDestination.ASSISTANTS -> Screen.Assistant
         SettingDestination.EXTENSIONS -> Screen.Extensions
+        SettingDestination.MODE_INJECTIONS -> Screen.Prompts
         SettingDestination.MODELS -> Screen.SettingModels
         SettingDestination.MODEL_ROUTING -> Screen.SettingModelRouting
         SettingDestination.PROVIDERS -> Screen.SettingProvider
@@ -568,6 +594,17 @@ private val SettingDestination.screen: Screen
 
 @Composable
 private fun ProviderConfigWarningCard(onClick: () -> Unit) {
+    if (LocalSoftwareSurface.current) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(stringResource(R.string.setting_page_config_api_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.setting_page_config_api_desc), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onClick, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.setting_page_config))
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),

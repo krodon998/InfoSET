@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -46,7 +47,7 @@ import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVertica
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -86,6 +87,8 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.supportedReasoningLevels
+import me.rerere.rikkahub.ui.components.ai.reasoningLabel
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.ModelType
@@ -501,6 +504,17 @@ private fun ModelList(
             value.copy(loading = false, error = e)
         }
     }
+    androidx.compose.runtime.LaunchedEffect(remoteModels.models, providerSetting.models) {
+        if (providerSetting is ProviderSetting.ChatGPT) {
+            val catalog = remoteModels.models.associateBy { it.modelId }
+            val updated = providerSetting.models.map { saved ->
+                val remote = catalog[saved.modelId]
+                if (remote == null || remote.reasoningLevels.isEmpty() || saved.reasoningLevels.isNotEmpty()) saved
+                else saved.copy(reasoningLevels = remote.reasoningLevels, abilities = (saved.abilities + ModelAbility.REASONING).distinct())
+            }
+            if (updated != providerSetting.models) onUpdateProvider(providerSetting.copyProvider(models = updated))
+        }
+    }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
@@ -675,6 +689,19 @@ private fun ModelSettingsForm(
                                 }
                             )
 
+                            if (ModelAbility.REASONING in model.abilities) {
+                                Text("模型支持的思考档位")
+                                val levels = model.supportedReasoningLevels()
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    me.rerere.ai.core.ReasoningLevel.entries.filterNot { it == me.rerere.ai.core.ReasoningLevel.OFF }.forEach { level ->
+                                        androidx.compose.material3.FilterChip(selected = level in levels, onClick = {
+                                            val next = if (level in levels) levels - level else levels + level
+                                            onModelChange(model.copy(reasoningLevels = next))
+                                        }, label = { Text(level.reasoningLabel()) })
+                                    }
+                                }
+                            }
+
                             ModelContextLengthSelector(
                                 contextLength = model.contextLength,
                                 onUpdateContextLength = {
@@ -839,7 +866,7 @@ private fun AddModelButton(
                     model.copy(
                         inputModalities = inputModalities,
                         outputModalities = outputModalities,
-                        abilities = abilities
+                        abilities = (abilities + model.abilities).distinct()
                     )
                 )
             },
@@ -855,7 +882,7 @@ private fun AddModelButton(
                             model.copy(
                                 inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
                                 outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
+                                abilities = (ModelRegistry.MODEL_ABILITIES.getData(model.modelId) + model.abilities).distinct()
                             )
                         }
                     )
@@ -1041,7 +1068,7 @@ private fun ModelPicker(
                 }
 
                 if (remoteModels.loading) {
-                    LinearWavyProgressIndicator(
+                    RouteProgressLine(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -1303,6 +1330,7 @@ private fun ModelContextLengthSelector(
         stringResource(R.string.setting_provider_page_context_length),
         style = MaterialTheme.typography.titleSmall
     )
+    Text("填写模型实际支持的窗口。忆脉会预留回复空间，并按助手的上下文预算选取本轮内容。", style = MaterialTheme.typography.bodySmall)
     // null 表示自定义
     ConnectedChoiceButtons(
         options = ContextLengthPresets + null,
@@ -1433,7 +1461,7 @@ private fun ModelCard(
     Card(
         onClick = { dialogState.open(model.copy()) },
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = CustomColors.listItemColors.containerColor
         ),
@@ -1595,7 +1623,7 @@ private fun ProviderOverrideSettings(
         if (providerOverride != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Column(

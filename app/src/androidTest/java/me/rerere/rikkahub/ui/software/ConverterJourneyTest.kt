@@ -258,12 +258,23 @@ class ConverterJourneyTest {
         val path = "fixture-" + java.util.UUID.randomUUID() + ".md"
         val titleA = "Fixture A " + first.id
         val titleB = "Fixture B " + second.id
+        val sharedTitle = "Shared fixture " + second.id
+        val sharedLibrary = me.rerere.rikkahub.data.repository.MemoryRepository.GLOBAL_MEMORY_ID
         fun global(enabled: Boolean) = runBlocking {
             store.update { settings -> settings.copy(assistants = settings.assistants.map {
                 if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
             }) }
         }
         fun openFile(title: String) {
+            val overview = hasTestTag("memory.galaxy.overview")
+            val overviewTab = hasText(ctx.getString(R.string.memory_universe_overview))
+            awaitNode(overview or overviewTab)
+            if (compose.onAllNodes(overview).fetchSemanticsNodes().isEmpty()) {
+                compose.onNode(overviewTab).performClick()
+            }
+            val settings = hasTestTag("memory.galaxy.settings")
+            awaitNode(settings)
+            compose.onNode(settings).performClick()
             val documents = hasText(ctx.getString(R.string.memory_universe_documents))
             awaitNode(documents)
             compose.onNode(documents).performScrollTo().performClick()
@@ -275,6 +286,7 @@ class ConverterJourneyTest {
                 store.update { it.copy(assistants = it.assistants + first + second, assistantId = first.id) }
                 files.writeFile(first.id.toString(), path, "---\ntitle: $titleA\n---\nBody A")
                 files.writeFile(second.id.toString(), path, "---\ntitle: $titleB\n---\nBody B")
+                files.writeFile(sharedLibrary, path, "---\ntitle: $sharedTitle\n---\nBody shared")
             }
             val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -289,16 +301,25 @@ class ConverterJourneyTest {
                 awaitNode(hasTestTag("software.timeline"))
                 val axis = hasTestTag("software.axis.memory")
                 compose.onNode(axis).performClick()
+                val canvas = hasTestTag("memory.galaxy.canvas")
+                awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
+                compose.onNode(canvas).performTouchInput { click(center) }
+                awaitNode(hasText("打开来源"))
+                compose.onNode(hasText("打开来源")).performScrollTo().performClick()
+                awaitNode(hasText("Body A", substring = true))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(hasText("返回星图"))
+                compose.onNode(hasText("返回星图")).performClick()
                 openFile(titleA)
                 awaitNode(hasText("Body A", substring = true))
                 runBlocking { store.selectAssistant(second.id) }
-                awaitNode(hasTestTag("software.timeline"))
-                compose.onNode(axis).performClick()
+                awaitNode(hasTestTag("memory.galaxy.overview"))
                 openFile(titleB)
                 awaitNode(hasText("Body B", substring = true))
                 compose.onNode(hasText("Body A", substring = true)).assertDoesNotExist()
                 global(true)
-                awaitNode(hasText(ctx.getString(R.string.memory_universe_documents)))
+                openFile(sharedTitle)
+                awaitNode(hasText("Body shared", substring = true))
                 compose.onNode(hasText("Body B", substring = true)).assertDoesNotExist()
                 global(false)
                 openFile(titleB)
@@ -310,6 +331,7 @@ class ConverterJourneyTest {
                     assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
                 files.deleteFilesOfAssistant(first.id.toString())
                 files.deleteFilesOfAssistant(second.id.toString())
+                files.deleteFile(sharedLibrary, path)
             }
         }
     }
@@ -425,6 +447,42 @@ class ConverterJourneyTest {
                 }
                 instrument.performTouchInput { swipeUp() }
                 mailboxReturn("分离圆环")
+                val core = hasContentDescription("星核节点")
+                fun openDaddyHome() {
+                    compose.onNode(core).performClick()
+                    awaitNode(hasText("星核 · Daddy Home"))
+                }
+                openDaddyHome()
+                compose.onNode(hasText("连接")).performClick()
+                awaitNode(hasText("已配置的模型提供商"))
+                compose.onNode(hasContentDescription(ctx.getString(R.string.back))).performClick()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                compose.onNode(hasTestTag("software.timeline")).assertDoesNotExist()
+                openDaddyHome()
+                if (InstrumentationRegistry.getArguments().getString("systemBackGesture") == "true") {
+                    val size = IntArray(2)
+                    activity.onActivity { host ->
+                        size[0] = host.window.decorView.width
+                        size[1] = host.window.decorView.height
+                    }
+                    recordEntry("DaddyBack") {
+                        val y = size[1] / 2
+                        shell("input swipe 1 $y ${size[0] * 2 / 3} $y 480")
+                        awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                    }
+                } else {
+                    activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                }
+                compose.onNode(hasTestTag("software.timeline")).assertDoesNotExist()
+                capture("wanxiang-after-daddy")
+
+                compose.onNode(hasTestTag("software.axis.home")).performClick()
+                awaitNode(hasTestTag("software.timeline"))
+                compose.onNode(hasTestTag("software.axis.armillary")).performClick()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
+                activity.recreate()
+                awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
                 android.util.Log.i("ConverterJourney", "resize to navigation rail")
                 shell("wm size 2000x1560")
                 awaitNode(hasTestTag("software.axis.rail"))
@@ -474,10 +532,11 @@ class ConverterJourneyTest {
             awaitNode(hasText("收信"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
-            compose.onNode(hasText("栖所")).performClick()
+            compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).performClick()
             awaitNode(hasText("Atelier"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+            compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
             val directorySearch = hasTestTag("software.armillary.search")
             compose.onNode(directorySearch).performTextInput("runtime")
             compose.onNode(directorySearch).performImeAction()
@@ -496,13 +555,11 @@ class ConverterJourneyTest {
             back()
             awaitNode(hasTestTag("settings.root"))
             back()
-            awaitNode(directorySearch)
-            compose.onNode(directorySearch).performTextClearance()
-            compose.onNode(directorySearch).performImeAction()
+            compose.onNode(directorySearch).assertDoesNotExist()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             val momentLabel = compose.onNode(hasText("此刻"))
             val momentBounds = momentLabel.fetchSemanticsNode().boundsInRoot
-            val habitatBounds = compose.onNode(hasText("栖所")).fetchSemanticsNode().boundsInRoot
+            val habitatBounds = compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).fetchSemanticsNode().boundsInRoot
             org.junit.Assert.assertFalse(
                 "此刻 $momentBounds overlaps 栖所 $habitatBounds",
                 momentBounds.overlaps(habitatBounds),
@@ -528,7 +585,9 @@ class ConverterJourneyTest {
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
             compose.onNode(axis("core")).performClick()
-            awaitNode(hasText("星核 · Daddy Home"))
+            awaitNode(hasTestTag("software.habitat.floors"))
+            compose.onNode(hasContentDescription("栖所设置")).assertExists()
+            compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
             capture("core")
             compose.onNode(axis("chat")).performClick()
             compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")
@@ -537,7 +596,29 @@ class ConverterJourneyTest {
             shell("input keyevent KEYCODE_BACK")
             awaitNode(axis("home"))
             compose.onNode(axis("memory")).performClick()
-            awaitNode(hasText(ctx.getString(R.string.memory_universe_documents)))
+            val map = hasTestTag("memory.galaxy.overview")
+            val settingsGear = hasTestTag("memory.galaxy.settings")
+            val managementBack = hasTestTag("memory.management.back")
+            awaitNode(map)
+            val fullMapBounds = compose.onNode(map).fetchSemanticsNode().boundsInRoot
+            fun checkMapReturn(action: () -> Unit) {
+                compose.onNode(settingsGear).performClick()
+                awaitNode(managementBack)
+                compose.onNode(map).assertDoesNotExist()
+                compose.onNode(axis("home")).assertDoesNotExist()
+                action()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(managementBack).fetchSemanticsNodes().isEmpty() &&
+                        compose.onAllNodes(map).fetchSemanticsNodes().singleOrNull()?.boundsInRoot == fullMapBounds
+                }
+            }
+            checkMapReturn { compose.onNode(managementBack).performClick() }
+            checkMapReturn { back() }
+            checkMapReturn { compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).performClick() }
+            compose.onNode(settingsGear).assertExists()
+            compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
+            compose.onNode(axis("home")).performClick()
+            awaitNode(hasTestTag("software.timeline"))
             compose.onNode(axis("chat")).performClick()
             awaitNode(hasText("Synthetic axis draft"))
             android.util.Log.i("ConverterJourney", "axis: chat draft restored after switching to memory and back")
@@ -645,7 +726,7 @@ class ConverterJourneyTest {
                 shell("settings put global animator_duration_scale $scale")
             }
             mark("habitat from home")
-            compose.onNode(hasText("栖所")).performClick()
+            compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.timeline"))).performClick()
             awaitNode(hasText("Atelier"))
             compose.onNode(hasTestTag("software.habitat.floors")).performScrollToKey("vault")
             awaitNode(hasText("保险箱 · Aire 的私密记录"))
@@ -675,15 +756,56 @@ class ConverterJourneyTest {
                 }
                 back()
                 ready()
-                script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))")
-                awaitNode(hasText(ctx.getString(R.string.infoos_lock_enter_password)))
-                compose.onNode(hasTestTag("software.timeline")).assertDoesNotExist()
+                swipeVisibleEdge(activity)
+                val passwordPrompt = hasText(ctx.getString(R.string.infoos_lock_enter_password))
                 val submit = hasContentDescription(ctx.getString(R.string.infoos_lock_unlock))
-                compose.onNode(submit).performClick()
+                val softwareHome = hasTestTag("software.timeline")
+                val osDesktop = hasTestTag("infoset.desktop.root")
+                fun checkSoftwareGate() {
+                    awaitNode(hasTestTag("software.entry.gate"))
+                    compose.onNode(unlock).assertDoesNotExist()
+                    compose.onNode(hasText("打开 Infoset 软件")).assertDoesNotExist()
+                    compose.onNode(softwareHome).assertDoesNotExist()
+                }
+                fun enterPin(code: String) {
+                    awaitNode(passwordPrompt)
+                    for (digit in code) compose.onNode(hasContentDescription(digit.toString())).performClick()
+                    compose.onNode(submit).performClick()
+                }
+                awaitNode(passwordPrompt)
+                compose.onNode(softwareHome).assertDoesNotExist()
+                compose.onNode(osDesktop).assertDoesNotExist()
+                checkSoftwareGate()
+                enterPin("241306")
                 awaitNode(hasText(ctx.getString(R.string.infoos_lock_wrong_password)))
-                for (digit in "241305") compose.onNode(hasContentDescription(digit.toString())).performClick()
-                compose.onNode(submit).performClick()
-                awaitNode(hasTestTag("software.timeline"))
+                activity.recreate()
+                checkSoftwareGate()
+                enterPin("241305")
+                awaitNode(softwareHome)
+                compose.onNode(osDesktop).assertDoesNotExist()
+                mark("edge PIN reached software after retry and recreation")
+
+                back()
+                val openSoftware = hasText("打开 Infoset 软件")
+                awaitNode(openSoftware)
+                compose.onNode(openSoftware).performClick()
+                checkSoftwareGate()
+                enterPin("124305")
+                awaitNode(hasText(ctx.getString(R.string.infoos_lock_wrong_password)))
+                enterPin("241305")
+                awaitNode(softwareHome)
+                compose.onNode(osDesktop).assertDoesNotExist()
+                mark("lock screen software button and PIN reached software")
+
+                back()
+                awaitNode(unlock)
+                compose.onNode(unlock).performClick()
+                awaitNode(passwordPrompt)
+                compose.onNode(hasTestTag("software.entry.gate")).assertDoesNotExist()
+                enterPin("241305")
+                awaitNode(osDesktop)
+                compose.onNode(softwareHome).assertDoesNotExist()
+                mark("OS unlock and PIN reached desktop")
             } finally {
                 runBlocking { store.update { it.copy(infoOsSettings = old) } }
             }

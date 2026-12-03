@@ -10,22 +10,24 @@ import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.repository.LightConversationEntity
 
+private const val ACTIVE_BRANCH = """instr(config, '"branchJoin":') = 0"""
+
 data class BranchConfigRow(val id: String, val title: String, val config: String)
 
 @Dao
 interface ConversationDAO {
-    @Query("""SELECT id, title, CASE WHEN instr(config, '"forkOrigin"') > 0 THEN config ELSE '' END AS config
+    @Query("""SELECT id, title, CASE WHEN instr(config, '"forkOrigin"') > 0 OR instr(config, '"branchJoin":') > 0 THEN config ELSE '' END AS config
         FROM conversationentity WHERE assistant_id = :assistantId""")
     fun observeBranchConfigs(assistantId: String): Flow<List<BranchConfigRow>>
 
-    @Query("""SELECT EXISTS(SELECT 1 FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
-        WHERE n.id = :nodeId AND c.id = :conversationId AND c.assistant_id = :assistantId)""")
+    @Query("""SELECT EXISTS(SELECT 1 FROM conversationentity c WHERE c.id = :conversationId AND c.assistant_id = :assistantId
+        AND (c.id = :nodeId OR EXISTS (SELECT 1 FROM message_node n WHERE n.conversation_id = c.id AND n.id = :nodeId)))""")
     suspend fun hasBranchTarget(assistantId: String, conversationId: String, nodeId: String): Boolean
 
     @Query("SELECT * FROM conversationentity ORDER BY is_pinned DESC, update_at DESC")
     fun getAll(): Flow<List<ConversationEntity>>
 
-    @Query("SELECT * FROM conversationentity ORDER BY is_pinned DESC, update_at DESC")
+    @Query("SELECT * FROM conversationentity WHERE " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC")
     fun getAllPaging(): PagingSource<Int, ConversationEntity>
 
     @Query("SELECT * FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC")
@@ -35,12 +37,12 @@ interface ConversationDAO {
     suspend fun getTitlesOfAssistant(assistantId: String): List<String>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC"
     )
     fun getConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
     )
     fun getUnfiledConversationsOfAssistantPaging(
         assistantId: String,
@@ -48,7 +50,7 @@ interface ConversationDAO {
     ): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE folder_id = :folderId AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
     )
     fun getConversationsOfFolderPaging(
         folderId: String,
@@ -56,7 +58,7 @@ interface ConversationDAO {
     ): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT * FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC LIMIT :limit"
+        "SELECT * FROM conversationentity WHERE assistant_id = :assistantId AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC LIMIT :limit"
     )
     suspend fun getRecentConversationsOfAssistant(assistantId: String, limit: Int): List<ConversationEntity>
 
@@ -71,12 +73,12 @@ interface ConversationDAO {
     fun searchConversationsPaging(searchText: String): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT * FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT * FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC"
     )
     fun searchConversationsOfAssistant(assistantId: String, searchText: String): Flow<List<ConversationEntity>>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC"
     )
     fun searchConversationsOfAssistantPaging(
         assistantId: String,
@@ -116,7 +118,7 @@ interface ConversationDAO {
     @Query("DELETE FROM conversationentity")
     suspend fun deleteAll()
 
-    @Query("SELECT * FROM conversationentity WHERE is_pinned = 1 ORDER BY update_at DESC")
+    @Query("SELECT * FROM conversationentity WHERE is_pinned = 1 AND " + ACTIVE_BRANCH + " ORDER BY update_at DESC")
     fun getPinnedConversations(): Flow<List<ConversationEntity>>
 
     @Query("UPDATE conversationentity SET is_pinned = :isPinned WHERE id = :id")
@@ -124,6 +126,12 @@ interface ConversationDAO {
 
     @Query("UPDATE conversationentity SET assistant_id = :assistantId, folder_id = '' WHERE id = :id")
     suspend fun updateAssistantId(id: String, assistantId: String)
+
+    @Query("""SELECT config FROM conversationentity WHERE id = :id AND instr(config, '"branchJoin":') > 0""")
+    suspend fun joinedConfig(id: String): String?
+
+    @Query("UPDATE conversationentity SET config = :config WHERE id = :id")
+    suspend fun setBranchConfig(id: String, config: String)
 
     @Query("UPDATE conversationentity SET folder_id = :folderId WHERE id = :id")
     suspend fun updateFolderId(id: String, folderId: String)

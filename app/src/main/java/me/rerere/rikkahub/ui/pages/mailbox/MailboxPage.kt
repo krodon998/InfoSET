@@ -1,7 +1,27 @@
 package me.rerere.rikkahub.ui.pages.mailbox
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.time.LocalDate
+import java.time.ZoneOffset
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,17 +38,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.key
@@ -61,20 +90,16 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.ObjectRef
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.dao.ArchivedLetterProjection
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.ReadyLetterProjection
 import me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
-import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
 import me.rerere.rikkahub.data.repository.NavigationSourceState
-import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
-import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.WindowInsets
@@ -84,10 +109,17 @@ import androidx.compose.ui.platform.LocalDensity
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import androidx.compose.ui.geometry.Rect
+import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeLook
+import me.rerere.rikkahub.ui.pages.software.visual.Ornament
+import me.rerere.rikkahub.ui.pages.software.visual.SealTone
+import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
+import me.rerere.rikkahub.ui.pages.software.visual.envelope
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeUi
+import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeCard
 import me.rerere.rikkahub.ui.pages.software.visual.LetterScreen
 import me.rerere.rikkahub.ui.pages.software.visual.LetterUi
 import me.rerere.rikkahub.ui.pages.software.visual.MailboxScreen
@@ -116,14 +148,17 @@ fun MailboxPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = LocalSettings.current
-    val scheduler = koinInject<RecoverySchedulerRepository>()
-    val importer = remember(dao) { MailboxArchiveImporter(dao) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var section by remember { mutableStateOf(MailboxSection.Ready) }
+    var section by rememberSaveable { mutableStateOf(MailboxSection.Ready) }
+    var sending by rememberSaveable(outgoingRecipientId) { mutableStateOf(false) }
+    var writing by rememberSaveable(outgoingRecipientId) { mutableStateOf(false) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    fun openSection(target: MailboxSection, sent: Boolean = false) {
+        sending = sent
+        section = target
+        if (drawer.currentValue == DrawerValue.Open) scope.launch { drawer.close() }
+    }
     var searchOpen by remember { mutableStateOf(false) }
-    var isImporting by remember { mutableStateOf(false) }
-    var importDialogTitle by remember { mutableStateOf<String?>(null) }
-    var importDialogMessage by remember { mutableStateOf<String?>(null) }
     val readyFlow = remember(now) { dao.observeReady(now) }
     val upcomingFlow = remember(now) { dao.observeUpcoming(now) }
     val archiveFlow = remember(dao, now) { dao.observeArchived(now) }
@@ -139,38 +174,6 @@ fun MailboxPage(
         "有一封可以拆开的信"
     } else {
         null
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val readError = context.getString(R.string.mailbox_import_read_error)
-        isImporting = true
-        scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val input = context.contentResolver.openInputStream(uri) ?: error(readError)
-                    val report = input.use { importer.importZip(it) }
-                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
-                    report
-                }
-            }
-            result.onSuccess { report ->
-                importDialogTitle = context.getString(R.string.mailbox_import_complete_title)
-                importDialogMessage = context.getString(
-                    R.string.mailbox_import_complete_message,
-                    report.imported,
-                    report.duplicates,
-                    report.ignored,
-                )
-            }.onFailure { error ->
-                importDialogTitle = context.getString(R.string.mailbox_import_failed_title)
-                importDialogMessage = context.getString(
-                    R.string.mailbox_import_failed_message,
-                    error.message ?: readError,
-                )
-            }
-            isImporting = false
-        }
     }
 
     val nextArrival = upcoming.firstOrNull()?.unlockAt
@@ -196,46 +199,78 @@ fun MailboxPage(
         readyToOpen = stringResource(R.string.mailbox_ready_to_open),
         locked = stringResource(R.string.mailbox_locked_letter),
         daysUntil = { days -> context.getString(R.string.mailbox_days_until, days.toInt()) },
-        import = stringResource(R.string.mailbox_import_delayed_box),
     )
     SoftwareVisualHost {
-        MailboxScreen(
-            tab = when (section) {
-                MailboxSection.Ready -> MailboxTab.Ready
-                MailboxSection.Upcoming -> MailboxTab.Upcoming
-                MailboxSection.Archive -> MailboxTab.Archive
-            },
-            onTab = { tab ->
-                section = when (tab) {
-                    MailboxTab.Ready -> MailboxSection.Ready
-                    MailboxTab.Upcoming -> MailboxSection.Upcoming
-                    MailboxTab.Archive -> MailboxSection.Archive
+        ModalNavigationDrawer(
+            drawerState = drawer,
+            gesturesEnabled = drawer.isOpen,
+            drawerContent = {
+                val palette = Infoset.palette
+                ModalDrawerSheet(
+                    modifier = Modifier.width(minOf(240.dp, LocalConfiguration.current.screenWidthDp.dp * .62f)),
+                    drawerContainerColor = palette.paper,
+                    drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                ) {
+                    if (drawer.currentValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open) {
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            IText(strings.title, Infoset.type.section, Modifier.padding(start = 8.dp, top = 8.dp, bottom = 14.dp))
+                            HorizontalDivider(color = palette.line)
+                            Spacer(Modifier.height(8.dp))
+                            MailboxDrawerItem("收信", Glyph.Envelope, !sending && section == MailboxSection.Ready) {
+                                openSection(MailboxSection.Ready)
+                            }
+                            MailboxDrawerItem("未到的信件", Glyph.Seal, !sending && section == MailboxSection.Upcoming) {
+                                openSection(MailboxSection.Upcoming)
+                            }
+                            MailboxDrawerItem("已拆信件", Glyph.Book, !sending && section == MailboxSection.Archive) {
+                                openSection(MailboxSection.Archive)
+                            }
+                            if (outgoingRecipientId != null) {
+                                MailboxDrawerItem("寄信", Glyph.Pen, sending) { openSection(MailboxSection.Ready, sent = true) }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            HorizontalDivider(color = palette.line)
+                            Spacer(Modifier.height(8.dp))
+                            MailboxDrawerItem("设置", Glyph.Settings) {
+                                scope.launch {
+                                    drawer.close()
+                                    nav.navigate(Screen.MailboxSettings())
+                                }
+                            }
+                            MailboxDrawerItem("返回", Glyph.Back) { nav.popBackStack() }
+                        }
+                    }
                 }
             },
-            // Sealed letters expose only their arrival time to the UI.
-            ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt) },
-            upcoming = upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) },
-            archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt) },
-            now = now,
-            strings = strings,
-            onOpen = onOpenLetter,
-            onBack = { nav.popBackStack() },
-            onImport = {
-                importLauncher.launch(
-                    arrayOf(
-                        "application/zip",
-                        "application/x-zip-compressed",
-                        "application/octet-stream",
-                    )
-                )
-            },
-            importing = isImporting,
-            sentPane = outgoingRecipientId?.let { recipient -> { key(recipient) { SentLetters(dao, recipient) } } },
-            statusInset = statusInset,
-            bottomInset = navInset,
-            onSearch = { searchOpen = true },
-            internalNotice = internalReadyNotice,
-        )
+        ) {
+            MailboxScreen(
+                tab = when (section) {
+                    MailboxSection.Ready -> MailboxTab.Ready
+                    MailboxSection.Upcoming -> MailboxTab.Upcoming
+                    MailboxSection.Archive -> MailboxTab.Archive
+                },
+                // Sealed letters expose only their arrival time to the UI.
+                ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt) },
+                upcoming = upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) },
+                archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt) },
+                now = now,
+                strings = strings,
+                onOpen = onOpenLetter,
+                onBack = { nav.popBackStack() },
+                sentPane = outgoingRecipientId?.let { recipient -> { key(recipient) { SentLetters(dao, recipient) } } },
+                statusInset = statusInset,
+                bottomInset = navInset,
+                onSearch = { searchOpen = true },
+                internalNotice = internalReadyNotice,
+                sending = sending,
+                onSelectSent = { openSection(MailboxSection.Ready, it) },
+                onMenu = { scope.launch { drawer.open() } },
+                onWrite = outgoingRecipientId?.let { { writing = true } },
+            )
+        }
+        if (writing && outgoingRecipientId != null) {
+            WriteFutureLetter(dao, outgoingRecipientId, onDismiss = { writing = false })
+        }
         if (searchOpen) key(outgoingRecipientId) {
             MailboxSearchDialog(
                 dao = dao,
@@ -248,53 +283,52 @@ fun MailboxPage(
             )
         }
     }
+}
 
-    if (importDialogMessage != null) {
-        AlertDialog(
-            onDismissRequest = {
-                importDialogTitle = null
-                importDialogMessage = null
-            },
-            title = { Text(importDialogTitle.orEmpty()) },
-            text = { Text(importDialogMessage.orEmpty()) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        importDialogTitle = null
-                        importDialogMessage = null
-                    }
-                ) {
-                    Text(stringResource(android.R.string.ok))
-                }
-            },
-        )
-    }
+@Composable
+private fun MailboxDrawerItem(label: String, glyph: Glyph, selected: Boolean = false, onClick: () -> Unit) {
+    val p = Infoset.palette
+    val ink = if (selected) p.accent else p.ink
+    NavigationDrawerItem(
+        selected = selected,
+        onClick = onClick,
+        label = { IText(label, Infoset.type.body, color = ink) },
+        icon = { GlyphIcon(glyph, if (selected) p.accent else p.ink2, size = 19.dp) },
+        shape = RoundedCornerShape(8.dp),
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = p.lineFaint,
+            unselectedContainerColor = Color.Transparent,
+        ),
+    )
 }
 
 @Composable
 private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
     val sent by remember(dao, recipientId) { dao.observeSentByUserTo(recipientId) }
         .collectAsStateWithLifecycle(emptyList())
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val settings = LocalSettings.current
     val recipientLabel = settings.assistants.firstOrNull { it.id.toString() == recipientId }
         ?.name?.takeIf { it.isNotBlank() } ?: "Aire"
     val zone = ZoneId.systemDefault()
-    var writing by remember { mutableStateOf(false) }
-    var body by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(java.time.LocalDate.now(zone).plusDays(1)) }
     var readingId by remember { mutableStateOf<String?>(null) }
     var original by remember(readingId) { mutableStateOf<MailboxLetterEntity?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(readingId) { original = readingId?.let { dao.getSentByUser(it, recipientId) } }
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { QuietAction("写未来信", { writing = true; failed = false }) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 76.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
         if (sent.isEmpty()) item { IText("还没有寄出的信。", Infoset.type.bodySmall) }
-        items(sent, key = { it.id }) { letter ->
+        itemsIndexed(sent, key = { _, letter -> letter.id }) { index, letter ->
             val unlock = Instant.ofEpochMilli(letter.unlockAt).atZone(zone).toLocalDate()
-            QuietAction("已寄给 $recipientLabel · ${unlock} 可拆", { readingId = letter.id })
+            EnvelopeCard(
+                e = EnvelopeUi(letter.id, "已寄给 $recipientLabel", null, letter.unlockAt),
+                index = index,
+                tone = SealTone.Sealed,
+                foot = "$unlock 可拆",
+                routingLabel = "寄出记录",
+                onClick = { readingId = letter.id },
+            )
         }
     }
     if (readingId != null) AlertDialog(
@@ -307,6 +341,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
                     if (letter == null) {
                         IText("正在读取原文…", Infoset.type.bodySmall)
                     } else {
+                        IText(letter.title, Infoset.type.title)
                         IText("收件人 · $recipientLabel", Infoset.type.bodySmall)
                         IText(
                             "寄出 · " + sentLetterTime.format(Instant.ofEpochMilli(letter.writtenAt).atZone(zone)),
@@ -325,40 +360,115 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
         },
         confirmButton = { QuietAction("关闭", { readingId = null }) },
     )
-    if (writing) AlertDialog(
-        onDismissRequest = { if (!saving) writing = false }, containerColor = Infoset.palette.paper,
-        title = { IText("写给 Aire 的未来信", Infoset.type.title) },
-        text = { Column {
-            OutlinedTextField(body, { body = it }, enabled = !saving, label = { Text("正文") })
-            QuietAction("可拆日期 · $date", {
-                android.app.DatePickerDialog(context, { _, y, m, d -> date = java.time.LocalDate.of(y, m + 1, d) },
-                    date.year, date.monthValue - 1, date.dayOfMonth).apply {
-                    datePicker.minDate = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                }.show()
-            }, enabled = !saving)
-            IText("寄出后正文和可拆日期固定。", Infoset.type.bodySmall)
-            if (failed) IText("未寄出，请检查日期后重试。", Infoset.type.bodySmall)
-        } },
-        confirmButton = { QuietAction("正式寄出", {
-            if (!saving) {
-                saving = true
-                val unlock = date.atStartOfDay(zone).toInstant().toEpochMilli()
-                scope.launch {
-                    try {
-                        dao.sendFromUser(body, unlock, recipientId)
-                        body = ""
-                        writing = false
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    } finally {
-                        saving = false
+}
+
+@Composable
+private fun WriteFutureLetter(dao: MailboxLetterDAO, recipientId: String, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val zone = ZoneId.systemDefault()
+    var title by rememberSaveable(recipientId) { mutableStateOf("") }
+    var body by rememberSaveable(recipientId) { mutableStateOf("") }
+    var date by rememberSaveable(recipientId) { mutableStateOf(LocalDate.now(zone).plusDays(1)) }
+    var calendarOpen by rememberSaveable { mutableStateOf(false) }
+    var sealing by rememberSaveable(recipientId) { mutableStateOf(false) }
+    val recipient = LocalSettings.current.assistants.firstOrNull { it.id.toString() == recipientId }?.name?.ifBlank { "Aire" } ?: "Aire"
+    val palette = Infoset.palette
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val back = { if (!saving) { if (sealing) sealing = false else onDismiss() } }
+    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(palette.base).systemBarsPadding().imePadding().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundBack(back, if (sealing) "返回编辑" else "返回信箱")
+                IText(if (sealing) "装信封" else "写信", Infoset.type.section, Modifier.weight(1f))
+                QuietAction(if (sealing) "确认寄出" else "装信封", {
+                    if (!saving && body.isNotBlank()) {
+                        if (!date.isAfter(LocalDate.now(zone))) {
+                            failed = true
+                            sealing = false
+                        } else if (!sealing) {
+                            sealing = true
+                        } else {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    dao.sendFromUser(body, date.atStartOfDay(zone).toInstant().toEpochMilli(), recipientId, title = title)
+                                    onDismiss()
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    failed = true
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        }
+                    }
+                }, enabled = !saving && body.isNotBlank(), color = palette.accent)
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IText("收件人 · $recipient", Infoset.type.label)
+                if (sealing) {
+                    IText("可拆信日 · $date", Infoset.type.bodySmall)
+                    Ornament(Modifier.fillMaxWidth().height(160.dp)) {
+                        val pad = 5.dp.toPx()
+                        envelope(Rect(pad, pad, size.width - pad, size.height - pad), EnvelopeLook(tone = SealTone.Sealed, printed = true),
+                            palette, archivePaper(palette))
+                    }
+                    if (title.isNotBlank()) IText(title, Infoset.type.title)
+                    IText("寄出后正文和可拆信日固定。", Infoset.type.bodySmall)
+                } else {
+                    QuietAction("可拆信日 · $date", { calendarOpen = true }, color = palette.accent)
+                    Column(Modifier.fillMaxWidth().background(palette.paper).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LetterTextField(title, { title = it }, "标题", singleLine = true)
+                        LetterTextField(body, { body = it }, "正文", singleLine = false)
                     }
                 }
+                if (failed) IText("未寄出，请检查可拆信日后重试。", Infoset.type.bodySmall)
             }
-        }, enabled = !saving && body.isNotBlank()) },
-        dismissButton = { QuietAction("取消", { writing = false }, enabled = !saving) },
+        }
+    }
+    if (calendarOpen) {
+        val tomorrow = LocalDate.now(zone).plusDays(1)
+        val allowedDates = remember(tomorrow) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) =
+                    !Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isBefore(tomorrow)
+            }
+        }
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = allowedDates,
+        )
+        DatePickerDialog(
+            onDismissRequest = { calendarOpen = false },
+            colors = DatePickerDefaults.colors(containerColor = palette.paper),
+            confirmButton = {
+                QuietAction("确定日期", {
+                    picker.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+                    failed = false
+                    calendarOpen = false
+                }, enabled = picker.selectedDateMillis?.let(allowedDates::isSelectableDate) == true)
+            },
+            dismissButton = { QuietAction("取消", { calendarOpen = false }) },
+        ) { DatePicker(state = picker, showModeToggle = false, colors = DatePickerDefaults.colors(containerColor = palette.paper)) }
+    }
+}
+
+@Composable
+private fun LetterTextField(value: String, update: (String) -> Unit, label: String, singleLine: Boolean) {
+    val style = if (singleLine) Infoset.type.title else Infoset.type.body
+    BasicTextField(
+        value = value, onValueChange = update, singleLine = singleLine,
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (singleLine) 48.dp else 180.dp)
+            .semantics { contentDescription = label },
+        textStyle = style.copy(color = Infoset.palette.ink),
+        cursorBrush = SolidColor(Infoset.palette.accent),
+        decorationBox = { field -> Box {
+            if (value.isEmpty()) IText(label, style, color = Infoset.palette.ink2)
+            field()
+        } },
     )
 }
 

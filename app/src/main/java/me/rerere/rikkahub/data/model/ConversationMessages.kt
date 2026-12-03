@@ -109,6 +109,19 @@ internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
     )
 }
 
+/** Apply the single-message tombstone lifecycle to a selected set in one conversation mutation. */
+internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversation? {
+    var updated = this
+    var changed = false
+    messageIds.distinct().forEach { messageId ->
+        updated.deleteMessage(messageId)?.let { next ->
+            updated = next
+            changed = true
+        }
+    }
+    return updated.takeIf { changed }
+}
+
 /** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
 internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
     var changed = false
@@ -153,6 +166,7 @@ internal fun Conversation.toggleMessageReaction(
     actorId: String,
     actorLabel: String,
     emoji: String,
+    segmentIndex: Int? = null,
 ): Conversation {
     val normalized = emoji.trim()
     if (normalized.isEmpty()) return this
@@ -161,7 +175,7 @@ internal fun Conversation.toggleMessageReaction(
             if (node.id != nodeId || node.messages.none { it.id == messageId }) return@map node
             val existing = node.reactions.indexOfFirst {
                 it.messageId == messageId &&
-                    it.partId == partId &&
+                    it.partId == partId && it.segmentIndex == segmentIndex &&
                     it.actorId == actorId &&
                     it.emoji == normalized
             }
@@ -175,6 +189,7 @@ internal fun Conversation.toggleMessageReaction(
                         actorId = actorId,
                         actorLabel = actorLabel,
                         emoji = normalized,
+                        segmentIndex = segmentIndex,
                     )
                 },
             )

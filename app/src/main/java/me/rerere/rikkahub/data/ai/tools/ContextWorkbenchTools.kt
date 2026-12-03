@@ -1,0 +1,310 @@
+package me.rerere.rikkahub.data.ai.tools
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.ContextActivationCondition
+import me.rerere.rikkahub.data.ai.ContextActivationKind
+import me.rerere.rikkahub.data.ai.ContextCachePolicy
+import me.rerere.rikkahub.data.ai.ContextInsertionPoint
+import me.rerere.rikkahub.data.ai.ContextPreset
+import me.rerere.rikkahub.data.ai.ContextPresetSlotState
+import me.rerere.rikkahub.data.ai.ContextSlot
+import me.rerere.rikkahub.data.ai.ContextSlotManager
+import me.rerere.rikkahub.data.ai.ContextSlotRole
+import me.rerere.rikkahub.data.ai.ContextSlotScope
+import me.rerere.rikkahub.data.ai.changed
+import me.rerere.rikkahub.data.ai.rollbackLast
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+
+object ContextWorkbenchToolNames {
+    const val MANAGE = "infoset_context_workbench"
+}
+
+/** Owner-authorized, versioned access to the same ContextConfiguration used by Context Composer. */
+fun buildContextWorkbenchTools(
+    assistant: Assistant,
+    settingsStore: SettingsStore,
+    home: DaddyHomeRepository,
+): List<Tool> = listOf(
+    Tool(
+        name = ContextWorkbenchToolNames.MANAGE,
+        description = """
+            Inspect and maintain InfoSET Runtime Context Slots. Changes are versioned, immediately
+            visible to the next request, and can be rolled back. Locked system slots cannot be
+            disabled, moved, deleted, or overwritten. Use list before editing.
+        """.trimIndent().replace("\n", " "),
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("action", enumSchema("list", "update", "create", "save_preset", "activate_preset", "rollback", "reload"))
+                    put("slot_id", stringSchema("Slot id for update."))
+                    put("name", stringSchema("Slot or preset name."))
+                    put("content", stringSchema("Editable prompt body."))
+                    put("enabled", booleanSchema("Enable or disable an editable slot."))
+                    put("order", integerSchema("Actual Context Composer order."))
+                    put("max_tokens", integerSchema("Per-slot token limit. Use 0 to clear the limit."))
+                    put("insertion_point", enumSchema(*ContextInsertionPoint.entries.map { it.name }.toTypedArray()))
+                    put("role", enumSchema(*ContextSlotRole.entries.map { it.name }.toTypedArray()))
+                    put("cache_policy", enumSchema(*ContextCachePolicy.entries.map { it.name }.toTypedArray()))
+                    put("scope_kind", enumSchema("global", "assistant", "conversation", "project", "mode", "provider", "model", "once"))
+                    put("scope_value", stringSchema("Stable id required by scoped kinds except global/once."))
+                    put("activation_kind", enumSchema(*ContextActivationKind.entries.map { it.name }.toTypedArray()))
+                    put("activation_value", stringSchema("Optional activation target."))
+                    put("preset_id", stringSchema("Preset id to activate; empty is not accepted."))
+                    put("reason", stringSchema("Short reason recorded in configuration history."))
+                },
+                required = listOf("action"),
+            )
+        },
+        execute = { args ->
+            val obj = args.jsonObject
+            val action = obj.text("action") ?: error("action is required")
+            if (action != "list") {
+                check(home.hasCapability(DaddyCapability.CONTEXT_TUNE)) { "Context tuning capability is not granted" }
+                check(home.hasCapability(DaddyCapability.SETTINGS_WRITE)) { "Settings write capability is not granted" }
+            }
+            when (action) {
+                "list" -> {
+                    val config = settingsStore.awaitLoaded().contextConfiguration
+                    buildJsonObject {
+                        put("status", "listed")
+                        put("version", config.version)
+                        put("minimal_mode", config.minimalMode)
+                        config.activePresetId?.let { put("active_preset_id", it) }
+                        put("slots", buildJsonArray {
+                            config.slots.sortedBy(ContextSlot::order).forEach { slot -> add(slot.toToolJson()) }
+                        })
+                        put("presets", buildJsonArray {
+                            config.presets.forEach { preset ->
+                                add(buildJsonObject {
+                                    put("id", preset.id)
+                                    put("name", preset.name)
+                                    put("slot_state_count", preset.slots.size)
+                                })
+                            }
+                        })
+                    }.asToolResult()
+                }
+
+                "update" -> {
+                    val id = obj.text("slot_id") ?: error("slot_id is required")
+                    settingsStore.update { settings ->
+                        val current = settings.contextConfiguration
+                        val original = current.slots.find { it.id == id } ?: error("Slot not found: $id")
+                        check(!original.locked) { "Slot is locked" }
+                        check(original.editable || (!obj.containsKey("name") && !obj.containsKey("content"))) {
+                            "Runtime-managed slot body is read-only; its switch, order and budget remain adjustable"
+                        }
+                        val updated = original.copy(
+                            name = obj.text("name")?.take(120) ?: original.name,
+                            content = obj.textPreserveBlank("content") ?: original.content,
+                            enabled = obj.boolean("enabled") ?: original.enabled,
+                            order = obj.integer("order") ?: original.order,
+                            maxTokens = obj.integer("max_tokens")?.takeIf { it > 0 } ?: if (obj.containsKey("max_tokens")) null else original.maxTokens,
+                            insertionPoint = obj.enumOrNull<ContextInsertionPoint>("insertion_point") ?: original.insertionPoint,
+                            role = obj.enumOrNull<ContextSlotRole>("role") ?: original.role,
+                            cachePolicy = obj.enumOrNull<ContextCachePolicy>("cache_policy") ?: original.cachePolicy,
+                            scope = obj.scopeOrNull() ?: original.scope,
+                            activationCondition = obj.activationOrNull() ?: original.activationCondition,
+                            updatedAt = System.currentTimeMillis(),
+                            version = original.version + 1,
+                        )
+                        settings.copy(
+                            contextConfiguration = current.changed(
+                                actor = assistant.name.ifBlank { "Aire" },
+                                reason = obj.text("reason") ?: "Aire 调整 Context Slot",
+                                source = "aire_context_workbench",
+                            ) { config -> config.copy(slots = config.slots.map { if (it.id == id) updated else it }) }
+                        )
+                    }
+                    ok("updated", id)
+                }
+
+                "create" -> {
+                    val name = obj.text("name") ?: error("name is required")
+                    val content = obj.textPreserveBlank("content") ?: error("content is required")
+                    var createdId = ""
+                    settingsStore.update { settings ->
+                        val current = settings.contextConfiguration
+                        val slot = ContextSlot(
+                            name = name.take(120),
+                            content = content,
+                            order = obj.integer("order") ?: ((current.slots.maxOfOrNull(ContextSlot::order) ?: 100) + 10),
+                            maxTokens = obj.integer("max_tokens")?.takeIf { it > 0 },
+                            insertionPoint = obj.enumOrNull<ContextInsertionPoint>("insertion_point") ?: ContextInsertionPoint.SYSTEM_END,
+                            role = obj.enumOrNull<ContextSlotRole>("role") ?: ContextSlotRole.SYSTEM,
+                            cachePolicy = obj.enumOrNull<ContextCachePolicy>("cache_policy") ?: ContextCachePolicy.FOLLOW_PROVIDER,
+                            scope = obj.scopeOrNull() ?: ContextSlotScope(),
+                            activationCondition = obj.activationOrNull() ?: ContextActivationCondition(),
+                            managedBy = ContextSlotManager.AIRE,
+                        )
+                        createdId = slot.id
+                        settings.copy(
+                            contextConfiguration = current.changed(
+                                actor = assistant.name.ifBlank { "Aire" },
+                                reason = obj.text("reason") ?: "Aire 新建 Context Slot",
+                                source = "aire_context_workbench",
+                            ) { config -> config.copy(slots = config.slots + slot) }
+                        )
+                    }
+                    ok("created", createdId)
+                }
+
+                "save_preset" -> {
+                    val name = obj.text("name") ?: error("name is required")
+                    var presetId = ""
+                    settingsStore.update { settings ->
+                        val current = settings.contextConfiguration
+                        val preset = ContextPreset(
+                            name = name.take(80),
+                            slots = current.slots.map { slot ->
+                                ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens)
+                            },
+                        )
+                        presetId = preset.id
+                        settings.copy(
+                            contextConfiguration = current.changed(
+                                actor = assistant.name.ifBlank { "Aire" },
+                                reason = obj.text("reason") ?: "Aire 保存 Context Preset",
+                                source = "aire_context_workbench",
+                                preset = preset.name,
+                            ) { config -> config.copy(presets = config.presets + preset, activePresetId = preset.id) }
+                        )
+                    }
+                    ok("preset_saved", presetId)
+                }
+
+                "activate_preset" -> {
+                    val id = obj.text("preset_id") ?: error("preset_id is required")
+                    settingsStore.update { settings ->
+                        val current = settings.contextConfiguration
+                        val preset = current.presets.find { it.id == id } ?: error("Preset not found: $id")
+                        settings.copy(
+                            contextConfiguration = current.changed(
+                                actor = assistant.name.ifBlank { "Aire" },
+                                reason = obj.text("reason") ?: "Aire 切换 Context Preset",
+                                source = "aire_context_workbench",
+                                preset = preset.name,
+                            ) { it.copy(activePresetId = id) }
+                        )
+                    }
+                    ok("preset_activated", id)
+                }
+
+                "rollback" -> {
+                    settingsStore.update { settings ->
+                        settings.copy(contextConfiguration = settings.contextConfiguration.rollbackLast(assistant.name.ifBlank { "Aire" }))
+                    }
+                    ok("rolled_back")
+                }
+
+                "reload" -> {
+                    settingsStore.update { settings ->
+                        val current = settings.contextConfiguration
+                        settings.copy(contextConfiguration = current.changed(
+                            actor = assistant.name.ifBlank { "Aire" },
+                            reason = obj.text("reason") ?: "Aire 强制重新装配上下文",
+                            source = "aire_context_workbench",
+                        ) { it.copy(reloadGeneration = it.reloadGeneration + 1) })
+                    }
+                    ok("reloaded")
+                }
+
+                else -> error("Unsupported context workbench action")
+            }
+        },
+    )
+)
+
+private fun ContextSlot.toToolJson() = buildJsonObject {
+    put("id", id)
+    put("name", name)
+    put("enabled", enabled)
+    put("locked", locked)
+    put("editable", editable)
+    put("source_type", sourceType.name)
+    put("order", order)
+    put("role", role.name)
+    put("insertion_point", insertionPoint.name)
+    put("estimated_tokens", if (content.isBlank()) 0 else (content.length + 3) / 4)
+    maxTokens?.let { put("max_tokens", it) }
+    put("cache_policy", cachePolicy.name)
+    put("scope", scope.toString())
+    put("activation", activationCondition.kind.name)
+    if (editable) put("content", content)
+}
+
+private fun kotlinx.serialization.json.JsonObject.scopeOrNull(): ContextSlotScope? {
+    val kind = text("scope_kind") ?: return null
+    val value = text("scope_value")
+    return when (kind) {
+        "global" -> ContextSlotScope()
+        "assistant" -> ContextSlotScope(global = false, assistantId = value ?: error("scope_value is required"))
+        "conversation" -> ContextSlotScope(global = false, conversationId = value ?: error("scope_value is required"))
+        "project" -> ContextSlotScope(global = false, projectId = value ?: error("scope_value is required"))
+        "mode" -> ContextSlotScope(global = false, modeId = value ?: error("scope_value is required"))
+        "provider" -> ContextSlotScope(global = false, providerId = value ?: error("scope_value is required"))
+        "model" -> ContextSlotScope(global = false, modelId = value ?: error("scope_value is required"))
+        "once" -> ContextSlotScope(global = false, once = true)
+        else -> error("Unsupported scope_kind")
+    }
+}
+
+private fun kotlinx.serialization.json.JsonObject.activationOrNull(): ContextActivationCondition? {
+    val kind = enumOrNull<ContextActivationKind>("activation_kind") ?: return null
+    return ContextActivationCondition(kind, text("activation_value"))
+}
+
+private inline fun <reified T : Enum<T>> kotlinx.serialization.json.JsonObject.enumOrNull(key: String): T? =
+    text(key)?.let { enumValueOf<T>(it) }
+
+private fun kotlinx.serialization.json.JsonObject.text(key: String): String? =
+    (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+
+private fun kotlinx.serialization.json.JsonObject.textPreserveBlank(key: String): String? =
+    (get(key) as? JsonPrimitive)?.contentOrNull
+
+private fun kotlinx.serialization.json.JsonObject.boolean(key: String): Boolean? =
+    (get(key) as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+
+private fun kotlinx.serialization.json.JsonObject.integer(key: String): Int? =
+    (get(key) as? JsonPrimitive)?.intOrNull
+
+private fun ok(status: String, id: String? = null) = buildJsonObject {
+    put("status", status)
+    id?.let { put("id", it) }
+}.asToolResult()
+
+private fun kotlinx.serialization.json.JsonObject.asToolResult() = listOf(UIMessagePart.Text(toString()))
+
+private fun stringSchema(description: String) = buildJsonObject {
+    put("type", "string")
+    put("description", description)
+}
+
+private fun booleanSchema(description: String) = buildJsonObject {
+    put("type", "boolean")
+    put("description", description)
+}
+
+private fun integerSchema(description: String) = buildJsonObject {
+    put("type", "integer")
+    put("description", description)
+}
+
+private fun enumSchema(vararg values: String) = buildJsonObject {
+    put("type", "string")
+    put("enum", JsonArray(values.map(::JsonPrimitive)))
+}

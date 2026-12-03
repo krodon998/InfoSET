@@ -68,6 +68,37 @@ class ConversationMessagesTest {
     }
 
     @Test
+    fun `bulk delete applies the single-message lifecycle to every selected message`() {
+        val first = UIMessage.user("first")
+        val second = UIMessage.assistant("second")
+        val third = UIMessage.user("third").copy(
+            annotations = listOf(
+                UIMessageAnnotation.ReplyReference(
+                    targetMessageId = first.id,
+                    targetRole = MessageRole.USER,
+                    speakerSnapshot = "隐",
+                    previewSnapshot = "first",
+                )
+            )
+        )
+        val conversation = conversationOf(
+            first.toMessageNode(),
+            second.toMessageNode(),
+            third.toMessageNode(),
+        )
+
+        val deleted = conversation.deleteMessages(listOf(first.id, second.id, first.id))!!
+        val reference = deleted.currentMessages[2].annotations
+            .filterIsInstance<UIMessageAnnotation.ReplyReference>()
+            .single()
+
+        assertTrue(deleted.currentMessages[0].isPermanentlyDeleted)
+        assertTrue(deleted.currentMessages[1].isPermanentlyDeleted)
+        assertEquals("third", deleted.currentMessages[2].toText())
+        assertEquals(DELETED_REPLY_PREVIEW, reference.previewSnapshot)
+    }
+
+    @Test
     fun `one actor can keep several independent reactions`() {
         val message = UIMessage.assistant("dessert").withStablePartIds()
         val node = message.toMessageNode()
@@ -346,6 +377,17 @@ class ConversationMessagesTest {
         assertEquals(original.createdAt, corrected.createdAt)
         assertEquals("the answer", corrected.toText())
         assertEquals("teh answer", corrected.asModelHistoryVersion().toText())
+    }
+
+    @Test
+    fun reactionsOnSeparateSegmentsCanBeRemovedIndependently() {
+        val message = UIMessage.assistant("one, two")
+        val node = message.toMessageNode()
+        val part = Uuid.random()
+        fun Conversation.toggle(segment: Int) =
+            toggleMessageReaction(node.id, message.id, part, "user", "user", "🪐", segment)
+        val result = conversationOf(node).toggle(0).toggle(1).toggle(0)
+        assertEquals(1, result.messageNodes.single().reactions.single().segmentIndex)
     }
 
     private fun conversationOf(vararg nodes: MessageNode) =

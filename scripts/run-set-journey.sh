@@ -2,6 +2,12 @@
 set -euo pipefail
 case "$1" in
   wanxiang) class=ConverterJourneyTest; method=wanxiangNodesReturnToTheSameOrbitOnPhoneAndRail ;;
+  github-mcp) class=SoftwareVisualSettingsTest; method=officialGitHubMcpCanBeOpenedSavedAndReopened ;;
+  model-picker) class=SoftwareVisualSettingsTest; method=hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate ;;
+  assistant-settings) class=SoftwareVisualSettingsTest; method=chatSettingsAndAssistant ;;
+  settings-one) class=SoftwareVisualSettingsTest; method=settingsOne ;;
+  settings-two) class=SoftwareVisualSettingsTest; method=settingsTwo ;;
+  settings-three) class=SoftwareVisualSettingsTest; method=settingsThree ;;
   axis) class=ConverterJourneyTest; method=setAxisRetainsChatDraftAndHidesForKeyboardAndDetail ;;
   converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
@@ -9,10 +15,14 @@ case "$1" in
   moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
+  context-recall) class=ChatTimelineJourneyTest; method=switchProviderRecallArchiveAndOpenOriginal ;;
   archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
   assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
   branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
+  memory-library) class=ConverterJourneyTest; method=memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle ;;
+  assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
+  vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
   surface-restart) class=SoftwareRestartJourneyTest; method=reopenNineSurfacesAfterProcessStop ;;
   mailbox) class=SoftwareMomentJourneyTest; method=futureMailSendReviewAndRecipientUnseal ;;
@@ -21,7 +31,7 @@ esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I ChatHistory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
@@ -34,7 +44,14 @@ if [[ "$capture_video" == true && ( "$1" == axis || "$1" == wanxiang ) ]]; then
     ) &
     snapshot_pid=$!
 fi
-trap 'kill "$log_pid" ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
+fixture_pid=""
+trap 'kill "$log_pid" ${fixture_pid:+"$fixture_pid"} ${snapshot_pid:+"$snapshot_pid"} 2>/dev/null || true' EXIT
+if [[ "$1" == context-recall || "$1" == vivo-long ]]; then
+    python3 -u scripts/context-recall-fixture.py > journey-results/provider-fixture.log 2>&1 &
+    fixture_pid=$!
+    curl --retry 10 --retry-connrefused --retry-delay 1 --fail --silent http://127.0.0.1:18645/ready
+    adb reverse tcp:18645 tcp:18645
+fi
 adb shell cat /proc/meminfo > journey-results/guest-memory.txt
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
@@ -48,9 +65,9 @@ adb install -t -r device-apks/app.apk
 adb install -t -r device-apks/tests.apk
 # Physical gestures wait for the actual Activity's window focus inside the journey.
 # A cold emulator's launcher can ANR while resizing; dismiss that unrelated process before instrumentation.
-if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
     home=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
-    if [[ "$home" == */* && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
+    if [[ "$home" == */* ]]; then
         adb shell dumpsys window | grep -F 'mCurrentFocus=' > journey-results/launcher-focus.txt || true
         if grep -Fq "Application Not Responding: ${home%%/*}" journey-results/launcher-focus.txt; then
             adb shell am force-stop "${home%%/*}"
@@ -59,6 +76,11 @@ if [[ "$1" == converter || "$1" == axis || "$1" == wanxiang ]]; then
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 extra_args=()
+if [[ "$1" == wanxiang ]]; then
+    adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
+    adb shell settings put global enable_back_animation 1
+    extra_args=(-e systemBackGesture true)
+fi
 if [[ "$1" == surface-restart ]]; then
     fixture=$(cat /proc/sys/kernel/random/uuid)
     extra_args=(-e restartFixture "$fixture")

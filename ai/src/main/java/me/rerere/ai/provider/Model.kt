@@ -18,8 +18,7 @@ data class Model(
     val outputModalities: List<Modality> = listOf(Modality.TEXT),
     val abilities: List<ModelAbility> = emptyList(),
     /**
-     * Explicit effort values verified for this model/provider pair. Empty means the registry only
-     * knows that reasoning exists, so UI/runtime expose OFF/AUTO instead of guessing effort tiers.
+     * Provider-advertised or user-selected levels. Empty legacy records use all app effort levels.
      */
     val reasoningLevels: List<ReasoningLevel> = emptyList(),
     val tools: Set<BuiltInTools> = emptySet(),
@@ -120,8 +119,7 @@ sealed class BuiltInTools {
 /** Reasoning choices that are safe to offer for this exact model record. */
 fun Model.supportedReasoningLevels(): List<ReasoningLevel> {
     if (ModelAbility.REASONING !in abilities) return listOf(ReasoningLevel.OFF)
-    val explicit = reasoningLevels.distinct().filterNot { it == ReasoningLevel.OFF }
-    return (listOf(ReasoningLevel.OFF) + if (explicit.isEmpty()) listOf(ReasoningLevel.AUTO) else explicit).distinct()
+    return (listOf(ReasoningLevel.OFF) + reasoningLevels.ifEmpty { ReasoningLevel.entries }).distinct()
 }
 
 /** Apply a persisted/user-selected effort without sending an unsupported effort to a provider. */

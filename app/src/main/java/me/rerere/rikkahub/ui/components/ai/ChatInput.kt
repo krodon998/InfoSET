@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.ChatReplyReferenceBlock
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -31,6 +33,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -152,17 +157,18 @@ fun ChatInput(
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
 ) {
-    val containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val paper = LocalSoftwareSurface.current
+    val containerColor = if (paper) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    val themeShape = MaterialTheme.shapes.largeIncreased
-    val containerShape = RoundedCornerShape(
-        topStart = themeShape.topStart,
-        topEnd = themeShape.topEnd,
-        bottomEnd = themeShape.bottomEnd,
-        bottomStart = themeShape.bottomStart,
+    val corners = MaterialTheme.shapes.largeIncreased
+    val containerShape = if (paper) RoundedCornerShape(22.dp) else RoundedCornerShape(
+        topStart = corners.topStart,
+        topEnd = corners.topEnd,
+        bottomEnd = corners.bottomEnd,
+        bottomStart = corners.bottomStart,
     )
     val modelListState = rememberModelListState(
         modelId = chatModel?.id,
@@ -171,14 +177,18 @@ fun ChatInput(
     )
     val reasoningChoices = chatModel?.supportedReasoningLevels() ?: listOf(ReasoningLevel.OFF)
     fun sendMessage() {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        if (!paper) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         if (loading && state.isEmpty()) onCancelClick() else onSendClick()
     }
 
     fun sendMessageWithoutAnswer() {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        if (!paper) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         if (loading && state.isEmpty()) onCancelClick() else onLongSendClick()
     }
 
@@ -200,7 +210,7 @@ fun ChatInput(
             modifier = modifier
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = if (paper) 14.dp else 8.dp)
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -223,11 +233,11 @@ fun ChatInput(
                     ),
                 shape = containerShape,
                 tonalElevation = 0.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                border = BorderStroke(if (paper) .75.dp else 1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (paper) 1f else .5f)),
                 color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else containerColor,
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = if (paper) 0.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (voiceState.phase != VoicePhase.Off) {
@@ -241,33 +251,20 @@ fun ChatInput(
                         )
                     }
                     state.replyReference?.let { reference ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.chat_page_reply_to, reference.speakerSnapshot),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    Text(
-                                        text = reference.previewSnapshot,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                        ChatReplyReferenceBlock(
+                            reference = reference,
+                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 7.dp),
+                            heading = stringResource(R.string.chat_page_reply_to, reference.speakerSnapshot),
+                            trailing = {
                                 IconButton(onClick = { state.replyReference = null }) {
-                                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.cancel))
+                                    Icon(
+                                        HugeIcons.Cancel01,
+                                        contentDescription = stringResource(R.string.cancel),
+                                        modifier = Modifier.size(17.dp),
+                                    )
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
                     if (state.messageContent.isNotEmpty()) {
                         MediaFileInputRow(state = state)
@@ -297,6 +294,11 @@ fun ChatInput(
                             onMoreClick = onMoreClick,
                             modifier = Modifier.weight(1f),
                         )
+                        if (paper) {
+                            ActionIconButton(onClick = onMoreClick) {
+                                Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
+                            }
+                        }
                         ActionIconButton(onClick = onStickersClick) {
                             Icon(HugeIcons.Smile, contentDescription = "表情包")
                         }
@@ -355,12 +357,15 @@ private fun ModelHoldPickerButton(
     val gapPx = with(density) { HoldTargetGap.toPx() }
     val popupHeightPx = rowHeightPx * choices.size
     var holding by remember { mutableStateOf(false) }
+    var detailed by remember { mutableStateOf(false) }
+    if (detailed && reasoningEnabled) ReasoningPicker(reasoningLevel, choices, { detailed = false }, onUpdateReasoningLevel)
     var highlightedIndex by remember { mutableStateOf<Int?>(null) }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(buttonSize)
+            .testTag("chat.modelPicker")
             .clip(CircleShape)
             .pointerInput(reasoningEnabled, choices) {
                 awaitEachGesture {
@@ -419,7 +424,7 @@ private fun ModelHoldPickerButton(
                         previousIndex = index
                         change.consume()
                         if (!change.pressed) {
-                            index?.let { onUpdateReasoningLevel(choices[it]) }
+                            if (index == null) detailed = true else onUpdateReasoningLevel(choices[index])
                             break
                         }
                     }
@@ -862,58 +867,88 @@ private fun TextInputRow(
             )
         }
 
-        TextField(
-            state = state.textContent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("chat_input")
-                .focusRequester(focusRequester)
-                .contentReceiver(receiveContentListener)
-                .onFocusChanged {
-                    isFocused = it.isFocused
-                    state.composerFocused = it.isFocused
-                },
-            shape = MaterialTheme.shapes.largeIncreased,
-            placeholder = {
-                Text(stringResource(R.string.chat_input_placeholder))
-            },
-            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Sentences,
-                imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default
-            ),
-            onKeyboardAction = {
-                if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
-                    onSendMessage()
-                }
-            },
-            colors = TextFieldDefaults.colors().copy(
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-            ),
-            trailingIcon = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (state.textContent.text.count { it == '\n' } >= 2) {
-                        IconButton(
-                            onClick = {
-                                isFullScreen = !isFullScreen
-                            }) {
-                            Icon(HugeIcons.ArrowUp01, "展开详细编辑")
-                        }
-                    }
-                }
-            },
-            leadingIcon = if (quickMessages.isNotEmpty()) {
-                {
-                    QuickMessageButton(quickMessages = quickMessages, state = state)
-                }
-            } else null,
+        val fieldModifier = Modifier.fillMaxWidth()
+            .testTag("chat_input")
+            .focusRequester(focusRequester)
+            .contentReceiver(receiveContentListener)
+            .onFocusChanged {
+                isFocused = it.isFocused
+                state.composerFocused = it.isFocused
+            }
+        val keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default,
         )
+        val sendAction = KeyboardActionHandler {
+            if (settings.displaySetting.sendOnEnter && !state.isEmpty()) onSendMessage()
+        }
+        val lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3)
+        val quickAction: (@Composable () -> Unit)? = if (quickMessages.isEmpty()) null else {
+            { QuickMessageButton(quickMessages = quickMessages, state = state) }
+        }
+        val expandAction: (@Composable () -> Unit)? = if (state.textContent.text.count { it == '\n' } < 2) null else {
+            {
+                IconButton(onClick = { isFullScreen = true }) {
+                    Icon(HugeIcons.ArrowUp01, "展开详细编辑")
+                }
+            }
+        }
+        if (LocalSoftwareSurface.current) {
+            val textStyle = MaterialTheme.typography.bodyLarge
+            BasicTextField(
+                state = state.textContent,
+                modifier = fieldModifier,
+                lineLimits = lineLimits,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = sendAction,
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                decorator = { editor ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        quickAction?.invoke()
+                        Box(
+                            Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (state.textContent.text.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.chat_input_placeholder),
+                                    style = textStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            editor()
+                        }
+                        expandAction?.invoke()
+                    }
+                },
+            )
+        } else {
+            TextField(
+                state = state.textContent,
+                modifier = fieldModifier,
+                shape = MaterialTheme.shapes.largeIncreased,
+                placeholder = {
+                    Text(stringResource(R.string.chat_input_placeholder), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                },
+                lineLimits = lineLimits,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = sendAction,
+                colors = TextFieldDefaults.colors().copy(
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                trailingIcon = expandAction,
+                leadingIcon = quickAction,
+            )
+        }
         if (isFullScreen) {
             FullScreenEditor(
                 textState = state.textContent,

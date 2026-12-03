@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.model
 
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import kotlin.uuid.Uuid
 
 private val forkTitleSuffixRegex = Regex("""\((\d+)\)$""")
@@ -24,6 +26,8 @@ internal fun Conversation.fork(
     messageId: Uuid,
     existingTitles: Set<String>,
     throughPartId: Uuid? = null,
+    beforeMessage: Boolean = false,
+    newTitle: String = forkConversationTitle(title, existingTitles),
     copyFile: (url: String) -> String,
 ): Conversation? {
     val nodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
@@ -34,11 +38,16 @@ internal fun Conversation.fork(
         targetMessage.parts.indexOfFirst { it.partId == partId }.takeIf { it >= 0 } ?: return null
     }
     val forkNodeId = Uuid.random()
+    val childId = Uuid.random()
+    val kept = messageNodes.take(if (beforeMessage) nodeIndex else nodeIndex + 1)
+    val anchorIndex = if (beforeMessage) kept.indexOfLast {
+        !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted
+    } else nodeIndex
     return Conversation(
-        id = Uuid.random(),
+        id = childId,
         assistantId = assistantId,
-        title = forkConversationTitle(title, existingTitles),
-        messageNodes = messageNodes.take(nodeIndex + 1).mapIndexed { index, node ->
+        title = newTitle,
+        messageNodes = kept.mapIndexed { index, node ->
             if (index == nodeIndex && targetPartIndex != null) {
                 val retained = targetMessage.copy(
                     parts = targetMessage.parts.take(targetPartIndex + 1).map { it.mapLocalFileUrls(copyFile) },
@@ -54,7 +63,7 @@ internal fun Conversation.fork(
                 )
             } else {
                 node.copy(
-                    id = if (index == nodeIndex) forkNodeId else Uuid.random(),
+                    id = if (index == anchorIndex) forkNodeId else Uuid.random(),
                     messages = node.messages.map { message ->
                         message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
                     },
@@ -64,7 +73,7 @@ internal fun Conversation.fork(
         customSystemPrompt = customSystemPrompt,
         modeInjectionIds = modeInjectionIds,
         lorebookIds = lorebookIds,
-        config = config?.copy(forkOrigin = ConversationForkOrigin(id, targetNode.id, forkNodeId, throughPartId)),
+        config = config?.copy(branchJoin = null, forkOrigin = ConversationForkOrigin(id, targetNode.id, if (anchorIndex < 0) childId else forkNodeId, if (beforeMessage) null else throughPartId)),
         workspaceCwd = workspaceCwd,
         folderId = folderId,
     )

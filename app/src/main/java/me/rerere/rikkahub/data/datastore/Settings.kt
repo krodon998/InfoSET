@@ -9,6 +9,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.ContextConfiguration
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
@@ -19,6 +20,7 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.model.StyleProfile
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -93,6 +95,8 @@ data class Settings(
     val autonomousActivityPolicy: AutonomousActivityPolicy = AutonomousActivityPolicy(),
     val habitatSetting: HabitatSetting = HabitatSetting(),
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
+    val styleProfile: StyleProfile = StyleProfile(),
+    val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {
@@ -142,6 +146,7 @@ data class InfoOsSettings(
     val darkAppearanceMinutes: Int = 22 * 60,
     val boldText: Boolean = false,
     val homeGrid: HomeGrid = HomeGrid.FOUR_BY_SEVEN,
+    val armillaryExpanded: Boolean = false,
     val layoutLocked: Boolean = false,
     /**
      * The desktop is a persisted operating-system surface rather than a projection of the
@@ -197,7 +202,9 @@ enum class AutomaticUpdates { WIFI_ONLY, MANUAL }
 enum class HomeGrid(val columns: Int, val dockRows: Int) {
     FOUR_BY_SIX(4, 6),
     FOUR_BY_SEVEN(4, 7),
-    FIVE_BY_NINE(5, 9),
+    FIVE_BY_NINE(5, 9);
+
+    fun homeRows(dockVisible: Boolean): Int = dockRows + if (dockVisible) 0 else 1
 }
 
 @Serializable
@@ -375,6 +382,8 @@ data class DisplaySetting(
     val enableVolumeKeyScroll: Boolean = false,
     val volumeKeyScrollRatio: Float = 1.0f,
     val conversationSortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
+    // Existing installations that turned off thinking content start with the reasoning row hidden.
+    val hideThinkingProcess: Boolean = !showThinkingContent,
 )
 
 @Serializable

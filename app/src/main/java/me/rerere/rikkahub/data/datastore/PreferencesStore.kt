@@ -189,6 +189,8 @@ class SettingsStore internal constructor(
         // InfoOS 系统设置
         val HABITAT_SETTING = stringPreferencesKey("habitat_setting")
         val INFO_OS_SETTINGS = stringPreferencesKey("info_os_settings")
+        val STYLE_PROFILE = stringPreferencesKey("style_profile")
+        val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")
 
         // 统计
         val LAUNCH_COUNT = intPreferencesKey("launch_count")

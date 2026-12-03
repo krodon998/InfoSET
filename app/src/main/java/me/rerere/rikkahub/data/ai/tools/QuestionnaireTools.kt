@@ -17,7 +17,6 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.createInfoSetQuestionnaire
 import me.rerere.ai.ui.createInfoSetQuestionnaireAnswer
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice
-import me.rerere.ai.ui.infoSetQuestionnaireDraftNotice
 import me.rerere.ai.ui.infoSetQuestionnaireNotice
 import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.rikkahub.data.datastore.Settings
@@ -46,10 +45,10 @@ fun buildQuestionnaireTools(
     Tool(
         name = QuestionnaireToolNames.PRESENT,
         description = """
-            Draft an InfoSET questionnaire for the user to review before it becomes a timeline event.
+            Present an InfoSET questionnaire directly in the conversation so the user can answer it.
             Use this when you want the user to choose, rank, slide, or freely answer something.
-            The draft can be edited and formally sent in the chat UI. Do not treat it as sent until the user commits it.
             For single/multi/ranking, pass option labels in display order; stable option ids are generated automatically.
+            For single/multi, allow_own_answer controls whether a custom written answer appears after the choices.
         """.trimIndent(),
         parameters = {
             InputSchema.Obj(
@@ -91,11 +90,11 @@ fun buildQuestionnaireTools(
             listOf(
                 UIMessagePart.Text(
                     buildJsonObject {
-                        put("status", "drafted")
+                        put("status", "presented")
                         put("questionnaire_id", questionnaire.id)
                     }.toString()
                 ),
-                infoSetQuestionnaireDraftNotice(questionnaire),
+                infoSetQuestionnaireNotice(questionnaire),
             )
         },
     ),

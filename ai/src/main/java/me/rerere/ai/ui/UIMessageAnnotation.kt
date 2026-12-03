@@ -5,11 +5,41 @@ package me.rerere.ai.ui
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.MessageRole
 import kotlin.uuid.Uuid
 
 @Serializable
 sealed class UIMessageAnnotation {
+    /**
+     * Immutable source coordinates for a message projected into InfoSET's Conversation Archive.
+     *
+     * Imported text continues to live in the ordinary [UIMessage] parts. This annotation keeps the
+     * source graph and its time precision beside that text so Archive Browser can return to the
+     * original window/node without inventing a second message store.
+     */
+    @Serializable
+    @SerialName("archive_origin")
+    data class ArchiveOrigin(
+        val source: String,
+        val sourceConversationId: String,
+        val sourceConversationTitle: String? = null,
+        val sourceNodeId: String,
+        val sourceMessageId: String,
+        val sourceParentNodeId: String? = null,
+        val sourceChildNodeIds: List<String> = emptyList(),
+        val sourceBranchIds: List<String> = emptyList(),
+        val selectedBranch: Boolean = false,
+        val sourceOrder: Long,
+        val sourceTime: String? = null,
+        val sourceTimeEpochMillis: Long? = null,
+        val sourceTimePrecision: ArchiveTimePrecision = ArchiveTimePrecision.UNKNOWN,
+        val sourceUpdateTime: String? = null,
+        val model: String? = null,
+        val frontend: String,
+        val metadata: JsonObject? = null,
+    ) : UIMessageAnnotation()
+
     @Serializable
     @SerialName("url_citation")
     data class UrlCitation(
@@ -65,6 +95,18 @@ sealed class UIMessageAnnotation {
                 ReplyScope.WHOLE
             }
     }
+}
+
+@Serializable
+enum class ArchiveTimePrecision {
+    @SerialName("exact")
+    EXACT,
+
+    @SerialName("date")
+    DATE,
+
+    @SerialName("unknown")
+    UNKNOWN,
 }
 
 @Serializable

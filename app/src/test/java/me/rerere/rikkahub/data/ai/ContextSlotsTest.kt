@@ -1,0 +1,120 @@
+package me.rerere.rikkahub.data.ai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ContextSlotsTest {
+    private val environment = ContextSlotEnvironment(
+        assistantId = "assistant-a",
+        conversationId = "conversation-a",
+        projectId = "project-a",
+        modeIds = setOf("mode-a"),
+        providerId = "provider-a",
+        modelId = "model-a",
+        activeToolNames = setOf("search"),
+        memoryRecallHappened = true,
+    )
+
+    @Test
+    fun `minimal mode retains only core recent and current user`() {
+        val config = ContextConfiguration(minimalMode = true)
+
+        val sources = config.effectiveSlots(environment).map(ContextSlot::sourceType).toSet()
+
+        assertEquals(
+            setOf(
+                ContextSlotSourceType.CORE_IDENTITY,
+                ContextSlotSourceType.CORE_BOND,
+                ContextSlotSourceType.RECENT_RAW,
+                ContextSlotSourceType.CURRENT_USER_MESSAGE,
+            ),
+            sources,
+        )
+    }
+
+    @Test
+    fun `minimal mode removes a four thousand token optional prompt`() {
+        val optional = ContextSlot(id = "long-template", content = "x".repeat(16_000))
+        val full = ContextConfiguration(slots = defaultContextSlots() + optional)
+        val minimal = full.copy(minimalMode = true)
+
+        fun ContextConfiguration.estimatedEditableTokens() = effectiveSlots(environment)
+            .sumOf { slot -> (slot.content.length + 3) / 4 }
+
+        assertEquals(4_000, full.estimatedEditableTokens() - minimal.estimatedEditableTokens())
+    }
+
+    @Test
+    fun `preset changes switches order and budget without copying content`() {
+        val custom = ContextSlot(id = "custom", content = "keep me", order = 50)
+        val preset = ContextPreset(
+            id = "preset",
+            name = "省钱聊天",
+            slots = listOf(ContextPresetSlotState("custom", enabled = false, order = 5, maxTokens = 12)),
+        )
+        val config = ContextConfiguration(
+            slots = defaultContextSlots() + custom,
+            presets = listOf(preset),
+            activePresetId = preset.id,
+        )
+
+        val resolved = config.resolvedSlots(environment).single { it.id == "custom" }
+
+        assertFalse(resolved.enabled)
+        assertEquals(5, resolved.order)
+        assertEquals(12, resolved.maxTokens)
+        assertEquals("keep me", resolved.content)
+    }
+
+    @Test
+    fun `scope and activation are both required`() {
+        val matching = ContextSlot(
+            id = "matching",
+            scope = ContextSlotScope(global = false, projectId = "project-a"),
+            activationCondition = ContextActivationCondition(ContextActivationKind.TOOL_ACTIVE, "search"),
+        )
+        val wrongProject = matching.copy(id = "wrong", scope = ContextSlotScope(global = false, projectId = "other"))
+        val config = ContextConfiguration(slots = defaultContextSlots() + matching + wrongProject)
+
+        val ids = config.effectiveSlots(environment).map(ContextSlot::id)
+
+        assertTrue("matching" in ids)
+        assertFalse("wrong" in ids)
+    }
+
+    @Test
+    fun `history records change and rollback restores content`() {
+        val before = ContextConfiguration()
+        val changed = before.changed("Aire", "调整人格", "self_maintenance") { config ->
+            config.copy(slots = config.slots.map { if (it.id == "core_identity") it.copy(content = "new") else it })
+        }
+
+        assertEquals("new", changed.slots.single { it.id == "core_identity" }.content)
+        assertEquals(1, changed.history.size)
+
+        val rolled = changed.rollbackLast("Aire")
+        assertEquals("", rolled.slots.single { it.id == "core_identity" }.content)
+        assertTrue(rolled.reloadGeneration > changed.reloadGeneration)
+    }
+
+    @Test
+    fun `current user slot cannot be removed or disabled by restored configuration`() {
+        val unsafe = ContextConfiguration(
+            slots = listOf(
+                ContextSlot(
+                    id = "current_user_message",
+                    sourceType = ContextSlotSourceType.CURRENT_USER_MESSAGE,
+                    enabled = false,
+                    locked = false,
+                )
+            )
+        ).withRequiredDefaults()
+
+        val current = unsafe.slots.single { it.id == "current_user_message" }
+        assertTrue(current.enabled)
+        assertTrue(current.locked)
+        assertFalse(current.editable)
+    }
+}

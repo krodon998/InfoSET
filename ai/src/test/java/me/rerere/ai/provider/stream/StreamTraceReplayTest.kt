@@ -492,6 +492,13 @@ class StreamTraceReplayTest {
         putJsonArray("annotations") {
             annotations.forEach { annotation ->
                 when (annotation) {
+                    is UIMessageAnnotation.ArchiveOrigin -> add(buildJsonObject {
+                        put("type", "archive_origin")
+                        put("source", annotation.source)
+                        put("sourceConversationId", annotation.sourceConversationId)
+                        put("sourceNodeId", annotation.sourceNodeId)
+                        put("sourceMessageId", annotation.sourceMessageId)
+                    })
                     is UIMessageAnnotation.UrlCitation -> add(buildJsonObject {
                         put("type", "url_citation")
                         put("title", annotation.title)

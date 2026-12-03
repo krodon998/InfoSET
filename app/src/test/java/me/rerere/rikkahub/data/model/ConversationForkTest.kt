@@ -16,6 +16,23 @@ import kotlin.uuid.Uuid
 
 class ConversationForkTest {
     @Test
+    fun `alternate reply starts before the selected message including at the beginning`() {
+        val first = UIMessage.assistant("先前的回复")
+        val reply = UIMessage.user("原来的答法")
+        val source = Conversation(assistantId = Uuid.random(), config = ConversationConfig(),
+            messageNodes = listOf(first.toMessageNode(), reply.toMessageNode()))
+        fun forkAt(message: UIMessage) = source.fork(message.id, emptySet(), beforeMessage = true,
+            newTitle = "未命名分支") { error("Unexpected file copy") }!!
+        val fork = forkAt(reply)
+        assertEquals(listOf(first.id), fork.currentMessages.map { it.id })
+        assertEquals(fork.messageNodes.single().id, fork.config?.forkOrigin?.childNode)
+        assertEquals("未命名分支", fork.title)
+        val empty = forkAt(first)
+        assertEquals(emptyList<UIMessage>(), empty.currentMessages)
+        assertEquals(empty.id, empty.config?.forkOrigin?.childNode)
+    }
+
+    @Test
     fun `fork inherits folder and workspace context`() {
         val message = UIMessage.user("hello")
         val source = Conversation(
@@ -61,6 +78,24 @@ class ConversationForkTest {
         assertEquals(separate.id, branchSwitches(first.id, rows).getValue(other).next.conversationId)
         assertEquals(emptyMap<Uuid, BranchSwitch>(), branchSwitches(legacy.id, rows))
         assertEquals(emptyMap<Uuid, BranchSwitch>(), branchSwitches(second.id, rows.filter { it.id != root }))
+    }
+
+    @Test
+    fun `join keeps live relatives across archived parents and rejects disconnected histories`() {
+        val root = BranchMetadata(Uuid.random(), "主线", null)
+        fun child(parent: Uuid) = BranchMetadata(Uuid.random(), "未命名分支",
+            ConversationForkOrigin(parent, Uuid.random(), Uuid.random()))
+        val middle = child(root.id)
+        val leaf = child(middle.id)
+        val archived = middle.copy(join = BranchJoin(root.id, middle.id, null, "user:self", 5L, "摘要"))
+        val missing = Uuid.random()
+        val orphan = child(missing)
+        val siblingOrphan = child(missing)
+        val rows = listOf(root, archived, leaf, orphan, siblingOrphan)
+        assertEquals(listOf(leaf), joinCandidates(root.id, rows))
+        assertEquals(listOf(root), joinCandidates(leaf.id, rows))
+        assertEquals(emptyList<BranchMetadata>(), joinCandidates(archived.id, rows))
+        assertEquals(emptyList<BranchMetadata>(), joinCandidates(orphan.id, rows))
     }
 
     @Test

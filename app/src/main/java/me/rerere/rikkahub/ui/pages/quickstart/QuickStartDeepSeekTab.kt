@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressRing
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -130,7 +130,7 @@ internal fun QuickStartDeepSeekTab(vm: QuickStartVM) {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (loading) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(18.dp))
+                        RouteProgressRing(modifier = Modifier.size(18.dp))
                         Text(stringResource(R.string.quick_start_page_deepseek_importing), modifier = Modifier.padding(start = 8.dp))
                     } else {
                         Icon(HugeIcons.FileImport, contentDescription = null, modifier = Modifier.size(18.dp))

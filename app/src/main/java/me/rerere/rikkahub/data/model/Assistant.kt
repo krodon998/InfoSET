@@ -60,6 +60,8 @@ data class Assistant(
     val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+    // Conversation mode style; copied into ConversationConfig when a conversation becomes persistent.
+    val styleProfileOverride: StyleProfileOverride? = null,
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000
@@ -67,6 +69,14 @@ val SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES = listOf(32_000, 48_000, 64_000)
 
 fun Assistant.effectiveContextTokenBudget(): Int =
     contextTokenBudgetOverride ?: contextTokenBudget
+
+internal fun Assistant.contextBudgetFor(model: me.rerere.ai.provider.Model): Int {
+    val target = effectiveContextTokenBudget()
+    val window = model.contextLength.takeIf { it > 0 } ?: return target
+    val reply = (maxTokens ?: model.maxOutputTokens)?.takeIf { it > 0 }
+        ?: minOf(4096, window / 8)
+    return minOf(target, (window - reply).coerceAtLeast(1))
+}
 
 fun Assistant.withContextTokenBudgetOverride(value: Int?): Assistant {
     require(value == null || value in SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES)
@@ -197,7 +207,9 @@ sealed class PromptInjection {
         override val content: String = "",
         override val injectDepth: Int = 4,
         override val role: MessageRole = MessageRole.USER,
-    ) : PromptInjection()
+    ) : PromptInjection() {
+        fun isActiveFor(selectedIds: Set<Uuid>): Boolean = enabled && id in selectedIds
+    }
 
     /**
      * 正则注入 - 基于内容匹配触发（世界书）

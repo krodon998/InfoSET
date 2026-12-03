@@ -60,7 +60,9 @@ class ProtectedReaderSurfaceTest {
             compose.waitUntil(5000) { compose.onAllNodesWithText("Fixture revision $version").fetchSemanticsNodes().isNotEmpty() }
         }
         read(1)
-        compose.onNodeWithText("关闭").performClick()
+        compose.onNodeWithText("关闭").assertDoesNotExist()
+        compose.runOnIdle { visible.value = false }
+        compose.waitUntil(5000) { !visible.value }
         compose.onNodeWithText("Fixture revision 1").assertDoesNotExist()
         compose.runOnIdle {
             revision++

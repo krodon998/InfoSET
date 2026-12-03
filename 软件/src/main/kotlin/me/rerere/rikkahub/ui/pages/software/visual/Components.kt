@@ -92,29 +92,30 @@ fun Modifier.pressSink(source: MutableInteractionSource): Modifier {
     }
 }
 
-/** "← 此间" glass pill used by every detail page; the destination name is always spelled out. */
+/** A named return keeps the origin visible beside the circular mailbox control. */
 @Composable
 fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    RoundBack(onClick, "返回$label", modifier, destination = label)
+}
+
+@Composable
+fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier = Modifier, destination: String? = null) {
     val p = Infoset.palette
-    val t = Infoset.type
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val shape = RoundedCornerShape(50)
     Row(
-        modifier
-            .heightIn(min = 40.dp)
-            .pressSink(source)
-            .focusRing(focused, shape)
-            .hairlineGlass(shape, p, elevation = 4.dp)
-            .clip(shape)
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .spokenAs("返回$label")
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+        modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).pressSink(source)
+            .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = onBack)
+            .semantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        GlyphIcon(Glyph.Back, p.ink, size = 14.dp)
-        IText(label, t.title.copy(color = p.ink), Modifier.clearAndSetSemantics { })
+        Box(Modifier.size(44.dp).focusRing(focused, shape).hairlineGlass(shape, p, elevation = 3.dp),
+            contentAlignment = Alignment.Center) {
+            GlyphIcon(Glyph.Back, p.ink, size = 16.dp)
+        }
+        if (destination != null) IText(destination, Infoset.type.label.copy(color = p.ink2), Modifier.clearAndSetSemantics { })
     }
 }
 
@@ -180,7 +181,7 @@ fun PrimaryCapsule(label: String, onClick: () -> Unit, modifier: Modifier = Modi
 /** Four-layer annotation: number (mono cobalt) → category (mono grey) → title (宋) → sub. */
 @Composable
 fun Annotation(
-    number: String,
+    number: String? = null,
     category: String,
     title: String,
     sub: String?,
@@ -206,7 +207,7 @@ fun Annotation(
             .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent != Color.Unspecified) accent else p.accent)
+        if (number != null) IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent != Color.Unspecified) accent else p.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Mono(category, micro = true)
             IText(title, t.body.copy(fontSize = t.body.fontSize * .98f, lineHeight = t.body.lineHeight * .82f), maxLines = 2)

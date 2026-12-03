@@ -48,6 +48,8 @@ data class UIMessage(
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
     /** Stable task identity; detailed call facts are projected from RuntimeFactStore. */
     val runtimeTaskId: String? = null,
+    /** Immutable Provider-call evidence captured when this assistant message was generated. */
+    val modelCalls: List<ModelCallEvidence> = emptyList(),
     // 以生成当时的模型价格计算，单位为百万分之一美元（micro USD）
     val estimatedCostMicros: Long? = null,
     val translation: String? = null,
@@ -311,6 +313,72 @@ data class ContextBlockSnapshot(
     val kind: String,
     val estimatedTokens: Int,
     val messageCount: Int,
+    val source: String = "",
+    val priority: Int = 0,
+    val insertionOrder: Int = 0,
+    val enabled: Boolean = true,
+    val selectionReason: String = "",
+    val tokenBudget: Int? = null,
+    val items: List<ContextItemSnapshot> = emptyList(),
+    val droppedCandidates: List<ContextDroppedItemSnapshot> = emptyList(),
+    val resolutions: List<ContextResolutionSnapshot> = emptyList(),
+)
+
+@Serializable
+data class ContextResolutionSnapshot(
+    val status: String,
+    val semanticKey: String,
+    val source: ContextProvenanceSnapshot,
+    val retainedSource: ContextProvenanceSnapshot,
+    val reason: String,
+    val savedTokens: Int,
+    val retainedInRequest: Boolean,
+)
+
+@Serializable
+data class ContextItemSnapshot(
+    val id: String,
+    val contentKind: String,
+    val source: String,
+    val estimatedTokens: Int,
+    val priority: Int,
+    val insertionOrder: Int,
+    val enabled: Boolean,
+    val selectionReason: String,
+    val relevance: Float? = null,
+    val providerTarget: String? = null,
+    val provenance: ContextProvenanceSnapshot,
+    val content: String = "",
+    val slotId: String? = null,
+    val insertionPoint: String? = null,
+    val mappedRole: String? = null,
+    val depth: Int = 0,
+    val cachePolicy: String = "FOLLOW_PROVIDER",
+    val trimmedFromTokens: Int? = null,
+)
+
+@Serializable
+data class ContextDroppedItemSnapshot(
+    val id: String,
+    val layer: String,
+    val source: String,
+    val estimatedTokens: Int,
+    val relevance: Float? = null,
+    val reason: String,
+    val provenance: ContextProvenanceSnapshot,
+)
+
+@Serializable
+data class ContextProvenanceSnapshot(
+    val sourceType: String,
+    val sourceId: String,
+    val conversationId: String? = null,
+    val nodeId: String? = null,
+    val messageId: String? = null,
+    val partId: String? = null,
+    val fileRef: String? = null,
+    val branchIndex: Int? = null,
+    val selectedBranch: Boolean? = null,
 )
 
 /** 按模型价格估算一次或多步请求的费用，单位为 micro USD。 */
@@ -338,6 +406,32 @@ fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
 data class ModelSnapshot(
     val modelId: String,
     val displayName: String,
+)
+
+/**
+ * Durable identity evidence for one Provider request.
+ *
+ * [actualModel] is populated only when [actualModelEvidenceSource] names a Provider response field
+ * (for example `response.model`). Request configuration, prompt text and assistant self-description
+ * are deliberately absent from that evidence path.
+ */
+@Serializable
+data class ModelCallEvidence(
+    val providerId: String? = null,
+    val providerName: String? = null,
+    val configuredModel: String,
+    val requestedModel: String,
+    val actualModel: String? = null,
+    val actualModelEvidenceSource: String? = null,
+    val fallbackFrom: String? = null,
+    val fallbackTo: String? = null,
+    val fallbackReason: String? = null,
+    val attemptId: String,
+    val responseId: String? = null,
+    val usage: TokenUsage? = null,
+    val timestampEpochMillis: Long,
+    /** Small allow-listed Provider evidence only; never stores the full response or prompt. */
+    val providerEvidence: Map<String, String> = emptyMap(),
 )
 
 /**

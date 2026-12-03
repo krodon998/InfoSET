@@ -385,6 +385,9 @@ class ChatVM(
         )
     }
 
+    suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
+        chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
+
     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
         if (parts.isEmptyInputMessage()) return
         analytics.logEvent("ai_edit_message", null)
@@ -407,7 +410,7 @@ class ChatVM(
     }
 
     suspend fun forkMessage(message: UIMessage, throughPartId: Uuid? = null): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId)
+        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId, beforeMessage = true)
     }
 
     suspend fun forkEditedMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
@@ -436,6 +439,12 @@ class ChatVM(
         }
     }
 
+    fun permanentlyDeleteMessages(messages: List<UIMessage>) {
+        viewModelScope.launch {
+            chatService.deleteMessages(_conversationId, messages.map { it.id })
+        }
+    }
+
     fun toggleMessageReaction(
         nodeId: Uuid,
         messageId: Uuid,
@@ -443,6 +452,7 @@ class ChatVM(
         actorId: String,
         actorLabel: String,
         emoji: String,
+        segmentIndex: Int? = null,
     ) {
         viewModelScope.launch {
             chatService.toggleMessageReaction(
@@ -453,6 +463,7 @@ class ChatVM(
                 actorId = actorId,
                 actorLabel = actorLabel,
                 emoji = emoji,
+                segmentIndex = segmentIndex,
             )
         }
     }

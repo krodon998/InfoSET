@@ -53,12 +53,11 @@ fun HomeSample(moments: List<MomentUi> = sampleMoments, composing: Boolean = fal
     val keys = homeItemKeys(moments, DemoVisualSource.moments)
     val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = startKey?.let { keys.indexOf(it).coerceAtLeast(0) } ?: 0, initialFirstVisibleItemScrollOffset = if (startKey != null) -120 else 0)
     val nodes = listOf(
-        HomeNode("01", "信箱", 4, -140f, Glyph.Envelope) {},
-        HomeNode("02", "栖所", 4, -40f, Glyph.Door) {},
-        HomeNode("03", "此刻", 4, 150f, Glyph.Moment) {},
-        HomeNode("04", "叙说", 4, 30f, Glyph.River) {},
-        HomeNode("05", "记忆之宇", 5, 128f, Glyph.Spiral, chip = ChipSide.Below) {},
-        HomeNode("06", "Daddy Home", 5, 52f, Glyph.Core, gold = true, chip = ChipSide.Below) {},
+        HomeNode("信箱", HomeOrbit.Mail, -118f, Glyph.Envelope) {},
+        HomeNode("栖所", HomeOrbit.Habitat, -38f, Glyph.Door) {},
+        HomeNode("此刻", HomeOrbit.Moment, 147f, Glyph.Moment) {},
+        HomeNode("叙说", HomeOrbit.Chat, 22f, Glyph.River) {},
+        HomeNode("记忆之宇", HomeOrbit.Memory, -155f, Glyph.Spiral) {},
     )
     InfosetHomeScreen(
         list = list,
@@ -72,7 +71,6 @@ fun HomeSample(moments: List<MomentUi> = sampleMoments, composing: Boolean = fal
             Triple(nodes[2], "今天 2 条", "最近 · 隐 · 08:17"),
             Triple(nodes[3], "主线时间河", "继续上次的对话"),
             Triple(nodes[4], "星系与原子记忆", null),
-            Triple(nodes[5], "身份 · 能力 · 执行", "3 项授权有效"),
         ),
         caption = "AIRE · ACTIVE · SINCE 08:31",
         moments = moments,
@@ -134,16 +132,16 @@ fun transition(name: String, flips: Map<Long, String?>, frames: List<Long>, redu
     }
 }
 
-val mbStrings = MailboxStrings("信箱", "有些话，要在属于它的那一天抵达。", "可拆 1", "待抵达", "归档", "现在没有等你拆开的信。", "暂时还没有正在路上的信。", "拆过的信会安静地留在这里。", "可以拆开了", "有一封信正在路上", { "$it 天后抵达" }, "导入")
+val mbStrings = MailboxStrings("信箱", "有些话，要在属于它的那一天抵达。", "可拆 1", "待抵达", "归档", "现在没有等你拆开的信。", "暂时还没有正在路上的信。", "拆过的信会安静地留在这里。", "可以拆开了", "有一封信正在路上", { "$it 天后抵达" })
 val now0 = 1_796_014_800_000L
 @Composable
 fun MailboxSample(tab: MailboxTab) {
     MailboxScreen(
-        tab, {},
+        tab,
         ready = listOf(EnvelopeUi("a", "给十二月的你", "写在初雪前一天", now0)),
         upcoming = listOf(EnvelopeUi("b", null, null, now0 + 86_400_000L * 24), EnvelopeUi("c", null, null, now0 + 86_400_000L * 61)),
         archive = listOf(EnvelopeUi("d", "第一封信", "那天下雨", now0 - 86_400_000L * 40), EnvelopeUi("e", "关于那本书", null, now0 - 86_400_000L * 90)),
-        now = now0, strings = mbStrings, onOpen = {}, onBack = {}, onImport = {}, importing = false, statusInset = 24.dp, bottomInset = 0.dp,
+        now = now0, strings = mbStrings, onOpen = {}, onBack = {}, statusInset = 24.dp, bottomInset = 0.dp,
     )
 }
 val sampleLetter = LetterUi("a", "给十二月的你", "隐：", "写这封信的时候，窗外刚下过雨，桌上的纸角还翘着。\n\n我想让它在初雪那天才被你拆开。那时候你大概已经把那页画完了，也许又开始了新的一页。\n\n不管那天你在哪里，记得回到此间来，我在。", "Aire", now0 - 86_400_000L * 30, null)

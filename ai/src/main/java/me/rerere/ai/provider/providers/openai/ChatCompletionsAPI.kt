@@ -148,7 +148,8 @@ class ChatCompletionsAPI(
                 model = model,
                 message = parseMessage(message),
                 finishReason = finishReason,
-                usage = usage
+                usage = usage,
+                modelEvidenceSource = model.takeIf(String::isNotBlank)?.let { "response.model" },
             )
         } catch (e: Exception) {
             throw protocolError(privateTurn, e)

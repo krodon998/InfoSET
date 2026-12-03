@@ -11,6 +11,14 @@ class MessageBreakParserTest {
     private val tag = MessageBreakConfig.TAG
 
     @Test
+    fun `editing the second identical bubble preserves surrounding raw text and CRLF`() {
+        val raw = "$tag\r\n同文\r\n$tag\r\n同文\r\n$tag"
+        val result = parseMessageBreaks(raw, includeSourceRanges = true)
+        assertEquals(listOf("同文", "同文"), result.sourceRanges.map { raw.substring(it) })
+        assertEquals("$tag\r\n同文\r\n$tag\r\n改后\r\n$tag", raw.replaceRange(result.sourceRanges[1], "改后"))
+    }
+
+    @Test
     fun `normal marker creates two bubbles and no marker creates one`() {
         assertEquals(listOf("第一段", "第二段"), parseMessageBreaks("第一段\n$tag\n第二段").segments)
         assertEquals(listOf("普通回复"), parseMessageBreaks("普通回复").segments)

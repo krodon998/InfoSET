@@ -53,10 +53,10 @@ fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
  * reduced or the surface is inactive it holds at [restPhase], a hand-picked pleasing phase.
  */
 @Composable
-fun rememberAmbientSeconds(restPhase: Float = 0f): State<Float> {
+fun rememberAmbientSeconds(restPhase: Float = 0f, paused: Boolean = false): State<Float> {
     val env = Infoset.env
     val clock = remember { mutableFloatStateOf(restPhase) }
-    val running = env.active && !env.reducedMotion
+    val running = env.active && !env.reducedMotion && !paused
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         val origin = clock.floatValue

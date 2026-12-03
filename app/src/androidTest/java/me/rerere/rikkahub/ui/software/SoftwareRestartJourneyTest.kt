@@ -73,6 +73,7 @@ class SoftwareRestartJourneyTest {
                     await(marker)
                     activity.recreate()
                     await(marker)
+                    compose.captureJourneyFrame("surface-" + name.substringBefore(" /") + ".png")
                     Log.i("SurfaceRestart", "$name restored")
                 }
                 fun backTo(marker: SemanticsMatcher) {
@@ -85,8 +86,8 @@ class SoftwareRestartJourneyTest {
                 restore("此间", timeline)
                 for ((axis, marker) in listOf(
                     "chat" to hasSetTextAction(),
-                    "memory" to hasText(context.getString(R.string.memory_universe_documents)),
-                    "core" to hasText("星核 · Daddy Home"),
+                    "memory" to hasTestTag("memory.galaxy.overview"),
+                    "core" to hasTestTag("software.habitat.floors"),
                 )) {
                     open(hasTestTag("software.axis.$axis"))
                     restore(axis, marker)
@@ -101,6 +102,7 @@ class SoftwareRestartJourneyTest {
                     "信箱" to hasText("收信"),
                     "此刻" to hasText("写一条"),
                 )) {
+                    compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
                     val search = compose.onNode(hasTestTag("software.armillary.search"))
                     search.performTextReplacement(if (key.startsWith("设置")) "runtime" else key)
                     search.performImeAction()

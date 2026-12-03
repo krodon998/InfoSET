@@ -1,5 +1,13 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.unit.Dp
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.theme.CustomColors
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -201,6 +209,7 @@ internal fun FilesPicker(
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (LocalSoftwareSurface.current) PickerSectionTitle("附件")
                 AttachmentGrid(
                     actions = buildList {
                         add(AttachmentAction(HugeIcons.Camera01, R.string.take_picture, onTakePic))
@@ -225,8 +234,9 @@ internal fun FilesPicker(
                 val showCompress = assistant.contextMessageLimit <= 0
                 val itemCount = 2 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
                 var itemIndex = 0
+                if (LocalSoftwareSurface.current) PickerSectionTitle("快捷配置")
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                    verticalArrangement = Arrangement.spacedBy(if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap),
                 ) {
                     SearchPickerListItem(
                         enableSearch = assistant.enableWebSearch,
@@ -258,7 +268,7 @@ internal fun FilesPicker(
 
                         // Workspace CWD
                         if (showCwd) {
-                            SegmentedListItem(
+                            ChatPickerSettingRow(
                                 onClick = { showCwdSheet = true },
                                 shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                                 leadingContent = {
@@ -294,10 +304,10 @@ internal fun FilesPicker(
                     // Extensions (Quick Messages + Prompt Injections + Skills)
                     val activeCount =
                         assistant.quickMessageIds.size +
-                            assistant.modeInjectionIds.size +
+                            settings.modeInjections.count { it.isActiveFor(assistant.modeInjectionIds) } +
                             assistant.lorebookIds.size +
                             assistant.enabledSkills.size
-                    SegmentedListItem(
+                    ChatPickerSettingRow(
                         onClick = { page = FilesPickerPage.EXTENSIONS },
                         shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                         leadingContent = {
@@ -317,7 +327,7 @@ internal fun FilesPicker(
 
                     // Compress History Button
                     if (showCompress) {
-                        SegmentedListItem(
+                        ChatPickerSettingRow(
                             onClick = { onShowCompressDialogChange(true) },
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                             leadingContent = {
@@ -387,6 +397,47 @@ internal fun FilesPicker(
 }
 
 @Composable
+private fun PickerSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+internal fun ChatPickerSettingRow(
+    onClick: () -> Unit,
+    shapes: ListItemShapes,
+    modifier: Modifier = Modifier,
+    leadingContent: @Composable () -> Unit,
+    supportingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    if (LocalSoftwareSurface.current) {
+        ListItem(
+            modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
+            headlineContent = content,
+            leadingContent = leadingContent,
+            supportingContent = supportingContent,
+            trailingContent = trailingContent,
+            colors = CustomColors.listItemColors,
+        )
+        HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
+    } else {
+        SegmentedListItem(
+            onClick = onClick,
+            modifier = modifier,
+            shapes = shapes,
+            leadingContent = { leadingContent() },
+            supportingContent = supportingContent?.let { slot -> { slot() } },
+            trailingContent = trailingContent?.let { slot -> { slot() } },
+        ) { content() }
+    }
+}
+
+@Composable
 private fun WorkspacePickerListItem(
     assistant: Assistant,
     workspaces: List<WorkspaceEntity>,
@@ -401,7 +452,7 @@ private fun WorkspacePickerListItem(
         workspaces.find { it.id == assistant.workspaceId?.toString() }
     }
 
-    SegmentedListItem(
+    ChatPickerSettingRow(
         onClick = { showSheet = true },
         shapes = shapes,
         leadingContent = {
@@ -539,6 +590,9 @@ private fun AttachmentGrid(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                if (LocalSoftwareSurface.current) {
+                    repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
@@ -549,6 +603,21 @@ private fun AttachmentTile(
     action: AttachmentAction,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalSoftwareSurface.current) {
+        OutlinedButton(
+            onClick = action.onClick,
+            modifier = modifier.heightIn(min = 56.dp),
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Icon(action.icon, null, modifier = Modifier.size(20.dp))
+                Text(stringResource(action.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        return
+    }
     FilledTonalButton(
         onClick = action.onClick,
         // 按下时圆角收紧

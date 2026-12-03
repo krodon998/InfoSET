@@ -1,6 +1,7 @@
 package me.rerere.ai.provider.providers.chatgpt
 
 import kotlinx.coroutines.flow.Flow
+import me.rerere.ai.core.ReasoningLevel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -106,10 +107,11 @@ class ChatGPTProvider(
         val message = result.last()
         return TextGenerationResult(
             id = finish?.responseId.orEmpty(),
-            model = finish?.model ?: params.model.modelId,
+            model = finish?.model.orEmpty(),
             message = message,
             finishReason = finish?.finishReason,
             usage = message.usage,
+            modelEvidenceSource = finish?.modelEvidenceSource,
         )
     }
 
@@ -139,11 +141,17 @@ internal fun parseCodexModels(body: String): List<Model> {
             }
             ?.ifEmpty { null }
             ?: listOf(Modality.TEXT, Modality.IMAGE)
-        val reasoning = model["supported_reasoning_levels"]?.jsonArray?.isNotEmpty() == true
+        val advertised = model["supported_reasoning_levels"] as? kotlinx.serialization.json.JsonArray
+        val reasoning = !advertised.isNullOrEmpty()
+        val levels = advertised.orEmpty().mapNotNull { entry ->
+            val value = (entry as? JsonObject)?.stringOrNull("effort") ?: entry.jsonPrimitiveOrNull?.contentOrNull
+            ReasoningLevel.entries.firstOrNull { it.effort == value }
+        }.distinct()
         Model(
             modelId = slug,
             displayName = model.stringOrNull("display_name") ?: slug,
             inputModalities = inputModalities,
+            reasoningLevels = if (reasoning) (listOf(ReasoningLevel.AUTO) + levels).distinct() else emptyList(),
             abilities = if (reasoning) listOf(ModelAbility.TOOL, ModelAbility.REASONING) else listOf(ModelAbility.TOOL),
             contextLength = model["context_window"]?.jsonPrimitiveOrNull?.intOrNull ?: Model().contextLength,
         )

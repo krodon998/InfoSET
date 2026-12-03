@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,6 +71,22 @@ class SettingCatalogTest {
             SettingDestination.CROSS_APP_OPERATIONS,
             SettingCatalog.search("维修队列", emptyResolver).first().destination,
         )
+    }
+
+    @Test
+    fun modeSearchBreadcrumbsFollowVisibleMenus() {
+        val settings = R.string.settings
+        val display = R.string.infoos_settings_display_brightness
+        val routes = mapOf(
+            "infoos.appearance" to listOf(settings, display),
+            "theme.amoled" to listOf(settings, display, R.string.setting_page_preferences_theme),
+            "general.voice_listen" to listOf(settings, R.string.infoos_settings_general, R.string.setting_page_preferences_general),
+            "extensions.mode_injections" to listOf(settings, R.string.infoos_settings_apps_services,
+                R.string.setting_page_extensions, R.string.extensions_page_prompts),
+        )
+        val entries = SettingCatalog.entries.associateBy { it.id }
+        routes.forEach { (id, path) -> assertEquals(id, path, entries.getValue(id).breadcrumbRes) }
+        assertEquals("infoos.appearance", SettingCatalog.search("颜色模式") { "" }.single().id)
     }
 
     @Test

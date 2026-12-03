@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.opening.OpeningEnvironment
 import me.rerere.rikkahub.data.opening.OpeningChoice
 import me.rerere.rikkahub.data.opening.OpeningMode
 import me.rerere.rikkahub.data.opening.OpeningPreferences
@@ -67,13 +68,14 @@ class SettingsStoreTest {
         assertEquals(OpeningPreferences(), oldBackup.infoOsSettings.opening)
         assertTrue(oldBackup.infoOsSettings.boldText)
         val disk = open().disk
-        disk.edit { it[SettingsStore.INFO_OS_SETTINGS] = """{"boldText":true}""" }
+        disk.edit { it[SettingsStore.INFO_OS_SETTINGS] = """{"boldText":true,"opening":{"weather":{"id":"thunder","mode":"AI"}}}""" }
         val store = open().store
         val initial = store.awaitLoaded().infoOsSettings
-        assertEquals(OpeningPreferences(), initial.opening)
+        assertEquals(OpeningEnvironment.DOWNPOUR_NIGHT, initial.opening.environment)
+        assertEquals(OpeningMode.AI, initial.opening.environmentMode)
         assertTrue(initial.boldText)
         val chosen = OpeningPreferences(OpeningChoice("villa", OpeningMode.FIXED),
-            OpeningChoice("thunder", OpeningMode.REAL_WEATHER), OpeningChoice("notes", OpeningMode.AI))
+            OpeningEnvironment.DOWNPOUR_NIGHT, OpeningMode.REAL_WEATHER)
         store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
         assertEquals(initial.copy(opening = chosen), reopened().infoOsSettings)
     }

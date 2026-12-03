@@ -114,10 +114,16 @@ interface MailboxLetterDAO {
         "AND (:recipientId IS NULL OR source_ref = :recipientId)")
     suspend fun getSentByUser(id: String, recipientId: String? = null): MailboxLetterEntity?
 
-    suspend fun sendFromUser(body: String, unlockAt: Long, recipientId: String, now: Long = System.currentTimeMillis()) {
+    suspend fun sendFromUser(
+        body: String,
+        unlockAt: Long,
+        recipientId: String,
+        now: Long = System.currentTimeMillis(),
+        title: String = "未来信",
+    ) {
         require(body.isNotBlank() && unlockAt > now && recipientId.isNotBlank() && recipientId != "user:self")
         insert(MailboxLetterEntity(
-            id = java.util.UUID.randomUUID().toString(), title = "未来信", summary = null,
+            id = java.util.UUID.randomUUID().toString(), title = title.ifBlank { "未来信" }, summary = null,
             salutation = null, body = body, signature = null, unlockAt = unlockAt,
             writtenAt = now, openedAt = null, source = "user_sent", sourceRef = recipientId,
         ))

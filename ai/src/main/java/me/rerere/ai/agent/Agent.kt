@@ -33,7 +33,8 @@ interface AgentHooks {
      * 每次请求模型之前调用，返回这一步实际发出的消息和参数，系统提示词、上下文裁剪、输入转换都在这里做。
      *
      * [messages] 是历史加上本轮的助手消息；第一步还没有内容时不包含它。
-     * 返回的 [StepRequest.params] 里的 tools 会被换成 [AgentRequest.tools]，声明给模型的工具和能执行的工具始终是同一份。
+     * 默认把 [AgentRequest.tools] 声明给模型；统一上下文编排器可用 [StepRequest.toolSelectionApplied]
+     * 声明本步相关子集，执行器仍从 [AgentRequest.tools] 的完整授权集合中解析调用。
      */
     suspend fun prepareStep(messages: List<UIMessage>): StepRequest
 
@@ -99,6 +100,17 @@ data class StepRequest(
     /** Optional per-step override. The AgentRequest defaults remain unchanged for legacy callers. */
     val provider: Provider<ProviderSetting>? = null,
     val providerSetting: ProviderSetting? = null,
+    /** True when Context Composer already selected the Provider-visible tool subset for this step. */
+    val toolSelectionApplied: Boolean = false,
+    /** Request identity supplied by Runtime; Provider response evidence is added only after success. */
+    val modelCallContext: ModelCallContext? = null,
+)
+
+data class ModelCallContext(
+    val configuredModel: String,
+    val attemptId: String,
+    val fallbackFrom: String? = null,
+    val fallbackReason: String? = null,
 )
 
 sealed interface AgentEvent {

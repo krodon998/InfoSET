@@ -2,6 +2,12 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -11,6 +17,14 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Settings03
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,12 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -70,13 +86,11 @@ import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
-import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
-import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
@@ -105,7 +119,12 @@ private enum class MemoryTab(
 }
 
 @Composable
-fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
+fun AssistantMemoryPage(
+    id: String,
+    libraryKey: String? = null,
+    management: Boolean = false,
+    isAxisRoot: Boolean = false,
+) {
     val vm: AssistantDetailVM = koinViewModel(
         key = libraryKey?.let { "set-memory/$id/$it" },
         parameters = {
@@ -123,20 +142,24 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val context = LocalContext.current
     val conversationRepository = koinInject<ConversationRepository>()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val pagerState = rememberPagerState { MemoryTab.entries.size }
+    val managementTabs = listOf(MemoryTab.FILES, MemoryTab.SETTINGS)
+    val pagerState = rememberPagerState(initialPage = managementTabs.indexOf(MemoryTab.SETTINGS)) { managementTabs.size }
     val scope = rememberCoroutineScope()
+    val returnToMap = navController::popBackStack
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            if (management) LargeFlexibleTopAppBar(
                 title = {
                     Text(stringResource(R.string.memory_universe_title))
                 },
                 navigationIcon = {
-                    BackButton()
+                    SoftwareVisualHost {
+                        RoundBack(returnToMap, stringResource(R.string.back), Modifier.testTag("memory.management.back"))
+                    }
                 },
                 actions = {
-                    if (MemoryTab.entries[pagerState.currentPage] == MemoryTab.FILES) {
+                    if (managementTabs[pagerState.currentPage] == MemoryTab.FILES) {
                         IconButton(onClick = { navController.navigate(Screen.MemoryFile(vm.memoryId, null)) }) {
                             Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.add))
                         }
@@ -147,46 +170,20 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
+        contentWindowInsets = if (isAxisRoot) WindowInsets.statusBars else ScaffoldDefaults.contentWindowInsets,
+        containerColor = if (management) CustomColors.topBarColors.containerColor else NightPalette.base,
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            PagerTabs(
-                pagerState = pagerState,
-                tabs = MemoryTab.entries,
-                modifier = Modifier.padding(bottom = 4.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-            )
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { page ->
-                when (MemoryTab.entries[page]) {
-                    MemoryTab.OVERVIEW -> MemoryOverviewTab(
-                        assistant = assistant,
+            if (!management) {
+                Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
+                    MemoryStarMap(
                         memoryId = vm.memoryId,
                         atoms = visibleMemoryAtoms,
-                        showStarMap = libraryKey != null,
-                        atomCount = visibleMemoryAtoms.size,
-                        memoryCount = memories.size,
-                        consolidation = consolidation.takeIf { assistant.enableMemory },
-                        onOpenArchive = { navController.navigate(Screen.History) },
-                        onOpenFiles = {
-                            scope.launch { pagerState.animateScrollToPage(MemoryTab.FILES.ordinal) }
-                        },
-                        onOpenRecall = {
-                            navController.navigate(Screen.MemoryRecallInspector(vm.memoryId))
-                        },
-                        onOpenSettings = {
-                            scope.launch { pagerState.animateScrollToPage(MemoryTab.SETTINGS.ordinal) }
-                        },
-                        onOrganizeMemory = { vm.organizeMemory() },
+                        modifier = Modifier.fillMaxSize(),
                         onOpenMarkdownSource = { path ->
                             navController.navigate(Screen.MemoryFile(vm.memoryId, path))
                         },
@@ -197,7 +194,7 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                                     conversationRepository.getConversationById(it) != null
                                 } == true
                                 if (exists) {
-                                    navController.navigate(
+                                    navController.openChatSurface(
                                         Screen.Chat(
                                             id = conversationId,
                                             messageId = messageId,
@@ -211,25 +208,69 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                         onUpdateAtom = vm::updateMemoryAtom,
                         onDeleteAtom = vm::deleteMemoryAtom,
                     )
+                    SoftwareVisualHost {
+                        ObservationSurface {
+                            Row(
+                                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (isAxisRoot) Arrangement.End else Arrangement.SpaceBetween,
+                            ) {
+                                if (!isAxisRoot) RoundBack(navController::popBackStack, stringResource(R.string.back))
+                                IconButton(
+                                    onClick = { navController.navigate(Screen.AssistantMemory(id, management = true)) { launchSingleTop = true } },
+                                    modifier = Modifier.testTag("memory.galaxy.settings"),
+                                ) {
+                                    Icon(HugeIcons.Settings03, stringResource(R.string.settings), tint = Infoset.palette.ink)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                PrimaryTabRow(selectedTabIndex = managementTabs[pagerState.currentPage].ordinal) {
+                    MemoryTab.entries.forEach { tab ->
+                        Tab(
+                            selected = managementTabs[pagerState.currentPage] == tab,
+                            onClick = {
+                                if (tab == MemoryTab.OVERVIEW) returnToMap()
+                                else scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(tab)) }
+                            },
+                            text = { Text(tab.label) },
+                        )
+                    }
+                }
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
+                    if (managementTabs[page] == MemoryTab.FILES) {
+                        MemoryFilesTab(
+                            memories = memories,
+                            consolidation = consolidation.takeIf { assistant.enableMemory },
+                            onOrganizeMemory = { vm.organizeMemory() },
+                            onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
+                            onDeleteMemory = { vm.deleteMemory(it) },
+                            onOpenSettings = {
+                                scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(MemoryTab.SETTINGS)) }
+                            },
+                        )
 
-                    MemoryTab.FILES -> MemoryFilesTab(
-                        memories = memories,
-                        consolidation = consolidation.takeIf { assistant.enableMemory },
-                        onOrganizeMemory = { vm.organizeMemory() },
-                        onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
-                        onDeleteMemory = { vm.deleteMemory(it) },
-                        onOpenSettings = {
-                            scope.launch { pagerState.animateScrollToPage(MemoryTab.SETTINGS.ordinal) }
-                        },
-                    )
-
-                    MemoryTab.SETTINGS -> MemorySettingsTab(
-                        assistant = assistant,
-                        settings = settings,
-                        providers = providers,
-                        onUpdateAssistant = { vm.update(it) },
-                        onUpdateSettings = { vm.updateSettings { _ -> it } },
-                    )
+                    } else {
+                        MemorySettingsTab(
+                            assistant = assistant,
+                            settings = settings,
+                            providers = providers,
+                            onUpdateAssistant = { vm.update(it) },
+                            onUpdateSettings = { vm.updateSettings { _ -> it } },
+                            management = {
+                                SoftwareVisualHost { MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms) }
+                                MemoryManagementItems(
+                                    assistant, visibleMemoryAtoms.size, memories.size, consolidation.takeIf { assistant.enableMemory },
+                                    onOpenArchive = { navController.navigate(Screen.History) },
+                                    onOpenFiles = { scope.launch { pagerState.scrollToPage(managementTabs.indexOf(MemoryTab.FILES)) } },
+                                    onOpenRecall = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
+                                    onOrganizeMemory = vm::organizeMemory,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -237,107 +278,70 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
 }
 
 @Composable
-private fun MemoryOverviewTab(
+private fun MemoryManagementItems(
     assistant: Assistant,
-    memoryId: String,
-    atoms: List<MemoryAtom>,
-    showStarMap: Boolean,
     atomCount: Int,
     memoryCount: Int,
     consolidation: MemoryConsolidationStatus?,
     onOpenArchive: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenRecall: () -> Unit,
-    onOpenSettings: () -> Unit,
     onOrganizeMemory: () -> Unit,
-    onOpenMarkdownSource: (String) -> Unit,
-    onOpenChatSource: (conversationId: String, messageId: String?) -> Unit,
-    onUpdateAtom: (MemoryAtom) -> Unit,
-    onDeleteAtom: (MemoryAtom) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    CardGroup(
+        title = { Text(stringResource(R.string.memory_universe_for_assistant, assistant.name)) },
     ) {
-        if (showStarMap) {
-            MemoryStarMap(
-                memoryId = memoryId,
-                atoms = atoms,
-                modifier = Modifier.fillMaxWidth(),
-                onOpenMarkdownSource = onOpenMarkdownSource,
-                onOpenChatSource = onOpenChatSource,
-                onUpdateAtom = onUpdateAtom,
-                onDeleteAtom = onDeleteAtom,
-            )
-        }
+        item(
+            onClick = onOpenArchive,
+            headlineContent = { Text(stringResource(R.string.memory_universe_archive)) },
+            supportingContent = { Text(stringResource(R.string.memory_universe_archive_desc)) },
+            trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
+        )
+        item(
+            onClick = onOpenRecall,
+            headlineContent = { Text(stringResource(R.string.memory_universe_working)) },
+            supportingContent = { Text(stringResource(R.string.memory_universe_working_desc)) },
+            trailingContent = {
+                Text(stringResource(R.string.memory_universe_entry_count, atomCount))
+            },
+        )
+        item(
+            onClick = onOpenFiles,
+            headlineContent = { Text(stringResource(R.string.memory_universe_documents)) },
+            supportingContent = { Text(stringResource(R.string.memory_universe_documents_desc)) },
+            trailingContent = { Text(stringResource(R.string.memory_universe_entry_count, memoryCount)) },
+        )
+        item(
+            onClick = onOpenRecall,
+            headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
+            supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+            trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.memory_universe_context)) },
+            supportingContent = { Text(stringResource(R.string.memory_universe_context_desc)) },
+            trailingContent = { Text(stringResource(R.string.memory_universe_follows_chat)) },
+        )
+    }
 
-        CardGroup(
-            title = { Text(stringResource(R.string.memory_universe_for_assistant, assistant.name)) },
-        ) {
-            item(
-                onClick = onOpenArchive,
-                headlineContent = { Text(stringResource(R.string.memory_universe_archive)) },
-                supportingContent = { Text(stringResource(R.string.memory_universe_archive_desc)) },
-                trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
-            )
-            item(
-                onClick = onOpenRecall,
-                headlineContent = { Text(stringResource(R.string.memory_universe_working)) },
-                supportingContent = { Text(stringResource(R.string.memory_universe_working_desc)) },
-                trailingContent = {
-                    Text(stringResource(R.string.memory_universe_entry_count, atomCount))
-                },
-            )
-            item(
-                onClick = onOpenFiles,
-                headlineContent = { Text(stringResource(R.string.memory_universe_documents)) },
-                supportingContent = { Text(stringResource(R.string.memory_universe_documents_desc)) },
-                trailingContent = { Text(stringResource(R.string.memory_universe_entry_count, memoryCount)) },
-            )
-            item(
-                onClick = onOpenRecall,
-                headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
-                supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
-                trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
-            )
-            item(
-                headlineContent = { Text(stringResource(R.string.memory_universe_context)) },
-                supportingContent = { Text(stringResource(R.string.memory_universe_context_desc)) },
-                trailingContent = { Text(stringResource(R.string.memory_universe_follows_chat)) },
-            )
-        }
+    if (consolidation != null) {
+        MemoryConsolidationSection(
+            status = consolidation,
+            onOrganize = onOrganizeMemory,
+        )
+    }
 
-        if (consolidation != null) {
-            MemoryConsolidationSection(
-                status = consolidation,
-                onOrganize = onOrganizeMemory,
-            )
-        } else {
-            CardGroup {
-                item(
-                    onClick = onOpenSettings,
-                    headlineContent = { Text(stringResource(R.string.memory_dream_title)) },
-                    supportingContent = { Text(stringResource(R.string.memory_universe_memory_disabled)) },
-                    trailingContent = { Text(stringResource(R.string.settings)) },
-                )
-            }
-        }
-
-        CardGroup(
-            title = { Text(stringResource(R.string.memory_universe_rules_title)) },
-        ) {
-            item(
-                headlineContent = { Text(stringResource(R.string.memory_universe_unknown_time)) },
-                supportingContent = { Text(stringResource(R.string.memory_universe_unknown_time_desc)) },
-            )
-            item(
-                headlineContent = { Text(stringResource(R.string.memory_universe_worker)) },
-                supportingContent = { Text(stringResource(R.string.memory_universe_worker_desc)) },
-            )
-        }
+    CardGroup(
+        title = { Text(stringResource(R.string.memory_universe_rules_title)) },
+    ) {
+        item(
+            headlineContent = { Text(stringResource(R.string.memory_universe_unknown_time)) },
+            supportingContent = { Text(stringResource(R.string.memory_universe_unknown_time_desc)) },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.memory_universe_worker)) },
+            supportingContent = { Text(stringResource(R.string.memory_universe_worker_desc)) },
+        )
     }
 }
 
@@ -348,7 +352,11 @@ private fun MemorySettingsTab(
     providers: List<ProviderSetting>,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateSettings: (Settings) -> Unit,
+    management: @Composable () -> Unit,
 ) {
+    val chatModel = settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
+    val memoryToolsAvailable = assistant.enableMemory &&
+        chatModel?.abilities?.contains(ModelAbility.TOOL) == true
     val memoryModel = rememberModelListState(
         modelId = settings.memoryModelId,
         providers = providers,
@@ -405,6 +413,7 @@ private fun MemorySettingsTab(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        management()
         CardGroup {
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_model_page_memory_model)) },
@@ -435,6 +444,50 @@ private fun MemorySettingsTab(
             item(
                 headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
                 supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+            )
+        }
+
+        CardGroup(title = { Text("记忆处理链") }) {
+            item(
+                headlineContent = { Text("原文 → 原子记忆") },
+                supportingContent = {
+                    Text("记忆整理模型只从用户原话提取稳定事实，打上时间、人物、主题、来源消息与关系标记。")
+                },
+                trailingContent = {
+                    CardGroupValue(
+                        memoryModel.currentModel?.let { it.displayName.ifBlank { it.modelId } }
+                            ?: "跟随快速模型"
+                    )
+                },
+            )
+            item(
+                headlineContent = { Text("原子记忆 → 叙说上下文") },
+                supportingContent = {
+                    Text("原子就是正式记忆事实层；Context Composer 每轮按相关性与预算组成提示词，需要原话时再召回 Archive。")
+                },
+                trailingContent = { CardGroupValue("本地编排") },
+            )
+            item(
+                headlineContent = { Text("原子记忆 → 记忆之宇") },
+                supportingContent = {
+                    Text("原子写入后立即成为可定位的星星；后台模型可归入已有星系，Aire 可在叙说里创建星系、改名与调整归属。")
+                },
+                trailingContent = { CardGroupValue("即时投影") },
+            )
+            item(
+                headlineContent = { Text("叙说内记忆工具") },
+                supportingContent = {
+                    Text("开启记忆并使用支持工具的聊天模型后，Aire 可直接读、写、更新、遗忘、召回原文，也可管理星系与星星归属。")
+                },
+                trailingContent = {
+                    CardGroupValue(
+                        when {
+                            memoryToolsAvailable -> "已开放"
+                            assistant.enableMemory -> "模型缺少工具能力"
+                            else -> "未开启"
+                        }
+                    )
+                },
             )
         }
 

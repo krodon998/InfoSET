@@ -1,0 +1,9 @@
+{
+  "villa": {
+    "name": "泳池别墅",
+    "environments": [
+      ["clear", "day"], ["clear", "dusk"], ["after_rain", "day"], ["downpour", "night"],
+      ["snow", "day"], ["snow", "dusk"], ["snow", "night"]
+    ]
+  }
+}

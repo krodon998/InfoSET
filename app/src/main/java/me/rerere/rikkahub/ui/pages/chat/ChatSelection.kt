@@ -3,10 +3,15 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +29,49 @@ import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.ui.components.Tooltip
 import kotlin.uuid.Uuid
+
+internal enum class ChatSelectionPreset { CUSTOM, THIS_MESSAGE, THROUGH_MESSAGE }
+
+internal fun selectionIdsForPreset(
+    allIds: List<Uuid>,
+    targetId: Uuid,
+    preset: ChatSelectionPreset,
+): List<Uuid> = when (preset) {
+    ChatSelectionPreset.CUSTOM -> emptyList()
+    ChatSelectionPreset.THIS_MESSAGE -> listOf(targetId)
+    ChatSelectionPreset.THROUGH_MESSAGE -> allIds.indexOf(targetId)
+        .takeIf { it >= 0 }
+        ?.let { allIds.take(it + 1) }
+        .orEmpty()
+}
+
+@Composable
+internal fun ChatSelectionStartDialog(
+    onDismiss: () -> Unit,
+    onSelect: (ChatSelectionPreset) -> Unit,
+) {
+    val options = listOf(
+        ChatSelectionPreset.CUSTOM to "自定义",
+        ChatSelectionPreset.THIS_MESSAGE to "这条",
+        ChatSelectionPreset.THROUGH_MESSAGE to "多选上方消息",
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("多选") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                options.forEachIndexed { index, (preset, label) ->
+                    SegmentedListItem(
+                        onClick = { onSelect(preset) },
+                        shapes = ListItemDefaults.segmentedShapes(index, options.size),
+                    ) { Text(label) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
 
 /**
  * 消息多选（用于导出）的状态。放在外面是为了让顶栏菜单也能直接进入多选。

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.sync
 
 import kotlinx.coroutines.cancel
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.opening.OpeningEnvironment
 import me.rerere.rikkahub.data.opening.OpeningChoice
 import me.rerere.rikkahub.data.opening.OpeningMode
 import me.rerere.rikkahub.data.opening.OpeningPreferences
@@ -18,7 +19,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.AppLocalSearchState
 import me.rerere.rikkahub.data.datastore.Settings
@@ -146,17 +149,93 @@ class BackupManagerTest {
         assertEquals("live", probe(liveDatabase))
     }
 
+    @Test(timeout = 120_000) fun chatGptArchiveOriginSurvivesWholeHouseBackupRestore() = runBlocking {
+        val conversationId = Uuid.random().toString()
+        val nodeId = Uuid.random().toString()
+        val message = UIMessage.user("chatgptbackupprobe").copy(
+            annotations = listOf(
+                UIMessageAnnotation.ArchiveOrigin(
+                    source = "chatgpt",
+                    sourceConversationId = "source-conversation-1",
+                    sourceConversationTitle = "Original window",
+                    sourceNodeId = "source-node-1",
+                    sourceMessageId = "source-message-1",
+                    sourceParentNodeId = "source-parent-1",
+                    sourceChildNodeIds = listOf("source-child-1"),
+                    sourceBranchIds = listOf("source-branch-1"),
+                    selectedBranch = true,
+                    sourceOrder = 17,
+                    sourceTime = "2026-12-03T07:00:00Z",
+                    sourceTimeEpochMillis = 1_764_742_800_000L,
+                    sourceTimePrecision = ArchiveTimePrecision.EXACT,
+                    frontend = "ChatGPT",
+                )
+            ),
+        )
+        liveDatabase.conversationDao().insert(
+            ConversationEntity(
+                id = conversationId,
+                assistantId = Uuid.random().toString(),
+                title = "Original window",
+                nodes = "[]",
+                createAt = 1,
+                updateAt = 1,
+                chatSuggestions = "[]",
+                isPinned = false,
+            )
+        )
+        liveDatabase.messageNodeDao().insert(
+            MessageNodeEntity(
+                id = nodeId,
+                conversationId = conversationId,
+                nodeIndex = 0,
+                messages = JsonInstant.encodeToString(listOf(message)),
+                selectIndex = 0,
+            )
+        )
+
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = true)
+        liveDatabase.conversationDao().deleteAll()
+        assertTrue(liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).isEmpty())
+        manager.stageRestore(archive, includeDatabase = true, includeFiles = true)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        val restoredRow = liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).single()
+        val restored = JsonInstant.decodeFromString<List<UIMessage>>(restoredRow.messages).single()
+        val origin = restored.annotations.filterIsInstance<UIMessageAnnotation.ArchiveOrigin>().single()
+        assertEquals("chatgptbackupprobe", restored.toText())
+        assertEquals("source-conversation-1", origin.sourceConversationId)
+        assertEquals("source-node-1", origin.sourceNodeId)
+        assertEquals("source-message-1", origin.sourceMessageId)
+        assertEquals(listOf("source-branch-1"), origin.sourceBranchIds)
+        assertEquals(ArchiveTimePrecision.EXACT, origin.sourceTimePrecision)
+    }
+
     @Test fun openingSettingsRoundTripThroughSettingsOnlyArchive() = runBlocking {
         val store = GlobalContext.get().get<SettingsStore>()
         val original = store.awaitLoaded()
         val launchCount = store.launchCountFlow.first()
         val readerScope = AppScope()
         val chosen = OpeningPreferences(OpeningChoice("train", OpeningMode.FIXED),
-            OpeningChoice("snownight", OpeningMode.REAL_WEATHER), OpeningChoice("notes", OpeningMode.AI))
+            OpeningEnvironment.SNOW_NIGHT, OpeningMode.REAL_WEATHER)
         try {
             store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
             val selection = BackupSelection(categories = listOf(BackupCategory.SETTINGS))
             val archive = manager.createBackup(selection)
+            val legacy = File(directory, "legacy-opening.zip")
+            ZipOutputStream(legacy.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("settings.json"))
+                zip.write("""{"infoOsSettings":{"boldText":true,"opening":{"weather":{"id":"snowdawn","mode":"FIXED"},"trace":{"id":"scraps","mode":"AI"}}}}""".toByteArray())
+                zip.closeEntry()
+            }
+            manager.stageRestore(legacy, selection)
+            assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+            val restored = SettingsStore(context, readerScope).awaitLoaded().infoOsSettings
+            assertEquals(OpeningEnvironment.SNOW_DAY, restored.opening.environment)
+            assertEquals(OpeningMode.FIXED, restored.opening.environmentMode)
+            assertTrue(restored.boldText)
             store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = OpeningPreferences())) }
             manager.stageRestore(archive, selection)
             val staged = File(context.noBackupFilesDir, "backup-restore/pending/settings.json")

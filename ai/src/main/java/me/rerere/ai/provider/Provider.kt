@@ -62,6 +62,8 @@ data class TextGenerationResult(
     val message: UIMessage,
     val finishReason: String? = null,
     val usage: TokenUsage? = null,
+    /** Exact Provider response field that supplied [model]; null means request-only/unconfirmed. */
+    val modelEvidenceSource: String? = null,
 )
 
 @Serializable

@@ -15,7 +15,7 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class FloatingChatUiStateTest {
-    private fun state(conversation: Conversation, replyMessageId: Uuid?, generating: Boolean = false) =
+    private fun state(conversation: Conversation, replyMessageId: Uuid?, generating: Boolean = false, hideThinking: Boolean = false) =
         buildFloatingChatUiState(
             conversation = conversation,
             replyMessageId = replyMessageId,
@@ -23,6 +23,7 @@ class FloatingChatUiStateTest {
             processingStatus = null,
             queue = InboxState(),
             error = null,
+            hideThinking = hideThinking,
         )
 
     private fun pendingToolReply() = UIMessage(
@@ -49,6 +50,22 @@ class FloatingChatUiStateTest {
                 UIMessage.assistant("tail answer").toMessageNode(),
             )
         )
+    }
+
+    @Test
+    fun `hidden reasoning leaves only reply text and tool status in floating window`() {
+        val thinking = UIMessagePart.Reasoning("English reasoning preview", finishedAt = null)
+        val reply = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(thinking))
+        val hidden = state(regenerated(reply), reply.id, generating = true, hideThinking = true)
+        assertEquals("", hidden.preview)
+        assertFalse(hidden.previewIsReasoning)
+        assertEquals(GenerationPhase.Waiting, hidden.phase)
+        assertEquals(thinking.reasoning, state(regenerated(reply), reply.id, generating = true).preview)
+        val withText = reply.copy(parts = listOf(thinking, UIMessagePart.Text("正文")))
+        assertEquals("正文", state(regenerated(withText), reply.id, hideThinking = true).preview)
+        val tool = pendingToolReply()
+        val pending = tool.copy(parts = listOf(thinking) + tool.parts)
+        assertEquals(listOf("1"), state(regenerated(pending), pending.id, hideThinking = true).pendingTools.map { it.toolCallId })
     }
 
     @Test

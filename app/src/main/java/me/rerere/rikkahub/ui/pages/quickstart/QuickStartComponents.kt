@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.quickstart
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.R
 import androidx.compose.ui.res.stringResource
 import androidx.annotation.StringRes
@@ -47,6 +48,16 @@ internal fun QuickStartHeroCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
+    if (me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current) {
+        Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            content()
+        }
+        return
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -106,7 +117,7 @@ private fun StepBadge(index: Int, state: StepState) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .background(containerColor, if (done) MaterialShapes.Cookie6Sided.toShape() else CircleShape),
+                .background(containerColor, if (LocalSoftwareSurface.current) MaterialTheme.shapes.extraSmall else if (done) MaterialShapes.Cookie6Sided.toShape() else CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             if (done) {

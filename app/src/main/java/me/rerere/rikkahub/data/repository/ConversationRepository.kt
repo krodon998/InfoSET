@@ -9,12 +9,18 @@ import androidx.paging.PagingSource
 import androidx.paging.map
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import me.rerere.ai.core.MessageRole
+import kotlinx.coroutines.flow.flowOf
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
@@ -28,6 +34,10 @@ import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.rikkahub.data.model.BranchJoin
+import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.BranchEndpoint
 import me.rerere.rikkahub.data.model.BranchMetadata
 import me.rerere.rikkahub.data.model.ConversationConfig
@@ -39,6 +49,7 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
@@ -80,15 +91,71 @@ class ConversationRepository(
             }
     }
 
-    fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
+    fun observeBranchMetadata(assistantId: Uuid) =
         conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->
-            branchSwitches(current, rows.map { row ->
-                val origin = row.config.takeIf { it.isNotEmpty() }?.let {
-                    runCatching { JsonInstant.decodeFromString<ConversationConfig>(it).forkOrigin }.getOrNull()
-                }
-                BranchMetadata(Uuid.parse(row.id), row.title, origin)
-            })
+            rows.map { row ->
+                val config = row.config.takeIf(String::isNotEmpty)?.let { JsonInstant.decodeFromString<ConversationConfig>(it) }
+                BranchMetadata(Uuid.parse(row.id), row.title, config?.forkOrigin, config?.branchJoin)
+            }
         }
+
+    fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
+        observeBranchMetadata(assistantId).map { branchSwitches(current, it) }
+
+    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = ""): BranchJoin =
+        database.withTransaction {
+            val rows = observeBranchMetadata(assistantId).first()
+            val side = rows.firstOrNull { it.id == sideId } ?: error("找不到旁支")
+            side.join?.let {
+                check(it.mainId == mainId) { "这条旁支已经合流到其他对话" }
+                return@withTransaction it
+            }
+            check(joinCandidates(mainId, rows).any { it.id == sideId }) { "请选择同一对话的两条活动分支" }
+            val main = requireNotNull(getConversationById(mainId))
+            val archive = requireNotNull(getConversationById(sideId))
+            val shared = main.currentMessages.mapTo(HashSet()) { it.id }
+            val additional = archive.currentMessages.filter { it.id !in shared && !it.isPermanentlyDeleted && !it.isHiddenFromTimeline }
+            // Never copy private text, arguments, tool results or attachment URLs into a join record.
+            val calls = additional.flatMap { it.getTools() }.filter { it.isExecuted }
+                .map { it.toolName }.filterNot { me.rerere.ai.core.isPrivateVaultTool(it) }
+            val summary = buildString {
+                if (note.isNotBlank()) appendLine(note.trim().take(300))
+                append("旁支独有消息 ${additional.size} 条")
+                if (calls.isNotEmpty()) append("。已返回结果的工具：").append(calls.distinct().take(6).joinToString("、"))
+                append("。")
+            }
+            val topicNode = archive.messageNodes.firstOrNull { node ->
+                val message = node.currentMessage
+                message.id !in shared && message.joinTopic().isNotEmpty()
+            }
+            val join = BranchJoin(mainId, sideId, main.messageNodes.lastOrNull()?.id, actor, System.currentTimeMillis(),
+                summary, topicNode?.id, topicNode?.currentMessage?.id)
+            val config = (archive.config ?: ConversationConfig()).copy(branchJoin = join)
+            conversationDAO.setBranchConfig(sideId.toString(), JsonInstant.encodeToString(config))
+            join
+        }
+
+    fun joinSummary(join: BranchJoin): Flow<String> {
+        val nodeId = join.topicNodeId ?: return flowOf(join.summary)
+        return messageNodeDAO.observeBranchTopic(join.archiveId.toString(), nodeId.toString()).map { entity ->
+            val message = entity?.toMessageNode(false)?.messages?.find { it.id == join.topicMessageId }
+            val topic = message?.joinTopic().orEmpty()
+            if (topic.isEmpty()) join.summary else "旁支话题：$topic\n${join.summary}"
+        }
+    }
+
+    private fun UIMessage.joinTopic(): String {
+        if (role != MessageRole.USER || isSynthetic || isHiddenFromTimeline || isPermanentlyDeleted) return ""
+        return forOrdinaryChat().parts.filterIsInstance<UIMessagePart.Text>()
+            .firstOrNull { it.text.isNotBlank() }?.text?.trim()?.take(72)?.replace(Regex("""\s+"""), " ").orEmpty()
+    }
+
+    // A session opened before a join may flush an older config after the join transaction.
+    private suspend fun preserveBranchJoin(conversation: Conversation): Conversation {
+        val raw = conversationDAO.joinedConfig(conversation.id.toString()) ?: return conversation
+        val join = JsonInstant.decodeFromString<ConversationConfig>(raw).branchJoin ?: return conversation
+        return conversation.copy(config = (conversation.config ?: ConversationConfig()).copy(branchJoin = join))
+    }
 
     suspend fun hasBranchTarget(assistantId: Uuid, target: BranchEndpoint) =
         conversationDAO.hasBranchTarget(assistantId.toString(), target.conversationId.toString(), target.nodeId.toString())
@@ -377,10 +444,62 @@ class ConversationRepository(
         }
     }
 
+    /**
+     * Merge a complete importer batch in one Room transaction. Cancellation or a malformed later
+     * conversation rolls back every conversation/message/index change from this run.
+     */
+    suspend fun mergeArchiveImport(conversations: List<Conversation>): ArchiveImportMergeResult =
+        database.withTransaction {
+            var newConversations = 0
+            var newMessages = 0
+            var existingMessages = 0
+            for (incoming in conversations) {
+                val existing = getConversationById(incoming.id)
+                if (existing == null) {
+                    insertConversation(incoming)
+                    newConversations++
+                    newMessages += incoming.messageNodes.sumOf { it.messages.size }
+                    continue
+                }
+                val merged = mergeArchiveConversation(existing, incoming)
+                newMessages += merged.newMessages
+                existingMessages += merged.existingMessages
+                if (merged.conversation != existing) updateConversation(merged.conversation)
+            }
+            ArchiveImportMergeResult(newConversations, newMessages, existingMessages)
+        }
+
+    suspend fun archiveAttachmentUrls(conversationIds: Collection<Uuid>): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        conversationIds.forEach { id ->
+            val conversation = getConversationById(id) ?: return@forEach
+            conversation.messageNodes.asSequence().flatMap { it.messages.asSequence() }
+                .flatMap { it.parts.asSequence() }
+                .forEach partLoop@ { part ->
+                    val key = part.metadata?.get("archive_attachment_key")
+                        ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                        ?.contentOrNull
+                        ?: return@partLoop
+                    val state = part.metadata?.get("archive_restoration_state")
+                        ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                        ?.contentOrNull
+                    val url = when (part) {
+                        is UIMessagePart.Image -> part.url
+                        is UIMessagePart.Document -> part.url
+                        is UIMessagePart.Video -> part.url
+                        is UIMessagePart.Audio -> part.url
+                        else -> null
+                    }
+                    if (state == "restored" && !url.isNullOrBlank()) result[key] = url
+                }
+        }
+        return result
+    }
+
     suspend fun updateConversation(conversation: Conversation) {
         database.withTransaction {
             conversationDAO.update(
-                conversationToConversationEntity(conversation)
+                conversationToConversationEntity(preserveBranchJoin(conversation))
             )
             // 删除旧的节点，插入新的节点
             messageNodeDAO.deleteByConversation(conversation.id.toString())
@@ -470,7 +589,11 @@ class ConversationRepository(
             results += conversation.projectArchive(kind = kind, date = date)
         }
         return results
-            .sortedByDescending(ArchiveBrowseResult::createdAt)
+            .sortedWith(
+                compareByDescending<ArchiveBrowseResult> { it.provenance.messageTimeEpochMillis != null }
+                    .thenByDescending { it.provenance.messageTimeEpochMillis ?: Long.MIN_VALUE }
+                    .thenByDescending { it.provenance.sourceOrder }
+            )
             .take(limit)
     }
 
@@ -586,10 +709,10 @@ class ConversationRepository(
     /**
      * 只更新会话持有的配置（含注入绑定和工作目录），不重写消息节点。
      */
-    suspend fun updateConversationConfig(conversation: Conversation) {
+    suspend fun updateConversationConfig(conversation: Conversation) = database.withTransaction {
         conversationDAO.updateConfig(
             id = conversation.id.toString(),
-            config = conversation.config?.let { JsonInstant.encodeToString(it) } ?: "",
+            config = preserveBranchJoin(conversation).config?.let { JsonInstant.encodeToString(it) } ?: "",
             modeInjectionIds = JsonInstant.encodeToString(conversation.modeInjectionIds),
             lorebookIds = JsonInstant.encodeToString(conversation.lorebookIds),
             workspaceCwd = conversation.workspaceCwd ?: "",
@@ -746,3 +869,151 @@ data class ConversationPageResult(
     val items: List<Conversation>,
     val nextOffset: Int?,
 )
+
+data class ArchiveImportMergeResult(
+    val newConversations: Int,
+    val newMessages: Int,
+    val existingMessages: Int,
+)
+
+internal data class MergedArchiveConversation(
+    val conversation: Conversation,
+    val newMessages: Int,
+    val existingMessages: Int,
+)
+
+internal fun mergeArchiveConversation(
+    existing: Conversation,
+    incoming: Conversation,
+): MergedArchiveConversation {
+    val existingNodes = existing.messageNodes.associateBy(MessageNode::id)
+    var added = 0
+    var alreadyPresent = 0
+    val incomingNodeIds = incoming.messageNodes.mapTo(linkedSetOf(), MessageNode::id)
+    val mergedNodes = incoming.messageNodes.map { incomingNode ->
+        val currentNode = existingNodes[incomingNode.id]
+        if (currentNode == null) {
+            added += incomingNode.messages.size
+            incomingNode
+        } else {
+            val currentBySource = currentNode.messages.associateBy(UIMessage::archiveIdentity)
+            val mergedMessages = currentNode.messages.toMutableList()
+            incomingNode.messages.forEach { incomingMessage ->
+                val identity = incomingMessage.archiveIdentity()
+                val current = currentBySource[identity]
+                if (current == null) {
+                    mergedMessages += incomingMessage
+                    added++
+                } else {
+                    val index = mergedMessages.indexOfFirst { it.id == current.id }
+                    mergedMessages[index] = mergeArchiveMessage(current, incomingMessage)
+                    alreadyPresent++
+                }
+            }
+            val selectedIdentity = incomingNode.messages.getOrNull(incomingNode.selectIndex)?.archiveIdentity()
+            val selectedIndex = mergedMessages.indexOfFirst { it.archiveIdentity() == selectedIdentity }
+                .takeIf { it >= 0 }
+                ?: currentNode.selectIndex.coerceIn(mergedMessages.indices)
+            currentNode.copy(messages = mergedMessages, selectIndex = selectedIndex)
+        }
+    } + existing.messageNodes.filter { it.id !in incomingNodeIds }
+
+    val merged = existing.copy(
+        title = incoming.title.ifBlank { existing.title },
+        messageNodes = mergedNodes,
+        createAt = minOf(existing.createAt, incoming.createAt),
+        updateAt = maxOf(existing.updateAt, incoming.updateAt),
+    )
+    return MergedArchiveConversation(merged, added, alreadyPresent)
+}
+
+private fun UIMessage.archiveIdentity(): String {
+    val origin = archiveOrigin
+    return if (origin == null) {
+        "local:$id"
+    } else {
+        "${origin.source}:${origin.sourceConversationId}:${origin.sourceNodeId}:${origin.sourceMessageId}"
+    }
+}
+
+private fun mergeArchiveMessage(existing: UIMessage, incoming: UIMessage): UIMessage {
+    val currentOrigin = existing.archiveOrigin
+    val incomingOrigin = incoming.archiveOrigin
+    val mergedOrigin = mergeArchiveOrigin(currentOrigin, incomingOrigin)
+    val annotations = existing.annotations.filterNot { it is UIMessageAnnotation.ArchiveOrigin } +
+        listOfNotNull(mergedOrigin)
+    val improvedTime = currentOrigin != null && incomingOrigin != null &&
+        incomingOrigin.sourceTimePrecision.rank() > currentOrigin.sourceTimePrecision.rank()
+    return existing.copy(
+        parts = mergeArchiveParts(existing.parts, incoming.parts),
+        annotations = annotations,
+        createdAt = if (improvedTime) incoming.createdAt else existing.createdAt,
+        modelSnapshot = existing.modelSnapshot ?: incoming.modelSnapshot,
+        providerSnapshot = existing.providerSnapshot ?: incoming.providerSnapshot,
+    )
+}
+
+private fun mergeArchiveOrigin(
+    current: UIMessageAnnotation.ArchiveOrigin?,
+    incoming: UIMessageAnnotation.ArchiveOrigin?,
+): UIMessageAnnotation.ArchiveOrigin? {
+    if (current == null) return incoming
+    if (incoming == null) return current
+    val betterTime = if (incoming.sourceTimePrecision.rank() > current.sourceTimePrecision.rank()) {
+        incoming
+    } else {
+        current
+    }
+    val currentMetadata = current.metadata
+    val incomingMetadata = incoming.metadata
+    val metadata = when {
+        currentMetadata == null -> incomingMetadata
+        incomingMetadata == null -> currentMetadata
+        else -> kotlinx.serialization.json.JsonObject(currentMetadata + incomingMetadata)
+    }
+    return incoming.copy(
+        sourceConversationTitle = incoming.sourceConversationTitle ?: current.sourceConversationTitle,
+        sourceParentNodeId = incoming.sourceParentNodeId ?: current.sourceParentNodeId,
+        sourceChildNodeIds = incoming.sourceChildNodeIds.ifEmpty { current.sourceChildNodeIds },
+        sourceBranchIds = incoming.sourceBranchIds.ifEmpty { current.sourceBranchIds },
+        sourceTime = betterTime.sourceTime,
+        sourceTimeEpochMillis = betterTime.sourceTimeEpochMillis,
+        sourceTimePrecision = betterTime.sourceTimePrecision,
+        sourceUpdateTime = incoming.sourceUpdateTime ?: current.sourceUpdateTime,
+        model = incoming.model ?: current.model,
+        metadata = metadata,
+    )
+}
+
+private fun me.rerere.ai.ui.ArchiveTimePrecision.rank(): Int = when (this) {
+    me.rerere.ai.ui.ArchiveTimePrecision.UNKNOWN -> 0
+    me.rerere.ai.ui.ArchiveTimePrecision.DATE -> 1
+    me.rerere.ai.ui.ArchiveTimePrecision.EXACT -> 2
+}
+
+private fun mergeArchiveParts(
+    existing: List<UIMessagePart>,
+    incoming: List<UIMessagePart>,
+): List<UIMessagePart> {
+    val incomingAttachments = incoming.mapNotNull { part -> part.archiveAttachmentKey()?.let { it to part } }.toMap()
+    if (incomingAttachments.isEmpty()) return existing
+    val seen = mutableSetOf<String>()
+    val merged = existing.map { part ->
+        val key = part.archiveAttachmentKey() ?: return@map part
+        seen += key
+        val replacement = incomingAttachments[key] ?: return@map part
+        if (part.archiveRestorationState() == "missing" && replacement.archiveRestorationState() == "restored") {
+            replacement
+        } else {
+            part
+        }
+    }.toMutableList()
+    incomingAttachments.forEach { (key, part) -> if (key !in seen) merged += part }
+    return merged
+}
+
+private fun UIMessagePart.archiveAttachmentKey(): String? =
+    metadata?.get("archive_attachment_key")?.let { it as? JsonPrimitive }?.contentOrNull
+
+private fun UIMessagePart.archiveRestorationState(): String? =
+    metadata?.get("archive_restoration_state")?.let { it as? JsonPrimitive }?.contentOrNull

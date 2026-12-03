@@ -31,7 +31,12 @@ data class ConversationConfig(
     val timelineId: String? = null,
     val activeSegmentId: String? = null,
     val forkOrigin: ConversationForkOrigin? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val branchJoin: BranchJoin? = null,
     val modelContextCursors: List<ModelContextCursor> = emptyList(),
+    val styleProfileOverride: StyleProfileOverride? = null,
+    val projectContext: ProjectContext? = null,
 )
 
 @Serializable
@@ -53,6 +58,7 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
     mcpServers = mcpServers,
     workspaceId = workspaceId,
     enabledSkills = enabledSkills,
+    styleProfileOverride = styleProfileOverride,
 )
 
 private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
@@ -62,6 +68,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
     enabledSkills = config.enabledSkills,
+    styleProfileOverride = config.styleProfileOverride,
 )
 
 /** 会话视角下的助手：会话开始后，会话持有的字段覆盖助手自身的值。 */
@@ -89,10 +96,12 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
                 },
                 forkOrigin = config.forkOrigin,
+                branchJoin = config.branchJoin,
                 currentSharedState = config.currentSharedState,
                 timelineId = config.timelineId,
                 activeSegmentId = config.activeSegmentId,
                 modelContextCursors = config.modelContextCursors,
+                projectContext = config.projectContext,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,

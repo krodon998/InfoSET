@@ -4,6 +4,7 @@ import kotlinx.datetime.toJavaLocalDateTime
 import kotlinx.serialization.encodeToString
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ContextBlockSnapshot
+import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.runtime.RuntimeModelAttemptDetail
 import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
@@ -29,6 +30,7 @@ internal data class ChatMessageDetailSnapshot(
     val rawJson: String,
     val runtimeTaskId: String? = null,
     val attempts: List<RuntimeModelAttemptDetail> = emptyList(),
+    val modelCalls: List<ModelCallEvidence> = emptyList(),
     val hasUnknownCost: Boolean = false,
 )
 
@@ -38,6 +40,7 @@ internal fun UIMessage.toChatMessageDetailSnapshot(
 ): ChatMessageDetailSnapshot {
     val selectedAttempt = runtime?.attempts?.lastOrNull { it.status == "SUCCEEDED" }
         ?: runtime?.attempts?.lastOrNull()
+    val selectedCall = modelCalls.lastOrNull()
     val duration = finishedAt?.let { end ->
         generationTimeMs ?: Duration.between(createdAt.toJavaLocalDateTime(), end.toJavaLocalDateTime()).toMillis()
     }?.takeIf { it >= 0 }
@@ -46,8 +49,8 @@ internal fun UIMessage.toChatMessageDetailSnapshot(
         role = role.name,
         createdAt = createdAt.toString(),
         finishedAt = finishedAt?.toString(),
-        provider = selectedAttempt?.providerName ?: providerSnapshot ?: providerId?.toString(),
-        model = selectedAttempt?.modelDisplayName ?: selectedAttempt?.modelName
+        provider = selectedCall?.providerName ?: selectedAttempt?.providerName ?: providerSnapshot ?: providerId?.toString(),
+        model = selectedCall?.requestedModel ?: selectedAttempt?.modelDisplayName ?: selectedAttempt?.modelName
             ?: modelName ?: modelSnapshot?.displayName ?: modelSnapshot?.modelId ?: modelId?.toString(),
         reasoningLevel = selectedAttempt?.reasoningLevel ?: reasoningLevel?.name,
         contextSegmentId = selectedAttempt?.contextSegmentId ?: contextSegmentId,
@@ -61,6 +64,7 @@ internal fun UIMessage.toChatMessageDetailSnapshot(
         rawJson = JsonInstant.encodeToString(this),
         runtimeTaskId = runtimeTaskId,
         attempts = runtime?.attempts.orEmpty(),
+        modelCalls = modelCalls,
         hasUnknownCost = runtime?.hasUnknownCost == true,
     )
 }

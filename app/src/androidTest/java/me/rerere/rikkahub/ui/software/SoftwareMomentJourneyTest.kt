@@ -29,7 +29,6 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.ui.pages.software.LocalMomentFiles
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -106,12 +105,26 @@ class SoftwareMomentJourneyTest {
             }
         }
         awaitText("收信")
+        compose.onNodeWithContentDescription("搜索").assertExists()
+        compose.onNodeWithContentDescription("信箱菜单").performClick()
+        awaitText("未到的信件")
+        compose.onNode(hasText("未到的信件")).performClick()
+        awaitText("未到的信件")
+        compose.onNode(hasText("收信")).performClick()
         compose.onNode(hasText("寄信")).performClick()
-        awaitText("写未来信")
-        compose.onNode(hasText("写未来信")).performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("合成的已寄原文")
-        compose.onNode(hasText("正式寄出")).performClick()
-        val sentCard = hasText("已寄给 Aire ·", substring = true)
+        awaitText("写信")
+        compose.onNode(hasText("写信")).performClick()
+        compose.onNodeWithContentDescription("标题").performTextInput("合成标题")
+        compose.onNodeWithContentDescription("正文").performTextInput("合成的已寄原文")
+        compose.onNode(hasText("装信封")).performClick()
+        awaitText("确认寄出")
+        compose.onNodeWithContentDescription("返回编辑").performClick()
+        awaitText("合成的已寄原文")
+        compose.onNode(hasText("装信封")).performClick()
+        awaitText("合成标题")
+        check(runBlocking { mailbox.observeSentByUserTo("synthetic-recipient").first() }.isEmpty())
+        compose.onNode(hasText("确认寄出")).performClick()
+        val sentCard = hasText("已寄给 Aire")
         compose.waitUntil(10_000) { compose.onAllNodes(sentCard).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(sentCard).performClick()
         awaitText("合成的已寄原文")
@@ -162,8 +175,10 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithText("此刻动态").performClick()
             awaitText("来自源帖的合成正文")
             compose.onNodeWithText("前往此刻").performClick()
-            awaitText("返回聊天")
-            compose.onNodeWithText("返回聊天").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("返回聊天")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("返回聊天").performClick()
             awaitText("此刻动态")
             runBlocking { posts.archive(post.id, "assistant:test") }
             awaitText("动态暂不可用")
@@ -232,7 +247,7 @@ class SoftwareMomentJourneyTest {
             compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("图片不可用")).fetchSemanticsNodes().isNotEmpty() }
             compose.captureJourneyFrame("InfoSET-Moment-missing.png")
             assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })
-            compose.onNodeWithText("返回此间").performClick()
+            compose.onNodeWithContentDescription("返回此间").performClick()
         } finally {
             runBlocking { files.delete(image.id) }
             home.viewModelScope.cancel()
@@ -304,7 +319,7 @@ class SoftwareMomentJourneyTest {
             }
             val reply = runBlocking { posts.observeInteractions("p5").first().single { it.parentInteractionId == "c5" } }
             assertEquals("在同一条下面", reply.value)
-            compose.onNodeWithText("返回此间").performClick()
+            compose.onNodeWithContentDescription("返回此间").performClick()
             compose.waitUntil(10_000) { home.timeline.value?.firstOrNull { it.post.id == "p5" }?.commentCount == 2 }
             compose.onNodeWithText("2 条评论").assertExists()
             compose.waitUntil(10_000) {
@@ -322,6 +337,27 @@ class SoftwareMomentJourneyTest {
 internal fun androidx.compose.ui.test.junit4.ComposeTestRule.captureJourneyFrame(name: String) {
     if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
     val image = onRoot().captureToImage().asAndroidBitmap()
+    writeJourneyFrame(name, image)
+}
+
+// A Compose root excludes a platform Dialog window. Capture the complete window stack for menus.
+internal fun captureJourneyWindow(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    try {
+        automation.waitForIdle(150, 1_500)
+    } catch (_: java.util.concurrent.TimeoutException) {
+        // An animated cursor can keep dispatching accessibility events.
+    }
+    val image = requireNotNull(automation.takeScreenshot())
+    try {
+        writeJourneyFrame(name, image)
+    } finally {
+        image.recycle()
+    }
+}
+
+private fun writeJourneyFrame(name: String, image: Bitmap) {
     val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)

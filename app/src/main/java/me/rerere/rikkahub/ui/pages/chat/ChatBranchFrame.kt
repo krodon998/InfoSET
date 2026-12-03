@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.model.BranchEndpoint
 import me.rerere.rikkahub.data.model.BranchSwitch
+import me.rerere.rikkahub.ui.components.message.branchBubbleFill
+import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.components.message.chatBubbleShape
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import kotlin.uuid.Uuid
@@ -63,10 +65,13 @@ internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
 internal class ChatBranchUi(
     val switches: Map<Uuid, BranchSwitch>,
     val slide: () -> Float,
+    val openActions: (String) -> Unit,
+    val joined: List<me.rerere.rikkahub.data.model.BranchMetadata> = emptyList(),
+    val archivedInto: Uuid? = null,
     val switch: (Uuid, BranchEndpoint) -> Unit,
 )
 
-internal val LocalChatBranchUi = staticCompositionLocalOf { ChatBranchUi(emptyMap(), { 0f }, { _, _ -> }) }
+internal val LocalChatBranchUi = staticCompositionLocalOf { ChatBranchUi(emptyMap(), { 0f }, {}) { _, _ -> } }
 
 @Composable
 internal fun ChatBranchFrame(
@@ -84,9 +89,9 @@ internal fun ChatBranchFrame(
         Column(row.testTag("chat.node.$nodeId").padding(horizontal = 16.dp)) { content() }
         return
     }
-    val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fill = branchBubbleFill(role, bubbleOpacity)
     val outline = if (user) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    val shape = chatBubbleShape(role)
+    val shape = chatBubbleShape(role, restingBubbleCorner())
     val next = branch.nextTitle.ifBlank { "主线" }
     val anchor = remember(branch.partId) { ForkBubbleAnchor(branch.partId) }
     Layout(modifier = row.clipToBounds(), content = {
@@ -94,13 +99,14 @@ internal fun ChatBranchFrame(
             left = if (user) 16.dp else 48.dp, right = if (user) 48.dp else 16.dp,
         )) { CompositionLocalProvider(LocalForkBubble provides anchor) { content() } }
         Text(
-            text = branch.currentTitle.ifBlank { "主线" }, modifier = Modifier.testTag("chat.branch.title"),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+            text = branch.currentTitle.ifBlank { "主线" }, modifier = Modifier.testTag("chat.branch.title")
+                .clickable(role = Role.Button) { ui.openActions(branch.currentTitle) }.padding(vertical = 1.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Canvas(Modifier) {
             val bubble = shape.createOutline(size, layoutDirection, this)
-            drawOutline(bubble, fill.copy(alpha = bubbleOpacity))
+            drawOutline(bubble, fill)
             drawOutline(bubble, outline.copy(alpha = 0.7f), style = Stroke(
                 width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
             ))
@@ -120,12 +126,14 @@ internal fun ChatBranchFrame(
         val bubbleHeight = if (measured) contentBox[ForkBottom] - top else hit
         val ghost = children[2].measure(Constraints.fixed(bubbleWidth, bubbleHeight))
         val button = children[3].measure(Constraints.fixed(hit, maxOf(hit, bubbleHeight)))
-        val bodyTop = if (measured) 0 else label.height
+        val bodyTop = label.height
         layout(width, contentBox.height + bodyTop) {
             contentBox.place(0, bodyTop)
-            label.place((right - label.width).coerceIn(0, width - label.width), (top - label.height).coerceAtLeast(0))
-            ghost.place(if (user) width - inset else inset - ghost.width, top)
-            button.place(if (user) width - hit else 0, top)
+            val labelX = if (user) right - label.width else right - bubbleWidth
+            val bubbleTop = if (measured) bodyTop + top else bodyTop
+            label.place(labelX.coerceIn(0, width - label.width), 0)
+            ghost.place(if (user) width - inset else inset - ghost.width, bubbleTop)
+            button.place(if (user) width - hit else 0, bubbleTop)
         }
     }
 }

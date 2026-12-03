@@ -3,6 +3,8 @@ package me.rerere.rikkahub.ui.components.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -338,6 +340,18 @@ fun UIAvatar(
 
 @Composable
 private fun ProceduralAvatar(name: String, modifier: Modifier = Modifier) {
+    if (LocalSoftwareSurface.current) {
+        val colors = MaterialTheme.colorScheme
+        BoxWithConstraints(
+            modifier.background(colors.surfaceContainer).border(1.dp, colors.outlineVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val initial = name.trim().let { if (it.isEmpty()) "·" else it.substring(0, it.offsetByCodePoints(0, 1)) }
+            Text(initial, color = colors.primary, style = MaterialTheme.typography.titleLarge,
+                fontSize = (maxWidth.value * .42f).sp, lineHeight = (maxWidth.value * .5f).sp, maxLines = 1)
+        }
+        return
+    }
     val (fromColor, toColor) = remember(name) {
         vercelAvatarColors(name.ifBlank { "?" })
     }

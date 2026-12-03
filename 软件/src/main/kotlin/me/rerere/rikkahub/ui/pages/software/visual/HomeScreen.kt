@@ -74,8 +74,10 @@ fun InfosetHomeScreen(
     modifier: Modifier = Modifier,
     composerField: Modifier = Modifier,
     momentsOnly: Boolean = false,
+    activityTitle: String? = null,
     life: @Composable () -> Unit = {},
 ) {
+    val cardSource = if (momentsOnly) ObjectSource.MOMENT else ObjectSource.TIMELINE
     val p = Infoset.palette
     val t = Infoset.type
     Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
@@ -86,7 +88,7 @@ fun InfosetHomeScreen(
         ) {
             item(key = "home") {
                 if (momentsOnly) Spacer(Modifier.height(statusInset)) else Column(Modifier.fillMaxWidth()) {
-                    HomeHero(dateLabel, nodes, onOpenChat, caption, statusInset, furniture = window(reveal, 0f, .7f))
+                    HomeHero(dateLabel, nodes, onOpenChat, caption, statusInset, furniture = window(reveal, 0f, 1f), activityTitle = activityTitle)
                     Spacer(Modifier.height(12.dp))
                     HomeAnnotations(annotations, Modifier.widthIn(max = 680.dp).align(Alignment.CenterHorizontally).graphicsLayer {
                         alpha = window(reveal, .1f, .8f)
@@ -142,7 +144,7 @@ fun InfosetHomeScreen(
                         item(key = "post:" + m.id) {
                             MomentSheet(
                                 moment = m,
-                                source = ObjectSource.TIMELINE,
+                                source = cardSource,
                                 onOpen = { photo -> onOpenMoment(m, photo) },
                                 modifier = Modifier
                                     .widthIn(max = 680.dp)
@@ -173,7 +175,7 @@ fun InfosetHomeScreen(
                     item(key = "demo:" + m.id) {
                         MomentSheet(
                             moment = m,
-                            source = ObjectSource.TIMELINE,
+                            source = cardSource,
                             onOpen = { photo -> onOpenMoment(m, photo) },
                             modifier = Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp).padding(top = if (i == 0) 10.dp else 0.dp).testTag("moment:" + m.id),
                             first = i == 0,

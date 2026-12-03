@@ -66,6 +66,7 @@ class ResponseApiStreamDecoderTest {
                 finishReason = "incomplete:max_output_tokens",
                 responseId = "resp_incomplete",
                 model = "test-model",
+                modelEvidenceSource = "response.model",
             ),
             result.chunks[1],
         )
@@ -306,6 +307,8 @@ class ResponseApiStreamDecoderTest {
         })
 
         val tool = result.message.parts.single() as UIMessagePart.ServerTool
+        assertEquals("test-model", result.model)
+        assertEquals("response.model", result.modelEvidenceSource)
         assertEquals(ServerToolStatus.COMPLETED, tool.status)
         assertEquals(null, tool.output)
         assertEquals("Kotlin", tool.input?.jsonObject?.get("query")?.jsonPrimitive?.content)

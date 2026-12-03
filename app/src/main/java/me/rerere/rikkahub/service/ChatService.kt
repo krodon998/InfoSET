@@ -43,6 +43,8 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice
 import me.rerere.ai.ui.infoSetQuestionnaireNotice
+import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.infoSetTapNotice
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.ai.ui.isPermanentlyDeleted
@@ -72,6 +74,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
+import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.editMessage
 import me.rerere.rikkahub.data.model.editMessageAsBranch
 import me.rerere.rikkahub.data.model.hideMessage
@@ -728,6 +731,10 @@ class ChatService(
 
                 val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
                 val processedContent = queued.parts.replaceUserRegexes(assistant)
+                val event = processedContent.singleOrNull() as? UIMessagePart.Notice
+                if (event != null && session.state.value.currentMessages.hasQuestionnaireEvent(event)) {
+                    return@launchGenerationJob
+                }
 
                 // 添加消息到列表
                 val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
@@ -814,6 +821,16 @@ class ChatService(
         }
         session.setJob(job)
         return job
+    }
+
+    private fun List<UIMessage>.hasQuestionnaireEvent(notice: UIMessagePart.Notice): Boolean {
+        val promptId = notice.infoSetQuestionnaireOrNull()?.id
+        val answerId = notice.infoSetQuestionnaireAnswerOrNull()?.questionnaireId
+        if (promptId == null && answerId == null) return false
+        return asSequence().flatMap { it.parts.asSequence() }.filterIsInstance<UIMessagePart.Notice>().any {
+            (promptId != null && it.infoSetQuestionnaireOrNull()?.id == promptId) ||
+                (answerId != null && it.infoSetQuestionnaireAnswerOrNull()?.questionnaireId == answerId)
+        }
     }
 
     private fun List<UIMessagePart.Notice>.toNoticeNode() =
@@ -1813,14 +1830,37 @@ class ChatService(
         }
     }
 
+    suspend fun correctTextPart(
+        conversationId: Uuid,
+        messageId: Uuid,
+        index: Int,
+        expected: UIMessagePart.Text,
+        replacement: String,
+    ): Boolean {
+        val updated = mutate(conversationId) { conversation ->
+            val node = conversation.getMessageNodeByMessageId(messageId) ?: return@mutate conversation
+            val message = node.currentMessage
+            if (message.id != messageId || message.parts.getOrNull(index) != expected) return@mutate conversation
+            val parts = message.parts.toMutableList()
+            parts[index] = expected.copy(text = replacement)
+            conversation.editMessage(messageId, parts)
+        }
+        val saved = updated.getMessageNodeByMessageId(messageId)?.currentMessage ?: return false
+        return saved.id == messageId && (saved.parts.getOrNull(index) as? UIMessagePart.Text)?.text == replacement
+    }
+
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
         messageId: Uuid,
         throughPartId: Uuid? = null,
+        beforeMessage: Boolean = false,
     ): Conversation {
         val source = withLoadedSession(conversationId) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.bindConfig(settingsStore.awaitLoaded()).fork(messageId, existingTitles, throughPartId, copyFile = ::copyChatFile)
+        val bound = source.bindConfig(settingsStore.awaitLoaded())
+        val fork = bound.fork(messageId, existingTitles, throughPartId, beforeMessage,
+            newTitle = "未命名分支",
+            copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
@@ -1842,7 +1882,7 @@ class ChatService(
         val source = withLoadedSession(conversationId) { it.state.value }
         val settings = settingsStore.awaitLoaded()
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.bindConfig(settings).fork(messageId, existingTitles, copyFile = ::copyChatFile)
+        val fork = source.bindConfig(settings).fork(messageId, existingTitles, newTitle = "未命名分支", copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         val edited = fork.editMessageAsBranch(
             messageId = messageId,
@@ -1892,6 +1932,7 @@ class ChatService(
         actorId: String,
         actorLabel: String,
         emoji: String,
+        segmentIndex: Int? = null,
     ) {
         mutate(conversationId) { conversation ->
             conversation.toggleMessageReaction(
@@ -1901,6 +1942,7 @@ class ChatService(
                 actorId = actorId,
                 actorLabel = actorLabel,
                 emoji = emoji,
+                segmentIndex = segmentIndex,
             )
         }
     }
@@ -1958,6 +2000,40 @@ class ChatService(
         message: UIMessage,
     ) {
         deleteMessage(conversationId, message.id, failIfMissing = false)
+    }
+
+    suspend fun deleteMessages(
+        conversationId: Uuid,
+        messageIds: List<Uuid>,
+    ) {
+        val targets = messageIds.distinct()
+        if (targets.isEmpty()) return
+        mutate(conversationId) { conversation ->
+            conversation.deleteMessages(targets) ?: conversation
+        }
+        val hotSessions = sessionManager.snapshot().filter { it.isInitialized }
+        val hotIds = hotSessions.mapTo(linkedSetOf()) { it.id } + conversationId
+        targets.forEach { messageId ->
+            conversationRepo.invalidateReplySnapshots(
+                targetMessageId = messageId,
+                exceptConversationIds = hotIds,
+            )
+            atomicMemoryRepository?.invalidateChatMessage(
+                conversationId = conversationId.toString(),
+                messageId = messageId.toString(),
+            )
+        }
+        hotSessions
+            .filter { it.id != conversationId }
+            .forEach { session ->
+                val changed = session.tryUpdate { current ->
+                    val updated = targets.fold(current) { value, messageId ->
+                        value.invalidateReplySnapshots(messageId)
+                    }
+                    updated.takeIf { it !== current }
+                }
+                if (changed != null) session.flush()
+            }
     }
 
     // 停止当前会话生成任务（不清理会话缓存）
