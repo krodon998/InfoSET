@@ -106,6 +106,7 @@ class SoftwareVisualSettingsTest {
     @Test fun settingsThree() = walkCatalog(2)
 
     private fun openSoftwareSetting(query: String, resultId: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         fun open(node: SemanticsMatcher) {
             waitFor(node)
             compose.onNode(node).performClick()
@@ -118,6 +119,7 @@ class SoftwareVisualSettingsTest {
         compose.onNode(search).performTextReplacement("runtime")
         compose.onNode(search).performImeAction()
         open(hasText("设置 / Provider / Runtime", substring = true))
+        open(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
         val field = hasSetTextAction() and hasAnyAncestor(hasTestTag("settings.root"))
         waitFor(field)
         compose.onNode(field).performTextReplacement(query)
