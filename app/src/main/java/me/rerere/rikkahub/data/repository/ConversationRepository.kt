@@ -964,10 +964,12 @@ private fun mergeArchiveOrigin(
     } else {
         current
     }
+    val currentMetadata = current.metadata
+    val incomingMetadata = incoming.metadata
     val metadata = when {
-        current.metadata == null -> incoming.metadata
-        incoming.metadata == null -> current.metadata
-        else -> kotlinx.serialization.json.JsonObject(current.metadata + incoming.metadata)
+        currentMetadata == null -> incomingMetadata
+        incomingMetadata == null -> currentMetadata
+        else -> kotlinx.serialization.json.JsonObject(currentMetadata + incomingMetadata)
     }
     return incoming.copy(
         sourceConversationTitle = incoming.sourceConversationTitle ?: current.sourceConversationTitle,
