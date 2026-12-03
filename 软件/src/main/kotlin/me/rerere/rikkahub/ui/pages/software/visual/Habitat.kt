@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -150,12 +149,9 @@ fun HabitatScreen(
                             }
                             Mono("SECTION A–A · 两层与地下 · Aire 的住处", micro = true)
                         }
-                        if (onOpenSettings != null) Box(
-                            Modifier.size(48.dp).clip(RoundedCornerShape(50))
-                                .clickable(role = Role.Button, onClick = onOpenSettings)
-                                .semantics { contentDescription = "栖所设置" },
-                            contentAlignment = Alignment.Center,
-                        ) { GlyphIcon(Glyph.Settings, day.ink, size = 22.dp) }
+                        if (onOpenSettings != null) {
+                            SurfaceSettingsButton("栖所设置", onOpenSettings)
+                        }
                     }
                     IText("向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
                 }

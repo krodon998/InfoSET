@@ -24,7 +24,7 @@ import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
-import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.SurfaceSettingsButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -216,12 +216,11 @@ fun AssistantMemoryPage(
                                 horizontalArrangement = if (isAxisRoot) Arrangement.End else Arrangement.SpaceBetween,
                             ) {
                                 if (!isAxisRoot) RoundBack(navController::popBackStack, stringResource(R.string.back))
-                                IconButton(
+                                SurfaceSettingsButton(
+                                    label = stringResource(R.string.settings),
                                     onClick = { navController.navigate(Screen.AssistantMemory(id, management = true)) { launchSingleTop = true } },
                                     modifier = Modifier.testTag("memory.galaxy.settings"),
-                                ) {
-                                    Icon(HugeIcons.Settings03, stringResource(R.string.settings), tint = Infoset.palette.ink)
-                                }
+                                )
                             }
                         }
                     }

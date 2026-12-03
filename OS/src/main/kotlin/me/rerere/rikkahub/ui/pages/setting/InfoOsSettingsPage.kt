@@ -543,15 +543,15 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.MailboxSettings()) },
-                            headlineContent = { Text("信箱") },
-                            supportingContent = { Text("数据管理、生命周期与通知") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
                             onClick = { navController.navigate(Screen.HabitatSettings) },
                             headlineContent = { Text("栖所") },
                             supportingContent = { Text("通知、数据管理、房间与 Activity Journal 显示偏好") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.MailboxSettings()) },
+                            headlineContent = { Text("信箱") },
+                            supportingContent = { Text("数据管理、生命周期与通知") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                     }
@@ -987,7 +987,7 @@ fun InfoOsSettingsPage(
                             supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_desc)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
-                        listOf("chat", "memory", "mailbox", "habitat", "settings").forEach { appId ->
+                        listOf("chat", "memory", "habitat", "mailbox", "settings").forEach { appId ->
                             item(
                                 onClick = { navigate(InfoOsSettingSection.APP_NOTIFICATION, appId) },
                                 headlineContent = { Text(stringResource(appId.notificationTitleRes())) },
