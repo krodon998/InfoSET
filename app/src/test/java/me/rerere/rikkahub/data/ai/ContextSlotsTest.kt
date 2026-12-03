@@ -18,6 +18,23 @@ class ContextSlotsTest {
     )
 
     @Test
+    fun `restored scope and preset cannot suppress current user message`() {
+        val id = "current_user_message"
+        val other = ContextSlotScope(conversationId = "another-conversation")
+        val stored = ContextSlot(id = id, enabled = false, scope = other, maxTokens = 1,
+            activationCondition = ContextActivationCondition(ContextActivationKind.CURRENT_MODEL, "old-model"))
+        val preset = ContextPreset(name = "old", slots = listOf(
+            ContextPresetSlotState(id, enabled = false, order = -1, maxTokens = 1, scopeOverride = other),
+        ))
+        val config = ContextConfiguration(slots = listOf(stored), presets = listOf(preset),
+            activePresetId = preset.id, minimalMode = true)
+        val current = config.effectiveSlots(environment).single { it.id == id }
+        assertTrue(current.locked && current.enabled)
+        assertEquals(ContextSlotRole.USER, current.role)
+        assertEquals(null, current.maxTokens)
+    }
+
+    @Test
     fun `minimal mode retains only core recent and current user`() {
         val config = ContextConfiguration(minimalMode = true)
 

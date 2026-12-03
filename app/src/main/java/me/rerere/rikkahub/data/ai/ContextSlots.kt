@@ -187,15 +187,11 @@ fun ContextConfiguration.withRequiredDefaults(): ContextConfiguration {
     val merged = defaults.map { default ->
         val stored = existing[default.id] ?: return@map default
         if (default.locked) {
-            stored.copy(
-                enabled = true,
-                sourceType = default.sourceType,
-                scope = default.scope,
-                role = default.role,
-                order = default.order,
-                insertionPoint = default.insertionPoint,
-                editable = false,
-                locked = true,
+            default.copy(
+                name = stored.name,
+                createdAt = stored.createdAt,
+                updatedAt = stored.updatedAt,
+                version = stored.version,
             )
         } else {
             stored
@@ -281,7 +277,8 @@ fun ContextConfiguration.rollbackLast(actor: String = "user"): ContextConfigurat
 fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): List<ContextSlot> {
     val preset = presets.find { it.id == activePresetId }
     val overrides = preset?.slots.orEmpty().associateBy(ContextPresetSlotState::slotId)
-    return slots.map { slot ->
+    return withRequiredDefaults().slots.map { slot ->
+        if (slot.locked) return@map slot
         val override = overrides[slot.id]
         if (override == null) slot else slot.copy(
             enabled = override.enabled,
@@ -353,7 +350,7 @@ fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
         editable = false,
         locked = true,
         now = now,
-    ),
+    ).copy(role = ContextSlotRole.USER),
 )
 
 private fun systemSlot(
