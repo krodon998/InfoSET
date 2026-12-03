@@ -86,7 +86,7 @@ private enum class DaddyHomeTab(val label: String) {
 }
 
 @Composable
-fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
+fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel(), isAxisRoot: Boolean = false) {
     val context = LocalContext.current
     val navController = LocalNavController.current
     val status by vm.accountStatus.collectAsStateWithLifecycle()
@@ -155,19 +155,28 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
 
     var selectedTab by rememberSaveable { mutableStateOf(DaddyHomeTab.OVERVIEW) }
     val listStates = DaddyHomeTab.entries.map { rememberLazyListState() }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val title = "星核 · Daddy Home"
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("星核 · Daddy Home") },
-                navigationIcon = { BackButton() },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
+            if (!isAxisRoot) {
+                LargeFlexibleTopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = { BackButton() },
+                    scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(),
+                    colors = CustomColors.topBarColors,
+                )
+            }
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (isAxisRoot) {
+                Text(
+                    text = title,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.headlineLarge,
+                )
+            }
             PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
                 DaddyHomeTab.entries.forEach { tab ->
                     Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })

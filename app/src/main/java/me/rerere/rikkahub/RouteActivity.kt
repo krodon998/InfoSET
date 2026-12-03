@@ -907,7 +907,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.DaddyHome> {
-                                DaddyHomePage()
+                                DaddyHomePage(isAxisRoot = axis == SetAxis.CORE && backStack.size == 2)
                             }
 
                             entry<Screen.AutonomousActivity> {

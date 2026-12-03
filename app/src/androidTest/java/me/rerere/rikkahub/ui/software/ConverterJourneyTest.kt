@@ -587,6 +587,7 @@ class ConverterJourneyTest {
             awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
             compose.onNode(axis("core")).performClick()
             awaitNode(hasText("星核 · Daddy Home"))
+            compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
             capture("core")
             compose.onNode(axis("chat")).performClick()
             compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")
