@@ -78,19 +78,19 @@ internal fun setAxisMotion(from: SetAxis, to: SetAxis, reducedMotion: Boolean): 
 internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis) -> Unit, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 980.dp
-        if (primary && !wide && selected == SetAxis.CHAT) {
-            // The composer and the tab rail share one bottom inset throughout the IME animation.
-            val railInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = 68.dp))
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(railInsets))) { content() }
-            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-                Box(Modifier.align(Alignment.BottomCenter)) { SoftwareVisualHost { AxisRail(selected, select, wide = false) } }
-            }
-        } else {
-            Row(Modifier.fillMaxSize()) {
-                if (wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = true) }
-                Column(Modifier.weight(1f)) {
-                    Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-                    if (!wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = false) }
+        val bottomRail = primary && !wide
+        val chatRail = bottomRail && selected == SetAxis.CHAT
+        Row(Modifier.fillMaxSize()) {
+            if (wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = true) }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                val inset = if (bottomRail) {
+                    val rail = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = 68.dp))
+                    Modifier.windowInsetsPadding(if (chatRail) WindowInsets.ime.union(rail) else rail)
+                } else Modifier
+                // Keep the same NavDisplay and rail across tab changes so both can animate.
+                Box(Modifier.fillMaxSize().then(inset)) { content() }
+                if (bottomRail && (!chatRail || WindowInsets.ime.getBottom(LocalDensity.current) == 0)) {
+                    Box(Modifier.align(Alignment.BottomCenter)) { SoftwareVisualHost { AxisRail(selected, select, wide = false) } }
                 }
             }
         }
@@ -100,10 +100,11 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
 @Composable
 private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean) {
     val palette = Infoset.palette
+    val reducedMotion = Infoset.env.reducedMotion
     val scope = rememberCoroutineScope()
     val selectionPulse = remember { Animatable(1f) }
     fun selectWithMotion(tab: SetAxis) {
-        if (setAxisMotion(selected, tab, Infoset.env.reducedMotion) == SetAxisMotion.RESELECT) {
+        if (setAxisMotion(selected, tab, reducedMotion) == SetAxisMotion.RESELECT) {
             scope.launch {
                 selectionPulse.snapTo(1f)
                 selectionPulse.animateTo(1.45f, tween(120))
@@ -113,7 +114,7 @@ private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean
         select(tab)
     }
     val at by animateFloatAsState(selected.ordinal.toFloat(),
-        if (Infoset.env.reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
+        if (reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
         label = "SET navigation axis")
     val frame = if (wide) Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().statusBarsPadding()
         else Modifier.fillMaxWidth().navigationBarsPadding()

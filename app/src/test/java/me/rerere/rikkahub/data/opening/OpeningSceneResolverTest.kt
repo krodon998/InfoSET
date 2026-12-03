@@ -109,7 +109,10 @@ class OpeningSceneResolverTest {
             assertEquals(prefs, Json.decodeFromString<OpeningPreferences>(wire))
             assertEquals(env, OpeningSceneResolver(catalog).resolve(prefs.copy(environmentMode = OpeningMode.FIXED)).environment)
         }
-        val never = fallback.copy(displayFrequency = OpeningDisplayFrequency.NEVER)
-        assertEquals(never, Json.decodeFromString<OpeningPreferences>(Json.encodeToString(never)))
+        for (mode in OpeningDestination.entries) {
+            val never = fallback.copy(displayFrequency = OpeningDisplayFrequency.NEVER, directMode = mode)
+            assertEquals(never, Json.decodeFromString<OpeningPreferences>(Json.encodeToString(never)))
+        }
+        assertEquals(OpeningDestination.SOFTWARE, Json.decodeFromString<OpeningPreferences>("""{"displayFrequency":"NEVER"}""").directMode)
     }
 }
