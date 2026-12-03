@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -80,17 +83,33 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
         val wide = maxWidth >= 980.dp
         val bottomRail = primary && !wide
         val chatRail = bottomRail && selected == SetAxis.CHAT
+        val primaryFraction by animateFloatAsState(
+            if (primary) 1f else 0f,
+            if (systemReducedMotion()) snap() else tween(InfosetMotion.SHORT,
+                delayMillis = if (primary) 0 else InfosetMotion.SHORT / 2, easing = InfosetMotion.Std),
+            label = "SET navigation chrome",
+        )
+        val density = LocalDensity.current
+        val railHeight = 68.dp + with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val railClick: (SetAxis) -> Unit = { if (primary) select(it) }
         Row(Modifier.fillMaxSize()) {
-            if (wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = true) }
+            if (wide && primaryFraction > 0f) {
+                Box(Modifier.width(128.dp * primaryFraction).clipToBounds()) {
+                    SoftwareVisualHost { AxisRail(selected, railClick, wide = true) }
+                }
+            }
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                val inset = if (bottomRail) {
-                    val rail = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = 68.dp))
+                val inset = if (!wide && primaryFraction > 0f) {
+                    val rail = WindowInsets(bottom = railHeight * primaryFraction)
                     Modifier.windowInsetsPadding(if (chatRail) WindowInsets.ime.union(rail) else rail)
                 } else Modifier
                 // Keep the same NavDisplay and rail across tab changes so both can animate.
                 Box(Modifier.fillMaxSize().then(inset)) { content() }
-                if (bottomRail && (!chatRail || WindowInsets.ime.getBottom(LocalDensity.current) == 0)) {
-                    Box(Modifier.align(Alignment.BottomCenter)) { SoftwareVisualHost { AxisRail(selected, select, wide = false) } }
+                if (!wide && primaryFraction > 0f && (!chatRail || WindowInsets.ime.getBottom(density) == 0)) {
+                    Box(Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                        translationY = size.height * (1f - primaryFraction)
+                        alpha = primaryFraction
+                    }) { SoftwareVisualHost { AxisRail(selected, railClick, wide = false) } }
                 }
             }
         }
