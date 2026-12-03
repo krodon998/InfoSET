@@ -134,6 +134,7 @@ val appModule = module {
             skillManager = get(),
             workspaceRepository = get(),
             backgroundShellManager = get(),
+            settingsStore = get(),
         )
     }
 
@@ -155,6 +156,7 @@ val appModule = module {
             conversationRepository = get(),
             sharedStateRepository = get(),
             runtimeModelExecutor = get(),
+            settingsStore = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
         )

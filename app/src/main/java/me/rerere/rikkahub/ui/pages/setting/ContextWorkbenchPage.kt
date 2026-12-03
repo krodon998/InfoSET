@@ -1,0 +1,665 @@
+package me.rerere.rikkahub.ui.pages.setting
+
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.Refresh
+import me.rerere.rikkahub.data.ai.ContextActivationCondition
+import me.rerere.rikkahub.data.ai.ContextActivationKind
+import me.rerere.rikkahub.data.ai.ContextCachePolicy
+import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.ContextInsertionPoint
+import me.rerere.rikkahub.data.ai.ContextPreset
+import me.rerere.rikkahub.data.ai.ContextPresetSlotState
+import me.rerere.rikkahub.data.ai.ContextSlot
+import me.rerere.rikkahub.data.ai.ContextSlotManager
+import me.rerere.rikkahub.data.ai.ContextSlotRole
+import me.rerere.rikkahub.data.ai.ContextSlotScope
+import me.rerere.rikkahub.data.ai.ContextSlotSourceType
+import me.rerere.rikkahub.data.ai.changed
+import me.rerere.rikkahub.data.ai.rollbackLast
+import me.rerere.rikkahub.data.ai.withRequiredDefaults
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.datastore.getCurrentChatModel
+import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.plus
+import org.koin.androidx.compose.koinViewModel
+import kotlin.math.abs
+
+@Composable
+fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var draft by remember { mutableStateOf(settings.contextConfiguration.withRequiredDefaults()) }
+    var selectedSlotId by remember { mutableStateOf<String?>(null) }
+    var showNewSlot by remember { mutableStateOf(false) }
+    var showPreset by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+    var savedNotice by remember { mutableStateOf<String?>(null) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    LaunchedEffect(settings.contextConfiguration.version, settings.modeInjections, settings.lorebooks) {
+        draft = settings.contextConfiguration.withMaterializedLegacySlots(settings)
+    }
+
+    fun persist(reason: String, source: String = "context_workbench") {
+        val next = settings.contextConfiguration.changed(
+            actor = "user",
+            reason = reason,
+            source = source,
+        ) { current ->
+            draft.copy(
+                history = current.history,
+                version = current.version,
+                reloadGeneration = draft.reloadGeneration,
+            )
+        }
+        vm.updateSettings { it.copy(contextConfiguration = next) }
+        savedNotice = "已保存；下一轮请求立即生效"
+    }
+
+    Scaffold(
+        topBar = {
+            LargeFlexibleTopAppBar(
+                title = { Text("上下文编排") },
+                navigationIcon = { BackButton() },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            val next = draft.copy(reloadGeneration = draft.reloadGeneration + 1)
+                            draft = next
+                            persist("强制重新装配上下文", "force_reload")
+                        },
+                    ) {
+                        Icon(HugeIcons.Refresh, contentDescription = "重新装配上下文")
+                    }
+                },
+                scrollBehavior = scrollBehavior,
+                colors = CustomColors.topBarColors,
+            )
+        },
+        containerColor = CustomColors.topBarColors.containerColor,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("context.workbench"),
+            contentPadding = padding + PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item("summary") {
+                Surface(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Runtime Context / Prompt Slots", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "按实际发送顺序装配。保存后下一次请求读取最新配置；Current User Message 与 Provider 硬约束保持锁定。",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(
+                                selected = draft.minimalMode,
+                                onClick = { draft = draft.copy(minimalMode = !draft.minimalMode) },
+                                label = { Text("最小上下文") },
+                            )
+                            Text("revision ${draft.version} · reload ${draft.reloadGeneration}", style = MaterialTheme.typography.labelSmall)
+                        }
+                        savedNotice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                    }
+                }
+            }
+
+            item("presets") {
+                Surface(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Context Preset", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = draft.activePresetId == null,
+                                onClick = { draft = draft.copy(activePresetId = null) },
+                                label = { Text("当前配置") },
+                            )
+                            draft.presets.forEach { preset ->
+                                FilterChip(
+                                    selected = draft.activePresetId == preset.id,
+                                    onClick = { draft = draft.copy(activePresetId = preset.id) },
+                                    label = { Text(preset.name) },
+                                )
+                            }
+                        }
+                        TextButton(onClick = { showPreset = true }) { Text("把当前开关、顺序与预算存为 Preset") }
+                    }
+                }
+            }
+
+            item("heading") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("发送顺序", style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { showNewSlot = true }) {
+                        Icon(HugeIcons.Add01, contentDescription = "新建 Prompt Slot")
+                    }
+                }
+            }
+
+            items(draft.slots.sortedBy(ContextSlot::order), key = ContextSlot::id) { slot ->
+                ContextSlotCard(
+                    slot = slot,
+                    displayContent = slot.displayContent(settings),
+                    onToggle = { enabled ->
+                        if (!slot.locked) draft = draft.updateSlot(slot.id) { it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) }
+                    },
+                    onEdit = { selectedSlotId = slot.id },
+                    onMove = { direction -> draft = draft.moveSlot(slot.id, direction) },
+                )
+            }
+
+            item("actions") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { persist("保存 Context Slots") },
+                        modifier = Modifier.fillMaxWidth().testTag("context.save"),
+                    ) { Text("保存并用于下一轮") }
+                    OutlinedButton(
+                        onClick = {
+                            val rolled = settings.contextConfiguration.rollbackLast()
+                            draft = rolled.withMaterializedLegacySlots(settings)
+                            vm.updateSettings { it.copy(contextConfiguration = rolled) }
+                            savedNotice = "已恢复上一版；下一轮请求立即生效"
+                        },
+                        enabled = settings.contextConfiguration.history.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("恢复上一版上下文配置") }
+                    Text(
+                        "修改历史保留最近 20 版，并随整屋备份恢复。关闭某层预计可少用该层在消息详情中显示的 token 数。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    selectedSlotId?.let { id ->
+        val slot = draft.slots.find { it.id == id }
+        if (slot != null) {
+            ContextSlotEditor(
+                original = slot,
+                actualContent = slot.displayContent(settings),
+                settings = settings,
+                onDismiss = { selectedSlotId = null },
+                onSave = { edited ->
+                    draft = draft.updateSlot(id) { edited.copy(updatedAt = System.currentTimeMillis(), version = it.version + 1) }
+                    selectedSlotId = null
+                },
+                onDelete = if (slot.managedBy == ContextSlotManager.SYSTEM || slot.locked) null else {
+                    { draft = draft.copy(slots = draft.slots.filterNot { it.id == id }); selectedSlotId = null }
+                },
+            )
+        }
+    }
+
+    if (showNewSlot) {
+        NewContextSlotDialog(
+            onDismiss = { showNewSlot = false },
+            onCreate = { name, content ->
+                val now = System.currentTimeMillis()
+                draft = draft.copy(
+                    slots = draft.slots + ContextSlot(
+                        name = name.ifBlank { "自定义 Prompt" },
+                        content = content,
+                        order = (draft.slots.maxOfOrNull(ContextSlot::order) ?: 100) + 10,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                )
+                showNewSlot = false
+            },
+        )
+    }
+
+    if (showPreset) {
+        AlertDialog(
+            onDismissRequest = { showPreset = false },
+            title = { Text("保存 Context Preset") },
+            text = {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it.take(80) },
+                    label = { Text("名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val preset = ContextPreset(
+                        name = presetName.ifBlank { "未命名 Preset" },
+                        slots = draft.slots.map { slot ->
+                            ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens)
+                        },
+                    )
+                    draft = draft.copy(presets = draft.presets + preset, activePresetId = preset.id)
+                    presetName = ""
+                    showPreset = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showPreset = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun ContextSlotCard(
+    slot: ContextSlot,
+    displayContent: String,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onMove: (Int) -> Unit,
+) {
+    var dragDistance by remember(slot.id) { mutableFloatStateOf(0f) }
+    Surface(
+        onClick = onEdit,
+        modifier = Modifier.fillMaxWidth().pointerInput(slot.id, slot.locked) {
+            if (!slot.locked) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragDistance = 0f },
+                    onDragEnd = { dragDistance = 0f },
+                    onDragCancel = { dragDistance = 0f },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragDistance += amount.y
+                        if (abs(dragDistance) >= 56.dp.toPx()) {
+                            onMove(if (dragDistance > 0) 1 else -1)
+                            dragDistance = 0f
+                        }
+                    },
+                )
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
+        color = if (slot.enabled || slot.locked) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (slot.locked) "◈" else "↕", style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(slot.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "#${slot.order} · ${slot.insertionPoint.label()} · ${slot.role.name.lowercase()} · ${estimateTokens(displayContent)} token",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    if (slot.editable) displayContent.take(120).ifBlank { "正文为空" } else "运行时生成 · 点按查看来源与预算",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                )
+            }
+            Switch(checked = slot.enabled || slot.locked, onCheckedChange = onToggle, enabled = !slot.locked)
+        }
+    }
+}
+
+@Composable
+private fun ContextSlotEditor(
+    original: ContextSlot,
+    actualContent: String,
+    settings: Settings,
+    onDismiss: () -> Unit,
+    onSave: (ContextSlot) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var slot by remember(original) { mutableStateOf(original.copy(content = if (original.editable) actualContent else original.content)) }
+    var maxTokens by remember(original) { mutableStateOf(original.maxTokens?.toString().orEmpty()) }
+    var tokenBudget by remember(original) { mutableStateOf(original.tokenBudget?.toString().orEmpty()) }
+    var scopeKind by remember(original) { mutableStateOf(original.scope.kind()) }
+    var scopeValue by remember(original) { mutableStateOf(original.scope.target().orEmpty()) }
+    var activationValue by remember(original) { mutableStateOf(original.activationCondition.value.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(original.name) },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    OutlinedTextField(
+                        value = slot.name,
+                        onValueChange = { slot = slot.copy(name = it.take(120)) },
+                        label = { Text("名称") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = if (slot.editable) slot.content else actualContent,
+                        onValueChange = { if (slot.editable) slot = slot.copy(content = it) },
+                        label = { Text(if (slot.editable) "正文" else "本轮由 Runtime 生成") },
+                        readOnly = !slot.editable,
+                        minLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = maxTokens,
+                        onValueChange = { maxTokens = it.filter(Char::isDigit).take(7) },
+                        label = { Text("最大 token（留空跟随总预算）") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = tokenBudget,
+                        onValueChange = { tokenBudget = it.filter(Char::isDigit).take(7) },
+                        label = { Text("Layer 子预算（留空跟随总预算）") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val entries = ContextInsertionPoint.entries
+                            slot = slot.copy(insertionPoint = entries[(slot.insertionPoint.ordinal + 1) % entries.size])
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("注入位置 · ${slot.insertionPoint.label()}") }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val entries = ContextSlotRole.entries
+                            slot = slot.copy(role = entries[(slot.role.ordinal + 1) % entries.size])
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Role · ${slot.role.name.lowercase()}") }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val entries = SlotScopeKind.entries
+                            scopeKind = entries[(scopeKind.ordinal + 1) % entries.size]
+                            scopeValue = scopeKind.defaultTarget(settings).orEmpty()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("作用域 · ${scopeKind.label}") }
+                }
+                if (scopeKind.needsTarget) item {
+                    OutlinedTextField(
+                        value = scopeValue,
+                        onValueChange = { scopeValue = it.take(200) },
+                        label = { Text("作用域 Stable ID") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val entries = ContextActivationKind.entries
+                            val current = slot.activationCondition.kind
+                            slot = slot.copy(
+                                activationCondition = ContextActivationCondition(
+                                    entries[(current.ordinal + 1) % entries.size],
+                                    activationValue.ifBlank { null },
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("启用条件 · ${slot.activationCondition.kind.name.lowercase()}") }
+                }
+                if (slot.activationCondition.kind != ContextActivationKind.ALWAYS &&
+                    slot.activationCondition.kind != ContextActivationKind.MEMORY_RECALL_HAPPENED
+                ) item {
+                    OutlinedTextField(
+                        value = activationValue,
+                        onValueChange = {
+                            activationValue = it.take(200)
+                            slot = slot.copy(
+                                activationCondition = slot.activationCondition.copy(value = it.ifBlank { null })
+                            )
+                        },
+                        label = { Text("启用条件目标；留空表示当前值") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val entries = ContextCachePolicy.entries
+                            slot = slot.copy(cachePolicy = entries[(slot.cachePolicy.ordinal + 1) % entries.size])
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("缓存 · ${slot.cachePolicy.name.lowercase()}") }
+                }
+                item {
+                    Text("来源 · ${slot.sourceType.name.lowercase()} · managedBy ${slot.managedBy.name.lowercase()}")
+                    Text("estimated ${estimateTokens(if (slot.editable) slot.content else actualContent)} token", style = MaterialTheme.typography.bodySmall)
+                }
+                onDelete?.let { delete -> item { TextButton(onClick = delete) { Text("删除 Slot") } } }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !scopeKind.needsTarget || scopeValue.isNotBlank(),
+                onClick = {
+                    onSave(
+                        slot.copy(
+                            maxTokens = maxTokens.toIntOrNull(),
+                            tokenBudget = tokenBudget.toIntOrNull(),
+                            scope = scopeKind.toScope(scopeValue),
+                            activationCondition = slot.activationCondition.copy(
+                                value = activationValue.ifBlank { null },
+                            ),
+                        )
+                    )
+                },
+            ) { Text("应用") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
+private fun NewContextSlotDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建自定义 Prompt Slot") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it.take(120) }, label = { Text("名称") })
+                OutlinedTextField(content, { content = it }, label = { Text("正文") }, minLines = 5)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onCreate(name, content) }) { Text("创建") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+private fun ContextConfiguration.updateSlot(id: String, transform: (ContextSlot) -> ContextSlot) =
+    copy(slots = slots.map { if (it.id == id) transform(it) else it })
+
+private fun ContextConfiguration.moveSlot(id: String, direction: Int): ContextConfiguration {
+    val ordered = slots.sortedBy(ContextSlot::order).toMutableList()
+    val index = ordered.indexOfFirst { it.id == id }
+    val target = (index + direction).coerceIn(0, ordered.lastIndex)
+    if (index < 0 || index == target || ordered[index].locked) return this
+    val moved = ordered.removeAt(index)
+    ordered.add(target, moved)
+    return copy(slots = ordered.mapIndexed { order, slot -> slot.copy(order = order * 10) })
+}
+
+private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings): ContextConfiguration {
+    val base = withRequiredDefaults()
+    val existing = base.slots.associateBy(ContextSlot::id)
+    val additions = buildList {
+        settings.modeInjections.forEach { injection ->
+            val id = "prompt-injection:${injection.id}"
+            if (id !in existing) add(
+                ContextSlot(
+                    id = id,
+                    name = injection.name.ifBlank { "模式注入" },
+                    enabled = injection.enabled,
+                    content = injection.content,
+                    sourceType = ContextSlotSourceType.MODE_INJECTION,
+                    role = ContextSlotRole.valueOf(injection.role.name),
+                    priority = (850 + injection.priority).coerceIn(0, 1_000),
+                    dropPriority = (850 + injection.priority).coerceIn(0, 1_000),
+                    order = 35 + injection.priority,
+                    insertionPoint = injection.position.toContextInsertionPoint(),
+                    depth = injection.injectDepth,
+                    managedBy = ContextSlotManager.MIGRATION,
+                )
+            )
+        }
+        settings.lorebooks.flatMap { lorebook -> lorebook.entries.map { lorebook to it } }.forEach { (lorebook, entry) ->
+            val id = "prompt-injection:${entry.id}"
+            if (id !in existing) add(
+                ContextSlot(
+                    id = id,
+                    name = "${lorebook.name} · ${entry.name}".trim(' ', '·'),
+                    enabled = lorebook.enabled && entry.enabled,
+                    content = entry.content,
+                    sourceType = ContextSlotSourceType.WORLDBOOK,
+                    role = ContextSlotRole.valueOf(entry.role.name),
+                    priority = (820 + entry.priority).coerceIn(0, 1_000),
+                    dropPriority = (820 + entry.priority).coerceIn(0, 1_000),
+                    order = 36 + entry.priority,
+                    insertionPoint = entry.position.toContextInsertionPoint(),
+                    depth = entry.injectDepth,
+                    managedBy = ContextSlotManager.MIGRATION,
+                )
+            )
+        }
+    }
+    return base.copy(slots = base.slots + additions)
+}
+
+private fun InjectionPosition.toContextInsertionPoint() = when (this) {
+    InjectionPosition.BEFORE_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_START
+    InjectionPosition.AFTER_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_END
+    InjectionPosition.TOP_OF_CHAT -> ContextInsertionPoint.BEFORE_RECENT
+    InjectionPosition.BOTTOM_OF_CHAT -> ContextInsertionPoint.BEFORE_CURRENT_USER
+    InjectionPosition.AT_DEPTH -> ContextInsertionPoint.BEFORE_MESSAGE_DEPTH
+}
+
+private fun ContextSlot.displayContent(settings: Settings): String = when {
+    content.isNotBlank() -> content
+    id == "core_identity" -> settings.getCurrentAssistant().systemPrompt
+    else -> ""
+}
+
+private fun ContextInsertionPoint.label(): String = when (this) {
+    ContextInsertionPoint.SYSTEM_START -> "system 开头"
+    ContextInsertionPoint.SYSTEM_END -> "system 末尾"
+    ContextInsertionPoint.DEVELOPER_EQUIVALENT -> "developer / equivalent"
+    ContextInsertionPoint.BEFORE_RECENT -> "recent conversation 前"
+    ContextInsertionPoint.AFTER_RECENT -> "recent conversation 后"
+    ContextInsertionPoint.BEFORE_CURRENT_USER -> "current user 前"
+    ContextInsertionPoint.BEFORE_MESSAGE_DEPTH -> "倒数第 N 条前"
+    ContextInsertionPoint.BEFORE_TOOL_CONTRACT -> "Tool Contract 前"
+    ContextInsertionPoint.AFTER_TOOL_CONTRACT -> "Tool Contract 后"
+    ContextInsertionPoint.BEFORE_RUNTIME -> "Runtime 前"
+    ContextInsertionPoint.AFTER_RUNTIME -> "Runtime 后"
+}
+
+private enum class SlotScopeKind(val label: String, val needsTarget: Boolean) {
+    GLOBAL("全局", false),
+    ASSISTANT("当前助手", true),
+    CONVERSATION("当前会话", true),
+    PROJECT("当前 Project", true),
+    MODE("当前模式", true),
+    PROVIDER("当前 Provider", true),
+    MODEL("当前模型", true),
+    ONCE("临时一次请求", false),
+}
+
+private fun ContextSlotScope.kind(): SlotScopeKind = when {
+    once -> SlotScopeKind.ONCE
+    conversationId != null -> SlotScopeKind.CONVERSATION
+    projectId != null -> SlotScopeKind.PROJECT
+    assistantId != null -> SlotScopeKind.ASSISTANT
+    providerId != null -> SlotScopeKind.PROVIDER
+    modelId != null -> SlotScopeKind.MODEL
+    modeId != null -> SlotScopeKind.MODE
+    else -> SlotScopeKind.GLOBAL
+}
+
+private fun ContextSlotScope.target(): String? =
+    conversationId ?: projectId ?: assistantId ?: providerId ?: modelId ?: modeId
+
+private fun SlotScopeKind.defaultTarget(settings: Settings): String? {
+    val model = settings.getCurrentChatModel()
+    return when (this) {
+        SlotScopeKind.ASSISTANT -> settings.getCurrentAssistant().id.toString()
+        SlotScopeKind.PROVIDER -> model?.findProvider(settings.providers)?.id?.toString()
+        SlotScopeKind.MODEL -> model?.modelId
+        else -> null
+    }
+}
+
+private fun SlotScopeKind.toScope(target: String): ContextSlotScope = when (this) {
+    SlotScopeKind.GLOBAL -> ContextSlotScope()
+    SlotScopeKind.ASSISTANT -> ContextSlotScope(global = false, assistantId = target)
+    SlotScopeKind.CONVERSATION -> ContextSlotScope(global = false, conversationId = target)
+    SlotScopeKind.PROJECT -> ContextSlotScope(global = false, projectId = target)
+    SlotScopeKind.MODE -> ContextSlotScope(global = false, modeId = target)
+    SlotScopeKind.PROVIDER -> ContextSlotScope(global = false, providerId = target)
+    SlotScopeKind.MODEL -> ContextSlotScope(global = false, modelId = target)
+    SlotScopeKind.ONCE -> ContextSlotScope(global = false, once = true)
+}
+
+private fun estimateTokens(content: String): Int = if (content.isBlank()) 0 else (content.length + 3) / 4

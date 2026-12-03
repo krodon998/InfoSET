@@ -45,6 +45,13 @@ internal fun CompiledContext.toSnapshots(providerMappings: Map<String, String>):
                     relevance = item.relevance,
                     providerTarget = providerMappings[item.id],
                     provenance = item.provenance.toSnapshot(),
+                    content = item.content,
+                    slotId = item.slotId,
+                    insertionPoint = item.insertionPoint?.name,
+                    mappedRole = item.mappedRole?.name,
+                    depth = item.depth,
+                    cachePolicy = item.cachePolicy.name,
+                    trimmedFromTokens = item.trimmedFromTokens,
                 )
             },
             droppedCandidates = dropped.map { candidate ->

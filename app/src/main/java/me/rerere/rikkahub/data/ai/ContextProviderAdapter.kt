@@ -27,8 +27,47 @@ object ContextProviderAdapter {
             ContextLayerKind.RECENT_RAW,
             ContextLayerKind.CURRENT_USER_MESSAGE,
         )
-        val systemItems = selected.filter { it.layer !in dialogueKinds }
-        val dialogueItems = selected.filter { it.layer in dialogueKinds }
+        val dialogueInsertionPoints = setOf(
+            ContextInsertionPoint.BEFORE_RECENT,
+            ContextInsertionPoint.AFTER_RECENT,
+            ContextInsertionPoint.BEFORE_CURRENT_USER,
+            ContextInsertionPoint.BEFORE_MESSAGE_DEPTH,
+        )
+        val injectedDialogueItems = selected.filter { it.insertionPoint in dialogueInsertionPoints }
+        val baseSystemItems = selected.filter { it.layer !in dialogueKinds && it !in injectedDialogueItems }
+        val baseOrder = selected.mapIndexed { index, item -> item.id to index * 100 }.toMap()
+        val toolOrder = selected.indexOfFirst { it.layer == ContextLayerKind.TOOL_CONTRACT }
+            .takeIf { it >= 0 }?.times(100) ?: 9_000
+        val runtimeOrder = selected.indexOfFirst { it.layer == ContextLayerKind.RUNTIME_STATE }
+            .takeIf { it >= 0 }?.times(100) ?: 10_000
+        val systemItems = baseSystemItems.sortedWith(
+            compareBy<ContextItem> { item ->
+                when (item.insertionPoint) {
+                    ContextInsertionPoint.SYSTEM_START -> -10_000
+                    ContextInsertionPoint.BEFORE_TOOL_CONTRACT -> toolOrder - 10
+                    ContextInsertionPoint.AFTER_TOOL_CONTRACT -> toolOrder + 10
+                    ContextInsertionPoint.BEFORE_RUNTIME -> runtimeOrder - 10
+                    ContextInsertionPoint.AFTER_RUNTIME -> runtimeOrder + 10
+                    ContextInsertionPoint.DEVELOPER_EQUIVALENT -> 19_000
+                    ContextInsertionPoint.SYSTEM_END -> 20_000
+                    else -> baseOrder[item.id] ?: 0
+                }
+            }.thenBy(ContextItem::insertionOrder)
+        )
+        val dialogueItems = selected.filter { it.layer in dialogueKinds }.toMutableList()
+        injectedDialogueItems.sortedBy(ContextItem::insertionOrder).forEach { item ->
+            val currentIndex = dialogueItems.indexOfFirst { it.layer == ContextLayerKind.CURRENT_USER_MESSAGE }
+                .takeIf { it >= 0 } ?: dialogueItems.size
+            val recentIndex = dialogueItems.indexOfFirst { it.layer == ContextLayerKind.RECENT_RAW }
+                .takeIf { it >= 0 } ?: currentIndex
+            val insertAt = when (item.insertionPoint) {
+                ContextInsertionPoint.BEFORE_RECENT -> recentIndex
+                ContextInsertionPoint.AFTER_RECENT, ContextInsertionPoint.BEFORE_CURRENT_USER -> currentIndex
+                ContextInsertionPoint.BEFORE_MESSAGE_DEPTH -> (dialogueItems.size - item.depth).coerceIn(0, dialogueItems.size)
+                else -> currentIndex
+            }
+            dialogueItems.add(insertAt, item)
+        }
         val systemTextItems = systemItems.mapNotNull { item ->
             item.messages
                 .flatMap(UIMessage::parts)
@@ -54,7 +93,15 @@ object ContextProviderAdapter {
         val mappings = linkedMapOf<String, String>()
         systemItems.forEach { item ->
             val targets = buildList {
-                if (systemTextItems.any { it.first.id == item.id }) add(systemTarget)
+                if (systemTextItems.any { it.first.id == item.id }) {
+                    add(
+                        if (item.mappedRole == ContextSlotRole.DEVELOPER) {
+                            "$systemTarget (developer/equivalent mapped by adapter)"
+                        } else {
+                            systemTarget
+                        }
+                    )
+                }
                 if (item.contentKind == ContextContentKind.TOOL) {
                     val toolName = item.provenance.sourceId
                     if (toolName in selectedToolNames) add("tools[$toolName]")

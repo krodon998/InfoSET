@@ -319,6 +319,76 @@ class ContextProviderAdapterTest {
         assertEquals("systemInstruction", projections[3].mappings["core"])
     }
 
+    @Test
+    fun `custom slot maps before current user and developer role is explicit`() {
+        val recent = ContextComposer.item(
+            id = "recent",
+            layer = ContextLayerKind.RECENT_RAW,
+            contentKind = ContextContentKind.RAW,
+            source = "chat",
+            selectionReason = "test",
+            provenance = ContextProvenance("chat", "recent"),
+            messages = listOf(UIMessage.user("old"), UIMessage.assistant("answer")),
+        )
+        val current = ContextComposer.item(
+            id = "current",
+            layer = ContextLayerKind.CURRENT_USER_MESSAGE,
+            contentKind = ContextContentKind.RAW,
+            source = "chat",
+            selectionReason = "test",
+            provenance = ContextProvenance("chat", "current"),
+            messages = listOf(UIMessage.user("now")),
+            required = true,
+        )
+        val beforeUser = ContextComposer.item(
+            id = "custom-before-user",
+            layer = ContextLayerKind.CUSTOM_PROMPT,
+            contentKind = ContextContentKind.RULE,
+            source = "context_slot",
+            selectionReason = "test",
+            provenance = ContextProvenance("context_slot", "slot"),
+            messages = listOf(UIMessage.system("temporary rule")),
+            insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER,
+            mappedRole = ContextSlotRole.DEVELOPER,
+        )
+        val compiled = ContextComposer.compile(
+            listOf(
+                ContextLayer(ContextLayerKind.CUSTOM_PROMPT, "slot", selectionReason = "test", items = listOf(beforeUser)),
+                ContextLayer(ContextLayerKind.RECENT_RAW, "chat", selectionReason = "test", items = listOf(recent)),
+                ContextLayer(ContextLayerKind.CURRENT_USER_MESSAGE, "chat", selectionReason = "test", items = listOf(current)),
+            ),
+            1_000,
+        )
+
+        val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
+
+        assertEquals(listOf("old", "answer", "temporary rule", "now"), projection.messages.map { it.toText() })
+        assertEquals("messages[2]", projection.mappings["custom-before-user"])
+    }
+
+    @Test
+    fun `developer equivalent maps to provider instructions with evidence label`() {
+        val developer = ContextComposer.item(
+            id = "developer",
+            layer = ContextLayerKind.CUSTOM_PROMPT,
+            contentKind = ContextContentKind.RULE,
+            source = "context_slot",
+            selectionReason = "test",
+            provenance = ContextProvenance("context_slot", "developer"),
+            messages = listOf(UIMessage.system("developer rule")),
+            insertionPoint = ContextInsertionPoint.DEVELOPER_EQUIVALENT,
+            mappedRole = ContextSlotRole.DEVELOPER,
+        )
+        val compiled = ContextComposer.compile(
+            listOf(ContextLayer(ContextLayerKind.CUSTOM_PROMPT, "slot", selectionReason = "test", items = listOf(developer))),
+            1_000,
+        )
+
+        val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
+
+        assertEquals("instructions (developer/equivalent mapped by adapter)", projection.mappings["developer"])
+    }
+
     private fun systemItem(id: String, layer: ContextLayerKind, text: String) = ContextComposer.item(
         id = id,
         layer = layer,

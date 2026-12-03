@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
 import me.rerere.rikkahub.data.ai.mcp.normalizeOfficialGitHubName
+import me.rerere.rikkahub.data.ai.normalized
 
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
@@ -122,6 +123,7 @@ internal fun Settings.withoutInvalidReferences(): Settings {
         lorebooks = settings.lorebooks.distinctBy { it.id },
         quickMessages = settings.quickMessages.distinctBy { it.id },
         infoOsSettings = settings.infoOsSettings.copy(appLocalSearchStates = appLocalSearchStates),
+        contextConfiguration = settings.contextConfiguration.normalized(),
     )
 }
 

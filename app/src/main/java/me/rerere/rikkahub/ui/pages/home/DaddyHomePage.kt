@@ -347,6 +347,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         OutlinedButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
                                             Text("模型调度")
                                         }
+                                        OutlinedButton(onClick = { navController.navigate(Screen.ContextWorkbench) }) {
+                                            Text("上下文工作台")
+                                        }
                                     }
                                     TextButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
                                         Text("Activity / 栖所")
