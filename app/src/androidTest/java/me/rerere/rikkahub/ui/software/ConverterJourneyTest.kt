@@ -594,9 +594,25 @@ class ConverterJourneyTest {
             capture("core")
             compose.onNode(axis("chat")).performClick()
             compose.onNode(hasSetTextAction()).performClick().performTextInput("Synthetic axis draft")
-            compose.waitUntil(10_000) { compose.onAllNodes(axis("home")).fetchSemanticsNodes().isEmpty() }
+            // The rail remains painted behind the IME so dismissing it cannot expose an empty strip.
+            // Its semantics still exist while the keyboard physically covers the tabs.
+            fun imeTop(): Int? {
+                var top: Int? = null
+                activity.onActivity { host ->
+                    val view = host.window.decorView
+                    val insets = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+                    val ime = androidx.core.view.WindowInsetsCompat.Type.ime()
+                    if (insets?.isVisible(ime) == true) top = view.height - insets.getInsets(ime).bottom
+                }
+                return top
+            }
+            compose.waitUntil(10_000) {
+                val top = imeTop()
+                top != null && compose.onNode(axis("home")).fetchSemanticsNode().boundsInWindow.top >= top
+            }
             capture("keyboard")
             shell("input keyevent KEYCODE_BACK")
+            compose.waitUntil(10_000) { imeTop() == null }
             awaitNode(axis("home"))
             compose.onNode(axis("memory")).performClick()
             val map = hasTestTag("memory.galaxy.overview")
