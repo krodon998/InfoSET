@@ -80,6 +80,8 @@ class SettingCatalogTest {
         val routes = mapOf(
             "infoos.appearance" to listOf(settings, display),
             "theme.amoled" to listOf(settings, display, R.string.setting_page_preferences_theme),
+            "interface.background_effect" to listOf(settings, display, R.string.setting_page_preferences_ui),
+            "interface.background_effect_type" to listOf(settings, display, R.string.setting_page_preferences_ui),
             "general.voice_listen" to listOf(settings, R.string.infoos_settings_general, R.string.setting_page_preferences_general),
             "extensions.mode_injections" to listOf(settings, R.string.infoos_settings_apps_services,
                 R.string.setting_page_extensions, R.string.extensions_page_prompts),
