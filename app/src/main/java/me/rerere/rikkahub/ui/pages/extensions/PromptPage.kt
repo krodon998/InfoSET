@@ -495,6 +495,7 @@ private fun ModeInjectionEditSheet(
                             it.toIntOrNull()?.let { d -> onEdit(injection.copy(injectDepth = d)) }
                         },
                         label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
+                        supportingText = { Text(stringResource(R.string.prompt_page_inject_depth_hint)) },
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
@@ -1100,6 +1101,7 @@ private fun RegexInjectionEditDialog(
                             it.toIntOrNull()?.let { d -> onEdit(entry.copy(injectDepth = d)) }
                         },
                         label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
+                        supportingText = { Text(stringResource(R.string.prompt_page_inject_depth_hint)) },
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )

@@ -563,7 +563,8 @@
   <string name="prompt_page_enabled">启用</string>
   <string name="prompt_page_entries_count_format">%d 条目</string>
   <string name="prompt_page_entries_format">条目（%d）</string>
-  <string name="prompt_page_inject_depth">注入深度</string>
+  <string name="prompt_page_inject_depth">倒数第几条消息</string>
+  <string name="prompt_page_inject_depth_hint">填 1 表示在最新消息前，填 2 表示在上一条消息前。</string>
   <string name="prompt_page_injection_content">注入内容</string>
   <string name="prompt_page_injection_position">注入位置</string>
   <string name="prompt_page_injection_role">注入角色</string>
@@ -576,7 +577,7 @@
   <string name="prompt_page_name">名称</string>
   <string name="prompt_page_new_keyword">新关键词</string>
   <string name="prompt_page_position_after_system">系统提示词后</string>
-  <string name="prompt_page_position_at_depth">在深度</string>
+  <string name="prompt_page_position_at_depth">在倒数第 N 条消息前</string>
   <string name="prompt_page_position_before_system">系统提示词前</string>
   <string name="prompt_page_position_bottom_of_chat">最新消息前</string>
   <string name="prompt_page_position_top_of_chat">对话开头</string>

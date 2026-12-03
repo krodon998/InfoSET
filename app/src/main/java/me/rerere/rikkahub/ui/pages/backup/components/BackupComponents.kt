@@ -49,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -60,7 +61,6 @@ import me.rerere.hugeicons.stroke.CloudDownload
 import me.rerere.hugeicons.stroke.CloudUpload
 import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.FileZip
-import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -112,10 +112,7 @@ internal fun <T> CardGroupScope.backupContentItem(
             FilterChip(
                 selected = checked,
                 onClick = { onChange(if (checked) selected - option else selected + option) },
-                label = { Text(label(option)) },
-                leadingIcon = if (checked) {
-                    { Icon(HugeIcons.Tick01, null, Modifier.size(18.dp)) }
-                } else null,
+                label = { Text(label(option), modifier = Modifier.alpha(if (checked) 1f else 0.9f)) },
             )
         }
     }

@@ -568,7 +568,8 @@
   <string name="prompt_page_enabled">Enabled</string>
   <string name="prompt_page_entries_count_format">%d entries</string>
   <string name="prompt_page_entries_format">Entries (%d)</string>
-  <string name="prompt_page_inject_depth">Inject Depth</string>
+  <string name="prompt_page_inject_depth">Message number from the end</string>
+  <string name="prompt_page_inject_depth_hint">Enter 1 for the latest message or 2 for the previous one. The prompt is inserted before that message.</string>
   <string name="prompt_page_injection_content">Injection Content</string>
   <string name="prompt_page_injection_position">Injection Position</string>
   <string name="prompt_page_injection_role">Injection Role</string>
@@ -581,7 +582,7 @@
   <string name="prompt_page_name">Name</string>
   <string name="prompt_page_new_keyword">New Keyword</string>
   <string name="prompt_page_position_after_system">After System Prompt</string>
-  <string name="prompt_page_position_at_depth">At Depth</string>
+  <string name="prompt_page_position_at_depth">Before the Nth message from the end</string>
   <string name="prompt_page_position_before_system">Before System Prompt</string>
   <string name="prompt_page_position_bottom_of_chat">Before Latest Message</string>
   <string name="prompt_page_position_top_of_chat">Top of Chat</string>

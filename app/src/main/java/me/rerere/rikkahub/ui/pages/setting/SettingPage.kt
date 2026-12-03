@@ -547,6 +547,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.NETWORK -> Screen.SettingPreferencesNetwork
         SettingDestination.ASSISTANTS -> Screen.Assistant
         SettingDestination.EXTENSIONS -> Screen.Extensions
+        SettingDestination.MODE_INJECTIONS -> Screen.Prompts
         SettingDestination.MODELS -> Screen.SettingModels
         SettingDestination.MODEL_ROUTING -> Screen.SettingModelRouting
         SettingDestination.PROVIDERS -> Screen.SettingProvider
