@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.data.db.fts
 
 import me.rerere.ai.ui.isHiddenFromTimeline
-import me.rerere.rikkahub.data.model.hideMessage
 import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
 import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
