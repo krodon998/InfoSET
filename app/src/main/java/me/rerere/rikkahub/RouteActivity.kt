@@ -67,7 +67,6 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
-import me.rerere.rikkahub.ui.pages.software.shouldSnapAxisSwitch
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.navigation3.runtime.NavKey
@@ -405,10 +404,6 @@ class RouteActivity : ComponentActivity() {
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
-        var instantAxisSwitch by remember { mutableStateOf(false) }
-        LaunchedEffect(instantAxisSwitch) {
-            if (instantAxisSwitch) instantAxisSwitch = false
-        }
         var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
         fun returnFromAxis() {
             axis = axisOrigin ?: SetAxis.HOME
@@ -1233,7 +1228,6 @@ class RouteActivity : ComponentActivity() {
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
                     SetAxisFrame(axis, primaryVisible, { target ->
-                        instantAxisSwitch = shouldSnapAxisSwitch(axis, target)
                         axisOrigin = null
                         axis = target
                     }) {
@@ -1258,8 +1252,7 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             transitionSpec = {
-                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
-                                else if (inSet) softwareTransition(back = false)
+                                if (inSet) softwareTransition(back = false)
                                 else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                                 else {
                                     slideInHorizontally { it } togetherWith
@@ -1267,14 +1260,12 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             popTransitionSpec = {
-                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
-                                else if (inSet) softwareTransition(back = true)
+                                if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                             predictivePopTransitionSpec = {
-                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
-                                else if (inSet) softwareTransition(back = true)
+                                if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
