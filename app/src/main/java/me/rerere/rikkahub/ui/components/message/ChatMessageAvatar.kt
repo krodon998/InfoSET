@@ -2,6 +2,8 @@ package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -18,48 +20,65 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.isEmptyUIMessage
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 
 @Composable
-fun ChatMessageUserAvatar(
+internal fun ChatMessageLayout(
     message: UIMessage,
-    avatar: Avatar,
-    nickname: String,
-    modifier: Modifier = Modifier,
+    assistant: Assistant?,
+    model: Model?,
+    loading: Boolean,
+    modifier: Modifier,
+    onTapAssistant: (() -> Unit)?,
+    content: @Composable () -> Unit,
 ) {
-    val settings = LocalSettings.current
-    if (message.role == MessageRole.USER && !message.parts.isEmptyUIMessage() && settings.displaySetting.showUserAvatar) {
-        Row(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = nickname.ifEmpty { stringResource(R.string.user_default_name) },
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                maxLines = 1,
-            )
-            UIAvatar(
-                name = nickname,
-                modifier = Modifier.size(28.dp),
-                value = avatar,
-                loading = false,
-            )
+    val settings = LocalSettings.current.displaySetting
+    val user = message.role == MessageRole.USER
+    val align = if (user) Alignment.End else Alignment.Start
+    val showIdentity = !message.parts.isEmptyUIMessage() || (loading && message.role == MessageRole.ASSISTANT)
+    val userAvatar: @Composable () -> Unit = {
+        if (user && showIdentity && settings.showUserAvatar) {
+            UIAvatar(name = settings.userNickname, value = settings.userAvatar, modifier = Modifier.size(28.dp), loading = false)
+        }
+    }
+    if (LocalSoftwareSurface.current) {
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+            if (showIdentity && message.role == MessageRole.ASSISTANT &&
+                (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))) {
+                ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant, portraitOnly = true)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                content()
+                if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
+                    val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName
+                    if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+            userAvatar()
+        }
+    } else {
+        Column(modifier.fillMaxWidth(), horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showIdentity) {
+                if (user) userAvatar()
+                else ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant)
+            }
+            content()
         }
     }
 }
 
 @Composable
-fun ChatMessageAssistantAvatar(
+private fun ChatMessageAssistantAvatar(
     message: UIMessage,
     loading: Boolean,
     model: Model?,
     assistant: Assistant?,
     modifier: Modifier = Modifier,
     onDoubleTap: (() -> Unit)? = null,
+    portraitOnly: Boolean = false,
 ) {
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
@@ -83,7 +102,7 @@ fun ChatMessageAssistantAvatar(
                     value = assistant.avatar,
                     loading = loading,
                 )
-                Text(
+                if (!portraitOnly) Text(
                     text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     maxLines = 1,
@@ -97,7 +116,7 @@ fun ChatMessageAssistantAvatar(
                         loading = loading
                     )
                 }
-                Row(
+                if (!portraitOnly) Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -121,6 +121,7 @@ fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
     ChatListNormal(
+        assistant = assistant,
         innerPadding = innerPadding,
         conversation = conversation,
         state = state,
@@ -177,6 +178,7 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
 
 @Composable
 private fun ChatListNormal(
+    assistant: Assistant,
     innerPadding: PaddingValues,
     conversation: Conversation,
     state: LazyListState,

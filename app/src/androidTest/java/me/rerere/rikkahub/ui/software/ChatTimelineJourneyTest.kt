@@ -47,6 +47,8 @@ import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -67,6 +69,44 @@ class ChatTimelineJourneyTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun softwareChatPlacesPortraitsBesideBubblesWithModelIconsHidden() {
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val assistant = Assistant(name = "Fixture", avatar = Avatar.Emoji("🌙"), useAssistantAvatar = true)
+        val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id).updateCurrentMessages(
+            listOf(UIMessage.user("第一句"), UIMessage.user("第二句"), UIMessage.assistant("回复")),
+        )
+        try {
+            runBlocking { store.update { it.copy(
+                assistants = it.assistants + assistant, assistantId = assistant.id,
+                displaySetting = it.displaySetting.copy(showUserAvatar = true, showModelIcon = false,
+                    showModelName = false, showAssistantBubble = true, userAvatar = Avatar.Emoji("☀️"),
+                    userNickname = "隐藏的己方名称"),
+            ) } }
+            withPrimaryChat(chat) {
+                for ((index, node) in chat.messageNodes.withIndex()) {
+                    val inRow = hasAnyAncestor(hasTestTag("chat.node.${node.id}"))
+                    val incoming = index == chat.messageNodes.lastIndex
+                    val avatar = inRow and hasText(if (incoming) "🌙" else "☀️")
+                    val bubble = inRow and hasTestTag("chat.bubble")
+                    awaitNode(avatar)
+                    val portrait = compose.onNode(avatar).fetchSemanticsNode().boundsInRoot
+                    val frame = compose.onNode(bubble).fetchSemanticsNode().boundsInRoot
+                    assertTrue(portrait.top < frame.bottom && frame.top < portrait.bottom)
+                    assertTrue(if (incoming) portrait.right <= frame.left else frame.right <= portrait.left)
+                }
+                compose.onNode(hasText("隐藏的己方名称")).assertDoesNotExist()
+                runBlocking { store.update { it.copy(displaySetting = it.displaySetting.copy(showAssistantBubble = false)) } }
+                awaitNode(hasTestTag("chat.plainText"))
+                compose.onNode(hasText("🌙")).assertIsDisplayed()
+            }
+        } finally {
+            runBlocking { store.update { it.copy(assistants = previous.assistants, assistantId = previous.assistantId,
+                displaySetting = previous.displaySetting) } }
+        }
     }
 
     @Test

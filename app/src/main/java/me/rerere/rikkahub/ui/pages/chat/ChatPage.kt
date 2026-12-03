@@ -888,13 +888,14 @@ private fun TopBar(
                     style = MaterialTheme.typography.titleMedium,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val running = processingStatus ?: if (loading) "正在输入…" else ""
+                val running = processingStatus?.takeIf { it.isNotBlank() }
+                    ?: if (loading || activeRequestModel != null) "正在生成…" else ""
                 val sharedState = listOfNotNull(
                     aireMood,
                     aireMoment?.let { "Moment · $it" },
                 ).joinToString(" · ")
                 val activeModelLabel = activeRequestModel?.let {
-                    listOf(it.modelDisplayName, it.providerName)
+                    listOf(it.modelDisplayName.ifBlank { it.modelId }, it.providerName)
                         .filter(String::isNotBlank)
                         .distinct()
                         .joinToString(" · ")

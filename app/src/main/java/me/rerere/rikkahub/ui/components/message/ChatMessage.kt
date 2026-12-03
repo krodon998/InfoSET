@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -94,7 +95,6 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.isSticker
-import me.rerere.ai.ui.isEmptyUIMessage
 import me.rerere.ai.ui.partIdAt
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.File02
@@ -184,34 +184,10 @@ fun ChatMessage(
     var reactionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ChatMessageLayout(
+        message = message, assistant = assistant, model = model, loading = loading,
+        modifier = modifier, onTapAssistant = onTapAssistant,
     ) {
-        if (!message.parts.isEmptyUIMessage()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                ChatMessageAssistantAvatar(
-                    message = message,
-                    model = model,
-                    assistant = assistant,
-                    loading = loading,
-                    onDoubleTap = onTapAssistant,
-                    modifier = Modifier.weight(1f)
-                )
-                ChatMessageUserAvatar(
-                    message = message,
-                    avatar = settings.userAvatar,
-                    nickname = settings.userNickname,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
             LocalWorkspaceId provides assistant?.workspaceId?.toString(),
@@ -798,12 +774,13 @@ private fun ChatMessageBubble(
     val paper = LocalSoftwareSurface.current
     val user = role == MessageRole.USER
     val corner = lerp(restingBubbleCorner(), if (paper) 6.dp else BubblePressedCorner, pressProgress)
-    val shape = if (paper && !user && !forkAnchor) RectangleShape else chatBubbleShape(role, corner)
+    val showBubble = user || forkAnchor || LocalSettings.current.displaySetting.showAssistantBubble
+    val shape = if (showBubble) chatBubbleShape(role, corner) else RectangleShape
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {
-        !paper -> color
-        user || forkAnchor -> branchBubbleFill(role, color.alpha)
-        else -> Color.Transparent
+        !showBubble -> Color.Transparent
+        paper -> branchBubbleFill(role, color.alpha)
+        else -> color
     }
     Box(
         modifier = modifier
@@ -842,9 +819,10 @@ private fun ChatMessageBubble(
                 },
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
+            .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
             .clipDrawing(shape)
             .background(fill)
-            .then(if (paper && (user || forkAnchor)) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
+            .then(if (paper && showBubble) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
             .then(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {
                     Modifier.combinedClickable(
@@ -859,7 +837,7 @@ private fun ChatMessageBubble(
                 },
             )
             // MarkdownBlock 自带 4dp 的水平内边距
-            .padding(horizontal = if (paper && !user) 0.dp else 10.dp, vertical = if (paper) 6.dp else 10.dp),
+            .padding(horizontal = if (showBubble) 10.dp else 0.dp, vertical = if (paper) 6.dp else 10.dp),
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
     }
