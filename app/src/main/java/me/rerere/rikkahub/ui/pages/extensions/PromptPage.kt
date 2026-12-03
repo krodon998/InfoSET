@@ -131,9 +131,11 @@ private enum class PromptTab(
 }
 
 @Composable
-fun PromptPage(vm: PromptVM = koinViewModel()) {
+fun PromptPage(vm: PromptVM = koinViewModel(), openLorebooks: Boolean = false) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val pagerState = rememberPagerState { PromptTab.entries.size }
+    val pagerState = rememberPagerState(
+        initialPage = if (openLorebooks) PromptTab.LOREBOOKS.ordinal else PromptTab.MODE_INJECTIONS.ordinal,
+    ) { PromptTab.entries.size }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(

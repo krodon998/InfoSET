@@ -1080,6 +1080,10 @@ class RouteActivity : ComponentActivity() {
                                 PromptPage()
                             }
 
+                            entry<Screen.Lorebooks> {
+                                PromptPage(openLorebooks = true)
+                            }
+
                             entry<Screen.Skills> {
                                 SkillsPage()
                             }
@@ -1479,6 +1483,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Prompts : Screen
+
+    @Serializable
+    data object Lorebooks : Screen
 
     @Serializable
     data object Skills : Screen

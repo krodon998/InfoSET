@@ -33,8 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
-import me.rerere.rikkahub.ui.components.ai.LorebooksContent
-import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
+import me.rerere.rikkahub.ui.components.ai.PromptInjectionsContent
 import me.rerere.rikkahub.ui.components.ai.QuickMessagesContent
 import me.rerere.rikkahub.ui.components.ai.SkillsContent
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -53,7 +52,9 @@ fun AssistantExtensionsPage(id: String) {
     val skills by vm.skills.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val tabs = remember { listOf(AssistantStyleTab) + ExtensionTab.entries }
+    val tabs = remember {
+        listOf(AssistantStyleTab, ExtensionTab.QUICK_MESSAGES, AssistantPromptsTab, ExtensionTab.SKILLS)
+    }
     val pagerState = rememberPagerState { tabs.size }
     val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
@@ -121,53 +122,24 @@ fun AssistantExtensionsPage(id: String) {
                         }
                     }
 
-                    ExtensionTab.MODE_INJECTIONS -> {
-                        if (settings.modeInjections.isEmpty()) {
-                            ExtensionEmptyState(
-                                message = stringResource(R.string.assistant_extensions_page_empty_mode_injections),
-                                buttonText = stringResource(R.string.assistant_extensions_page_goto_prompts),
-                                onAction = { navController.navigate(Screen.Prompts) },
-                                icon = ExtensionTab.MODE_INJECTIONS.icon,
-                            )
-                        } else {
-                            ModeInjectionsContent(
-                                contentPadding = listPadding,
-                                colors = listColors,
-                                modeInjections = settings.modeInjections,
-                                selectedIds = assistant.modeInjectionIds,
-                                onToggle = { injId, checked ->
-                                    val newIds = if (checked) assistant.modeInjectionIds + injId
-                                    else assistant.modeInjectionIds - injId
-                                    vm.update(assistant.copy(modeInjectionIds = newIds))
-                                },
-                                onManage = { navController.navigate(Screen.Prompts) },
-                            )
-                        }
-                    }
-
-                    ExtensionTab.LOREBOOKS -> {
-                        if (settings.lorebooks.isEmpty()) {
-                            ExtensionEmptyState(
-                                message = stringResource(R.string.assistant_extensions_page_empty_lorebooks),
-                                buttonText = stringResource(R.string.assistant_extensions_page_goto_prompts),
-                                onAction = { navController.navigate(Screen.Prompts) },
-                                icon = ExtensionTab.LOREBOOKS.icon,
-                            )
-                        } else {
-                            LorebooksContent(
-                                contentPadding = listPadding,
-                                colors = listColors,
-                                lorebooks = settings.lorebooks,
-                                selectedIds = assistant.lorebookIds,
-                                onToggle = { injId, checked ->
-                                    val newIds = if (checked) assistant.lorebookIds + injId
-                                    else assistant.lorebookIds - injId
-                                    vm.update(assistant.copy(lorebookIds = newIds))
-                                },
-                                onManage = { navController.navigate(Screen.Prompts) },
-                            )
-                        }
-                    }
+                    AssistantPromptsTab -> PromptInjectionsContent(
+                        modeInjections = settings.modeInjections,
+                        selectedModeIds = assistant.modeInjectionIds,
+                        onToggleMode = { id, checked ->
+                            val ids = if (checked) assistant.modeInjectionIds + id else assistant.modeInjectionIds - id
+                            vm.update(assistant.copy(modeInjectionIds = ids))
+                        },
+                        onManageModes = { navController.navigate(Screen.Prompts) },
+                        lorebooks = settings.lorebooks,
+                        selectedLorebookIds = assistant.lorebookIds,
+                        onToggleLorebook = { id, checked ->
+                            val ids = if (checked) assistant.lorebookIds + id else assistant.lorebookIds - id
+                            vm.update(assistant.copy(lorebookIds = ids))
+                        },
+                        onManageLorebooks = { navController.navigate(Screen.Lorebooks) },
+                        contentPadding = listPadding,
+                        colors = listColors,
+                    )
 
                     ExtensionTab.SKILLS -> {
                         if (skills.isEmpty()) {
@@ -196,6 +168,11 @@ fun AssistantExtensionsPage(id: String) {
             }
         }
     }
+}
+
+private object AssistantPromptsTab : PagerTab {
+    override val icon = ExtensionTab.MODE_INJECTIONS.icon
+    override val label: String @Composable get() = stringResource(R.string.prompt_page_title)
 }
 
 private object AssistantStyleTab : PagerTab {

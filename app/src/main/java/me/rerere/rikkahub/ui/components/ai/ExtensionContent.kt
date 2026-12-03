@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -60,15 +62,7 @@ fun ModeInjectionsContent(
         contentPadding = contentPadding,
         onManage = onManage,
     ) { injection, shapes ->
-        ExtensionListItem(
-            title = injection.name.ifBlank { stringResource(R.string.extension_content_unnamed) },
-            checked = injection.isActiveFor(selectedIds),
-            enabled = injection.enabled,
-            description = if (injection.enabled) "" else stringResource(R.string.mode_rule_disabled_hint),
-            onCheckedChange = { checked -> onToggle(injection.id, checked) },
-            shapes = shapes,
-            colors = colors,
-        )
+        ModeInjectionRow(injection, selectedIds, onToggle, shapes, colors)
     }
 }
 
@@ -88,15 +82,94 @@ fun LorebooksContent(
         contentPadding = contentPadding,
         onManage = onManage,
     ) { lorebook, shapes ->
-        ExtensionListItem(
-            title = lorebook.name.ifBlank { stringResource(R.string.extension_content_unnamed_lorebook) },
-            description = lorebook.description,
-            checked = selectedIds.contains(lorebook.id),
-            onCheckedChange = { checked -> onToggle(lorebook.id, checked) },
-            shapes = shapes,
-            colors = colors,
-        )
+        LorebookRow(lorebook, selectedIds, onToggle, shapes, colors)
     }
+}
+
+@Composable
+internal fun PromptInjectionsContent(
+    modeInjections: List<PromptInjection.ModeInjection>,
+    selectedModeIds: Set<Uuid>,
+    onToggleMode: (Uuid, Boolean) -> Unit,
+    onManageModes: () -> Unit,
+    lorebooks: List<Lorebook>,
+    selectedLorebookIds: Set<Uuid>,
+    onToggleLorebook: (Uuid, Boolean) -> Unit,
+    onManageLorebooks: () -> Unit,
+    contentPadding: PaddingValues,
+    colors: ListItemColors,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+    ) {
+        item(key = "modes") {
+            PromptSectionHeader(stringResource(R.string.prompt_page_mode_injection_tab), onManageModes)
+        }
+        if (modeInjections.isEmpty()) {
+            item { Text(stringResource(R.string.assistant_extensions_page_empty_mode_injections)) }
+        }
+        itemsIndexed(modeInjections, key = { _, mode -> "mode-${mode.id}" }) { index, mode ->
+            val shapes = ListItemDefaults.segmentedShapes(index = index, count = modeInjections.size)
+            ModeInjectionRow(mode, selectedModeIds, onToggleMode, shapes, colors)
+        }
+        item(key = "lorebooks") {
+            PromptSectionHeader(stringResource(R.string.prompt_page_lorebook_tab), onManageLorebooks)
+        }
+        if (lorebooks.isEmpty()) {
+            item { Text(stringResource(R.string.assistant_extensions_page_empty_lorebooks)) }
+        }
+        itemsIndexed(lorebooks, key = { _, book -> "book-${book.id}" }) { index, book ->
+            val shapes = ListItemDefaults.segmentedShapes(index = index, count = lorebooks.size)
+            LorebookRow(book, selectedLorebookIds, onToggleLorebook, shapes, colors)
+        }
+    }
+}
+
+@Composable
+private fun PromptSectionHeader(title: String, onManage: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = onManage) { Text(stringResource(R.string.extension_content_manage)) }
+    }
+}
+
+@Composable
+private fun ModeInjectionRow(
+    injection: PromptInjection.ModeInjection,
+    selectedIds: Set<Uuid>,
+    onToggle: (Uuid, Boolean) -> Unit,
+    shapes: ListItemShapes,
+    colors: ListItemColors,
+) {
+    ExtensionListItem(
+        title = injection.name.ifBlank { stringResource(R.string.extension_content_unnamed) },
+        checked = injection.isActiveFor(selectedIds),
+        enabled = injection.enabled,
+        description = if (injection.enabled) "" else stringResource(R.string.mode_rule_disabled_hint),
+        onCheckedChange = { checked -> onToggle(injection.id, checked) },
+        shapes = shapes,
+        colors = colors,
+    )
+}
+
+@Composable
+private fun LorebookRow(
+    lorebook: Lorebook,
+    selectedIds: Set<Uuid>,
+    onToggle: (Uuid, Boolean) -> Unit,
+    shapes: ListItemShapes,
+    colors: ListItemColors,
+) {
+    ExtensionListItem(
+        title = lorebook.name.ifBlank { stringResource(R.string.extension_content_unnamed_lorebook) },
+        description = lorebook.description,
+        checked = selectedIds.contains(lorebook.id),
+        onCheckedChange = { checked -> onToggle(lorebook.id, checked) },
+        shapes = shapes,
+        colors = colors,
+    )
 }
 
 @Composable
