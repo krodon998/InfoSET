@@ -46,7 +46,11 @@ data class OpeningPreferences(
     val environment: OpeningEnvironment = OpeningEnvironment.AFTER_RAIN_DAY,
     val environmentMode: OpeningMode = OpeningMode.RANDOM,
     val displayFrequency: OpeningDisplayFrequency = OpeningDisplayFrequency.EVERY_TIME,
+    val directMode: OpeningDestination? = null,
 )
+
+@Serializable
+enum class OpeningDestination { SOFTWARE, OS, WORLD }
 
 @Serializable
 enum class OpeningDisplayFrequency { EVERY_TIME, DAILY_FIRST, NEVER }
@@ -68,6 +72,7 @@ private data class OpeningPreferencesWire(
     val weather: OpeningChoice = OpeningChoice("after_rain"),
     val timeOfDay: String? = null,
     val displayFrequency: OpeningDisplayFrequency = OpeningDisplayFrequency.EVERY_TIME,
+    val directMode: OpeningDestination? = null,
     // Older archives included an independently selected desk detail. Read and discard it.
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -81,7 +86,8 @@ object OpeningPreferencesSerializer : KSerializer<OpeningPreferences> {
     override fun deserialize(decoder: Decoder): OpeningPreferences {
         val value = decoder.decodeSerializableValue(wire)
         val environment = OpeningEnvironment.fromStorage(value.weather.id, value.timeOfDay, OpeningEnvironment.AFTER_RAIN_DAY)
-        return OpeningPreferences(value.scene, environment, value.weather.mode, value.displayFrequency)
+        val destination = value.directMode ?: OpeningDestination.SOFTWARE.takeIf { value.displayFrequency == OpeningDisplayFrequency.NEVER }
+        return OpeningPreferences(value.scene, environment, value.weather.mode, value.displayFrequency, destination)
     }
 
     override fun serialize(encoder: Encoder, value: OpeningPreferences) {
@@ -90,6 +96,7 @@ object OpeningPreferencesSerializer : KSerializer<OpeningPreferences> {
             OpeningChoice(value.environment.weather, value.environmentMode),
             value.environment.timeOfDay,
             value.displayFrequency,
+            value.directMode,
         ))
     }
 }

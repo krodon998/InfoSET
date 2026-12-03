@@ -297,7 +297,10 @@ fun ChatMessage(
     }
 }
 
-private val quickReactionEmoji = listOf("💙", "🥺", "😘", "😳", "🤔", "😡", "🏳️")
+internal val quickReactionEmoji = listOf(
+    "💙", "🥺", "😭", "😳", "🏳️",
+    "😋", "😡", "☑️", "🚫",
+)
 
 @Composable
 private fun MessageReactionRow(
@@ -375,14 +378,15 @@ private fun MessageReactionPicker(
             if (allEmoji) {
                 me.rerere.rikkahub.ui.components.ui.EmojiPicker(onEmojiSelected = { onSelect(it.emoji) })
             } else FlowRow(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                maxItemsInEachRow = 5,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 quickReactionEmoji.forEach { emoji ->
                     Surface(
                         onClick = { onSelect(emoji) },
-                        modifier = Modifier.size(52.dp),
+                        modifier = Modifier.weight(1f).height(52.dp),
                         shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
                         color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
                         border = if (software) androidx.compose.foundation.BorderStroke(1.dp, infoset.lineFaint) else null,
@@ -394,7 +398,7 @@ private fun MessageReactionPicker(
                 }
                 Surface(
                     onClick = { allEmoji = true },
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier.weight(1f).height(52.dp),
                     shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
                     color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
                     border = androidx.compose.foundation.BorderStroke(

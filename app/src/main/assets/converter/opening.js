@@ -1872,7 +1872,14 @@ async function loadGift() {
     stage = next;
     ConverterWorld.resize(stage, W, H, D);
     start = performance.now();
-    phase = "birth";
+    if (params.get("entry") === "world") {
+      route = "face";
+      phase = "landing";
+      start -= ConverterWorld.settledTime * 1000;
+      announce.textContent = "设定世界，长按返回";
+    } else {
+      phase = "birth";
+    }
     wake();
   } catch (error) {
     if (id !== loadId) return;

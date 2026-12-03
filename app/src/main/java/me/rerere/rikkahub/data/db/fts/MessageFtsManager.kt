@@ -26,6 +26,7 @@ data class MessageSearchResult(
     val branchIndex: Int = 0,
     val branchCount: Int = 1,
     val selectedBranch: Boolean = true,
+    val assistantId: String? = null,
 )
 
 enum class MessageSearchSort(val orderBy: String) {
@@ -179,7 +180,7 @@ class MessageFtsManager(private val database: AppDatabase) {
             SELECT message_fts.node_id, message_fts.message_id, message_fts.conversation_id,
                    conversation.title, conversation.update_at,
                    simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet,
-                   node.messages, node.select_index
+                   node.messages, node.select_index, conversation.assistant_id
             FROM message_fts
             JOIN conversationentity AS conversation ON conversation.id = message_fts.conversation_id
             LEFT JOIN message_node AS node ON node.id = message_fts.node_id
@@ -204,6 +205,7 @@ class MessageFtsManager(private val database: AppDatabase) {
                         messageId = messageId,
                         conversationId = it.getString(2),
                         title = it.getString(3),
+                        assistantId = it.getString(8),
                         updateAt = Instant.ofEpochMilli(it.getLong(4)),
                         snippet = it.getString(5),
                         branchIndex = branchIndex,

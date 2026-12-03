@@ -36,6 +36,7 @@ import org.junit.runners.Suite
     DaddyHomeDAOTest::class,
     me.rerere.rikkahub.data.vault.ProtectedReaderSurfaceTest::class,
     me.rerere.rikkahub.data.vault.VaultActorSessionTest::class,
+    me.rerere.rikkahub.data.runtime.RuntimeFactStoreSchemaTest::class,
     Migration_34_37_Test::class,
     Migration_38_39_Test::class,
     Migration_39_40_Test::class,

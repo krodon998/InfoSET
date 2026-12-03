@@ -38,6 +38,7 @@ data class ArchiveBrowseResult(
     val provenance: ArchiveProvenance,
     val target: ArchiveMessageTarget,
     val displayTime: String,
+    val assistantId: String,
 )
 
 private val URL_REGEX = Regex("""https?://[^\s<>()\[\]{}]+""", RegexOption.IGNORE_CASE)
@@ -198,6 +199,7 @@ private fun UIMessage.result(
     messageId = id.toString(),
     partId = partId,
     title = conversation.title,
+    assistantId = conversation.assistantId.toString(),
     createdAt = createdAt,
     preview = preview,
     branchIndex = branchIndex,

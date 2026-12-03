@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -8,6 +11,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
@@ -65,26 +69,47 @@ internal enum class SetAxis(val label: String) {
     HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("栖所"), ARMILLARY("万象")
 }
 
-internal fun shouldSnapAxisSwitch(from: SetAxis, to: SetAxis): Boolean =
-    from == SetAxis.CHAT || to == SetAxis.CHAT
+internal enum class SetAxisMotion { NONE, RESELECT, SWITCH }
+
+internal fun setAxisMotion(from: SetAxis, to: SetAxis, reducedMotion: Boolean): SetAxisMotion = when {
+    reducedMotion -> SetAxisMotion.NONE
+    from == to -> SetAxisMotion.RESELECT
+    else -> SetAxisMotion.SWITCH
+}
 
 @Composable
 internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis) -> Unit, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 980.dp
-        if (primary && !wide && selected == SetAxis.CHAT) {
-            // The composer and the tab rail share one bottom inset throughout the IME animation.
-            val railInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = 68.dp))
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(railInsets))) { content() }
-            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-                Box(Modifier.align(Alignment.BottomCenter)) { SoftwareVisualHost { AxisRail(selected, select, wide = false) } }
+        val bottomRail = primary && !wide
+        val chatRail = bottomRail && selected == SetAxis.CHAT
+        val primaryFraction by animateFloatAsState(
+            if (primary) 1f else 0f,
+            if (systemReducedMotion()) snap() else tween(InfosetMotion.SHORT,
+                delayMillis = if (primary) 0 else InfosetMotion.SHORT / 2, easing = InfosetMotion.Std),
+            label = "SET navigation chrome",
+        )
+        val density = LocalDensity.current
+        val railHeight = 68.dp + with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val railClick: (SetAxis) -> Unit = { if (primary) select(it) }
+        Row(Modifier.fillMaxSize()) {
+            if (wide && primaryFraction > 0f) {
+                Box(Modifier.width(128.dp * primaryFraction).clipToBounds()) {
+                    SoftwareVisualHost { AxisRail(selected, railClick, wide = true) }
+                }
             }
-        } else {
-            Row(Modifier.fillMaxSize()) {
-                if (wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = true) }
-                Column(Modifier.weight(1f)) {
-                    Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-                    if (!wide && primary) SoftwareVisualHost { AxisRail(selected, select, wide = false) }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                val inset = if (!wide && primaryFraction > 0f) {
+                    val rail = WindowInsets(bottom = railHeight * primaryFraction)
+                    Modifier.windowInsetsPadding(if (chatRail) WindowInsets.ime.union(rail) else rail)
+                } else Modifier
+                // Keep the same NavDisplay and rail across tab changes so both can animate.
+                Box(Modifier.fillMaxSize().then(inset)) { content() }
+                if (!wide && primaryFraction > 0f && (!chatRail || WindowInsets.ime.getBottom(density) == 0)) {
+                    Box(Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                        translationY = size.height * (1f - primaryFraction)
+                        alpha = primaryFraction
+                    }) { SoftwareVisualHost { AxisRail(selected, railClick, wide = false) } }
                 }
             }
         }
@@ -94,11 +119,21 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
 @Composable
 private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean) {
     val palette = Infoset.palette
-    var previous by remember { mutableStateOf(selected) }
-    val instantChatSwitch = shouldSnapAxisSwitch(previous, selected)
-    LaunchedEffect(selected) { previous = selected }
+    val reducedMotion = Infoset.env.reducedMotion
+    val scope = rememberCoroutineScope()
+    val selectionPulse = remember { Animatable(1f) }
+    fun selectWithMotion(tab: SetAxis) {
+        if (setAxisMotion(selected, tab, reducedMotion) == SetAxisMotion.RESELECT) {
+            scope.launch {
+                selectionPulse.snapTo(1f)
+                selectionPulse.animateTo(1.45f, tween(120))
+                selectionPulse.animateTo(1f, spring(dampingRatio = .68f, stiffness = 260f))
+            }
+        }
+        select(tab)
+    }
     val at by animateFloatAsState(selected.ordinal.toFloat(),
-        if (Infoset.env.reducedMotion || instantChatSwitch) snap() else spring(dampingRatio = .75f, stiffness = 120f),
+        if (reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
         label = "SET navigation axis")
     val frame = if (wide) Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().statusBarsPadding()
         else Modifier.fillMaxWidth().navigationBarsPadding()
@@ -118,7 +153,7 @@ private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean
                     drawLine(palette.line2, Offset(center.x, y), Offset(center.x + 10.dp.toPx(), y))
                 }
             } else drawLine(palette.line, Offset(0f, center.y), Offset(size.width, center.y), 1.dp.toPx())
-            val halo = 14.dp.toPx()
+            val halo = 14.dp.toPx() * selectionPulse.value
             drawCircle(Brush.radialGradient(listOf(palette.accent.copy(alpha = .35f),
                 palette.accent.copy(alpha = 0f)), center, halo), halo, center)
             drawCircle(palette.accent.copy(alpha = .10f), 8.5.dp.toPx(), center)
@@ -127,9 +162,9 @@ private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean
             drawCircle(palette.accent, 2.dp.toPx(), center)
         }.selectableGroup()
         if (wide) Column(rail.fillMaxSize().padding(top = top)) {
-            SetAxis.entries.forEach { AxisItem(it, selected, select, Modifier.fillMaxWidth().height(step), true) }
+            SetAxis.entries.forEach { AxisItem(it, selected, ::selectWithMotion, Modifier.fillMaxWidth().height(step), true) }
         } else Row(rail.fillMaxWidth()) {
-            SetAxis.entries.forEach { AxisItem(it, selected, select, Modifier.weight(1f).height(step), false) }
+            SetAxis.entries.forEach { AxisItem(it, selected, ::selectWithMotion, Modifier.weight(1f).height(step), false) }
         }
     }
 }

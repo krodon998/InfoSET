@@ -36,6 +36,8 @@ private val frequencyLabels = mapOf(
     OpeningDisplayFrequency.DAILY_FIRST to "每天首次",
     OpeningDisplayFrequency.NEVER to "永不",
 )
+private val destinations = mapOf(OpeningDestination.SOFTWARE to "软件 · 此间", OpeningDestination.OS to "InfoOS · 锁屏",
+    OpeningDestination.WORLD to "游戏 · 设定世界")
 
 @Composable
 internal fun OpeningSceneSettings(
@@ -46,6 +48,7 @@ internal fun OpeningSceneSettings(
     var preview by remember { mutableStateOf<OpeningSceneConfig?>(null) }
     var editingFrequency by remember { mutableStateOf(false) }
     var confirmNever by remember { mutableStateOf(false) }
+    var editingDestination by remember { mutableStateOf(false) }
     Column {
         val catalog = resolver.catalog
         val selected = catalog.preferred(prefs.scene.id)
@@ -72,6 +75,9 @@ internal fun OpeningSceneSettings(
                 supportingContent = { Text("控制转换器开屏的出现频率") },
                 trailingContent = { Text(frequencyLabels.getValue(prefs.displayFrequency)) },
             )
+            item(onClick = { editingDestination = true }, headlineContent = { Text("直达模式") },
+                supportingContent = { Text("跳过开屏时进入") },
+                trailingContent = { Text(destinations[prefs.directMode] ?: "选择模式") })
         }
         CardGroup { item(onClick = { preview = resolver.resolve(prefs) }, headlineContent = { Text("预览开屏") }) }
     }
@@ -81,28 +87,17 @@ internal fun OpeningSceneSettings(
             options = frequencyLabels,
             selected = prefs.displayFrequency,
             select = { frequency ->
-                if (frequency == OpeningDisplayFrequency.NEVER) confirmNever = true
+                if (frequency == OpeningDisplayFrequency.NEVER && prefs.directMode == null) confirmNever = true
                 else update { it.copy(displayFrequency = frequency) }
             },
             dismiss = { editingFrequency = false },
         )
     }
-    if (confirmNever) {
-        AlertDialog(
-            onDismissRequest = { confirmNever = false },
-            title = { Text("永不观看开屏") },
-            text = { Text("跳过三种模式的开屏选择后，需要固定一个直达入口。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    update { it.copy(displayFrequency = OpeningDisplayFrequency.NEVER) }
-                    confirmNever = false
-                    editingFrequency = false
-                }) { Text("直接打开 SET") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmNever = false }) { Text("取消") }
-            },
-        )
+    if (confirmNever || editingDestination) {
+        OpeningPicker("直达模式", destinations, prefs.directMode, { target ->
+            val bindNever = confirmNever
+            update { it.copy(directMode = target, displayFrequency = if (bindNever) OpeningDisplayFrequency.NEVER else it.displayFrequency) }
+        }) { confirmNever = false; editingDestination = false }
     }
     preview?.let { result ->
         Dialog(onDismissRequest = { preview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -161,7 +156,7 @@ private fun OpeningSceneMode(mode: OpeningMode, select: (OpeningMode) -> Unit) {
 }
 
 @Composable
-private fun <T> OpeningPicker(title: String, options: Map<T, String>, selected: T, select: (T) -> Unit, dismiss: () -> Unit) {
+private fun <T> OpeningPicker(title: String, options: Map<T, String>, selected: T?, select: (T) -> Unit, dismiss: () -> Unit) {
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
             items(options.keys.toList()) { value ->
