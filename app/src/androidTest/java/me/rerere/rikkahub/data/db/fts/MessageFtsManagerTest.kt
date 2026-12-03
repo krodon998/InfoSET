@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
 import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
 import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
 import me.rerere.rikkahub.data.datastore.Settings
@@ -440,6 +441,20 @@ class MessageFtsManagerTest {
         val stored = requireNotNull(repository.getConversationById(Uuid.parse(first.getValue("conversationId").jsonPrimitive.content)))
         assertEquals((1L..1000L).toList(), stored.currentMessages.map { it.archiveOrigin?.sourceOrder })
         assertTrue(stored.currentMessages.all { it.archiveOrigin?.sourceTimePrecision == ArchiveTimePrecision.WINDOW_ANCHOR })
+        fts.deleteConversation(stored.id.toString())
+        assertTrue(fts.search("synthetic").isEmpty())
+        val rebuild = archiveRebuildSearchTool(assistant, repository, home)
+        assertTrue(runCatching { invoke(rebuild, lookup) }.isFailure)
+        home.grant(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
+        val other = archiveRebuildSearchTool(Assistant(id = Uuid.random()), repository, home)
+        assertTrue(runCatching { invoke(other, lookup) }.isFailure)
+        val result = invoke(rebuild, lookup)
+        val audited = invoke(receipt, result)
+        assertEquals("archive_rebuild_search", audited.getValue("action").jsonPrimitive.content)
+        assertEquals(stored.id.toString(), audited.getValue("conversationId").jsonPrimitive.content)
+        assertTrue(fts.search("synthetic").isNotEmpty())
+        assertEquals(stored.messageNodes, repository.getConversationById(stored.id)?.messageNodes)
+        assertRowidTableMatches()
     }
 
     private fun archiveConversation(

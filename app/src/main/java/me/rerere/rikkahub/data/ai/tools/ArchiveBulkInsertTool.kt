@@ -94,11 +94,11 @@ internal fun archiveImportReceiptTool(
                     put("rollbackInputState", archive.inspectArchiveRollback(assistant.id, id))
                 }
                 put("action", receipt.action)
-                if (receipt.action in setOf("archive_bulk_insert", "archive_bulk_patch", "archive_undo_patch")) put("conversationId", receipt.targetRef)
+                if (receipt.action in setOf("archive_rebuild_search", "archive_bulk_insert", "archive_bulk_patch", "archive_undo_patch")) put("conversationId", receipt.targetRef)
                 else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                receipt.detail?.let { put(if (receipt.action.endsWith("patch")) "detail" else "counts", it) }
+                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search") "detail" else "counts", it) }
             }
         }.toString()))
     } },
@@ -167,6 +167,26 @@ internal fun archiveRollbackTool(
             put("batchId", batchId)
             put("restored", restore)
         }.toString()))
+    } },
+)
+
+internal fun archiveRebuildSearchTool(
+    assistant: Assistant, archive: ConversationRepository, home: DaddyHomeRepository,
+) = Tool(
+    name = "archive_rebuild_search",
+    description = "Rebuild the full-text search index of one imported window from its stored messages. Pass its original import operationId.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            put("operationId", buildJsonObject { put("type", "string") })
+        }, required = listOf("operationId"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_READ)
+        home.requireCapability(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
+        val batch = args.jsonObject.getValue("operationId").jsonPrimitive.content
+        val operation = archive.rebuildArchiveSearch(assistant.id, batch)
+        listOf(UIMessagePart.Text(buildJsonObject { put("operationId", operation) }.toString()))
     } },
 )
 

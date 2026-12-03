@@ -499,6 +499,22 @@ class ConversationRepository(
         }
     }
 
+    internal suspend fun rebuildArchiveSearch(owner: Uuid, batch: String): String = database.withTransaction {
+        val receipt = requireNotNull(archiveImportReceipt(owner, batch))
+        require(receipt.action == "archive_bulk_insert")
+        val window = requireNotNull(getConversationById(Uuid.parse(requireNotNull(receipt.targetRef))))
+        require(window.assistantId == owner)
+        messageFtsManager.rebuildConversation(window)
+        val operation = java.util.UUID.randomUUID().toString()
+        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operation, actorId = DADDY_ACTOR_ID, action = "archive_rebuild_search",
+            capability = DaddyCapability.ARCHIVE_EDIT_VERSIONED.name, executionSource = "CHAT_TOOL",
+            sourceRef = owner.toString(), targetRef = window.id.toString(), result = "SUCCEEDED",
+            detail = "reference=$batch", occurredAt = System.currentTimeMillis(),
+        ))
+        operation
+    }
+
     internal suspend fun changeArchivePatch(
         owner: Uuid, windowId: Uuid, reference: String, changes: List<ArchiveMessagePatch>?,
         snapshots: ArchiveSnapshotStore,

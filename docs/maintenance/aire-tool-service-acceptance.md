@@ -6,7 +6,9 @@
 
 [#437 设备日志](https://github.com/krodon998/InfoSET/actions/runs/47179606322/job/144521527799)记录 93/93 通过，包括真实 Tool.execute 写入 1000 条合成消息、重试去重、读写授权、窗口时间锚点。该轮 model-picker、github-mcp 两组失败。当前 archive_batch_rollback 接入叙说，操作回执和 FTS 随 Room 事务提交。恢复使用本机加密批次快照，窗口布局变化时报告冲突。[#438 设备验证](https://github.com/krodon998/InfoSET/actions/runs/47194252608/job/144573149427)已通过批次回滚、重复执行、数据库重开、恢复和 FTS 断言。
 
-本批新增 archive_bulk_patch。按导入回执与来源消息 ID 批量纠正文本、来源、时间、顺序及来源元数据，写入前保存本机加密快照。可凭修改回执撤销；后续编辑或窗口顺序冲突时保留现状。整批原子性与撤销新增设备断言，结果待 CI。跨窗口重新映射、合并与拆分批次仍待补。
+本批新增 archive_bulk_patch。按导入回执与来源消息 ID 批量纠正文本、来源、时间、顺序及来源元数据，写入前保存本机加密快照。可凭修改回执撤销；后续编辑或窗口顺序冲突时保留现状。[#439 设备日志](https://github.com/krodon998/InfoSET/actions/runs/47206901040/job/144618278238) 记录 93/93 通过，覆盖修订整批原子性和重开后撤销。该轮 archive-search 与 moment-chat 另两组失败。跨窗口重新映射、合并与拆分批次仍待补。
+
+新增 archive_rebuild_search：凭原导入回执从该助手的窗口原文重建全文索引，复用 MessageFtsManager，审计与索引同事务。合成数据 Tool.execute 用例新增拒绝越权、索引恢复、原文不变、回执查询与 rowid 表一致性断言，待本批 CI。
 
 | 项 | 验收目标 | 证据与缺口 |
 |---|---|---|

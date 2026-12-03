@@ -152,6 +152,14 @@ class MessageFtsManager(private val database: AppDatabase) {
         db.execSQL("DELETE FROM $MESSAGE_FTS_PENDING_TABLE WHERE conversation_id = ?", arrayOf(conversationId))
     }
 
+    suspend fun rebuildConversation(conversation: Conversation) = database.withTransaction {
+        val id = conversation.id.toString()
+        // A damaged rowid map cannot be used to locate every stale FTS row.
+        db.execSQL("DELETE FROM message_fts WHERE conversation_id = ?", arrayOf(id))
+        db.execSQL("DELETE FROM message_fts_rowid WHERE conversation_id = ?", arrayOf(id))
+        indexConversation(conversation)
+    }
+
     suspend fun scheduleRebuild() = database.withTransaction { resetMessageIndex(db) }
 
     suspend fun pendingConversations(): List<String> = withContext(Dispatchers.IO) {
