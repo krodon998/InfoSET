@@ -134,6 +134,7 @@ class ChatToolFactory(
                     )
                 )
             }
+            add(archiveImportReceiptTool(assistant, conversationRepository, daddyHome))
             add(archiveBulkInsertTool(assistant, settingsStore, conversationRepository, daddyHome))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             addAll(questionnaireTools)

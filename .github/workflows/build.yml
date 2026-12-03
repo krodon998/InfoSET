@@ -11,7 +11,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity]
+    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity, fix/aire-settings-hierarchy]
   workflow_dispatch:
     inputs:
       tests_only:
@@ -336,7 +336,8 @@ jobs:
           vault_cases = {case.get("name", "").split("[")[0] for case in cases
                          if case.get("classname", "").endswith(".MessageFtsManagerTest")}
           if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
-                  "manualRebuildUsesCanonicalPublicText"} <= vault_cases:
+                  "manualRebuildUsesCanonicalPublicText",
+                  "bulkToolImportsThousandHistoricalMessagesAndKeepsEarlierBatchesInOrder"} <= vault_cases:
               raise SystemExit("vault search regression cases were not executed")
 
           export_cases = {case.get("name", "").split("[")[0] for case in cases
@@ -359,7 +360,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 91, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 92, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

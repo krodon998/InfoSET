@@ -61,3 +61,40 @@ internal fun archiveBulkInsertTool(assistant: Assistant, settings: SettingsStore
         }.toString()))
     } },
 )
+
+internal fun archiveImportReceiptTool(
+    assistant: Assistant,
+    archive: ConversationRepository,
+    home: DaddyHomeRepository,
+) = Tool(
+    name = "archive_import_receipt",
+    description = "Look up the committed result of archive_bulk_insert by its operationId.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            put("operationId", buildJsonObject { put("type", "string") })
+        }, required = listOf("operationId"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_READ)
+        val id = args.jsonObject.getValue("operationId").jsonPrimitive.content
+        val receipt = archive.archiveImportReceipt(assistant.id, id)
+        home.recordAudit(
+            action = "archive_import_receipt", capability = DaddyCapability.ARCHIVE_READ,
+            sourceRef = assistant.id.toString(), targetRef = receipt?.id,
+            result = if (receipt == null) "NOT_FOUND" else "SUCCEEDED", executionSource = "CHAT_TOOL",
+        )
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("found", receipt != null)
+            if (receipt != null) {
+                put("operationId", receipt.id)
+                put("actor", receipt.actorId)
+                put("source", receipt.executionSource)
+                put("conversationId", receipt.targetRef)
+                put("occurredAt", receipt.occurredAt)
+                put("result", receipt.result)
+                put("counts", receipt.detail)
+            }
+        }.toString()))
+    } },
+)

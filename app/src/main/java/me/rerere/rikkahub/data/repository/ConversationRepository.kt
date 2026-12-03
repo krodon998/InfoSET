@@ -469,6 +469,9 @@ class ConversationRepository(
             ArchiveImportMergeResult(newConversations, newMessages, existingMessages)
         }
 
+    internal suspend fun archiveImportReceipt(assistantId: Uuid, operationId: String) =
+        database.daddyHomeDao().archiveImportReceipt(operationId, DADDY_ACTOR_ID, assistantId.toString())
+
     /** Chat tools append only missing source IDs. A retry cannot replace edits or move a batch's ownership. */
     internal suspend fun appendArchiveToolBatch(window: Conversation, operationId: String, now: Long): ArchiveImportMergeResult =
         database.withTransaction {
