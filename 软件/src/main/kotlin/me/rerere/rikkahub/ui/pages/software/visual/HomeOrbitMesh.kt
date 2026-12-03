@@ -122,8 +122,7 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
                 }
             }
             val pigment = ramp(color, false)
-            val railColor = if (orbit == HomeOrbit.Habitat) p.gold else lerp(p.accent, color, .25f)
-            val railRamp = ramp(railColor, true)
+            val railRamp = ramp(color, true)
             add(Part(orbit, Piece.Rail, orbitRail(orbit, economical), railRamp))
             if (orbit == HomeOrbit.Habitat) add(Part(orbit, Piece.HabitatTicks, habitatTicks(), railRamp))
             if (orbit == HomeOrbit.Moment) add(Part(orbit, Piece.Rail, orbitRail(orbit, economical, 1), railRamp))
@@ -211,9 +210,17 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
         val bx = rotation.x
         val by = rotation.y
         val bz = rotation.z
-        val railAlpha = if (part.piece == Piece.Rail && part.orbit == HomeOrbit.Mail) {
-            ((.76f + .17f * sin(phase(plane.seconds, 8f))) * 255).toInt() shl 24
-        } else 0xff000000.toInt()
+        val railOpacity = when (part.piece) {
+            Piece.Rail, Piece.HabitatTicks -> when (part.orbit) {
+                HomeOrbit.Chat -> .76f
+                HomeOrbit.Memory -> .66f
+                HomeOrbit.Moment -> .50f
+                HomeOrbit.Mail -> .43f + .05f * sin(phase(plane.seconds, 8f))
+                HomeOrbit.Habitat -> .72f
+            }
+            else -> 1f
+        }
+        val railAlpha = (railOpacity * 255).toInt() shl 24
         val tickLight = if (part.piece == Piece.Rail && part.orbit == HomeOrbit.Habitat) {
             1f + .7f * sin(phase(plane.seconds, 5f))
         } else 1f

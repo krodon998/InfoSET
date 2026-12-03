@@ -48,6 +48,7 @@ import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.ConversationConfig
@@ -70,6 +71,23 @@ class ChatTimelineJourneyTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun consecutivePermanentDeletionsLeaveNoRowOrGapBetweenSurvivingBubbles() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
+        val messages = (1..5).map { UIMessage.user("消息" + it) }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner).updateCurrentMessages(messages)
+        val deleted = chat.deleteMessage(messages[2].id)!!.deleteMessage(messages[3].id)!!
+        withPrimaryChat(deleted) {
+            awaitNode(hasText("消息5"))
+            compose.onNode(hasText("此消息已永久删除")).assertDoesNotExist()
+            fun bounds(label: String) = compose.onNode(hasText(label)).fetchSemanticsNode().boundsInRoot
+            val first = bounds("消息1")
+            val second = bounds("消息2")
+            val last = bounds("消息5")
+            assertEquals(second.top - first.bottom, last.top - second.bottom, 1f)
+        }
     }
 
     @Test

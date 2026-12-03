@@ -313,7 +313,6 @@ private fun ChatListNormal(
                     bottom = 32.dp + innerPadding.calculateBottomPadding(),
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("chat.timeline")
@@ -334,13 +333,15 @@ private fun ChatListNormal(
                 val hidden = current.isHiddenFromTimeline
                 val deleted = current.isPermanentlyDeleted
 
-                if (!hidden || focused) {
+                // Keep the model index for quoted-message jumps and paged history. An erased node
+                // emits neither a placeable nor spacing; its branch join can still appear here.
+                val showMessage = !deleted && (!hidden || focused)
+                if (showMessage) {
                     val previousTime = conversation.messageNodes
-                        .take(index)
+                        .subList(0, index)
                         .asReversed()
-                        .map { it.currentMessage }
-                        .firstOrNull { !it.isHiddenFromTimeline }
-                        ?.createdAt
+                        .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+                        ?.currentMessage?.createdAt
                     if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                         Text(
                             text = formatChatTimelineTime(current.createdAt),
@@ -354,7 +355,7 @@ private fun ChatListNormal(
                     }
                     ChatBranchFrame(
                         node.id, current.role, settings.displaySetting.bubbleOpacity,
-                        showControl = !hidden && !deleted && !selectionState.selecting,
+                        showControl = !hidden && !selectionState.selecting,
                     ) {
                         ListSelectableItem(
                             key = node.id,
@@ -366,24 +367,9 @@ private fun ChatListNormal(
                                 }
                             },
                             selectedKeys = selectedItems,
-                            enabled = selectionState.selecting && !deleted,
+                            enabled = selectionState.selecting,
                         ) {
                             when {
-                                deleted -> {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                        shape = MaterialTheme.shapes.large,
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                    ) {
-                                        Text(
-                                            "此消息已永久删除",
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-
                                 hidden && focused -> {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Surface(
@@ -485,11 +471,16 @@ private fun ChatListNormal(
                         }
                     }
                 }
-                joinsByNode[node.id].orEmpty().forEach { BranchJoinRecord(it) }
+                val joins = joinsByNode[node.id].orEmpty()
+                joins.forEach { BranchJoinRecord(it) }
+                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(12.dp))
             }
 
             joinsByNode[null].orEmpty().forEach { archived ->
-                item(key = "join-${archived.id}") { BranchJoinRecord(archived) }
+                item(key = "join-${archived.id}") {
+                    BranchJoinRecord(archived)
+                    Spacer(Modifier.height(12.dp))
+                }
             }
             if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
                 item(key = "ConversationSystemPrompt") {
@@ -499,6 +490,7 @@ private fun ChatListNormal(
                             onSystemPromptChange = onConversationSystemPromptChange,
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
 

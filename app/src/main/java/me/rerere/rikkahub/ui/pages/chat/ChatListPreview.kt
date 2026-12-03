@@ -53,6 +53,7 @@ import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Attachment01
@@ -106,6 +107,7 @@ private data class PreviewRound(
 private fun List<MessageNode>.toPreviewRounds(): List<PreviewRound> {
     val groups = mutableListOf<MutableList<IndexedValue<MessageNode>>>()
     forEachIndexed { index, node ->
+        if (node.currentMessage.isPermanentlyDeleted) return@forEachIndexed
         // 检查点本身是 USER 消息会自己开一组；它后面的节点也要另起一组，不能并进检查点卡片
         val afterCheckpoint = groups.lastOrNull()?.last()?.value?.currentMessage?.isContextCheckpoint == true
         if (node.currentMessage.role == MessageRole.USER || groups.isEmpty() || afterCheckpoint) {
