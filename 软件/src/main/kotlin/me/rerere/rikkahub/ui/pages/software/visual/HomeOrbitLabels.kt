@@ -26,7 +26,7 @@ internal fun orbitLabelBounds(orbit: HomeOrbit, width: Int, height: Int, field: 
         HomeOrbit.Mail -> Offset(.10f, .30f)
         HomeOrbit.Memory -> Offset(.57f, .08f)
         HomeOrbit.Habitat -> Offset(.97f, .52f)
-        HomeOrbit.Chat -> Offset(.80f, .79f)
+        HomeOrbit.Chat -> Offset(.80f, .87f)
         HomeOrbit.Moment -> Offset(.16f, .86f)
     }
     val x = HomeHeroSpec.nodeChipLeft((field.right - width) * slot.x, field.right.roundToInt(), width, field.left)
