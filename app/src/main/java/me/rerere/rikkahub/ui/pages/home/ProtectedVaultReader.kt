@@ -39,6 +39,7 @@ import org.koin.compose.koinInject
  */
 @Composable
 fun HabitatPage(
+    isAxisRoot: Boolean = false,
     home: DaddyHomeRepository = koinInject(),
     room: me.rerere.rikkahub.data.repository.HabitatRoomRepository = koinInject(),
     references: me.rerere.rikkahub.data.repository.ObjectReferenceRepository = koinInject(),
@@ -229,15 +230,18 @@ fun HabitatPage(
             onOpenObject = ::openRoomObject,
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
-            onOpenDaddyHome = { nav.switchHabitatRoom(me.rerere.rikkahub.Screen.DaddyHome) },
+            onOpenDaddyHome = {
+                if (isAxisRoot) nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) { launchSingleTop = true }
+                else nav.switchHabitatRoom(me.rerere.rikkahub.Screen.DaddyHome)
+            },
             onOpenAutonomousActivity = { nav.navigate(me.rerere.rikkahub.Screen.AutonomousActivity) },
             onOpenMaintenance = { nav.navigate(me.rerere.rikkahub.Screen.HabitatMaintenance) },
             onOpenSettings = { nav.navigate(me.rerere.rikkahub.Screen.HabitatSettings) },
             onOpenVault = { open = true },
             vaultLabel = "保险箱 · Aire 的私密记录",
-            onBack = { nav.popBackStack() },
+            onBack = if (isAxisRoot) null else nav::popBackStack,
             statusInset = statusInset,
-            bottomInset = navInset,
+            bottomInset = if (isAxisRoot) 0.dp else navInset,
             runtime = runtime,
             onOpenRuntimeFailure = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
         )

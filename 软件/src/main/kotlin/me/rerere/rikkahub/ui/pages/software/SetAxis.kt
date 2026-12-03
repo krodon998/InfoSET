@@ -62,7 +62,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.context.LocalSettings
 
 internal enum class SetAxis(val label: String) {
-    HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("星核"), ARMILLARY("万象")
+    HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("栖所"), ARMILLARY("万象")
 }
 
 @Composable
@@ -172,7 +172,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText("权限与运行记录", Infoset.type.section)
                 IText(records?.let { if (it.isEmpty()) "暂无授权记录" else "授权记录 · ${it.size}" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看能力与授权") { open(Screen.DaddyHome) }
-                DirectoryAction("去栖所看活动记录") { open(Screen.Habitat) }
+                DirectoryAction("去栖所看活动记录") { switch(SetAxis.CORE) }
                 val operations = koinInject<CrossAppOperationRepository>()
                 val pending by remember(operations) { operations.observeWaitingForHumanCount() }
                     .collectAsStateWithLifecycle(initialValue = null)
@@ -340,7 +340,7 @@ private fun armillaryDestinations(
     ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
-    ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { open(Screen.Habitat) },
+    ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { switch(SetAxis.CORE) },
     ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { open(Screen.DaddyHome) },
     ArmillaryDestination("armillary", "万象", listOf("总导航", "directory", "万象")) { current() },
 )
@@ -399,7 +399,7 @@ private fun ArmillaryInstrument(
             OrbitNode("此刻", 2, -28) { open(Screen.SetMoments) },
             OrbitNode("信箱", 2, 12) { open(Screen.Mailbox) },
             OrbitNode("此间", 2, 96) { switch(SetAxis.HOME) },
-            OrbitNode("栖所", 3, -161) { open(Screen.Habitat) },
+            OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
             OrbitNode("万象", 3, 175) { setExpanded(!expanded) },
         )
         val groups = nodes.groupBy { it.ring }

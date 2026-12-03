@@ -87,7 +87,7 @@ class SoftwareRestartJourneyTest {
                 for ((axis, marker) in listOf(
                     "chat" to hasSetTextAction(),
                     "memory" to hasTestTag("memory.galaxy.overview"),
-                    "core" to hasText("星核 · Daddy Home"),
+                    "core" to hasTestTag("software.habitat.floors"),
                 )) {
                     open(hasTestTag("software.axis.$axis"))
                     restore(axis, marker)

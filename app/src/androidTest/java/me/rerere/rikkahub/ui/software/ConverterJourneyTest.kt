@@ -532,7 +532,7 @@ class ConverterJourneyTest {
             awaitNode(hasText("收信"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
-            compose.onNode(hasText("栖所")).performClick()
+            compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).performClick()
             awaitNode(hasText("Atelier"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
@@ -555,13 +555,11 @@ class ConverterJourneyTest {
             back()
             awaitNode(hasTestTag("settings.root"))
             back()
-            awaitNode(directorySearch)
-            compose.onNode(directorySearch).performTextClearance()
-            compose.onNode(directorySearch).performImeAction()
+            compose.onNode(directorySearch).assertDoesNotExist()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             val momentLabel = compose.onNode(hasText("此刻"))
             val momentBounds = momentLabel.fetchSemanticsNode().boundsInRoot
-            val habitatBounds = compose.onNode(hasText("栖所")).fetchSemanticsNode().boundsInRoot
+            val habitatBounds = compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).fetchSemanticsNode().boundsInRoot
             org.junit.Assert.assertFalse(
                 "此刻 $momentBounds overlaps 栖所 $habitatBounds",
                 momentBounds.overlaps(habitatBounds),
@@ -587,7 +585,8 @@ class ConverterJourneyTest {
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
             compose.onNode(axis("core")).performClick()
-            awaitNode(hasText("星核 · Daddy Home"))
+            awaitNode(hasTestTag("software.habitat.floors"))
+            compose.onNode(hasContentDescription("栖所设置")).assertExists()
             compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
             capture("core")
             compose.onNode(axis("chat")).performClick()
@@ -605,6 +604,8 @@ class ConverterJourneyTest {
             fun checkMapReturn(action: () -> Unit) {
                 compose.onNode(settingsGear).performClick()
                 awaitNode(managementBack)
+                compose.onNode(map).assertDoesNotExist()
+                compose.onNode(axis("home")).assertDoesNotExist()
                 action()
                 compose.waitUntil(10_000) {
                     compose.onAllNodes(managementBack).fetchSemanticsNodes().isEmpty() &&
@@ -614,8 +615,9 @@ class ConverterJourneyTest {
             checkMapReturn { compose.onNode(managementBack).performClick() }
             checkMapReturn { back() }
             checkMapReturn { compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).performClick() }
-            compose.onNode(axis("home")).assertDoesNotExist()
-            back()
+            compose.onNode(settingsGear).assertExists()
+            compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
+            compose.onNode(axis("home")).performClick()
             awaitNode(hasTestTag("software.timeline"))
             compose.onNode(axis("chat")).performClick()
             awaitNode(hasText("Synthetic axis draft"))
@@ -724,7 +726,7 @@ class ConverterJourneyTest {
                 shell("settings put global animator_duration_scale $scale")
             }
             mark("habitat from home")
-            compose.onNode(hasText("栖所")).performClick()
+            compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.timeline"))).performClick()
             awaitNode(hasText("Atelier"))
             compose.onNode(hasTestTag("software.habitat.floors")).performScrollToKey("vault")
             awaitNode(hasText("保险箱 · Aire 的私密记录"))

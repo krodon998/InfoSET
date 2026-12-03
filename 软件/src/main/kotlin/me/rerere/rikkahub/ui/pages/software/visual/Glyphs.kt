@@ -20,7 +20,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /** Hairline glyphs built from the orbit grammar's basic shapes (circle, arc, dot, star, fold). */
-enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Search, Import, Pen }
+enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Settings, Search, Import, Pen }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp, filled: Boolean = false) {
@@ -32,6 +32,19 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
     val k = Stroke(1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     when (glyph) {
+        Glyph.Settings -> {
+            val outline = Path().apply {
+                for (i in 0 until 6) {
+                    val a = i * Math.PI / 3
+                    val x = (.5f + .42f * cos(a).toFloat()) * s
+                    val y = (.5f + .42f * sin(a).toFloat()) * s
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
+            }
+            drawPath(outline, color, style = k)
+            drawCircle(color, .14f * s, p(.5f, .5f), style = k)
+        }
         Glyph.Menu -> {
             for (y in listOf(.25f, .5f, .75f)) drawLine(color, p(.13f, y), p(.87f, y), k.width, StrokeCap.Round)
         }

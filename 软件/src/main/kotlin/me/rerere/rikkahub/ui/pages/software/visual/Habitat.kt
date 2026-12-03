@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -114,7 +116,7 @@ fun HabitatScreen(
     onOpenDaddyHome: () -> Unit,
     onOpenVault: () -> Unit,
     vaultLabel: String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     statusInset: Dp,
     bottomInset: Dp,
     runtime: HabitatRuntimeUi = HabitatRuntimeUi(),
@@ -140,7 +142,7 @@ fun HabitatScreen(
             item(key = "head") {
                 Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RoundBack(onBack)
+                        if (onBack != null) RoundBack(onBack)
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 IText("栖所", t.section, Modifier.semantics { heading() })
@@ -148,7 +150,12 @@ fun HabitatScreen(
                             }
                             Mono("SECTION A–A · 两层与地下 · Aire 的住处", micro = true)
                         }
-                        if (onOpenSettings != null) QuietAction("设置", onOpenSettings, color = day.ink2)
+                        if (onOpenSettings != null) Box(
+                            Modifier.size(48.dp).clip(RoundedCornerShape(50))
+                                .clickable(role = Role.Button, onClick = onOpenSettings)
+                                .semantics { contentDescription = "栖所设置" },
+                            contentAlignment = Alignment.Center,
+                        ) { GlyphIcon(Glyph.Settings, day.ink, size = 22.dp) }
                     }
                     IText("向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
                 }

@@ -422,7 +422,11 @@ class RouteActivity : ComponentActivity() {
                 }
                 put(SetAxis.CHAT, chatStack)
                 put(SetAxis.MEMORY, memoryStack)
-                put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.DaddyHome))
+                val habitatStack = rememberNavBackStack(Screen.SoftwareHome, Screen.Habitat)
+                LaunchedEffect(habitatStack) {
+                    if (habitatStack.getOrNull(1) == Screen.DaddyHome) habitatStack[1] = Screen.Habitat
+                }
+                put(SetAxis.CORE, habitatStack)
                 put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
             }
         }
@@ -438,7 +442,7 @@ class RouteActivity : ComponentActivity() {
                 backStack.add(when (axis) {
                     SetAxis.CHAT -> Screen.SetChatStart
                     SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
-                    SetAxis.CORE -> Screen.DaddyHome
+                    SetAxis.CORE -> Screen.Habitat
                     SetAxis.ARMILLARY -> Screen.SetArmillary
                     SetAxis.HOME -> return@LaunchedEffect
                 })
@@ -464,6 +468,7 @@ class RouteActivity : ComponentActivity() {
 
         val activeScreen = backStack.lastOrNull()
         val observation = when (activeScreen) {
+            is Screen.AssistantMemory -> !activeScreen.management
             Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
             else -> false
         }
@@ -637,7 +642,10 @@ class RouteActivity : ComponentActivity() {
                                     SoftwareHomePage(
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onOpenHabitat = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CORE
+                                            }
                                         },
                                         onOpenMailbox = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
@@ -670,10 +678,7 @@ class RouteActivity : ComponentActivity() {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.CrossAppOperations)
                                         },
                                         onOpenRuntime = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CORE
-                                            }
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.DaddyHome)
                                         },
                                         onOpenArmillary = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
@@ -777,7 +782,9 @@ class RouteActivity : ComponentActivity() {
                                     axis = it
                                 })
                             }
-                            entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
+                            entry<Screen.Habitat> {
+                                me.rerere.rikkahub.ui.pages.home.HabitatPage(isAxisRoot = axis == SetAxis.CORE && backStack.size == 2)
+                            }
                             entry<Screen.HabitatSettings> { me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage() }
                             entry<Screen.HabitatMaintenance> { me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage() }
 
@@ -864,9 +871,16 @@ class RouteActivity : ComponentActivity() {
                                 AssistantPromptPage(key.id)
                             }
 
-                            entry<Screen.AssistantMemory> { key ->
+                            entry<Screen.AssistantMemory>(
+                                metadata = NavDisplay.transitionSpec { EnterTransition.None togetherWith ExitTransition.None } +
+                                    NavDisplay.popTransitionSpec { EnterTransition.None togetherWith ExitTransition.None }
+                            ) { key ->
                                 if (axis != SetAxis.MEMORY || (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
-                                    AssistantMemoryPage(key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY })
+                                    AssistantMemoryPage(
+                                        key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY },
+                                        management = key.management,
+                                        isAxisRoot = axis == SetAxis.MEMORY && !key.management && backStack.size == 2,
+                                    )
                                 } else Text("记忆来源暂不可用")
                             }
 
@@ -907,7 +921,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.DaddyHome> {
-                                DaddyHomePage(isAxisRoot = axis == SetAxis.CORE && backStack.size == 2)
+                                DaddyHomePage()
                             }
 
                             entry<Screen.AutonomousActivity> {
@@ -1156,8 +1170,8 @@ class RouteActivity : ComponentActivity() {
                     val primaryVisible = inSet && when (axis) {
                         SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
                         SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
-                        SetAxis.MEMORY -> false
-                        SetAxis.CORE -> backStack.lastOrNull() == Screen.DaddyHome
+                        SetAxis.MEMORY -> backStack.size == 2 && (activeScreen as? Screen.AssistantMemory)?.management == false
+                        SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
                     SetAxisFrame(axis, primaryVisible, { axisOrigin = null; axis = it }) {
@@ -1333,7 +1347,7 @@ sealed interface Screen : NavKey {
     data class AssistantPrompt(val id: String) : Screen
 
     @Serializable
-    data class AssistantMemory(val id: String) : Screen
+    data class AssistantMemory(val id: String, val management: Boolean = false) : Screen
 
     /** 记忆库 [memoryId] 里的一个文件，[path] 为 null 时新建 */
     @Serializable

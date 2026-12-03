@@ -2,7 +2,12 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -84,7 +89,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
-import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
@@ -113,7 +117,12 @@ private enum class MemoryTab(
 }
 
 @Composable
-fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
+fun AssistantMemoryPage(
+    id: String,
+    libraryKey: String? = null,
+    management: Boolean = false,
+    isAxisRoot: Boolean = false,
+) {
     val vm: AssistantDetailVM = koinViewModel(
         key = libraryKey?.let { "set-memory/$id/$it" },
         parameters = {
@@ -131,18 +140,14 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val context = LocalContext.current
     val conversationRepository = koinInject<ConversationRepository>()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val pagerState = rememberPagerState { MemoryTab.entries.size }
+    val managementTabs = listOf(MemoryTab.FILES, MemoryTab.SETTINGS)
+    val pagerState = rememberPagerState(initialPage = managementTabs.indexOf(MemoryTab.SETTINGS)) { managementTabs.size }
     val scope = rememberCoroutineScope()
-    // Keep the tabs (and their click coroutine) mounted until the pager has landed.
-    val overview = pagerState.settledPage == MemoryTab.OVERVIEW.ordinal
-    val returnToMap: () -> Unit = {
-        scope.launch { pagerState.scrollToPage(MemoryTab.OVERVIEW.ordinal) }
-    }
-    BackHandler(enabled = !overview, onBack = returnToMap)
+    val returnToMap = navController::popBackStack
 
     Scaffold(
         topBar = {
-            if (!overview) LargeFlexibleTopAppBar(
+            if (management) LargeFlexibleTopAppBar(
                 title = {
                     Text(stringResource(R.string.memory_universe_title))
                 },
@@ -152,7 +157,7 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
                     }
                 },
                 actions = {
-                    if (MemoryTab.entries[pagerState.currentPage] == MemoryTab.FILES) {
+                    if (managementTabs[pagerState.currentPage] == MemoryTab.FILES) {
                         IconButton(onClick = { navController.navigate(Screen.MemoryFile(vm.memoryId, null)) }) {
                             Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.add))
                         }
@@ -163,104 +168,107 @@ fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
+        contentWindowInsets = if (isAxisRoot) WindowInsets.statusBars else ScaffoldDefaults.contentWindowInsets,
+        containerColor = if (management) CustomColors.topBarColors.containerColor else NightPalette.base,
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (!overview) PagerTabs(
-                pagerState = pagerState,
-                tabs = MemoryTab.entries,
-                modifier = Modifier.padding(bottom = 4.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-            )
-
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = !overview,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { page ->
-                when (MemoryTab.entries[page]) {
-                    MemoryTab.OVERVIEW -> Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
-                        MemoryStarMap(
-                            memoryId = vm.memoryId,
-                            atoms = visibleMemoryAtoms,
-                            modifier = Modifier.fillMaxSize(),
-                            onOpenMarkdownSource = { path ->
-                                navController.navigate(Screen.MemoryFile(vm.memoryId, path))
-                            },
-                            onOpenChatSource = { conversationId, messageId ->
-                                scope.launch {
-                                    val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
-                                    val exists = sourceId?.let {
-                                        conversationRepository.getConversationById(it) != null
-                                    } == true
-                                    if (exists) {
-                                        navController.navigate(
-                                            Screen.Chat(
-                                                id = conversationId,
-                                                messageId = messageId,
-                                            )
+            if (!management) {
+                Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
+                    MemoryStarMap(
+                        memoryId = vm.memoryId,
+                        atoms = visibleMemoryAtoms,
+                        modifier = Modifier.fillMaxSize(),
+                        onOpenMarkdownSource = { path ->
+                            navController.navigate(Screen.MemoryFile(vm.memoryId, path))
+                        },
+                        onOpenChatSource = { conversationId, messageId ->
+                            scope.launch {
+                                val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
+                                val exists = sourceId?.let {
+                                    conversationRepository.getConversationById(it) != null
+                                } == true
+                                if (exists) {
+                                    navController.navigate(
+                                        Screen.Chat(
+                                            id = conversationId,
+                                            messageId = messageId,
                                         )
-                                    } else {
-                                        Toast.makeText(context, "来源聊天已不可用", Toast.LENGTH_SHORT).show()
-                                    }
+                                    )
+                                } else {
+                                    Toast.makeText(context, "来源聊天已不可用", Toast.LENGTH_SHORT).show()
                                 }
-                            },
-                            onUpdateAtom = vm::updateMemoryAtom,
-                            onDeleteAtom = vm::deleteMemoryAtom,
-                        )
-                        SoftwareVisualHost {
-                            ObservationSurface {
-                                Row(
-                                    Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                            }
+                        },
+                        onUpdateAtom = vm::updateMemoryAtom,
+                        onDeleteAtom = vm::deleteMemoryAtom,
+                    )
+                    SoftwareVisualHost {
+                        ObservationSurface {
+                            Row(
+                                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (isAxisRoot) Arrangement.End else Arrangement.SpaceBetween,
+                            ) {
+                                if (!isAxisRoot) RoundBack(navController::popBackStack, stringResource(R.string.back))
+                                IconButton(
+                                    onClick = { navController.navigate(Screen.AssistantMemory(id, management = true)) { launchSingleTop = true } },
+                                    modifier = Modifier.testTag("memory.galaxy.settings"),
                                 ) {
-                                    RoundBack(navController::popBackStack, stringResource(R.string.back))
-                                    IconButton(
-                                        onClick = { scope.launch { pagerState.scrollToPage(MemoryTab.SETTINGS.ordinal) } },
-                                        modifier = Modifier.testTag("memory.galaxy.settings"),
-                                    ) {
-                                        Icon(HugeIcons.Settings03, stringResource(R.string.settings), tint = Infoset.palette.ink)
-                                    }
+                                    Icon(HugeIcons.Settings03, stringResource(R.string.settings), tint = Infoset.palette.ink)
                                 }
                             }
                         }
                     }
+                }
+            } else {
+                PrimaryTabRow(selectedTabIndex = managementTabs[pagerState.currentPage].ordinal) {
+                    MemoryTab.entries.forEach { tab ->
+                        Tab(
+                            selected = managementTabs[pagerState.currentPage] == tab,
+                            onClick = {
+                                if (tab == MemoryTab.OVERVIEW) returnToMap()
+                                else scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(tab)) }
+                            },
+                            text = { Text(tab.label) },
+                        )
+                    }
+                }
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
+                    if (managementTabs[page] == MemoryTab.FILES) {
+                        MemoryFilesTab(
+                            memories = memories,
+                            consolidation = consolidation.takeIf { assistant.enableMemory },
+                            onOrganizeMemory = { vm.organizeMemory() },
+                            onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
+                            onDeleteMemory = { vm.deleteMemory(it) },
+                            onOpenSettings = {
+                                scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(MemoryTab.SETTINGS)) }
+                            },
+                        )
 
-                    MemoryTab.FILES -> MemoryFilesTab(
-                        memories = memories,
-                        consolidation = consolidation.takeIf { assistant.enableMemory },
-                        onOrganizeMemory = { vm.organizeMemory() },
-                        onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
-                        onDeleteMemory = { vm.deleteMemory(it) },
-                        onOpenSettings = {
-                            scope.launch { pagerState.animateScrollToPage(MemoryTab.SETTINGS.ordinal) }
-                        },
-                    )
-
-                    MemoryTab.SETTINGS -> MemorySettingsTab(
-                        assistant = assistant,
-                        settings = settings,
-                        providers = providers,
-                        onUpdateAssistant = { vm.update(it) },
-                        onUpdateSettings = { vm.updateSettings { _ -> it } },
-                        management = {
-                            SoftwareVisualHost { MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms) }
-                            MemoryManagementItems(
-                                assistant, visibleMemoryAtoms.size, memories.size, consolidation.takeIf { assistant.enableMemory },
-                                onOpenArchive = { navController.navigate(Screen.History) },
-                                onOpenFiles = { scope.launch { pagerState.scrollToPage(MemoryTab.FILES.ordinal) } },
-                                onOpenRecall = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
-                                onOrganizeMemory = vm::organizeMemory,
-                            )
-                        },
-                    )
+                    } else {
+                        MemorySettingsTab(
+                            assistant = assistant,
+                            settings = settings,
+                            providers = providers,
+                            onUpdateAssistant = { vm.update(it) },
+                            onUpdateSettings = { vm.updateSettings { _ -> it } },
+                            management = {
+                                SoftwareVisualHost { MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms) }
+                                MemoryManagementItems(
+                                    assistant, visibleMemoryAtoms.size, memories.size, consolidation.takeIf { assistant.enableMemory },
+                                    onOpenArchive = { navController.navigate(Screen.History) },
+                                    onOpenFiles = { scope.launch { pagerState.scrollToPage(managementTabs.indexOf(MemoryTab.FILES)) } },
+                                    onOpenRecall = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
+                                    onOrganizeMemory = vm::organizeMemory,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
