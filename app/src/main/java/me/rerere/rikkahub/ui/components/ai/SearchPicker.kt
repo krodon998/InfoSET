@@ -96,7 +96,7 @@ internal fun SearchPickerListItem(
     val mode = searchModeOf(enableSearch, model)
     val currentService = settings.searchServices.getOrNull(settings.searchServiceSelected)
 
-    SegmentedListItem(
+    ChatPickerSettingRow(
         onClick = onClick,
         shapes = shapes,
         modifier = modifier,

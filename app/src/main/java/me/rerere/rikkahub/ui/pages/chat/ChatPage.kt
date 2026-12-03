@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
@@ -918,6 +919,7 @@ private fun TopBar(
                         .joinToString(" · ")
                 }
                 val status = when {
+                    LocalSoftwareSurface.current -> sharedState.ifBlank { "查看此刻状态" }
                     running.isNotEmpty() && !activeModelLabel.isNullOrBlank() -> "$activeModelLabel · $running"
                     running.isNotEmpty() && currentChatModel != null -> "${currentChatModel.displayName} · $running"
                     running.isNotEmpty() -> running

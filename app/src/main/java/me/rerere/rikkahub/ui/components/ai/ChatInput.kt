@@ -32,6 +32,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -303,6 +306,11 @@ fun ChatInput(
                             onMoreClick = onMoreClick,
                             modifier = Modifier.weight(1f),
                         )
+                        if (paper) {
+                            ActionIconButton(onClick = onMoreClick) {
+                                Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
+                            }
+                        }
                         ActionIconButton(onClick = onStickersClick) {
                             Icon(HugeIcons.Smile, contentDescription = "表情包")
                         }
@@ -871,51 +879,88 @@ private fun TextInputRow(
             )
         }
 
-        TextField(
-            state = state.textContent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("chat_input")
-                .focusRequester(focusRequester)
-                .contentReceiver(receiveContentListener)
-                .onFocusChanged {
-                    isFocused = it.isFocused
-                    state.composerFocused = it.isFocused
-                },
-            contentPadding = if (LocalSoftwareSurface.current) androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp) else TextFieldDefaults.contentPaddingWithoutLabel(),
-            shape = MaterialTheme.shapes.largeIncreased,
-            placeholder = {
-                Text(stringResource(R.string.chat_input_placeholder), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            },
-            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Sentences,
-                imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default
-            ),
-            onKeyboardAction = {
-                if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
-                    onSendMessage()
-                }
-            },
-            colors = TextFieldDefaults.colors().copy(
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-            ),
-            trailingIcon = if (state.textContent.text.count { it == '\n' } >= 2) {
-                {
-                    IconButton(onClick = { isFullScreen = true }) {
-                        Icon(HugeIcons.ArrowUp01, "展开详细编辑")
-                    }
-                }
-            } else null,
-            leadingIcon = if (quickMessages.isNotEmpty()) {
-                {
-                    QuickMessageButton(quickMessages = quickMessages, state = state)
-                }
-            } else null,
+        val fieldModifier = Modifier.fillMaxWidth()
+            .testTag("chat_input")
+            .focusRequester(focusRequester)
+            .contentReceiver(receiveContentListener)
+            .onFocusChanged {
+                isFocused = it.isFocused
+                state.composerFocused = it.isFocused
+            }
+        val keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default,
         )
+        val sendAction = KeyboardActionHandler {
+            if (settings.displaySetting.sendOnEnter && !state.isEmpty()) onSendMessage()
+        }
+        val lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3)
+        val quickAction: (@Composable () -> Unit)? = if (quickMessages.isEmpty()) null else {
+            { QuickMessageButton(quickMessages = quickMessages, state = state) }
+        }
+        val expandAction: (@Composable () -> Unit)? = if (state.textContent.text.count { it == '\n' } < 2) null else {
+            {
+                IconButton(onClick = { isFullScreen = true }) {
+                    Icon(HugeIcons.ArrowUp01, "展开详细编辑")
+                }
+            }
+        }
+        if (LocalSoftwareSurface.current) {
+            val textStyle = MaterialTheme.typography.bodyLarge
+            BasicTextField(
+                state = state.textContent,
+                modifier = fieldModifier,
+                lineLimits = lineLimits,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = sendAction,
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                decorator = { editor ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        quickAction?.invoke()
+                        Box(
+                            Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (state.textContent.text.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.chat_input_placeholder),
+                                    style = textStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            editor()
+                        }
+                        expandAction?.invoke()
+                    }
+                },
+            )
+        } else {
+            TextField(
+                state = state.textContent,
+                modifier = fieldModifier,
+                shape = MaterialTheme.shapes.largeIncreased,
+                placeholder = {
+                    Text(stringResource(R.string.chat_input_placeholder), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                },
+                lineLimits = lineLimits,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = sendAction,
+                colors = TextFieldDefaults.colors().copy(
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                trailingIcon = expandAction,
+                leadingIcon = quickAction,
+            )
+        }
         if (isFullScreen) {
             FullScreenEditor(
                 textState = state.textContent,

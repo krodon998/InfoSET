@@ -176,7 +176,7 @@ fun McpPickerListItem(
         it.commonOptions.enable && assistant.mcpServers.contains(it.id)
     }
 
-    SegmentedListItem(
+    ChatPickerSettingRow(
         onClick = onClick,
         shapes = shapes,
         modifier = modifier,
