@@ -91,7 +91,6 @@ class MailboxStrings(
     val readyToOpen: String,
     val locked: String,
     val daysUntil: (Long) -> String,
-    val import: String,
 )
 
 private val dateFmt = SimpleDateFormat("yyyy.MM.dd", Locale.getDefault())
@@ -106,8 +105,6 @@ fun MailboxScreen(
     strings: MailboxStrings,
     onOpen: (String) -> Unit,
     onBack: () -> Unit,
-    onImport: () -> Unit,
-    importing: Boolean,
     statusInset: Dp,
     bottomInset: Dp,
     sentPane: (@Composable () -> Unit)? = null,
@@ -140,7 +137,6 @@ fun MailboxScreen(
                     IText(pageTitle, t.section, Modifier.semantics { heading() })
                 }
                 onSearch?.let { MailIconButton(Glyph.Search, "搜索", it) }
-                MailIconButton(Glyph.Import, if (importing) "导入中…" else strings.import, onImport, enabled = !importing)
             }
             internalNotice?.takeIf { !sending && tab == MailboxTab.Ready }?.let {
                 Row(
@@ -226,14 +222,14 @@ fun MailboxScreen(
 }
 
 @Composable
-private fun MailIconButton(glyph: Glyph, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+private fun MailIconButton(glyph: Glyph, label: String, onClick: () -> Unit) {
     val p = Infoset.palette
     Box(
-        Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        GlyphIcon(glyph, if (enabled) p.ink2 else p.ink3, size = 21.dp)
+        GlyphIcon(glyph, p.ink2, size = 21.dp)
     }
 }
 

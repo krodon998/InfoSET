@@ -22,8 +22,6 @@ import androidx.compose.ui.window.DialogProperties
 import java.time.LocalDate
 import java.time.ZoneOffset
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +45,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Card
@@ -56,7 +58,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.key
@@ -89,10 +90,8 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.ObjectRef
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.dao.ArchivedLetterProjection
@@ -100,10 +99,7 @@ import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.ReadyLetterProjection
 import me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
-import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
 import me.rerere.rikkahub.data.repository.NavigationSourceState
-import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
-import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.WindowInsets
@@ -152,8 +148,6 @@ fun MailboxPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = LocalSettings.current
-    val scheduler = koinInject<RecoverySchedulerRepository>()
-    val importer = remember(dao) { MailboxArchiveImporter(dao) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var section by rememberSaveable { mutableStateOf(MailboxSection.Ready) }
     var sending by rememberSaveable(outgoingRecipientId) { mutableStateOf(false) }
@@ -165,9 +159,6 @@ fun MailboxPage(
         if (drawer.currentValue == DrawerValue.Open) scope.launch { drawer.close() }
     }
     var searchOpen by remember { mutableStateOf(false) }
-    var isImporting by remember { mutableStateOf(false) }
-    var importDialogTitle by remember { mutableStateOf<String?>(null) }
-    var importDialogMessage by remember { mutableStateOf<String?>(null) }
     val readyFlow = remember(now) { dao.observeReady(now) }
     val upcomingFlow = remember(now) { dao.observeUpcoming(now) }
     val archiveFlow = remember(dao, now) { dao.observeArchived(now) }
@@ -183,38 +174,6 @@ fun MailboxPage(
         "有一封可以拆开的信"
     } else {
         null
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val readError = context.getString(R.string.mailbox_import_read_error)
-        isImporting = true
-        scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val input = context.contentResolver.openInputStream(uri) ?: error(readError)
-                    val report = input.use { importer.importZip(it) }
-                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
-                    report
-                }
-            }
-            result.onSuccess { report ->
-                importDialogTitle = context.getString(R.string.mailbox_import_complete_title)
-                importDialogMessage = context.getString(
-                    R.string.mailbox_import_complete_message,
-                    report.imported,
-                    report.duplicates,
-                    report.ignored,
-                )
-            }.onFailure { error ->
-                importDialogTitle = context.getString(R.string.mailbox_import_failed_title)
-                importDialogMessage = context.getString(
-                    R.string.mailbox_import_failed_message,
-                    error.message ?: readError,
-                )
-            }
-            isImporting = false
-        }
     }
 
     val nextArrival = upcoming.firstOrNull()?.unlockAt
@@ -240,28 +199,46 @@ fun MailboxPage(
         readyToOpen = stringResource(R.string.mailbox_ready_to_open),
         locked = stringResource(R.string.mailbox_locked_letter),
         daysUntil = { days -> context.getString(R.string.mailbox_days_until, days.toInt()) },
-        import = stringResource(R.string.mailbox_import_delayed_box),
     )
     SoftwareVisualHost {
         ModalNavigationDrawer(
             drawerState = drawer,
             gesturesEnabled = drawer.isOpen,
             drawerContent = {
-                ModalDrawerSheet(modifier = Modifier.width(minOf(248.dp, LocalConfiguration.current.screenWidthDp.dp * .64f)), drawerContainerColor = Infoset.palette.paper) {
+                val palette = Infoset.palette
+                ModalDrawerSheet(
+                    modifier = Modifier.width(minOf(240.dp, LocalConfiguration.current.screenWidthDp.dp * .62f)),
+                    drawerContainerColor = palette.paper,
+                    drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                ) {
                     if (drawer.currentValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open) {
-                        Text(strings.title, Modifier.padding(20.dp), style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
-                        NavigationDrawerItem(label = { Text("收信") }, selected = !sending && section == MailboxSection.Ready,
-                            onClick = { openSection(MailboxSection.Ready) })
-                        NavigationDrawerItem(label = { Text("未到的信件") }, selected = !sending && section == MailboxSection.Upcoming,
-                            onClick = { openSection(MailboxSection.Upcoming) })
-                        NavigationDrawerItem(label = { Text("已拆信件") }, selected = !sending && section == MailboxSection.Archive,
-                            onClick = { openSection(MailboxSection.Archive) })
-                        if (outgoingRecipientId != null) NavigationDrawerItem(label = { Text("寄信") }, selected = sending,
-                            onClick = { openSection(MailboxSection.Ready, sent = true) })
-                        NavigationDrawerItem(label = { Text("设置") }, selected = false,
-                            onClick = { scope.launch { drawer.close(); nav.navigate(Screen.MailboxSettings()) } })
-                        NavigationDrawerItem(label = { Text("返回") }, selected = false,
-                            onClick = { nav.popBackStack() })
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            IText(strings.title, Infoset.type.section, Modifier.padding(start = 8.dp, top = 8.dp, bottom = 14.dp))
+                            HorizontalDivider(color = palette.line)
+                            Spacer(Modifier.height(8.dp))
+                            MailboxDrawerItem("收信", Glyph.Envelope, !sending && section == MailboxSection.Ready) {
+                                openSection(MailboxSection.Ready)
+                            }
+                            MailboxDrawerItem("未到的信件", Glyph.Seal, !sending && section == MailboxSection.Upcoming) {
+                                openSection(MailboxSection.Upcoming)
+                            }
+                            MailboxDrawerItem("已拆信件", Glyph.Book, !sending && section == MailboxSection.Archive) {
+                                openSection(MailboxSection.Archive)
+                            }
+                            if (outgoingRecipientId != null) {
+                                MailboxDrawerItem("寄信", Glyph.Pen, sending) { openSection(MailboxSection.Ready, sent = true) }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            HorizontalDivider(color = palette.line)
+                            Spacer(Modifier.height(8.dp))
+                            MailboxDrawerItem("设置", Glyph.Settings) {
+                                scope.launch {
+                                    drawer.close()
+                                    nav.navigate(Screen.MailboxSettings())
+                                }
+                            }
+                            MailboxDrawerItem("返回", Glyph.Back) { nav.popBackStack() }
+                        }
                     }
                 }
             },
@@ -280,16 +257,6 @@ fun MailboxPage(
                 strings = strings,
                 onOpen = onOpenLetter,
                 onBack = { nav.popBackStack() },
-                onImport = {
-                    importLauncher.launch(
-                        arrayOf(
-                            "application/zip",
-                            "application/x-zip-compressed",
-                            "application/octet-stream",
-                        )
-                    )
-                },
-                importing = isImporting,
                 sentPane = outgoingRecipientId?.let { recipient -> { key(recipient) { SentLetters(dao, recipient) } } },
                 statusInset = statusInset,
                 bottomInset = navInset,
@@ -316,27 +283,23 @@ fun MailboxPage(
             )
         }
     }
+}
 
-    if (importDialogMessage != null) {
-        AlertDialog(
-            onDismissRequest = {
-                importDialogTitle = null
-                importDialogMessage = null
-            },
-            title = { Text(importDialogTitle.orEmpty()) },
-            text = { Text(importDialogMessage.orEmpty()) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        importDialogTitle = null
-                        importDialogMessage = null
-                    }
-                ) {
-                    Text(stringResource(android.R.string.ok))
-                }
-            },
-        )
-    }
+@Composable
+private fun MailboxDrawerItem(label: String, glyph: Glyph, selected: Boolean = false, onClick: () -> Unit) {
+    val p = Infoset.palette
+    val ink = if (selected) p.accent else p.ink
+    NavigationDrawerItem(
+        selected = selected,
+        onClick = onClick,
+        label = { IText(label, Infoset.type.body, color = ink) },
+        icon = { GlyphIcon(glyph, if (selected) p.accent else p.ink2, size = 19.dp) },
+        shape = RoundedCornerShape(8.dp),
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = p.lineFaint,
+            unselectedContainerColor = Color.Transparent,
+        ),
+    )
 }
 
 @Composable

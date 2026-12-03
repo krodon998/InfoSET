@@ -132,7 +132,7 @@ fun transition(name: String, flips: Map<Long, String?>, frames: List<Long>, redu
     }
 }
 
-val mbStrings = MailboxStrings("信箱", "有些话，要在属于它的那一天抵达。", "可拆 1", "待抵达", "归档", "现在没有等你拆开的信。", "暂时还没有正在路上的信。", "拆过的信会安静地留在这里。", "可以拆开了", "有一封信正在路上", { "$it 天后抵达" }, "导入")
+val mbStrings = MailboxStrings("信箱", "有些话，要在属于它的那一天抵达。", "可拆 1", "待抵达", "归档", "现在没有等你拆开的信。", "暂时还没有正在路上的信。", "拆过的信会安静地留在这里。", "可以拆开了", "有一封信正在路上", { "$it 天后抵达" })
 val now0 = 1_796_014_800_000L
 @Composable
 fun MailboxSample(tab: MailboxTab) {
@@ -141,7 +141,7 @@ fun MailboxSample(tab: MailboxTab) {
         ready = listOf(EnvelopeUi("a", "给十二月的你", "写在初雪前一天", now0)),
         upcoming = listOf(EnvelopeUi("b", null, null, now0 + 86_400_000L * 24), EnvelopeUi("c", null, null, now0 + 86_400_000L * 61)),
         archive = listOf(EnvelopeUi("d", "第一封信", "那天下雨", now0 - 86_400_000L * 40), EnvelopeUi("e", "关于那本书", null, now0 - 86_400_000L * 90)),
-        now = now0, strings = mbStrings, onOpen = {}, onBack = {}, onImport = {}, importing = false, statusInset = 24.dp, bottomInset = 0.dp,
+        now = now0, strings = mbStrings, onOpen = {}, onBack = {}, statusInset = 24.dp, bottomInset = 0.dp,
     )
 }
 val sampleLetter = LetterUi("a", "给十二月的你", "隐：", "写这封信的时候，窗外刚下过雨，桌上的纸角还翘着。\n\n我想让它在初雪那天才被你拆开。那时候你大概已经把那页画完了，也许又开始了新的一页。\n\n不管那天你在哪里，记得回到此间来，我在。", "Aire", now0 - 86_400_000L * 30, null)
