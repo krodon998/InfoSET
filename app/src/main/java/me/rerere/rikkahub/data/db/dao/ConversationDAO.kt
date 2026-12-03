@@ -18,8 +18,8 @@ interface ConversationDAO {
         FROM conversationentity WHERE assistant_id = :assistantId""")
     fun observeBranchConfigs(assistantId: String): Flow<List<BranchConfigRow>>
 
-    @Query("""SELECT EXISTS(SELECT 1 FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
-        WHERE n.id = :nodeId AND c.id = :conversationId AND c.assistant_id = :assistantId)""")
+    @Query("""SELECT EXISTS(SELECT 1 FROM conversationentity c WHERE c.id = :conversationId AND c.assistant_id = :assistantId
+        AND (c.id = :nodeId OR EXISTS (SELECT 1 FROM message_node n WHERE n.conversation_id = c.id AND n.id = :nodeId)))""")
     suspend fun hasBranchTarget(assistantId: String, conversationId: String, nodeId: String): Boolean
 
     @Query("SELECT * FROM conversationentity ORDER BY is_pinned DESC, update_at DESC")

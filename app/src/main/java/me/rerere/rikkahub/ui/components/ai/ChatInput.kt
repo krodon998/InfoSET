@@ -167,14 +167,18 @@ fun ChatInput(
     )
     val reasoningChoices = chatModel?.supportedReasoningLevels() ?: listOf(ReasoningLevel.OFF)
     fun sendMessage() {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        if (!paper) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         if (loading && state.isEmpty()) onCancelClick() else onSendClick()
     }
 
     fun sendMessageWithoutAnswer() {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        if (!paper) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         if (loading && state.isEmpty()) onCancelClick() else onLongSendClick()
     }
 
@@ -223,7 +227,7 @@ fun ChatInput(
                 color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else containerColor,
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = if (paper) 0.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (voiceState.phase != VoicePhase.Off) {
@@ -351,6 +355,8 @@ private fun ModelHoldPickerButton(
     val gapPx = with(density) { HoldTargetGap.toPx() }
     val popupHeightPx = rowHeightPx * choices.size
     var holding by remember { mutableStateOf(false) }
+    var detailed by remember { mutableStateOf(false) }
+    if (detailed && reasoningEnabled) ReasoningPicker(reasoningLevel, choices, { detailed = false }, onUpdateReasoningLevel)
     var highlightedIndex by remember { mutableStateOf<Int?>(null) }
 
     Box(
@@ -416,7 +422,7 @@ private fun ModelHoldPickerButton(
                         previousIndex = index
                         change.consume()
                         if (!change.pressed) {
-                            index?.let { onUpdateReasoningLevel(choices[it]) }
+                            if (index == null) detailed = true else onUpdateReasoningLevel(choices[index])
                             break
                         }
                     }
@@ -870,6 +876,7 @@ private fun TextInputRow(
                     isFocused = it.isFocused
                     state.composerFocused = it.isFocused
                 },
+            contentPadding = if (LocalSoftwareSurface.current) androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp) else TextFieldDefaults.contentPaddingWithoutLabel(),
             shape = MaterialTheme.shapes.largeIncreased,
             placeholder = {
                 Text(stringResource(R.string.chat_input_placeholder), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)

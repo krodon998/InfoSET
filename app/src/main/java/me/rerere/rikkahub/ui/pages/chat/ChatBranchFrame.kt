@@ -65,10 +65,11 @@ internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
 internal class ChatBranchUi(
     val switches: Map<Uuid, BranchSwitch>,
     val slide: () -> Float,
+    val rename: (String) -> Unit,
     val switch: (Uuid, BranchEndpoint) -> Unit,
 )
 
-internal val LocalChatBranchUi = staticCompositionLocalOf { ChatBranchUi(emptyMap(), { 0f }, { _, _ -> }) }
+internal val LocalChatBranchUi = staticCompositionLocalOf { ChatBranchUi(emptyMap(), { 0f }, {}, { _, _ -> }) }
 
 @Composable
 internal fun ChatBranchFrame(
@@ -96,7 +97,8 @@ internal fun ChatBranchFrame(
             left = if (user) 16.dp else 48.dp, right = if (user) 48.dp else 16.dp,
         )) { CompositionLocalProvider(LocalForkBubble provides anchor) { content() } }
         Text(
-            text = branch.currentTitle.ifBlank { "主线" }, modifier = Modifier.testTag("chat.branch.title"),
+            text = branch.currentTitle.ifBlank { "主线" }, modifier = Modifier.testTag("chat.branch.title")
+                .clickable(role = Role.Button) { ui.rename(branch.currentTitle) }.padding(horizontal = 8.dp, vertical = 8.dp),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
@@ -122,12 +124,12 @@ internal fun ChatBranchFrame(
         val bubbleHeight = if (measured) contentBox[ForkBottom] - top else hit
         val ghost = children[2].measure(Constraints.fixed(bubbleWidth, bubbleHeight))
         val button = children[3].measure(Constraints.fixed(hit, maxOf(hit, bubbleHeight)))
-        val bodyTop = if (measured) (label.height - top).coerceAtLeast(0) else label.height
+        val bodyTop = label.height
         layout(width, contentBox.height + bodyTop) {
             contentBox.place(0, bodyTop)
             val labelX = if (user) right - label.width else right - bubbleWidth
             val bubbleTop = if (measured) bodyTop + top else bodyTop
-            label.place(labelX.coerceIn(0, width - label.width), (bubbleTop - label.height).coerceAtLeast(0))
+            label.place(labelX.coerceIn(0, width - label.width), 0)
             ghost.place(if (user) width - inset else inset - ghost.width, bubbleTop)
             button.place(if (user) width - hit else 0, bubbleTop)
         }

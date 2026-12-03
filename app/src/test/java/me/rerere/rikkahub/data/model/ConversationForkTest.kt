@@ -16,6 +16,23 @@ import kotlin.uuid.Uuid
 
 class ConversationForkTest {
     @Test
+    fun `alternate reply starts before the selected message including at the beginning`() {
+        val first = UIMessage.assistant("先前的回复")
+        val reply = UIMessage.user("原来的答法")
+        val source = Conversation(assistantId = Uuid.random(), config = ConversationConfig(),
+            messageNodes = listOf(first.toMessageNode(), reply.toMessageNode()))
+        fun forkAt(message: UIMessage) = source.fork(message.id, emptySet(), beforeMessage = true,
+            newTitle = "未命名分支") { error("Unexpected file copy") }!!
+        val fork = forkAt(reply)
+        assertEquals(listOf(first.id), fork.currentMessages.map { it.id })
+        assertEquals(fork.messageNodes.single().id, fork.config?.forkOrigin?.childNode)
+        assertEquals("未命名分支", fork.title)
+        val empty = forkAt(first)
+        assertEquals(emptyList<UIMessage>(), empty.currentMessages)
+        assertEquals(empty.id, empty.config?.forkOrigin?.childNode)
+    }
+
+    @Test
     fun `fork inherits folder and workspace context`() {
         val message = UIMessage.user("hello")
         val source = Conversation(

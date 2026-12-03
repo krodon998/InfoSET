@@ -128,7 +128,6 @@ fun parseMessageBreaks(
                 sourceRanges = if (includeSourceRanges) listOf(visibleRaw.indices) else emptyList(),
                 warnings = listOf(MessageBreakWarning(MessageBreakWarningCode.INVALID_TAG, index + 1)),
                 fenceLiteralCount = fenceLiteralCount,
-        sourceRanges = ranges,
             )
         }
         current += escaped
@@ -138,6 +137,7 @@ fun parseMessageBreaks(
         segments = segments,
         warnings = warnings,
         fenceLiteralCount = fenceLiteralCount,
+        sourceRanges = ranges,
     )
 }
 

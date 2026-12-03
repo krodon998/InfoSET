@@ -410,7 +410,7 @@ class ChatVM(
     }
 
     suspend fun forkMessage(message: UIMessage, throughPartId: Uuid? = null): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId)
+        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId, beforeMessage = true)
     }
 
     suspend fun forkEditedMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {

@@ -108,6 +108,7 @@ val appModule = module {
             appScope = get(),
             tracker = get(),
             phoneUseManager = get(),
+            settingsStore = get(),
             lazyChatService = lazy { get() },
         )
     }

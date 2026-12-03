@@ -197,7 +197,16 @@ fun ChatPage(
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
     val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
     var leaving by remember(id) { mutableStateOf(false) }
-    val branchUi = ChatBranchUi(branches, { slide.value }) { node, next ->
+    var rename by rememberSaveable(id.toString()) { mutableStateOf<String?>(null) }
+    rename?.let { value ->
+        AlertDialog(
+            onDismissRequest = { rename = null }, title = { Text("更改分支名") },
+            text = { androidx.compose.material3.OutlinedTextField(value, { rename = it }, singleLine = true, label = { Text("分支名") }) },
+            confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { vm.updateTitle(value); rename = null }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { rename = null }) { Text("取消") } },
+        )
+    }
+    val branchUi = ChatBranchUi(branches, { slide.value }, { rename = it }) { node, next ->
         if (!leaving && arrived) {
             leaving = true
             scope.launch {
@@ -209,7 +218,7 @@ fun ChatPage(
                         val resumeTyping = inputState.composerFocused &&
                             ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
-                            id = next.conversationId.toString(), nodeId = next.nodeId.toString(), branchOffset = offset,
+                            id = next.conversationId.toString(), nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(), branchOffset = offset,
                         ))
                         if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
                     }
@@ -453,10 +462,8 @@ private fun ChatPageContent(
             onDismissRequest = { lifecycleTarget = null },
             title = { Text("处理这条消息") },
             text = {
-                Text("隐藏后只从普通时间线移走，Archive 与模型历史仍保留；永久删除会清除正文、附件和引用快照。")
-            },
-            confirmButton = {
-                Row {
+                Column {
+                    Text("隐藏后，消息仍保留在归档与模型历史中。永久删除会清除正文、附件和引用快照。")
                     TextButton(
                         onClick = {
                             lifecycleTarget = null
@@ -468,10 +475,10 @@ private fun ChatPageContent(
                             lifecycleTarget = null
                             permanentDeleteTarget = target
                         }
-                    ) { Text("永久删除…") }
+                    ) { Text("永久删除") }
                 }
             },
-            dismissButton = {
+            confirmButton = {
                 TextButton(onClick = { lifecycleTarget = null }) { Text("取消") }
             },
         )
@@ -504,22 +511,31 @@ private fun ChatPageContent(
         AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
         Scaffold(
             topBar = {
-                TopBar(
-                    settings = setting,
-                    assistant = assistant,
-                    hazeState = hazeState,
-                    showCapsuleBackground = listScrolledUnderTopBar,
-                    loading = loadingJob != null,
-                    processingStatus = processingStatus,
-                    activeRequestModel = activeRequestModel,
-                    currentChatModel = currentChatModel,
-                    aireMood = aireMood,
-                    aireMoment = aireMoment,
-                    onOpenMoment = { navController.navigate(Screen.SetMoments) },
-                    onOpenSettings = {
-                        navController.navigate(Screen.ChatSettings(assistant.id.toString()))
-                    },
-                )
+                Column {
+                    TopBar(
+                        settings = setting,
+                        assistant = assistant,
+                        hazeState = hazeState,
+                        showCapsuleBackground = listScrolledUnderTopBar,
+                        loading = loadingJob != null,
+                        processingStatus = processingStatus,
+                        activeRequestModel = activeRequestModel,
+                        currentChatModel = currentChatModel,
+                        aireMood = aireMood,
+                        aireMoment = aireMoment,
+                        onOpenMoment = { navController.navigate(Screen.SetMoments) },
+                        onOpenSettings = {
+                            navController.navigate(Screen.ChatSettings(assistant.id.toString()))
+                        },
+                    )
+                    val branchUi = LocalChatBranchUi.current
+                    branchUi.switches[conversation.id]?.let { branch ->
+                        Row {
+                            TextButton(onClick = { branchUi.rename(branch.currentTitle) }) { Text(branch.currentTitle) }
+                            TextButton(onClick = { branchUi.switch(conversation.id, branch.next) }) { Text("切换到" + branch.nextTitle.ifBlank { "主线" }) }
+                        }
+                    }
+                }
             },
             bottomBar = {
                 val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()

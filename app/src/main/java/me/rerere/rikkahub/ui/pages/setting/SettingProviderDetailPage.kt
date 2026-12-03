@@ -502,6 +502,17 @@ private fun ModelList(
             value.copy(loading = false, error = e)
         }
     }
+    androidx.compose.runtime.LaunchedEffect(remoteModels.models, providerSetting.models) {
+        if (providerSetting is ProviderSetting.ChatGPT) {
+            val catalog = remoteModels.models.associateBy { it.modelId }
+            val updated = providerSetting.models.map { saved ->
+                val remote = catalog[saved.modelId]
+                if (remote == null || remote.reasoningLevels.isEmpty() || saved.reasoningLevels.isNotEmpty()) saved
+                else saved.copy(reasoningLevels = remote.reasoningLevels, abilities = (saved.abilities + ModelAbility.REASONING).distinct())
+            }
+            if (updated != providerSetting.models) onUpdateProvider(providerSetting.copyProvider(models = updated))
+        }
+    }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
@@ -676,6 +687,17 @@ private fun ModelSettingsForm(
                                 }
                             )
 
+                            if (ModelAbility.REASONING in model.abilities) {
+                                Text("模型支持的思考档位")
+                                ConnectedMultiChoiceButtons(
+                                    options = me.rerere.ai.core.ReasoningLevel.entries.filter { it != me.rerere.ai.core.ReasoningLevel.OFF },
+                                    selected = model.reasoningLevels,
+                                    onToggle = { level, checked ->
+                                        onModelChange(model.copy(reasoningLevels = if (checked) model.reasoningLevels + level else model.reasoningLevels - level))
+                                    },
+                                ) { level, selected -> ConnectedChoiceLabel(level.effort, selected, HugeIcons.Tick01) }
+                            }
+
                             ModelContextLengthSelector(
                                 contextLength = model.contextLength,
                                 onUpdateContextLength = {
@@ -840,7 +862,7 @@ private fun AddModelButton(
                     model.copy(
                         inputModalities = inputModalities,
                         outputModalities = outputModalities,
-                        abilities = abilities
+                        abilities = (abilities + model.abilities).distinct()
                     )
                 )
             },
@@ -856,7 +878,7 @@ private fun AddModelButton(
                             model.copy(
                                 inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
                                 outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
+                                abilities = (ModelRegistry.MODEL_ABILITIES.getData(model.modelId) + model.abilities).distinct()
                             )
                         }
                     )

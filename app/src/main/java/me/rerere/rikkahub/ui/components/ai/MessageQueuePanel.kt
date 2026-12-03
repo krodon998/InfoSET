@@ -49,7 +49,14 @@ internal fun MessageQueuePanel(
     onResume: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
-    if (state.items.isNotEmpty()) {
+    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
+    val pending = state.items.isNotEmpty()
+    var showQueue by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(pending, state.paused, paper) {
+        if (pending && !state.paused && paper) kotlinx.coroutines.delay(350)
+        showQueue = pending
+    }
+    if (pending && (!paper || state.paused || showQueue)) {
         Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,

@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
@@ -75,6 +76,7 @@ class ChatFloatingWindows(
     private val appScope: AppScope,
     private val tracker: ChatFloatingTracker,
     private val phoneUseManager: PhoneUseManager,
+    private val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore,
     lazyChatService: Lazy<ChatService>,
 ) {
     private val chatService by lazyChatService
@@ -135,7 +137,10 @@ class ChatFloatingWindows(
         val error = combine(chatService.errors, chatService.getGenerationStartedAtFlow(id)) { errors, since ->
             since?.let { errors.lastOrNull { it.conversationId == id && it.timestamp >= since } }
         }
-        val conversation = combine(chatService.getConversationFlow(id), chatService.getReplyMessageIdFlow(id), ::Pair)
+        val conversation = combine(chatService.getConversationFlow(id), settingsStore.settingsFlow) { chat, settings ->
+            if (chat.title.isNotBlank()) chat
+            else chat.copy(title = settings.getAssistantById(chat.assistantId)?.name.orEmpty())
+        }.combine(chatService.getReplyMessageIdFlow(id), ::Pair)
         return combine(
             conversation,
             chatService.getGenerationJobStateFlow(id).map { it != null },
