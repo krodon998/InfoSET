@@ -541,6 +541,9 @@ private fun MessagePartsBlock(
                                     ChatMessageToolStep(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
+                                        onQuestionnaireLongPress = {
+                                            onBubbleLongPress(MessageBubbleTarget(parts.indexOf(step.tool).takeIf { it >= 0 }))
+                                        },
                                         loading = loading && !step.tool.isExecuted,
                                         assistant = assistant,
                                         onToolApproval = onToolApproval,

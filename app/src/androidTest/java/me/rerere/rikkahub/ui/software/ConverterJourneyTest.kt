@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.ui.test.assertIsDisplayed
 import android.content.Intent
 import android.view.MotionEvent
 import android.view.InputDevice
@@ -305,6 +306,8 @@ class ConverterJourneyTest {
                 awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
                 compose.onNode(canvas).performTouchInput { click(center) }
                 awaitNode(hasText("打开来源"))
+                compose.onNode(hasText("星系归属", substring = true)).performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText("返回星图")).assertIsDisplayed()
                 compose.onNode(hasText("打开来源")).performScrollTo().performClick()
                 awaitNode(hasText("Body A", substring = true))
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }

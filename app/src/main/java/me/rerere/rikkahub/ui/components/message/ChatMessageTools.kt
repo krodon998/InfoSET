@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.combinedClickable
 import me.rerere.rikkahub.data.ai.tools.NowToolNames
 import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
 import me.rerere.ai.core.isPrivateVaultTool
@@ -143,6 +144,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     assistant: Assistant? = null,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    onQuestionnaireLongPress: (() -> Unit)? = null,
 ) {
     if (isPrivateVaultTool(tool.toolName)) {
         ChainOfThoughtStep(icon = { Icon(HugeIcons.Tools, null) }, label = { Text(me.rerere.ai.core.safeVaultStatus(tool)) })
@@ -155,6 +157,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     if (tool.toolName == QuestionnaireToolNames.PRESENT && tool.isExecuted) {
+        val cardGesture = if (onQuestionnaireLongPress == null) Modifier else Modifier.combinedClickable(
+            onClick = {}, onLongClickLabel = "消息操作", onLongClick = onQuestionnaireLongPress,
+        )
         val questionnaire = remember(tool) {
             tool.output
                 .filterIsInstance<UIMessagePart.Notice>()
@@ -162,7 +167,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 .firstOrNull()
         }
         if (questionnaire != null) {
-            ChatQuestionnaireCard(questionnaire = questionnaire)
+            ChatQuestionnaireCard(questionnaire = questionnaire, modifier = cardGesture)
             return
         }
         val draft = remember(tool) {
@@ -172,7 +177,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 .firstOrNull()
         }
         if (draft != null) {
-            ChatQuestionnaireDraftCard(questionnaire = draft)
+            ChatQuestionnaireDraftCard(questionnaire = draft, modifier = cardGesture)
             return
         }
     }

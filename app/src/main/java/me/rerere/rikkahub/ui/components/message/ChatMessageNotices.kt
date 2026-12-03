@@ -7,6 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,16 +72,14 @@ fun ChatMessageNotices(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         questionnaireNotices.forEach { questionnaire ->
-            ChatQuestionnaireCard(
-                questionnaire = questionnaire,
-                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onMultiSelect),
-            )
+            QuestionnaireNoticeActions(onDelete, onMultiSelect) { gesture ->
+                ChatQuestionnaireCard(questionnaire = questionnaire, modifier = gesture)
+            }
         }
         questionnaireAnswers.forEach { answer ->
-            ChatQuestionnaireAnswerCard(
-                answer = answer,
-                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onMultiSelect),
-            )
+            QuestionnaireNoticeActions(onDelete, onMultiSelect) { gesture ->
+                ChatQuestionnaireAnswerCard(answer = answer, modifier = gesture)
+            }
         }
 
         if (genericNotices.isNotEmpty()) {
@@ -132,7 +133,7 @@ fun ChatMessageNotices(
             }
         }
 
-        Row(
+        if (genericNotices.isNotEmpty() || onRetry != null) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
         ) {
@@ -141,7 +142,24 @@ fun ChatMessageNotices(
                     Text(stringResource(R.string.chat_page_notice_retry))
                 }
             }
-            TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+            if (genericNotices.isNotEmpty()) TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+        }
+    }
+}
+
+
+@Composable
+private fun QuestionnaireNoticeActions(
+    onDelete: () -> Unit,
+    onMultiSelect: () -> Unit,
+    card: @Composable (Modifier) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        card(Modifier.combinedClickable(onClick = {}, onLongClickLabel = "消息操作", onLongClick = { open = true }))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("多选") }, onClick = { open = false; onMultiSelect() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { open = false; onDelete() })
         }
     }
 }

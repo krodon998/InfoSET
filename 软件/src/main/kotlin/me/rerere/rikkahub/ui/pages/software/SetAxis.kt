@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clipToBounds
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import androidx.compose.ui.focus.FocusRequester
@@ -105,7 +106,9 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
                 } else Modifier
                 // Keep the same NavDisplay and rail across tab changes so both can animate.
                 Box(Modifier.fillMaxSize().then(inset)) { content() }
-                if (!wide && primaryFraction > 0f && (!chatRail || WindowInsets.ime.getBottom(density) == 0)) {
+                // The keyboard covers the bottom of this edge-to-edge frame. Keep the rail
+                // underneath it so each uncovered pixel is already painted during IME dismissal.
+                if (!wide && primaryFraction > 0f) {
                     Box(Modifier.align(Alignment.BottomCenter).graphicsLayer {
                         translationY = size.height * (1f - primaryFraction)
                         alpha = primaryFraction
@@ -191,7 +194,30 @@ private fun AxisItem(tab: SetAxis, selected: SetAxis, select: (SetAxis) -> Unit,
 @Composable
 internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (SetAxis) -> Unit) {
     SoftwareVisualHost {
-        Column(Modifier.fillMaxSize().background(Infoset.palette.base).statusBarsPadding()
+        val palette = Infoset.palette
+        val ground = if (tab == SetAxis.ARMILLARY) Modifier.drawWithCache {
+            val wash = Brush.linearGradient(listOf(palette.paper, palette.base, palette.sheet))
+            val light = Brush.radialGradient(
+                listOf(palette.accent.copy(alpha = .09f), Color.Transparent),
+                center = Offset(size.width * .78f, size.height * .42f),
+                radius = size.minDimension.coerceAtLeast(1f) * .76f,
+            )
+            val grid = 28.dp.toPx()
+            onDrawBehind {
+                drawRect(wash)
+                drawRect(light)
+                var x = grid / 2
+                while (x < size.width) {
+                    var y = grid / 2
+                    while (y < size.height) {
+                        drawCircle(palette.steel.copy(alpha = .18f), .65.dp.toPx(), Offset(x, y))
+                        y += grid
+                    }
+                    x += grid
+                }
+            }
+        } else Modifier.background(palette.base)
+        Column(Modifier.fillMaxSize().then(ground).statusBarsPadding()
             .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (tab == SetAxis.CORE) {
