@@ -27,6 +27,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -210,7 +212,8 @@ fun InfoOsSettingsPage(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { OsSettingText(stringResource(section.titleRes(detail)),
-                    osOnly = section == InfoOsSettingSection.HOME_DOCK || section == InfoOsSettingSection.DESKTOP_FOLDERS) },
+                    osOnly = section == InfoOsSettingSection.HOME_DOCK || section == InfoOsSettingSection.DESKTOP_FOLDERS ||
+                        section == InfoOsSettingSection.WALLPAPER) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -912,13 +915,13 @@ fun InfoOsSettingsPage(
 
                 InfoOsSettingSection.WALLPAPER -> {
                     item {
-                        CardGroup(title = { Text(stringResource(R.string.infoos_settings_add_wallpaper)) }) {
+                        CardGroup(title = { OsSettingText(stringResource(R.string.infoos_settings_add_wallpaper)) }) {
                             item(
                                 onClick = {
                                     wallpaperTarget = WallpaperTarget.LOCK
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_lock_wallpaper)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_lock_wallpaper)) },
                             )
                             item(
                                 onClick = {
@@ -932,7 +935,7 @@ fun InfoOsSettingsPage(
                                     wallpaperTarget = WallpaperTarget.BOTH
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_both_wallpapers)) },
+                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_both_wallpapers)) },
                             )
                         }
                     }
@@ -940,7 +943,7 @@ fun InfoOsSettingsPage(
                         CardGroup {
                             formItem(
                                 headlineContent = {
-                                    Text(
+                                    OsSettingText(
                                         if (wallpaper.id == info.activeWallpaperId) {
                                             stringResource(R.string.infoos_settings_current)
                                         } else {
@@ -972,12 +975,12 @@ fun InfoOsSettingsPage(
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (wallpaper.id != info.activeWallpaperId) {
                                         Button(onClick = { updateInfo { it.copy(activeWallpaperId = wallpaper.id) } }) {
-                                            Text(stringResource(R.string.infoos_settings_apply))
+                                            OsSettingText(stringResource(R.string.infoos_settings_apply))
                                         }
                                     }
                                     OutlinedButton(onClick = {
                                         customizingWallpaperId = if (customizingWallpaperId == wallpaper.id) null else wallpaper.id
-                                    }) { Text(stringResource(R.string.infoos_settings_customize)) }
+                                    }) { OsSettingText(stringResource(R.string.infoos_settings_customize)) }
                                     OutlinedButton(onClick = {
                                         updateInfo { current ->
                                             current.copy(
@@ -985,7 +988,7 @@ fun InfoOsSettingsPage(
                                                 activeWallpaperId = current.activeWallpaperId.takeUnless { it == wallpaper.id }.orEmpty(),
                                             )
                                         }
-                                    }) { Text(stringResource(R.string.delete)) }
+                                    }) { OsSettingText(stringResource(R.string.delete)) }
                                 }
                                 if (customizingWallpaperId == wallpaper.id) {
                                     WallpaperTransformControls(
@@ -1356,7 +1359,7 @@ private fun WallpaperTransformControls(
     wallpaper: InfoOsWallpaper,
     onChange: (InfoOsWallpaper) -> Unit,
 ) {
-    Text(stringResource(R.string.infoos_settings_lock_screen), style = MaterialTheme.typography.titleSmall)
+    OsSettingText(stringResource(R.string.infoos_settings_lock_screen), style = MaterialTheme.typography.titleSmall)
     TransformSlider(stringResource(R.string.infoos_settings_scale), wallpaper.lockScale, 1f..2.5f) {
         onChange(wallpaper.copy(lockScale = it))
     }
@@ -1366,7 +1369,7 @@ private fun WallpaperTransformControls(
     TransformSlider(stringResource(R.string.infoos_settings_vertical_position), wallpaper.lockOffsetY, -300f..300f) {
         onChange(wallpaper.copy(lockOffsetY = it))
     }
-    Text(stringResource(R.string.infoos_settings_home_screen), style = MaterialTheme.typography.titleSmall)
+    OsSettingText(stringResource(R.string.infoos_settings_home_screen), style = MaterialTheme.typography.titleSmall)
     TransformSlider(stringResource(R.string.infoos_settings_scale), wallpaper.homeScale, 1f..2.5f) {
         onChange(wallpaper.copy(homeScale = it))
     }
@@ -1385,7 +1388,7 @@ private fun TransformSlider(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
-    Text(label, style = MaterialTheme.typography.bodySmall)
+    OsSettingText(label, style = MaterialTheme.typography.bodySmall)
     Slider(value = value, onValueChange = onChange, valueRange = range)
 }
 
@@ -1485,9 +1488,9 @@ internal fun parseMinutes(value: String): Int? {
 }
 
 @Composable
-internal fun OsSettingText(text: String, osOnly: Boolean = true) {
+internal fun OsSettingText(text: String, osOnly: Boolean = true, style: TextStyle = LocalTextStyle.current) {
     val software = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
-    Text(text, modifier = Modifier.alpha(if (osOnly && software) .7f else 1f))
+    Text(text, modifier = Modifier.alpha(if (osOnly && software) .7f else 1f), style = style)
 }
 
 @Composable

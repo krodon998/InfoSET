@@ -60,7 +60,7 @@ data class SettingSearchEntry(
     val aliases: Set<String> = emptySet(),
 ) {
     val osOnly: Boolean get() = destination == SettingDestination.HOME_DOCK ||
-        destination == SettingDestination.DESKTOP_FOLDERS || id == "infoos.home_wallpaper"
+        destination == SettingDestination.DESKTOP_FOLDERS || destination == SettingDestination.WALLPAPER
 }
 
 object SettingCatalog {

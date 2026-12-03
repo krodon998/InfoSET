@@ -322,7 +322,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.WALLPAPER.name)) },
                         leadingContent = { CardGroupIcon(HugeIcons.ImageUpload, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.infoos_settings_wallpaper)) },
+                        headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_wallpaper)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.LOGIN_SECURITY.name)) },
