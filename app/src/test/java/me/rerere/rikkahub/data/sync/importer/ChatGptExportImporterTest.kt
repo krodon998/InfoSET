@@ -121,7 +121,7 @@ class ChatGptExportImporterTest {
         )
         val enriched = mergeArchiveConversation(original, enrichedIncoming).conversation
         val enrichedMessage = enriched.messageNodes.flatMap { it.messages }.first { it.id == message.id }
-        assertEquals("hello", enrichedMessage.toText())
+        assertEquals("hello", enrichedMessage.parts.filterIsInstance<UIMessagePart.Text>().single().text)
         assertEquals(ArchiveTimePrecision.EXACT, enrichedMessage.archiveOrigin!!.sourceTimePrecision)
         assertEquals("gpt-enriched", enrichedMessage.archiveOrigin!!.model)
 
@@ -140,7 +140,7 @@ class ChatGptExportImporterTest {
         )
         val retained = mergeArchiveConversation(enriched, degradedIncoming).conversation
             .messageNodes.flatMap { it.messages }.first { it.id == message.id }
-        assertEquals("hello", retained.toText())
+        assertEquals("hello", retained.parts.filterIsInstance<UIMessagePart.Text>().single().text)
         assertEquals(ArchiveTimePrecision.EXACT, retained.archiveOrigin!!.sourceTimePrecision)
         assertEquals("gpt-enriched", retained.archiveOrigin!!.model)
     }
