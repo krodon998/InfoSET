@@ -57,6 +57,21 @@ class Navigator(
         backStack.add(screen)
     }
 
+    /** Habitat and the machine room share one place in the software back stack. */
+    fun switchHabitatRoom(target: Screen) {
+        require(target == Screen.Habitat || target == Screen.DaddyHome)
+        fun isRoom(key: NavKey?) = key == Screen.Habitat || key == Screen.DaddyHome || key == Screen.SetCore
+
+        if (Screen.SoftwareHome !in backStack || !isRoom(backStack.lastOrNull())) {
+            navigate(target) { launchSingleTop = true }
+            return
+        }
+        // A restored stack can contain several visits from before the two rooms switched in place.
+        val firstRoom = backStack.indexOfLast { !isRoom(it) } + 1
+        while (backStack.lastIndex > firstRoom) backStack.removeAt(backStack.lastIndex)
+        if (backStack[firstRoom] != target) backStack[firstRoom] = target
+    }
+
     fun switchChatBranch(sourceId: String, target: Screen.Chat): Boolean {
         if ((backStack.lastOrNull() as? Screen.Chat)?.id != sourceId) return false
         backStack[backStack.lastIndex] = target

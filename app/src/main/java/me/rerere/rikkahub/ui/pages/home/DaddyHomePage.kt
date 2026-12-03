@@ -256,7 +256,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                         item("journal-link") {
                             CardGroup {
                                 item(
-                                    onClick = { navController.navigate(Screen.Habitat) },
+                                    onClick = { navController.switchHabitatRoom(Screen.Habitat) },
                                     leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
                                     headlineContent = { Text("去栖所看活动记录") },
                                     supportingContent = { Text("生活侧入口 · 同一份活动账本与详情") },
@@ -348,7 +348,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                             Text("模型调度")
                                         }
                                     }
-                                    TextButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                                    TextButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
                                         Text("Activity / 栖所")
                                     }
                                     currentRuntimeTask?.let { task ->
@@ -390,7 +390,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                     OutlinedButton(onClick = { navController.navigate(Screen.AutonomousActivity) }) {
                                         Text("同一自主活动设置")
                                     }
-                                    OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                                    OutlinedButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
                                         Text("去栖所看 Activity")
                                     }
                                 }
@@ -627,7 +627,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    OutlinedButton(onClick = { navController.navigate(Screen.Habitat) }) {
+                                    OutlinedButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
                                         Text("去栖所保险箱")
                                     }
                                 }

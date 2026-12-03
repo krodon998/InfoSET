@@ -221,7 +221,7 @@ fun HabitatPage(
             onOpenObject = ::openRoomObject,
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
-            onOpenDaddyHome = { nav.navigate(me.rerere.rikkahub.Screen.DaddyHome) },
+            onOpenDaddyHome = { nav.switchHabitatRoom(me.rerere.rikkahub.Screen.DaddyHome) },
             onOpenAutonomousActivity = { nav.navigate(me.rerere.rikkahub.Screen.AutonomousActivity) },
             onOpenMaintenance = { nav.navigate(me.rerere.rikkahub.Screen.HabitatMaintenance) },
             onOpenSettings = { nav.navigate(me.rerere.rikkahub.Screen.HabitatSettings) },

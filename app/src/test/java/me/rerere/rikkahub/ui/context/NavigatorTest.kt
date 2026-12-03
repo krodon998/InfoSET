@@ -33,6 +33,35 @@ class NavigatorTest {
     }
 
     @Test
+    fun switchingRoomsKeepsOnlyOneEntryAboveEachSoftwareOrigin() {
+        for (origin in listOf(
+            listOf(Screen.LockScreen, Screen.SoftwareHome),
+            listOf(Screen.SoftwareHome, Screen.SetArmillary),
+            listOf(Screen.SoftwareHome, Screen.CrossAppRoute("source")),
+        )) {
+            val stack = mutableListOf<NavKey>().apply { addAll(origin) }
+            val navigator = Navigator(stack)
+            navigator.navigate(Screen.Habitat)
+            repeat(5) {
+                navigator.switchHabitatRoom(Screen.DaddyHome)
+                assertEquals(origin + Screen.DaddyHome, stack)
+                navigator.switchHabitatRoom(Screen.Habitat)
+                assertEquals(origin + Screen.Habitat, stack)
+            }
+            navigator.popBackStack()
+            assertEquals(origin, stack)
+        }
+    }
+
+    @Test
+    fun switchingRoomsCollapsesRestoredVisitsWithoutRemovingTheSource() {
+        val stack = mutableListOf<NavKey>(Screen.SoftwareHome, Screen.SetArmillary,
+            Screen.SetCore, Screen.Habitat, Screen.DaddyHome)
+        Navigator(stack).switchHabitatRoom(Screen.Habitat)
+        assertEquals(listOf(Screen.SoftwareHome, Screen.SetArmillary, Screen.Habitat), stack)
+    }
+
+    @Test
     fun crossAppBackReportsTheExactPoppedOrigin() {
         val stack = mutableListOf<NavKey>(
             Screen.Desktop,
