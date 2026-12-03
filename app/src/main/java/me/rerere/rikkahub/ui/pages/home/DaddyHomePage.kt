@@ -2,6 +2,7 @@
 
 package me.rerere.rikkahub.ui.pages.home
 
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
 import me.rerere.rikkahub.data.repository.activityRange
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -140,7 +141,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         memoryRepository.observeRecentTraces(memoryId)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val currentAssistant = appSettings.assistants.firstOrNull { it.id == appSettings.assistantId }
-    val autonomousPolicy = appSettings.autonomousActivityPolicy
+    val autonomousPolicy = appSettings.activityPolicyFor()
     val latestAutonomousActivity = runtimeActivities.firstOrNull {
         it.executionSource.contains("AUTONOMOUS", ignoreCase = true)
     }

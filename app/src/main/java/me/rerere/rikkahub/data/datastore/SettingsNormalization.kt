@@ -81,6 +81,7 @@ internal fun Settings.withoutInvalidReferences(): Settings {
         },
         assistants = settings.assistants.distinctBy { it.id }.map { assistant ->
             assistant.copy(
+                autonomousActivityOverride = assistant.autonomousActivityOverride?.inRange(),
                 // 过滤掉不存在的 MCP 服务器 ID
                 mcpServers = assistant.mcpServers.filter { serverId ->
                     serverId in validMcpServerIds
@@ -133,13 +134,15 @@ private fun Settings.withValuesInRange(): Settings = copy(
     defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
     autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
     autoCompressTokenThreshold = autoCompressTokenThreshold.coerceIn(8_000, 1_000_000),
-    autonomousActivityPolicy = autonomousActivityPolicy.copy(
-        heartbeatIntervalMinutes = autonomousActivityPolicy.heartbeatIntervalMinutes.coerceIn(30, 720),
-        activeStartMinutes = autonomousActivityPolicy.activeStartMinutes.coerceIn(0, 23 * 60 + 59),
-        activeEndMinutes = autonomousActivityPolicy.activeEndMinutes.coerceIn(0, 23 * 60 + 59),
-        maxActivitiesPerDay = autonomousActivityPolicy.maxActivitiesPerDay.coerceIn(1, 12),
-        allowedKinds = autonomousActivityPolicy.allowedKinds.intersect(AutonomousActivityKind.entries.toSet()),
-    ),
+    autonomousActivityPolicy = autonomousActivityPolicy.inRange(),
+)
+
+private fun AutonomousActivityPolicy.inRange() = copy(
+    heartbeatIntervalMinutes = heartbeatIntervalMinutes.coerceIn(30, 720),
+    activeStartMinutes = activeStartMinutes.coerceIn(0, 23 * 60 + 59),
+    activeEndMinutes = activeEndMinutes.coerceIn(0, 23 * 60 + 59),
+    maxActivitiesPerDay = maxActivitiesPerDay.coerceIn(1, 12),
+    allowedKinds = allowedKinds.intersect(AutonomousActivityKind.entries.toSet()),
 )
 
 /** 自动压缩触发比例的可选范围，设置页的滑块也用它 */

@@ -9,6 +9,7 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
 import me.rerere.rikkahub.utils.SimpleCache
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -62,6 +63,7 @@ data class Assistant(
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
     // Conversation mode style; copied into ConversationConfig when a conversation becomes persistent.
     val styleProfileOverride: StyleProfileOverride? = null,
+    val autonomousActivityOverride: AutonomousActivityPolicy? = null,
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000

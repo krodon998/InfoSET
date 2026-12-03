@@ -490,19 +490,15 @@ fun InfoOsSettingsPage(
                 InfoOsSettingSection.AIRE_INTELLIGENCE -> item {
                     CardGroup {
                         item(
-                            onClick = { navController.navigate(Screen.DaddyHome) },
-                            supportingContent = { Text("GitHub 账号、权限、受控仓库与活动审计") },
-                            headlineContent = { Text(stringResource(R.string.aire_daddy_home)) },
+                            onClick = { navController.navigate(Screen.SettingProvider) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
+                            supportingContent = { Text(stringResource(R.string.setting_page_providers_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.Habitat) },
-                            supportingContent = { Text("日／周／月活动、工具、结果与产出") },
-                            headlineContent = { Text(stringResource(R.string.aire_activity_journal)) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.AutonomousActivity) },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
-                            supportingContent = { Text("heartbeat · 活跃时段 · 暂停与每日额度") },
+                            onClick = { navController.navigate(Screen.SettingModelRouting) },
+                            headlineContent = { Text(stringResource(R.string.setting_model_routing_title)) },
+                            supportingContent = { Text(stringResource(R.string.setting_model_routing_desc)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -518,39 +514,9 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.SettingModels) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_default_model)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_default_model_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingModelRouting) },
-                            headlineContent = { Text(stringResource(R.string.setting_model_routing_title)) },
-                            supportingContent = { Text(stringResource(R.string.setting_model_routing_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingProvider) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_providers_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingSearch) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_search_service)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_search_service_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingSpeech) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_tts_service)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_tts_service_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingMedia) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_media)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_media_desc)) },
+                            onClick = { navController.navigate(Screen.Habitat) },
+                            supportingContent = { Text("Daddy Home、活动记录与产出") },
+                            headlineContent = { Text(stringResource(R.string.infoset_desktop_habitat)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                     }
