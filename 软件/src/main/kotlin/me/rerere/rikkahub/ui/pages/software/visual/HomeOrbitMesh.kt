@@ -83,8 +83,20 @@ private fun orbitRail(orbit: HomeOrbit, economical: Boolean, strand: Int = 0): S
     }
 }
 
+// Each tick is a separate inward-facing strip. Odd slices are gaps, so no faces join adjacent marks.
+private fun habitatTicks(): Surface {
+    val count = 40
+    return Surface(count * 2, 1, includeSlice = { it % 2 == 0 }) { u, v ->
+        val index = u / 2
+        val angle = TAU * index / count + if (u % 2 == 0) -.004f else .004f
+        val length = if (index % 5 == 0) .044f else .029f
+        val radius = .945f - v * length
+        SurfaceVertex(SkyPoint(radius * cos(angle), radius * sin(angle), 0f), SkyPoint(0f, 0f, 1f), 0f)
+    }
+}
+
 private val origin = SkyPoint(0f, 0f, 0f)
-private enum class Piece { Rail, Globe, Ring, Companion }
+private enum class Piece { Rail, HabitatTicks, Globe, Ring, Companion }
 private class Part(val orbit: HomeOrbit, val piece: Piece, val mesh: Surface, val ramp: IntArray)
 
 /** Static topology and reusable vertex/index buffers. Geometry is lit in camera space, projected
@@ -113,6 +125,7 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             val railColor = if (orbit == HomeOrbit.Habitat) p.gold else lerp(p.accent, color, .25f)
             val railRamp = ramp(railColor, true)
             add(Part(orbit, Piece.Rail, orbitRail(orbit, economical), railRamp))
+            if (orbit == HomeOrbit.Habitat) add(Part(orbit, Piece.HabitatTicks, habitatTicks(), railRamp))
             if (orbit == HomeOrbit.Moment) add(Part(orbit, Piece.Rail, orbitRail(orbit, economical, 1), railRamp))
             add(Part(orbit, Piece.Globe, globe, pigment))
             if (orbit == HomeOrbit.Moment) add(Part(orbit, Piece.Companion, globe, pigment))
@@ -146,6 +159,10 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             val center = plane.center(node.angleDeg)
             when (part.piece) {
                 Piece.Rail -> write(part, plane, origin, plane.basis * SkyRotation.roll(phase(plane.seconds, 35f + part.orbit.ordinal * 9f)), plane.radius)
+                Piece.HabitatTicks -> {
+                    val hover = 1f + .006f * sin(phase(plane.seconds, 3.6f))
+                    write(part, plane, origin, plane.basis, plane.radius * hover)
+                }
                 Piece.Globe -> {
                     val scale = when (part.orbit) {
                         HomeOrbit.Chat -> .55f
