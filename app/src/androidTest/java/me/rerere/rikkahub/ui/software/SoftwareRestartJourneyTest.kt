@@ -102,6 +102,7 @@ class SoftwareRestartJourneyTest {
                     "信箱" to hasText("收信"),
                     "此刻" to hasText("写一条"),
                 )) {
+                    compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
                     val search = compose.onNode(hasTestTag("software.armillary.search"))
                     search.performTextReplacement(if (key.startsWith("设置")) "runtime" else key)
                     search.performImeAction()

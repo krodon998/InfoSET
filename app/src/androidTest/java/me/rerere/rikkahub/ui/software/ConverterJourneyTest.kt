@@ -447,7 +447,7 @@ class ConverterJourneyTest {
                 }
                 instrument.performTouchInput { swipeUp() }
                 mailboxReturn("分离圆环")
-                val core = hasContentDescription("星核 / Daddy Home节点")
+                val core = hasContentDescription("星核节点")
                 fun openDaddyHome() {
                     compose.onNode(core).performClick()
                     awaitNode(hasText("星核 · Daddy Home"))
@@ -536,6 +536,7 @@ class ConverterJourneyTest {
             awaitNode(hasText("Atelier"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
+            compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
             val directorySearch = hasTestTag("software.armillary.search")
             compose.onNode(directorySearch).performTextInput("runtime")
             compose.onNode(directorySearch).performImeAction()

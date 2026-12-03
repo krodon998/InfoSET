@@ -109,6 +109,7 @@ class SoftwareVisualSettingsTest {
         }
         open(hasText("打开 Infoset 软件"))
         open(hasTestTag("software.axis.armillary"))
+        compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
         val search = hasTestTag("software.armillary.search")
         waitFor(search)
         compose.onNode(search).performTextReplacement("runtime")
@@ -283,6 +284,7 @@ class SoftwareVisualSettingsTest {
             }
             click(hasText("打开 Infoset 软件"))
             click(hasTestTag("software.axis.armillary"))
+            compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
             val directory = hasTestTag("software.armillary.search")
             waitFor(directory)
             compose.onNode(directory).performTextReplacement("runtime")

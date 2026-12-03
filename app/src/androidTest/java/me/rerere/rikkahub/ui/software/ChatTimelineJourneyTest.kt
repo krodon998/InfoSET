@@ -233,6 +233,7 @@ class ChatTimelineJourneyTest {
             ActivityScenario.launch<RouteActivity>(intent).use {
                 clickNode(hasText("打开 Infoset 软件"))
                 clickNode(hasTestTag("software.axis.armillary"))
+                compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
                 val search = hasTestTag("software.armillary.search")
                 awaitNode(search)
                 compose.onNode(search).performTextReplacement("runtime")
