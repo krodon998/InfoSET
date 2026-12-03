@@ -633,6 +633,7 @@ private fun ChatPageContent(
                     onRegenerate = {
                         vm.regenerateAtMessage(it)
                     },
+                    onCorrectText = vm::correctTextPart,
                     onEdit = {
                         inputState.editingMessage = it.id
                         inputState.setContents(it.parts)

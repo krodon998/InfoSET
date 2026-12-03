@@ -385,6 +385,9 @@ class ChatVM(
         )
     }
 
+    suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
+        chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
+
     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
         if (parts.isEmptyInputMessage()) return
         analytics.logEvent("ai_edit_message", null)

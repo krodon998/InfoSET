@@ -1813,6 +1813,25 @@ class ChatService(
         }
     }
 
+    suspend fun correctTextPart(
+        conversationId: Uuid,
+        messageId: Uuid,
+        index: Int,
+        expected: UIMessagePart.Text,
+        replacement: String,
+    ): Boolean {
+        val updated = mutate(conversationId) { conversation ->
+            val node = conversation.getMessageNodeByMessageId(messageId) ?: return@mutate conversation
+            val message = node.currentMessage
+            if (message.id != messageId || message.parts.getOrNull(index) != expected) return@mutate conversation
+            val parts = message.parts.toMutableList()
+            parts[index] = expected.copy(text = replacement)
+            conversation.editMessage(messageId, parts)
+        }
+        val saved = updated.getMessageNodeByMessageId(messageId)?.currentMessage ?: return false
+        return saved.id == messageId && (saved.parts.getOrNull(index) as? UIMessagePart.Text)?.text == replacement
+    }
+
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
         messageId: Uuid,

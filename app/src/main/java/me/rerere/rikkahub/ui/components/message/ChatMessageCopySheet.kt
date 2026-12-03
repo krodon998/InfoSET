@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,11 +43,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.derivedMessageSegments
+import me.rerere.ai.ui.parseMessageBreaks
 import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -62,7 +71,7 @@ import java.util.Locale
 internal fun ChatMessageCopySheet(
     message: UIMessage,
     target: MessageBubbleTarget = MessageBubbleTarget(),
-    onEdit: (() -> Unit)? = null,
+    onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
@@ -72,7 +81,29 @@ internal fun ChatMessageCopySheet(
         settings.findModelById(message.modelId)?.let { it.displayName.ifBlank { it.modelId } }
             ?: message.modelSnapshot?.displayName
     }
-    val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
+    val display = settings.displaySetting
+    val originalText = remember(message, target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments) {
+        message.textForBubbleTarget(target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments)
+    }
+    val partIndex = target.partIndex
+    val part = partIndex?.let { message.parts.getOrNull(it) as? UIMessagePart.Text }
+    val editRange = remember(message, target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments) {
+        if (part == null) null
+        else if (target.segmentIndex == null || message.role != MessageRole.ASSISTANT || !display.enableAssistantMessageBreaks) part.text.indices
+        else {
+            val segments = message.derivedMessageSegments(true, maxSegments = display.messageBreakMaxSegments)
+            val localIndex = segments.filter { it.sourcePartIndex == partIndex }.indexOfFirst { it.index == target.segmentIndex }
+            parseMessageBreaks(part.text, maxSegments = display.messageBreakMaxSegments, includeSourceRanges = true)
+                .sourceRanges.getOrNull(localIndex)
+        }
+    }
+    var showDetails by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(false) }
+    var editPart by remember(message.id, target) { mutableStateOf<UIMessagePart.Text?>(null) }
+    var selectedRange by remember(message.id, target) { mutableStateOf(IntRange.EMPTY) }
+    var draft by remember(message.id, target) { mutableStateOf("") }
+    var error by remember(message.id, target) { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var showRawStructure by remember(message.id, target) { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
     val animateDetails = paper && !systemReducedMotion()
@@ -108,75 +139,72 @@ internal fun ChatMessageCopySheet(
                     style = MaterialTheme.typography.headlineSmall,
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = {
-                            context.writeClipboardText(
-                                message.textForBubbleTarget(
-                                    target = target,
-                                    breaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
-                                    maxSegments = settings.displaySetting.messageBreakMaxSegments,
-                                )
-                            )
-                        }
-                    ) {
-                        Icon(HugeIcons.Copy01, contentDescription = stringResource(R.string.copy))
-                    }
-                    if (onEdit != null) {
-                        IconButton(
-                            onClick = {
-                                onDismissRequest()
-                                onEdit()
-                            }
-                        ) {
-                            Icon(HugeIcons.Edit01, contentDescription = stringResource(R.string.edit))
-                        }
-                    }
+                IconButton(onClick = { showDetails = !showDetails }, enabled = editPart == null) {
+                    Icon(HugeIcons.InformationCircle, contentDescription = if (showDetails) "返回原始内容" else "查看调用详情和原始结构")
                 }
             }
 
-            val original: @Composable () -> Unit = {
-                val rawText = message.textForBubbleTarget(
-                    target = target,
-                    breaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
-                    maxSegments = settings.displaySetting.messageBreakMaxSegments,
-                )
-                Text("原始内容", style = MaterialTheme.typography.titleMedium)
-
-                if (rawText.isBlank()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = stringResource(R.string.no_text_content_to_copy),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
-                    SelectionContainer {
-                        Text(text = rawText, style = MaterialTheme.typography.bodyMedium,
-                            modifier = if (paper) Modifier.fillMaxWidth() else Modifier.fillMaxWidth()
-                                .heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
-                        )
-                    }
-                }
-
-                HorizontalDivider()
-            }
-            if (!paper) original()
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (paper) original()
+            ) content@{
+                if (!showDetails) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("原始内容", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        if (editPart == null) {
+                            IconButton(onClick = { context.writeClipboardText(originalText) }) {
+                                Icon(HugeIcons.Copy01, contentDescription = stringResource(R.string.copy))
+                            }
+                            if (onCorrectText != null && part != null && editRange != null) {
+                                IconButton(onClick = {
+                                    editPart = part
+                                    selectedRange = editRange
+                                    draft = part.text.substring(editRange)
+                                    error = null
+                                }) {
+                                    Icon(HugeIcons.Edit01, contentDescription = stringResource(R.string.edit))
+                                }
+                            }
+                        }
+                    }
+
+                    val expected = editPart
+                    if (expected != null && partIndex != null && onCorrectText != null) {
+                        OutlinedTextField(
+                            value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("编辑原文") }, minLines = 3, enabled = !saving,
+                        )
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { editPart = null }, enabled = !saving) { Text(stringResource(R.string.cancel)) }
+                            TextButton(
+                                enabled = !saving && draft.isNotBlank() && draft != expected.text.substring(selectedRange),
+                                onClick = {
+                                    saving = true
+                                    scope.launch {
+                                        try {
+                                            val replacement = expected.text.replaceRange(selectedRange, draft)
+                                            if (onCorrectText(message.id, partIndex, expected, replacement)) editPart = null
+                                            else error = "原文已变化，请取消后重新编辑"
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = "保存失败，请重试"
+                                        } finally {
+                                            saving = false
+                                        }
+                                    }
+                                },
+                            ) { Text(stringResource(R.string.chat_page_save)) }
+                        }
+                    } else if (originalText.isBlank()) {
+                        Text(stringResource(R.string.no_text_content_to_copy), style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        SelectionContainer { Text(originalText, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    return@content
+                }
+                val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
                 Text("调用详情", style = MaterialTheme.typography.titleMedium)
                 MessageDetailRow("消息 ID", details.messageId)
                 MessageDetailRow("角色", details.role)

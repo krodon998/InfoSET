@@ -57,6 +57,7 @@ import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.math.roundToInt
+import me.rerere.ai.ui.UIMessagePart
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -104,6 +105,7 @@ fun ChatList(
     onClearAllErrors: () -> Unit = {},
     onRegenerate: (UIMessage) -> Unit = {},
     onEdit: (UIMessage) -> Unit = {},
+    onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
@@ -137,6 +139,7 @@ fun ChatList(
         onClearAllErrors = onClearAllErrors,
         onRegenerate = onRegenerate,
         onEdit = onEdit,
+        onCorrectText = onCorrectText,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
         onRestoreHidden = onRestoreHidden,
@@ -194,6 +197,7 @@ private fun ChatListNormal(
     onClearAllErrors: () -> Unit,
     onRegenerate: (UIMessage) -> Unit,
     onEdit: (UIMessage) -> Unit,
+    onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)?,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
@@ -406,6 +410,7 @@ private fun ChatListNormal(
                                             loading = false,
                                             onRegenerate = { onRegenerate(current) },
                                             onEdit = { onEdit(current.forOrdinaryChat()) },
+                                            onCorrectText = onCorrectText,
                                             onFork = { partId -> onForkMessage(current, partId) },
                                             onDelete = { onDelete(current) },
                                             onReply = { partIndex, segmentIndex ->
@@ -447,6 +452,7 @@ private fun ChatListNormal(
                                     loading = loading && !compressing && index == lastMessageIndex,
                                     onRegenerate = { onRegenerate(current) },
                                     onEdit = { onEdit(current.forOrdinaryChat()) },
+                                    onCorrectText = onCorrectText,
                                     onFork = { partId -> onForkMessage(current, partId) },
                                     onDelete = { onDelete(current) },
                                     onReply = { partIndex, segmentIndex ->

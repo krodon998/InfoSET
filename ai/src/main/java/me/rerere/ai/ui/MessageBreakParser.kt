@@ -27,6 +27,7 @@ data class MessageBreakParseResult(
     val fallback: Boolean = false,
     val warnings: List<MessageBreakWarning> = emptyList(),
     val fenceLiteralCount: Int = 0,
+    val sourceRanges: List<IntRange> = emptyList(),
 )
 
 data class DerivedMessageSegment(
@@ -46,6 +47,7 @@ fun parseMessageBreaks(
     raw: String,
     streaming: Boolean = false,
     maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+    includeSourceRanges: Boolean = false,
 ): MessageBreakParseResult {
     val effectiveMaxSegments = maxSegments.coerceAtLeast(1)
     val visibleRaw = if (streaming) raw.removeIncompleteMessageBreakSuffix() else raw
@@ -58,13 +60,27 @@ fun parseMessageBreaks(
     var fence: Fence? = null
     var fenceLiteralCount = 0
 
-    fun flush() {
+    val ranges = mutableListOf<IntRange>()
+    var segmentStart = 0
+    var nextLine = 0
+
+    fun flush(end: Int) {
         val segment = current.joinToString("\n").trim('\n', '\r')
         current.clear()
-        if (segment.isNotBlank()) segments += segment
+        if (segment.isBlank()) return
+        segments += segment
+        if (includeSourceRanges) {
+            var start = segmentStart
+            var stop = end
+            while (start < stop && visibleRaw[start] in "\r\n") start++
+            while (stop > start && visibleRaw[stop - 1] in "\r\n") stop--
+            ranges += start until stop
+        }
     }
 
     lines.forEachIndexed { index, originalLine ->
+        val lineStart = nextLine
+        nextLine += originalLine.length + 1
         val line = originalLine.removeSuffix("\r")
         val activeFence = fence
         if (activeFence != null) {
@@ -93,13 +109,15 @@ fun parseMessageBreaks(
             }
             if (current.all { it.isBlank() }) {
                 current.clear()
+                segmentStart = nextLine
                 return@forEachIndexed
             }
             if (segments.size >= effectiveMaxSegments - 1) {
                 warnings += MessageBreakWarning(MessageBreakWarningCode.SEGMENT_LIMIT_EXCEEDED, index + 1)
                 return@forEachIndexed
             }
-            flush()
+            flush(lineStart)
+            segmentStart = nextLine
             return@forEachIndexed
         }
 
@@ -107,13 +125,15 @@ fun parseMessageBreaks(
             return MessageBreakParseResult(
                 segments = listOf(visibleRaw),
                 fallback = true,
+                sourceRanges = if (includeSourceRanges) listOf(visibleRaw.indices) else emptyList(),
                 warnings = listOf(MessageBreakWarning(MessageBreakWarningCode.INVALID_TAG, index + 1)),
                 fenceLiteralCount = fenceLiteralCount,
+        sourceRanges = ranges,
             )
         }
         current += escaped
     }
-    flush()
+    flush(visibleRaw.length)
     return MessageBreakParseResult(
         segments = segments,
         warnings = warnings,

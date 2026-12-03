@@ -137,6 +137,7 @@ fun ChatMessage(
     onFork: (partId: kotlin.uuid.Uuid?) -> Unit,
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
+    onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onReply: (partIndex: Int?, segmentIndex: Int?) -> Unit,
@@ -272,7 +273,7 @@ fun ChatMessage(
         ChatMessageCopySheet(
             message = message,
             target = target,
-            onEdit = onEdit,
+            onCorrectText = onCorrectText.takeUnless { loading },
             onDismissRequest = { previewTarget = null },
         )
     }
