@@ -1948,6 +1948,19 @@ class ChatService(
         }
     }
 
+    internal suspend fun changeArchiveRollback(owner: Uuid, batchId: String, restore: Boolean): String {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, batchId)?.takeIf {
+            it.action == "archive_bulk_insert"
+        })
+        val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
+        val snapshots = me.rerere.rikkahub.data.archive.ArchiveSnapshotStore(
+            java.io.File(context.noBackupFilesDir, "archive-rollback"),
+        )
+        return sessionManager.withSession(windowId) { session ->
+            session.changeUnloadedArchive { conversationRepo.changeArchiveRollback(owner, batchId, restore, snapshots) }
+        }
+    }
+
     internal suspend fun setArchiveBatchHidden(assistantId: Uuid, batchId: String, hidden: Boolean) {
         val receipt = requireNotNull(conversationRepo.archiveImportReceipt(assistantId, batchId)?.takeIf {
             it.action == "archive_bulk_insert" && it.result == "SUCCEEDED"

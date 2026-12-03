@@ -135,6 +135,7 @@ class ChatToolFactory(
                     )
                 )
             }
+            add(archiveRollbackTool(assistant, daddyHome, lazyChatService))
             add(archiveBatchVisibilityTool(assistant, daddyHome, lazyChatService))
             add(archiveImportReceiptTool(assistant, conversationRepository, daddyHome))
             add(archiveBulkInsertTool(assistant, settingsStore::awaitLoaded, conversationRepository, daddyHome))

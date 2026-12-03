@@ -49,6 +49,9 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
+import me.rerere.rikkahub.data.archive.ArchiveRollbackSnapshot
+import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
+import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
 import me.rerere.rikkahub.data.archive.archiveBatchNodes
 import me.rerere.rikkahub.data.archive.archiveOrigin
@@ -484,10 +487,87 @@ class ConversationRepository(
         val baseline = archiveBatchBaseline(assistantId, batchId) ?: return@withTransaction "LEGACY_NO_BASELINE"
         val window = getConversationById(Uuid.parse(requireNotNull(receipt.targetRef)))
             ?.takeIf { it.assistantId == assistantId } ?: return@withTransaction "WINDOW_MISSING"
+        val owned = window.archiveBatchNodes(batchId)
+        val lastChange = database.daddyHomeDao().latestArchiveRollback(assistantId.toString(), batchId, DADDY_ACTOR_ID)
         when {
-            baseline != ArchiveBatchBaseline.capture(window.archiveBatchNodes(batchId)) -> "CHANGED"
+            owned.isEmpty() && lastChange?.action == "archive_rollback" -> "ROLLED_BACK"
+            baseline != ArchiveBatchBaseline.capture(owned) -> "CHANGED"
             baseline.count == 0 -> "NO_ADDITIONS"
             else -> "UNCHANGED"
+        }
+    }
+
+    /** Caller excludes loaded chat sessions while Room serializes imports, source writes, FTS and receipts. */
+    internal suspend fun changeArchiveRollback(
+        owner: Uuid, batchId: String, restore: Boolean, snapshots: ArchiveSnapshotStore,
+    ): String = database.withTransaction {
+        val dao = database.daddyHomeDao()
+        val receipt = requireNotNull(archiveImportReceipt(owner, batchId)?.takeIf { it.action == "archive_bulk_insert" })
+        val window = requireNotNull(getConversationById(Uuid.parse(requireNotNull(receipt.targetRef))))
+        check(window.assistantId == owner)
+        val baseline = requireNotNull(archiveBatchBaseline(owner, batchId)) { "No import baseline" }
+        val previous = dao.latestArchiveRollback(owner.toString(), batchId, DADDY_ACTOR_ID)
+        val action = if (restore) "archive_undo_rollback" else "archive_rollback"
+        val owned = window.archiveBatchNodes(batchId)
+        if (previous?.action == action) {
+            check(if (restore) ArchiveBatchBaseline.capture(owned) == baseline else owned.isEmpty()) {
+                "Batch changed since the previous operation"
+            }
+            return@withTransaction previous.id
+        }
+        val operationId = java.util.UUID.randomUUID()
+        val updated = if (restore) {
+            check(previous?.action == "archive_rollback") { "Batch has not been rolled back" }
+            val snapshot = snapshots.read(java.util.UUID.fromString(requireNotNull(previous).id))
+            check(snapshot.batchId == batchId && ArchiveBatchBaseline.capture(snapshot.removed) == baseline)
+            snapshot.restore(window)
+        } else {
+            val remainder = window.withoutUnchangedArchiveBatch(batchId, baseline)
+            requireRollbackReferencesClear(window, owned)
+            val snapshot = ArchiveRollbackSnapshot(owner, window.id, batchId, window.messageNodes.map { it.id }, owned)
+            snapshots.write(operationId, snapshot)
+            check(snapshots.read(operationId) == snapshot) { "Snapshot verification failed" }
+            remainder
+        }
+        if (updated != window) updateConversation(updated)
+        dao.upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operationId.toString(), actorId = DADDY_ACTOR_ID, action = action,
+            capability = DaddyCapability.ARCHIVE_EDIT_VERSIONED.name, executionSource = "CHAT_TOOL",
+            sourceRef = owner.toString(), targetRef = batchId, result = "SUCCEEDED",
+            detail = "rows=" + baseline.count, occurredAt = System.currentTimeMillis(),
+        ))
+        operationId.toString()
+    }
+
+    private suspend fun requireRollbackReferencesClear(window: Conversation, owned: List<MessageNode>) {
+        if (owned.isEmpty()) return
+        val ids = owned.flatMap { node -> node.messages.map { it.id } }.toSet()
+        val nodeIds = owned.mapTo(hashSetOf()) { it.id }
+        val sourceNodes = owned.flatMap { node -> node.messages.mapNotNull { it.archiveOrigin?.sourceNodeId } }.toSet()
+        check(window.messageNodes.none { node ->
+            node.id !in nodeIds && node.messages.any { it.archiveOrigin?.sourceParentNodeId in sourceNodes }
+        }) { "A retained source message depends on this batch" }
+        val windowId = window.id.toString()
+        val refs = listOf(windowId) + ids.flatMap {
+            listOf(it.toString(), AtomicMemoryRepository.chatSourceRef(windowId, it.toString()))
+        }
+        for (chunk in refs.chunked(400)) {
+            check(!database.memoryAtomDao().referencesArchiveBatch(chunk) &&
+                !database.objectReferenceDao().referencesArchiveBatch(chunk)) { "Archive batch has dependent sources" }
+        }
+        for (rawId in conversationDAO.getAllIds()) {
+            val conversation = if (rawId == windowId) window else getConversationById(Uuid.parse(rawId)) ?: continue
+            val origin = conversation.config?.forkOrigin
+            val join = conversation.config?.branchJoin
+            check(origin?.parentNode !in nodeIds && origin?.childNode !in nodeIds &&
+                join?.afterNode !in nodeIds && join?.topicNodeId !in nodeIds && join?.topicMessageId !in ids) {
+                "A branch refers to this batch"
+            }
+            check(conversation.messageNodes.none { node ->
+                node.id !in nodeIds && node.messages.any { message ->
+                    message.annotations.any { it is UIMessageAnnotation.ReplyReference && it.targetMessageId in ids }
+                }
+            }) { "A message quotes this batch" }
         }
     }
 

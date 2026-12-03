@@ -87,6 +87,9 @@ interface ObjectReferenceDAO {
     )
     suspend fun getActorEdges(ownerActorId: String): List<ObjectReferenceEdgeEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE source_app_id = 'infoset.chat' AND source_object_id IN (:refs))")
+    suspend fun referencesArchiveBatch(refs: List<String>): Boolean
+
     @Query("SELECT * FROM object_reference_edge WHERE id = :id LIMIT 1")
     suspend fun getEdge(id: String): ObjectReferenceEdgeEntity?
 

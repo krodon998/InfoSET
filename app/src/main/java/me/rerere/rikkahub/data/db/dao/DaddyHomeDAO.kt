@@ -52,7 +52,7 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +
-            "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action IN ('archive_bulk_insert', 'archive_batch_hide', 'archive_batch_restore')"
+            "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action IN ('archive_bulk_insert', 'archive_batch_hide', 'archive_batch_restore', 'archive_rollback', 'archive_undo_rollback')"
     )
     suspend fun archiveImportReceipt(id: String, actorId: String, owner: String): ActorAuditEventEntity?
 
@@ -61,6 +61,13 @@ interface DaddyHomeDAO {
             "AND source_ref = :owner AND action = 'archive_batch_baseline' AND execution_source = 'CHAT_TOOL'"
     )
     suspend fun archiveBatchBaseline(id: String, actorId: String, owner: String): String?
+
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE source_ref = :owner AND target_ref = :batch " +
+            "AND actor_id = :actor AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED' " +
+            "AND action IN ('archive_rollback', 'archive_undo_rollback') ORDER BY rowid DESC LIMIT 1"
+    )
+    suspend fun latestArchiveRollback(owner: String, batch: String, actor: String): ActorAuditEventEntity?
 
     @Query("SELECT * FROM actor_audit_event WHERE actor_id = :actorId ORDER BY occurred_at DESC LIMIT :limit")
     fun observeRecentAudit(actorId: String, limit: Int = 100): Flow<List<ActorAuditEventEntity>>

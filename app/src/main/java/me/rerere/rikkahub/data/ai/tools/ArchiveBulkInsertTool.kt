@@ -142,3 +142,30 @@ internal fun archiveBatchVisibilityTool(
         }.toString()))
     } },
 )
+
+internal fun archiveRollbackTool(
+    assistant: Assistant,
+    home: DaddyHomeRepository,
+    chat: Lazy<me.rerere.rikkahub.service.ChatService>,
+) = Tool(
+    name = "archive_batch_rollback",
+    description = "Roll back an unchanged import in a closed archive window, or restore its device-local snapshot. Pass the original import operationId. Referenced batches return a conflict.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            put("operationId", buildJsonObject { put("type", "string") })
+            put("restore", buildJsonObject { put("type", "boolean") })
+        }, required = listOf("operationId", "restore"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
+        val batchId = UUID.fromString(args.jsonObject.getValue("operationId").jsonPrimitive.content).toString()
+        val restore = args.jsonObject.getValue("restore").jsonPrimitive.boolean
+        val id = chat.value.changeArchiveRollback(assistant.id, batchId, restore)
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("operationId", id)
+            put("batchId", batchId)
+            put("restored", restore)
+        }.toString()))
+    } },
+)

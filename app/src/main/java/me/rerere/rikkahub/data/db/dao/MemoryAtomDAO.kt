@@ -20,6 +20,9 @@ interface MemoryAtomDAO {
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     suspend fun getAtoms(memoryId: String): List<MemoryAtomEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM memory_atom WHERE source_kind = 'CHAT' AND source_ref IN (:refs))")
+    suspend fun referencesArchiveBatch(refs: List<String>): Boolean
+
     @Query("SELECT * FROM memory_atom WHERE id = :id")
     suspend fun getAtom(id: String): MemoryAtomEntity?
 
