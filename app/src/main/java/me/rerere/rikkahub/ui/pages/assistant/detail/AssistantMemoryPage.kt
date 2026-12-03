@@ -66,12 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -192,7 +194,7 @@ fun AssistantMemoryPage(
                                     conversationRepository.getConversationById(it) != null
                                 } == true
                                 if (exists) {
-                                    navController.navigate(
+                                    navController.openChatSurface(
                                         Screen.Chat(
                                             id = conversationId,
                                             messageId = messageId,
@@ -352,6 +354,9 @@ private fun MemorySettingsTab(
     onUpdateSettings: (Settings) -> Unit,
     management: @Composable () -> Unit,
 ) {
+    val chatModel = settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
+    val memoryToolsAvailable = assistant.enableMemory &&
+        chatModel?.abilities?.contains(ModelAbility.TOOL) == true
     val memoryModel = rememberModelListState(
         modelId = settings.memoryModelId,
         providers = providers,
@@ -439,6 +444,50 @@ private fun MemorySettingsTab(
             item(
                 headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
                 supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+            )
+        }
+
+        CardGroup(title = { Text("记忆处理链") }) {
+            item(
+                headlineContent = { Text("原文 → 原子记忆") },
+                supportingContent = {
+                    Text("记忆整理模型只从用户原话提取稳定事实，打上时间、人物、主题、来源消息与关系标记。")
+                },
+                trailingContent = {
+                    CardGroupValue(
+                        memoryModel.currentModel?.let { it.displayName.ifBlank { it.modelId } }
+                            ?: "跟随快速模型"
+                    )
+                },
+            )
+            item(
+                headlineContent = { Text("原子记忆 → 叙说上下文") },
+                supportingContent = {
+                    Text("原子就是正式记忆事实层；Context Composer 每轮按相关性与预算组成提示词，需要原话时再召回 Archive。")
+                },
+                trailingContent = { CardGroupValue("本地编排") },
+            )
+            item(
+                headlineContent = { Text("原子记忆 → 记忆之宇") },
+                supportingContent = {
+                    Text("原子写入后立即成为可定位的星星；后台模型可归入已有星系，Aire 可在叙说里创建星系、改名与调整归属。")
+                },
+                trailingContent = { CardGroupValue("即时投影") },
+            )
+            item(
+                headlineContent = { Text("叙说内记忆工具") },
+                supportingContent = {
+                    Text("开启记忆并使用支持工具的聊天模型后，Aire 可直接读、写、更新、遗忘、召回原文，也可管理星系与星星归属。")
+                },
+                trailingContent = {
+                    CardGroupValue(
+                        when {
+                            memoryToolsAvailable -> "已开放"
+                            assistant.enableMemory -> "模型缺少工具能力"
+                            else -> "未开启"
+                        }
+                    )
+                },
             )
         }
 

@@ -3,9 +3,48 @@ package me.rerere.rikkahub.ui.context
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.Screen
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class NavigatorTest {
+    @Test
+    fun branchChatKeysAreFreshWhenReturningToTheSameDestination() {
+        val first = Screen.Chat("chat", nodeId = "node", branchOffset = 143)
+        val returning = Screen.Chat("chat", nodeId = "node", branchOffset = 143)
+
+        assertNotEquals(first, returning)
+    }
+
+    @Test
+    fun ordinaryChatKeysKeepStableValueEquality() {
+        assertEquals(Screen.Chat("chat"), Screen.Chat("chat"))
+    }
+
+    @Test
+    fun openChatUsesTheDedicatedSoftwareAxisWithoutMutatingTheCurrentStack() {
+        val memoryStack = mutableListOf<NavKey>(
+            Screen.SoftwareHome,
+            Screen.AssistantMemory("assistant"),
+            Screen.History,
+        )
+        var opened: Screen.Chat? = null
+        val navigator = Navigator(
+            backStack = memoryStack,
+            onOriginPopped = {},
+            onSurfaceBack = { false },
+            onOpenChatSurface = { chat -> opened = chat; true },
+        )
+        val target = Screen.Chat("chat", messageId = "message")
+
+        navigator.openChatSurface(target)
+
+        assertEquals(target, opened)
+        assertEquals(
+            listOf(Screen.SoftwareHome, Screen.AssistantMemory("assistant"), Screen.History),
+            memoryStack,
+        )
+    }
+
     @Test
     fun replaceAppSurfaceKeepsLockScreenAndDesktop() {
         val stack = mutableListOf<NavKey>(

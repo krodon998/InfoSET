@@ -5,6 +5,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ContextBlockSnapshot
+import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
@@ -27,12 +28,25 @@ class ChatMessageDetailSnapshotTest {
             contextSegmentId = "segment-7",
             contextBlocks = listOf(ContextBlockSnapshot("RECENT_RAW", 42, 3)),
             estimatedCostMicros = 1250,
+            modelCalls = listOf(
+                ModelCallEvidence(
+                    providerName = "ChatGPT / Codex OAuth",
+                    configuredModel = "saved-alias",
+                    requestedModel = "gpt-5.6-sol",
+                    actualModel = "gpt-5.6-sol",
+                    actualModelEvidenceSource = "response.model",
+                    attemptId = "attempt-1",
+                    responseId = "resp-1",
+                    timestampEpochMillis = 1_796_300_000_000,
+                )
+            ),
         )
 
         val snapshot = message.toChatMessageDetailSnapshot("gpt-test")
 
-        assertEquals("OpenAI · personal", snapshot.provider)
-        assertEquals("gpt-test", snapshot.model)
+        assertEquals("ChatGPT / Codex OAuth", snapshot.provider)
+        assertEquals("gpt-5.6-sol", snapshot.model)
+        assertEquals("response.model", snapshot.modelCalls.single().actualModelEvidenceSource)
         assertEquals(2, snapshot.stepCount)
         assertEquals(2_000L, snapshot.durationMillis)
         assertEquals(50, snapshot.lastUsage?.cachedTokens)

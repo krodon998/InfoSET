@@ -52,6 +52,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireDraftOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
@@ -154,6 +155,16 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     if (tool.toolName == QuestionnaireToolNames.PRESENT && tool.isExecuted) {
+        val questionnaire = remember(tool) {
+            tool.output
+                .filterIsInstance<UIMessagePart.Notice>()
+                .mapNotNull { it.infoSetQuestionnaireOrNull() }
+                .firstOrNull()
+        }
+        if (questionnaire != null) {
+            ChatQuestionnaireCard(questionnaire = questionnaire)
+            return
+        }
         val draft = remember(tool) {
             tool.output
                 .filterIsInstance<UIMessagePart.Notice>()

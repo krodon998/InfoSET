@@ -439,6 +439,12 @@ class ChatVM(
         }
     }
 
+    fun permanentlyDeleteMessages(messages: List<UIMessage>) {
+        viewModelScope.launch {
+            chatService.deleteMessages(_conversationId, messages.map { it.id })
+        }
+    }
+
     fun toggleMessageReaction(
         nodeId: Uuid,
         messageId: Uuid,

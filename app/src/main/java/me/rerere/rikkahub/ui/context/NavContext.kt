@@ -10,9 +10,10 @@ class Navigator(
     private val backStack: MutableList<NavKey>,
     private val onOriginPopped: (String) -> Unit,
     private val onSurfaceBack: () -> Boolean,
+    private val onOpenChatSurface: ((Screen.Chat) -> Boolean)? = null,
 ) {
     constructor(backStack: MutableList<NavKey>, onOriginPopped: (String) -> Unit = {}) :
-        this(backStack, onOriginPopped, { false })
+        this(backStack, onOriginPopped, { false }, null)
 
     fun navigate(screen: Screen, builder: NavigateOptionsBuilder.() -> Unit = {}) {
         val options = NavigateOptionsBuilder().apply(builder)
@@ -55,6 +56,12 @@ class Navigator(
             removeLastAndCompleteOrigin()
         }
         backStack.add(screen)
+    }
+
+    /** Open chat through the dedicated SET chat axis when the shell provides one. */
+    fun openChatSurface(chat: Screen.Chat) {
+        if (onOpenChatSurface?.invoke(chat) == true) return
+        replaceAppSurface(chat)
     }
 
     /** Habitat and the machine room share one place in the software back stack. */

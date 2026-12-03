@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,11 +50,14 @@ import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.utils.writeClipboardText
 import java.util.Locale
+import org.koin.compose.koinInject
 
 @Composable
 internal fun ChatMessageCopySheet(
@@ -65,6 +69,14 @@ internal fun ChatMessageCopySheet(
     val context = LocalContext.current
     val navController = LocalNavController.current
     val settings = LocalSettings.current
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val runtimeDetail by produceState<RuntimeTaskDetail?>(
+        initialValue = null,
+        key1 = message.runtimeTaskId,
+        key2 = message.modelCalls,
+    ) {
+        value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
+    }
     val modelName = remember(settings.providers, message.modelId, message.modelSnapshot) {
         settings.findModelById(message.modelId)?.let { it.displayName.ifBlank { it.modelId } }
             ?: message.modelSnapshot?.displayName
@@ -202,7 +214,9 @@ internal fun ChatMessageCopySheet(
                     }
                     return@content
                 }
-                val details = remember(message, modelName) { message.toChatMessageDetailSnapshot(modelName) }
+                val details = remember(message, modelName, runtimeDetail) {
+                    message.toChatMessageDetailSnapshot(modelName, runtimeDetail)
+                }
                 if (rawTab) {
                     TextButton(onClick = { context.writeClipboardText(details.rawJson) }) { Text("复制 JSON") }
                     SelectionContainer {
@@ -211,12 +225,39 @@ internal fun ChatMessageCopySheet(
                     return@content
                 }
                 Text("调用详情", style = MaterialTheme.typography.titleMedium)
+                details.modelCalls.lastOrNull()?.let { call ->
+                    Text("模型与调用", style = MaterialTheme.typography.titleMedium)
+                    MessageDetailRow("配置模型", call.configuredModel)
+                    MessageDetailRow("请求模型", call.requestedModel)
+                    MessageDetailRow(
+                        "实际模型",
+                        call.actualModel?.let { "$it  ✓ Provider confirmed" }
+                            ?: "Provider 未回传，无法独立确认",
+                    )
+                    MessageDetailRow("Provider", call.providerName ?: call.providerId ?: "未知")
+                    MessageDetailRow(
+                        "Fallback",
+                        if (call.fallbackFrom != null && call.fallbackTo != null) {
+                            "${call.fallbackFrom} → ${call.fallbackTo}"
+                        } else {
+                            "无本地 fallback 记录"
+                        },
+                    )
+                    call.fallbackReason?.let { MessageDetailRow("原因", it.fallbackReasonLabel()) }
+                    val attemptNumber = details.attempts.indexOfFirst { it.id == call.attemptId }
+                        .takeIf { it >= 0 }?.plus(1)
+                        ?: details.modelCalls.indexOfFirst { it.attemptId == call.attemptId }.plus(1)
+                    MessageDetailRow("Attempt", attemptNumber.coerceAtLeast(1).toString())
+                    call.actualModelEvidenceSource?.let { MessageDetailRow("核验证据", it) }
+                }
                 MessageDetailRow("消息 ID", details.messageId)
                 MessageDetailRow("角色", details.role)
                 MessageDetailRow("创建时间", details.createdAt)
                 details.finishedAt?.let { MessageDetailRow("完成时间", it) }
-                details.provider?.let { MessageDetailRow("Provider", it) }
-                details.model?.let { MessageDetailRow("模型", it) }
+                if (details.modelCalls.isEmpty()) {
+                    details.provider?.let { MessageDetailRow("Provider 快照", it) }
+                    details.model?.let { MessageDetailRow("模型快照", it) }
+                }
                 details.reasoningLevel?.let { MessageDetailRow("思考力度", it) }
                 details.contextSegmentId?.let { MessageDetailRow("Context segment", it) }
                 if (details.stepCount > 1) MessageDetailRow("模型请求次数", details.stepCount.toString())
@@ -234,6 +275,20 @@ internal fun ChatMessageCopySheet(
                 }
                 details.estimatedCostMicros?.let {
                     MessageDetailRow("估算费用", "$" + "%.6f".format(Locale.US, it / 1_000_000.0).trimEnd('0').trimEnd('.'))
+                }
+                if (details.attempts.isNotEmpty()) {
+                    Text("开发者调用记录", style = MaterialTheme.typography.titleMedium)
+                    details.attempts.forEachIndexed { index, attempt ->
+                        val requested = attempt.modelName
+                        val actual = attempt.actualModel ?: "Provider 未回传"
+                        MessageDetailRow(
+                            "Attempt ${index + 1}",
+                            "$requested → $actual · ${attempt.status}",
+                        )
+                        attempt.responseId?.let { MessageDetailRow("Response ID", it) }
+                        attempt.actualModelEvidenceSource?.let { MessageDetailRow("Evidence", it) }
+                        attempt.failureReason?.let { MessageDetailRow("失败原因", it.fallbackReasonLabel()) }
+                    }
                 }
                 if (details.contextBlocks.isNotEmpty()) {
                     Text("本轮上下文", style = MaterialTheme.typography.titleMedium)
@@ -260,7 +315,7 @@ internal fun ChatMessageCopySheet(
                             provenance = item.provenance,
                             onOpenChat = { source ->
                                 onDismissRequest()
-                                navController.replaceAppSurface(
+                                navController.openChatSurface(
                                     Screen.Chat(
                                         id = source.conversationId.orEmpty(),
                                         nodeId = source.nodeId,
@@ -284,7 +339,7 @@ internal fun ChatMessageCopySheet(
                             provenance = dropped.provenance,
                             onOpenChat = { source ->
                                 onDismissRequest()
-                                navController.replaceAppSurface(
+                                navController.openChatSurface(
                                     Screen.Chat(
                                         id = source.conversationId.orEmpty(),
                                         nodeId = source.nodeId,
@@ -317,6 +372,15 @@ internal fun ChatMessageCopySheet(
             }
         }
     }
+}
+
+private fun String.fallbackReasonLabel(): String = when (this) {
+    "MODEL_UNAVAILABLE" -> "model unavailable"
+    "RATE_LIMIT" -> "rate limit"
+    "AUTH" -> "authorization failed"
+    "NETWORK" -> "network failure"
+    "UNKNOWN" -> "provider request failed"
+    else -> this
 }
 
 @Composable

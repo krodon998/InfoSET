@@ -109,6 +109,19 @@ internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
     )
 }
 
+/** Apply the single-message tombstone lifecycle to a selected set in one conversation mutation. */
+internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversation? {
+    var updated = this
+    var changed = false
+    messageIds.distinct().forEach { messageId ->
+        updated.deleteMessage(messageId)?.let { next ->
+            updated = next
+            changed = true
+        }
+    }
+    return updated.takeIf { changed }
+}
+
 /** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
 internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
     var changed = false

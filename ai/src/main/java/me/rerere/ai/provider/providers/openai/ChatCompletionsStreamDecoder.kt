@@ -88,7 +88,12 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     private fun finish(): List<StreamChunk> {
         if (finished) return emptyList()
         finished = true
-        return streamState.finish(finishReason, responseId, responseModel)
+        return streamState.finish(
+            finishReason,
+            responseId,
+            responseModel,
+            responseModel?.takeIf(String::isNotBlank)?.let { "response.model" },
+        )
     }
 
     private fun parseMessage(payload: JsonObject): UIMessage {
@@ -250,12 +255,17 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
             if (message.annotations.isNotEmpty()) add(StreamChunk.Annotations(message.annotations))
         }
 
-        fun finish(reason: String?, responseId: String?, model: String?): List<StreamChunk> = buildList {
+        fun finish(
+            reason: String?,
+            responseId: String?,
+            model: String?,
+            modelEvidenceSource: String? = null,
+        ): List<StreamChunk> = buildList {
             addAll(closeText())
             addAll(closeReasoning())
             addAll(closeImage())
             addAll(closeTools())
-            add(StreamChunk.Finish(reason, responseId, model))
+            add(StreamChunk.Finish(reason, responseId, model, modelEvidenceSource))
         }
 
         private fun closeText() = textId?.let {

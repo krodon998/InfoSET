@@ -9,6 +9,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.ContextBlockSnapshot
+import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
@@ -36,6 +37,12 @@ data class RuntimeModelAttemptDetail(
     val modelId: String,
     val modelName: String,
     val modelDisplayName: String?,
+    val configuredModel: String?,
+    val actualModel: String?,
+    val actualModelEvidenceSource: String?,
+    val responseId: String?,
+    val fallbackFrom: String?,
+    val fallbackTo: String?,
     val status: String,
     val decisionReason: String,
     val fallbackReason: String?,
@@ -104,15 +111,45 @@ class RuntimeFactStore(
         )
     }
 
-    suspend fun annotateAttempt(attemptId: String, params: TextGenerationParams) = withContext(Dispatchers.IO) {
+    suspend fun annotateAttempt(
+        attemptId: String,
+        params: TextGenerationParams,
+        configuredModel: String = params.model.modelId,
+        fallbackFrom: String? = null,
+    ) = withContext(Dispatchers.IO) {
         writableDb().execSQL(
             """UPDATE runtime_model_attempt_fact
-               SET reasoning_level = ?, context_segment_id = ?, context_blocks_json = ?
+               SET reasoning_level = ?, context_segment_id = ?, context_blocks_json = ?,
+                   configured_model = ?, fallback_from = ?, fallback_to = ?
                WHERE id = ?""".trimIndent(),
             arrayOf<Any?>(
                 params.reasoningLevel.name,
                 params.contextSegmentId,
                 JsonInstant.encodeToString(params.contextBlocks),
+                configuredModel,
+                fallbackFrom,
+                params.model.modelId.takeIf { fallbackFrom != null },
+                attemptId,
+            ),
+        )
+    }
+
+    suspend fun recordProviderEvidence(
+        attemptId: String,
+        evidence: ModelCallEvidence,
+    ) = withContext(Dispatchers.IO) {
+        writableDb().execSQL(
+            """UPDATE runtime_model_attempt_fact
+               SET configured_model = ?, actual_model = ?, actual_model_evidence_source = ?,
+                   response_id = ?, fallback_from = ?, fallback_to = ?
+               WHERE id = ?""".trimIndent(),
+            arrayOf<Any?>(
+                evidence.configuredModel,
+                evidence.actualModel,
+                evidence.actualModelEvidenceSource,
+                evidence.responseId,
+                evidence.fallbackFrom,
+                evidence.fallbackTo,
                 attemptId,
             ),
         )
@@ -192,7 +229,14 @@ class RuntimeFactStore(
                 sequence = row.sequence, attemptEpoch = row.attemptEpoch,
                 providerId = row.providerId, providerName = row.providerName,
                 modelId = row.modelId, modelName = row.modelName,
-                modelDisplayName = row.modelDisplayName, status = row.status,
+                modelDisplayName = row.modelDisplayName,
+                configuredModel = row.configuredModel,
+                actualModel = row.actualModel,
+                actualModelEvidenceSource = row.actualModelEvidenceSource,
+                responseId = row.responseId,
+                fallbackFrom = row.fallbackFrom,
+                fallbackTo = row.fallbackTo,
+                status = row.status,
                 decisionReason = row.decisionReason, fallbackReason = row.fallbackReason,
                 failureReason = row.failureReason,
                 reasoningLevel = row.reasoningLevel ?: usage?.reasoningLevel,
@@ -239,6 +283,12 @@ class RuntimeFactStore(
                 model_id TEXT NOT NULL,
                 model_name TEXT NOT NULL,
                 model_display_name TEXT,
+                configured_model TEXT,
+                actual_model TEXT,
+                actual_model_evidence_source TEXT,
+                response_id TEXT,
+                fallback_from TEXT,
+                fallback_to TEXT,
                 status TEXT NOT NULL,
                 decision_reason TEXT NOT NULL,
                 fallback_reason TEXT,
@@ -253,6 +303,12 @@ class RuntimeFactStore(
                 estimated_cost_micros INTEGER
             )""".trimIndent()
         )
+        ensureColumn(db, "configured_model", "TEXT")
+        ensureColumn(db, "actual_model", "TEXT")
+        ensureColumn(db, "actual_model_evidence_source", "TEXT")
+        ensureColumn(db, "response_id", "TEXT")
+        ensureColumn(db, "fallback_from", "TEXT")
+        ensureColumn(db, "fallback_to", "TEXT")
         db.execSQL("CREATE INDEX IF NOT EXISTS index_runtime_attempt_task ON runtime_model_attempt_fact(task_id, started_at)")
         db.execSQL("CREATE INDEX IF NOT EXISTS index_runtime_attempt_conversation ON runtime_model_attempt_fact(conversation_id, started_at)")
     }
@@ -262,7 +318,8 @@ class RuntimeFactStore(
             """SELECT id, task_id, operation, conversation_id, step_key, sequence, attempt_epoch,
                provider_id, provider_name, model_id, model_name, model_display_name, status,
                decision_reason, fallback_reason, failure_reason, reasoning_level, context_segment_id,
-               context_blocks_json, usage_record_id, started_at, finished_at, billing_source, estimated_cost_micros
+               context_blocks_json, usage_record_id, started_at, finished_at, billing_source, estimated_cost_micros,
+               configured_model, actual_model, actual_model_evidence_source, response_id, fallback_from, fallback_to
                FROM runtime_model_attempt_fact WHERE task_id = ? ORDER BY started_at, sequence""".trimIndent(),
             arrayOf(taskId),
         )
@@ -274,7 +331,8 @@ class RuntimeFactStore(
                         it.getInt(5), it.getInt(6), it.getString(7), it.str(8), it.getString(9),
                         it.getString(10), it.str(11), it.getString(12), it.getString(13), it.str(14),
                         it.str(15), it.str(16), it.str(17), it.str(18), it.lng(19), it.getLong(20),
-                        it.lng(21), it.str(22), it.lng(23),
+                        it.lng(21), it.str(22), it.lng(23), it.str(24), it.str(25), it.str(26),
+                        it.str(27), it.str(28), it.str(29),
                     )
                 )
             }
@@ -288,8 +346,25 @@ class RuntimeFactStore(
         val status:String, val decisionReason:String, val fallbackReason:String?, val failureReason:String?,
         val reasoningLevel:String?, val contextSegmentId:String?, val contextBlocksJson:String?,
         val usageRecordId:Long?, val startedAt:Long, val finishedAt:Long?, val billingSource:String?,
-        val estimatedCostMicros:Long?,
+        val estimatedCostMicros:Long?, val configuredModel:String?, val actualModel:String?,
+        val actualModelEvidenceSource:String?, val responseId:String?, val fallbackFrom:String?,
+        val fallbackTo:String?,
     )
+
+    private fun ensureColumn(db: SupportSQLiteDatabase, name: String, type: String) {
+        val exists = db.query("PRAGMA table_info(runtime_model_attempt_fact)").use { cursor ->
+            var found = false
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIndex >= 0 && cursor.getString(nameIndex) == name) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+        if (!exists) db.execSQL("ALTER TABLE runtime_model_attempt_fact ADD COLUMN $name $type")
+    }
 }
 
 private fun UsageRecordEntity.toUsageFact() = RuntimeUsageFact(

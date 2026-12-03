@@ -48,6 +48,8 @@ data class UIMessage(
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
     /** Stable task identity; detailed call facts are projected from RuntimeFactStore. */
     val runtimeTaskId: String? = null,
+    /** Immutable Provider-call evidence captured when this assistant message was generated. */
+    val modelCalls: List<ModelCallEvidence> = emptyList(),
     // 以生成当时的模型价格计算，单位为百万分之一美元（micro USD）
     val estimatedCostMicros: Long? = null,
     val translation: String? = null,
@@ -397,6 +399,32 @@ fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
 data class ModelSnapshot(
     val modelId: String,
     val displayName: String,
+)
+
+/**
+ * Durable identity evidence for one Provider request.
+ *
+ * [actualModel] is populated only when [actualModelEvidenceSource] names a Provider response field
+ * (for example `response.model`). Request configuration, prompt text and assistant self-description
+ * are deliberately absent from that evidence path.
+ */
+@Serializable
+data class ModelCallEvidence(
+    val providerId: String? = null,
+    val providerName: String? = null,
+    val configuredModel: String,
+    val requestedModel: String,
+    val actualModel: String? = null,
+    val actualModelEvidenceSource: String? = null,
+    val fallbackFrom: String? = null,
+    val fallbackTo: String? = null,
+    val fallbackReason: String? = null,
+    val attemptId: String,
+    val responseId: String? = null,
+    val usage: TokenUsage? = null,
+    val timestampEpochMillis: Long,
+    /** Small allow-listed Provider evidence only; never stores the full response or prompt. */
+    val providerEvidence: Map<String, String> = emptyMap(),
 )
 
 /**

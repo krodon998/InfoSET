@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import me.rerere.hugeicons.stroke.Download04
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -144,7 +147,8 @@ fun ChatExportSheet(
     visible: Boolean,
     onDismissRequest: () -> Unit,
     conversation: Conversation,
-    selectedMessages: List<UIMessage>
+    selectedMessages: List<UIMessage>,
+    onDelete: (List<UIMessage>) -> Unit,
 ) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
@@ -156,6 +160,7 @@ fun ChatExportSheet(
     var exporting by remember { mutableStateOf<ChatExportAction?>(null) }
     // 另存为面板打开期间界面可能重建（比如旋转屏幕），待写入的临时文件路径要存下来
     var pendingSavePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     fun onSaveDocumentResult(uri: Uri?) {
         val source = pendingSavePath?.let(::File) ?: return
@@ -317,8 +322,36 @@ fun ChatExportSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                FilledTonalButton(
+                    onClick = { confirmDelete = true },
+                    enabled = exporting == null && selectedMessages.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                ) {
+                    Icon(HugeIcons.Delete01, contentDescription = null)
+                    Text("永久删除所选消息", modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("永久删除 ${selectedMessages.size} 条消息？") },
+            text = { Text("正文、附件和引用快照会按单条永久删除的规则一并清除。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val messages = selectedMessages.toList()
+                    confirmDelete = false
+                    onDelete(messages)
+                    onDismissRequest()
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        )
     }
 }
 

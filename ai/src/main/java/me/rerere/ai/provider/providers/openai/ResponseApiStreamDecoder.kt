@@ -218,6 +218,9 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                 finishReason = finishReason,
                 responseId = response?.get("id")?.jsonPrimitive?.contentOrNull,
                 model = response?.get("model")?.jsonPrimitive?.contentOrNull,
+                modelEvidenceSource = response?.get("model")
+                    ?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                    ?.let { "response.model" },
             ))
         }
     }
@@ -402,6 +405,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
             finishReason: String? = null,
             responseId: String? = null,
             model: String? = null,
+            modelEvidenceSource: String? = null,
         ): List<StreamChunk> {
             if (finished) return emptyList()
             finished = true
@@ -414,7 +418,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                 openImageIds.toList().forEach { addAll(endImage(it)) }
                 openToolIds.toList().forEach { addAll(endTool(it)) }
                 openServerToolIds.clear()
-                add(StreamChunk.Finish(finishReason, responseId, model))
+                add(StreamChunk.Finish(finishReason, responseId, model, modelEvidenceSource))
             }
         }
     }

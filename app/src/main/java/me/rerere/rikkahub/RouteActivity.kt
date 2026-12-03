@@ -1,6 +1,8 @@
 package me.rerere.rikkahub
 
 import me.rerere.rikkahub.data.opening.OpeningSceneResolver
+import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
+import me.rerere.rikkahub.data.opening.shouldShowOpening
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -65,6 +67,7 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
+import me.rerere.rikkahub.ui.pages.software.shouldSnapAxisSwitch
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.navigation3.runtime.NavKey
@@ -207,6 +210,7 @@ private const val ACTION_FLOATING_CONVERSATION = "com.infoset.app.action.FLOATIN
 private const val ACTION_TRANSLATE = "com.infoset.app.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "com.infoset.app.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
+private const val OPENING_LAST_SHOWN_DATE = "infoset.opening.lastShownDate"
 
 /** 打开指定会话的聊天页 */
 fun conversationIntent(context: Context, conversationId: String): Intent =
@@ -400,6 +404,10 @@ class RouteActivity : ComponentActivity() {
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
+        var instantAxisSwitch by remember { mutableStateOf(false) }
+        LaunchedEffect(instantAxisSwitch) {
+            if (instantAxisSwitch) instantAxisSwitch = false
+        }
         var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
         fun returnFromAxis() {
             axis = axisOrigin ?: SetAxis.HOME
@@ -530,7 +538,10 @@ class RouteActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
                     }
-                }, onSurfaceBack = ::returnFromAxisRoot),
+                }, onSurfaceBack = ::returnFromAxisRoot, onOpenChatSurface = if (inSet) ({ chat ->
+                    selectSoftwareChat(chat)
+                    true
+                }) else null),
                 LocalSharedTransitionScope provides this,
                 LocalSettings provides settings,
                 LocalToaster provides toastState,
@@ -549,11 +560,28 @@ class RouteActivity : ComponentActivity() {
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) {
-                                var opening by rememberSaveable {
-                                    mutableStateOf(intent.action == Intent.ACTION_MAIN || intent.action == null)
+                                val mainLaunch = intent.action == Intent.ACTION_MAIN || intent.action == null
+                                val openingFrequency = settings.infoOsSettings.opening.displayFrequency
+                                val today = remember { java.time.LocalDate.now().toString() }
+                                val showOpeningOnLaunch = remember(mainLaunch, openingFrequency, today) {
+                                    mainLaunch && shouldShowOpening(
+                                        frequency = openingFrequency,
+                                        lastShownDate = readStringPreference(OPENING_LAST_SHOWN_DATE),
+                                        today = today,
+                                    )
+                                }
+                                var opening by rememberSaveable(openingFrequency) {
+                                    mutableStateOf(showOpeningOnLaunch)
                                 }
                                 var openingEntry by rememberSaveable { mutableStateOf(0) }
-                                var requestSoftware by rememberSaveable { mutableStateOf(false) }
+                                var requestSoftware by rememberSaveable(openingFrequency) {
+                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch)
+                                }
+                                LaunchedEffect(opening, openingFrequency, today) {
+                                    if (opening && openingFrequency == OpeningDisplayFrequency.DAILY_FIRST) {
+                                        writeStringPreference(OPENING_LAST_SHOWN_DATE, today)
+                                    }
+                                }
                                 LaunchedEffect(floatingEntryRequested) {
                                     if (floatingEntryRequested) {
                                         opening = false
@@ -573,10 +601,14 @@ class RouteActivity : ComponentActivity() {
                                 Box(Modifier.fillMaxSize()) {
                                     if (!opening && !settings.init) {
                                         BackHandler {
-                                            requestSoftware = false
-                                            holdHorizon = false
-                                            openingEntry++
-                                            opening = true
+                                            if (!showOpeningOnLaunch) {
+                                                this@RouteActivity.finish()
+                                            } else {
+                                                requestSoftware = false
+                                                holdHorizon = false
+                                                openingEntry++
+                                                opening = true
+                                            }
                                         }
                                         InfoSetLockScreenPage(
                                             infoOsSettings = settings.infoOsSettings,
@@ -1195,7 +1227,11 @@ class RouteActivity : ComponentActivity() {
                         SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
                         SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                     }
-                    SetAxisFrame(axis, primaryVisible, { axisOrigin = null; axis = it }) {
+                    SetAxisFrame(axis, primaryVisible, { target ->
+                        instantAxisSwitch = shouldSnapAxisSwitch(axis, target)
+                        axisOrigin = null
+                        axis = target
+                    }) {
                         NavDisplay(
                             entries = visibleEntries,
                             modifier = Modifier.fillMaxSize(),
@@ -1217,7 +1253,8 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             transitionSpec = {
-                                if (inSet) softwareTransition(back = false)
+                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
+                                else if (inSet) softwareTransition(back = false)
                                 else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                                 else {
                                     slideInHorizontally { it } togetherWith
@@ -1225,12 +1262,14 @@ class RouteActivity : ComponentActivity() {
                                 }
                             },
                             popTransitionSpec = {
-                                if (inSet) softwareTransition(back = true)
+                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
+                                else if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
                             predictivePopTransitionSpec = {
-                                if (inSet) softwareTransition(back = true)
+                                if (inSet && instantAxisSwitch) EnterTransition.None togetherWith ExitTransition.None
+                                else if (inSet) softwareTransition(back = true)
                                 else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
                                     slideOutHorizontally { it }
                             },
@@ -1341,6 +1380,11 @@ sealed interface Screen : NavKey {
         val messageId: String? = null,
         val partId: String? = null,
         val branchOffset: Int? = null,
+        // Navigation 3 keeps outgoing entries alive during branch animations. A quick A -> B -> A
+        // switch must therefore use a fresh key for the returning branch instead of reusing the
+        // still-disposing A key. Ordinary chat destinations keep their historical value equality.
+        @kotlinx.serialization.Transient
+        val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
     ) : Screen
 
     @Serializable

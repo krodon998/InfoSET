@@ -312,6 +312,7 @@ internal fun ChatMessageContextMenu(
     onRegenerate: () -> Unit,
     onReply: () -> Unit,
     onReact: () -> Unit,
+    onMultiSelect: () -> Unit,
     onTranslate: (() -> Unit)?,
     onEdit: () -> Unit,
     onFork: () -> Unit,
@@ -399,6 +400,7 @@ internal fun ChatMessageContextMenu(
                 if (paper) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
                 ListAction(HugeIcons.Smile, "回应", onClick = onReact)
+                ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
                 if (onTranslate != null) {
                     ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
                 }

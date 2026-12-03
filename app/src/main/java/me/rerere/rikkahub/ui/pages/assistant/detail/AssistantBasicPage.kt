@@ -39,6 +39,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ai.ModelField
@@ -68,6 +72,7 @@ fun AssistantBasicPage(id: String) {
         }
     )
     val assistant by vm.assistant.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val providers by vm.providers.collectAsStateWithLifecycle()
     val tags by vm.tags.collectAsStateWithLifecycle()
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
@@ -92,6 +97,7 @@ fun AssistantBasicPage(id: String) {
         AssistantBasicContent(
             innerPadding = innerPadding,
             assistant = assistant,
+            settings = settings,
             providers = providers,
             tags = tags,
             workspaces = workspaces,
@@ -105,21 +111,47 @@ fun AssistantBasicPage(id: String) {
 internal fun AssistantBasicContent(
     innerPadding: PaddingValues,
     assistant: Assistant,
+    settings: Settings,
     providers: List<me.rerere.ai.provider.ProviderSetting>,
     tags: List<DataTag>,
     workspaces: List<WorkspaceEntity>,
     onUpdate: (Assistant) -> Unit,
     vm: AssistantDetailVM
 ) {
+    val explicitChatPool = settings.modelRoutingPolicy.pools.firstOrNull {
+        it.operation == ModelOperation.CHAT
+    }
+    val allowedChatRefs = explicitChatPool?.allowedCandidates?.toSet()
+    val selectableProviders = if (allowedChatRefs == null) {
+        providers
+    } else {
+        providers.mapNotNull { provider ->
+            val models = provider.models.filter { model ->
+                allowedChatRefs.any { it.providerId == provider.id && it.modelId == model.id }
+            }
+            provider.copyProvider(models = models).takeIf { models.isNotEmpty() }
+        }
+    }
     val modelListState = rememberModelListState(
         modelId = assistant.chatModelId,
-        providers = providers,
+        providers = selectableProviders,
         type = ModelType.CHAT,
     )
     ModelListSheet(
         state = modelListState,
         onSelect = { onUpdate(assistant.copy(chatModelId = it.id)) },
     )
+    val preferredModelId = assistant.chatModelId ?: settings.chatModelId
+    val preferredModel = settings.findModelById(preferredModelId)
+    val preferredProvider = providers.firstOrNull { provider ->
+        provider.models.any { it.id == preferredModelId }
+    }
+    val preferredLabel = listOfNotNull(
+        preferredModel?.let { model -> model.displayName.ifBlank { model.modelId } },
+        preferredProvider?.name?.takeIf(String::isNotBlank),
+    ).distinct().joinToString(" · ").ifBlank { stringResource(R.string.model_list_select_model) }
+    val resolvedChatPool = settings.resolveModelCandidates(ModelOperation.CHAT)
+    val preferredInPool = resolvedChatPool.any { it.model.id == preferredModelId }
 
     Column(
         modifier = Modifier
@@ -224,8 +256,36 @@ internal fun AssistantBasicContent(
                 ModelField(
                     model = modelListState.currentModel,
                     onClick = { modelListState.open() },
+                    placeholder = stringResource(R.string.assistant_page_chat_model_follow_global),
+                    onClear = { onUpdate(assistant.copy(chatModelId = null)) },
                 )
             }
+            item(
+                headlineContent = { Text(stringResource(R.string.assistant_page_chat_model_effective)) },
+                supportingContent = {
+                    Text(
+                        when {
+                            explicitChatPool != null && preferredInPool -> stringResource(
+                                R.string.assistant_page_chat_model_pool_preferred,
+                                preferredLabel,
+                                resolvedChatPool.size,
+                            )
+                            explicitChatPool != null -> stringResource(
+                                R.string.assistant_page_chat_model_pool_controlled,
+                                resolvedChatPool.size,
+                            )
+                            assistant.chatModelId != null -> stringResource(
+                                R.string.assistant_page_chat_model_assistant_preferred,
+                                preferredLabel,
+                            )
+                            else -> stringResource(
+                                R.string.assistant_page_chat_model_global_preferred,
+                                preferredLabel,
+                            )
+                        }
+                    )
+                },
+            )
             item(
                 headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
                 trailingContent = {

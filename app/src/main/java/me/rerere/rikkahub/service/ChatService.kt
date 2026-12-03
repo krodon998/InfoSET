@@ -74,8 +74,8 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
+import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.editMessage
-import me.rerere.rikkahub.data.model.forkConversationTitle
 import me.rerere.rikkahub.data.model.editMessageAsBranch
 import me.rerere.rikkahub.data.model.hideMessage
 import me.rerere.rikkahub.data.model.restoreHiddenMessage
@@ -1859,7 +1859,7 @@ class ChatService(
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
         val bound = source.bindConfig(settingsStore.awaitLoaded())
         val fork = bound.fork(messageId, existingTitles, throughPartId, beforeMessage,
-            newTitle = if (beforeMessage) "未命名分支" else forkConversationTitle(source.title, existingTitles),
+            newTitle = "未命名分支",
             copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
@@ -2000,6 +2000,40 @@ class ChatService(
         message: UIMessage,
     ) {
         deleteMessage(conversationId, message.id, failIfMissing = false)
+    }
+
+    suspend fun deleteMessages(
+        conversationId: Uuid,
+        messageIds: List<Uuid>,
+    ) {
+        val targets = messageIds.distinct()
+        if (targets.isEmpty()) return
+        mutate(conversationId) { conversation ->
+            conversation.deleteMessages(targets) ?: conversation
+        }
+        val hotSessions = sessionManager.snapshot().filter { it.isInitialized }
+        val hotIds = hotSessions.mapTo(linkedSetOf()) { it.id } + conversationId
+        targets.forEach { messageId ->
+            conversationRepo.invalidateReplySnapshots(
+                targetMessageId = messageId,
+                exceptConversationIds = hotIds,
+            )
+            atomicMemoryRepository?.invalidateChatMessage(
+                conversationId = conversationId.toString(),
+                messageId = messageId.toString(),
+            )
+        }
+        hotSessions
+            .filter { it.id != conversationId }
+            .forEach { session ->
+                val changed = session.tryUpdate { current ->
+                    val updated = targets.fold(current) { value, messageId ->
+                        value.invalidateReplySnapshots(messageId)
+                    }
+                    updated.takeIf { it !== current }
+                }
+                if (changed != null) session.flush()
+            }
     }
 
     // 停止当前会话生成任务（不清理会话缓存）
