@@ -217,7 +217,6 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
 }
 
 private data class OrbitNode(
-    val key: String,
     val name: String,
     val domain: String,
     val ring: Int,
@@ -382,7 +381,15 @@ private fun ArmillaryInstrument(
         val span = minOf(width, height)
         fun interpolate(start: androidx.compose.ui.unit.Dp, end: androidx.compose.ui.unit.Dp) =
             start + (end - start) * progress
-        fun radius(ring: Int) = interpolate(span * (.14f + ring * .08f), span * (.17f + ring * .014f))
+        val cardWidth = minOf(112.dp, width * .28f)
+        // The whole 48 dp planet touch target stays inside the two label columns.
+        val availableRadius = (cx - cardWidth - 24.dp).coerceAtLeast(0.dp)
+        val concentricRadius = minOf(span * .38f, availableRadius)
+        val expandedRadius = minOf(span * .212f, availableRadius)
+        fun radius(ring: Int) = interpolate(
+            concentricRadius * ((.14f + ring * .08f) / .38f),
+            expandedRadius * ((.17f + ring * .014f) / .212f),
+        )
         fun centerY(ring: Int) = interpolate(cy, height * (.15f + ring * .23f))
         fun radiusY(ring: Int) = radius(ring) * cos(1.22173f * progress)
         val accent = Infoset.palette.accent
@@ -398,16 +405,17 @@ private fun ArmillaryInstrument(
             drawCircle(accent, 3.dp.toPx(), Offset(center.x, interpolate(cy, height * .04f).toPx()))
         }
         val nodes = listOf(
-            OrbitNode("core", "星核 / Daddy Home", "星核", 0, -.72f, false, projection.core) { open(Screen.DaddyHome) },
-            OrbitNode("runtime", "设置 / Runtime", "运行", 0, .82f, false, projection.runtime) { open(Screen.Setting) },
-            OrbitNode("chat", "叙说", "叙说", 1, -2.18f, true, projection.chat) { switch(SetAxis.CHAT) },
-            OrbitNode("memory", "记忆之宇", "忆脉", 1, .82f, false, projection.memory) { switch(SetAxis.MEMORY) },
-            OrbitNode("moment", "此刻", "同轨", 2, -1.35f, false, projection.moment) { open(Screen.SetMoments) },
-            OrbitNode("mailbox", "信箱", "同轨", 2, .65f, false, projection.mailbox) { open(Screen.Mailbox) },
-            OrbitNode("home", "此间", "同轨", 2, 2.55f, true, projection.home) { switch(SetAxis.HOME) },
-            OrbitNode("habitat", "栖所", "生活", 3, -.65f, false, projection.habitat) { open(Screen.Habitat) },
-            OrbitNode("armillary", "万象", "总导航", 3, 1.65f, true, "当前") { setExpanded(true) },
+            OrbitNode("星核 / Daddy Home", "星核", 0, -.72f, true, projection.core) { open(Screen.DaddyHome) },
+            OrbitNode("设置 / Runtime", "运行", 0, .82f, false, projection.runtime) { open(Screen.Setting) },
+            OrbitNode("叙说", "叙说", 1, -2.18f, true, projection.chat) { switch(SetAxis.CHAT) },
+            OrbitNode("记忆之宇", "忆脉", 1, .82f, false, projection.memory) { switch(SetAxis.MEMORY) },
+            OrbitNode("此刻", "同轨", 2, -1.35f, false, projection.moment) { open(Screen.SetMoments) },
+            OrbitNode("信箱", "同轨", 2, .65f, false, projection.mailbox) { open(Screen.Mailbox) },
+            OrbitNode("此间", "同轨", 2, 2.55f, true, projection.home) { switch(SetAxis.HOME) },
+            OrbitNode("栖所", "生活", 3, -.65f, false, projection.habitat) { open(Screen.Habitat) },
+            OrbitNode("万象", "总导航", 3, 1.65f, true, "当前") { setExpanded(true) },
         )
+        val (leftNodes, rightNodes) = nodes.partition { it.left }
         val palette = Infoset.palette
         for ((index, node) in nodes.withIndex()) {
             val ring = node.ring
@@ -420,37 +428,17 @@ private fun ArmillaryInstrument(
                 3 -> palette.gold
                 else -> accent
             }
-            // Keep each text target in its resting slot as the planet moves under its leader.
-            val x = cx + radius(ring) * kotlin.math.cos(node.angle)
-            val y = centerY(ring) + radiusY(ring) * kotlin.math.sin(node.angle)
-            // In the concentric ring, 此刻 and 栖所 sit next to each other. Put
-            // their labels on opposite sides of their dots so each stays tappable.
-            val nearLeft = node.left || node.key == "moment"
-            val cardWidth = minOf(112.dp, width * .34f)
-            val nearX = if (nearLeft) x - cardWidth else x
-            // Keep each expanded label reachable. Only the two right-hand life nodes share a column.
-            val separatedLeft = node.left || node.key == "core"
-            val sideX = if (separatedLeft) 0.dp else width - cardWidth
-            val labelX = interpolate(nearX, sideX).coerceIn(0.dp, width - cardWidth)
-            val nearY = y + when {
-                node.key == "moment" -> (-48).dp // Above the chat target on the same side.
-                node.angle < 0 -> (-23).dp
-                else -> 2.dp
-            }
-            val rowOffset = when (node.key) {
-                "moment" -> (-32).dp
-                "mailbox" -> 32.dp
-                else -> 0.dp
-            }
-            val labelY = interpolate(nearY, centerY(ring) - 24.dp + rowOffset).coerceIn(0.dp, (height - 48.dp).coerceAtLeast(0.dp))
-            val alignEnd = if (progress < .5f) nearLeft else separatedLeft
-            val endX = if (alignEnd) labelX + cardWidth else labelX
+            val side = if (node.left) leftNodes else rightNodes
+            val slotHeight = height / side.size
+            val labelY = slotHeight * side.indexOf(node)
+            val labelX = if (node.left) 0.dp else width - cardWidth
+            val endX = if (node.left) cardWidth else labelX
             Canvas(Modifier.fillMaxSize()) {
                 val theta = angle()
                 val depth = (sin(theta) + 1f) / 2f
                 val at = Offset((cx + radius(ring) * cos(theta)).toPx(), (centerY(ring) + radiusY(ring) * sin(theta)).toPx())
                 val r = (4.2f + ((index * 5) % 9) * .6f).dp.toPx() * (.82f + depth * .3f)
-                drawLine(ink.copy(alpha = ink.alpha * (.5f + .5f * depth)), at, Offset(endX.toPx(), (labelY + 24.dp).toPx()))
+                drawLine(ink.copy(alpha = ink.alpha * (.5f + .5f * depth)), at, Offset(endX.toPx(), (labelY + slotHeight * .5f).toPx()))
                 drawCircle(Brush.radialGradient(
                     listOf(Color.White, body, palette.ink), center = at - Offset(r * .35f, r * .35f), radius = r * 1.65f
                 ), radius = r, center = at, alpha = .55f + depth * .45f)
@@ -463,15 +451,15 @@ private fun ArmillaryInstrument(
             }.size(48.dp)
                 .clickable(role = Role.Button, onClickLabel = node.name, onClick = activate)
                 .semantics { contentDescription = node.name + "节点" })
-            Column(Modifier.zIndex(1f).offset(labelX, labelY).width(cardWidth).heightIn(min = 48.dp)
+            Column(Modifier.zIndex(1f).offset(labelX, labelY).width(cardWidth).height(slotHeight)
                 .then(if (activate != null) Modifier.clickable(role = Role.Button, onClick = activate) else Modifier)
-                .padding(horizontal = 3.dp), horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
+                .padding(horizontal = 3.dp), horizontalAlignment = if (node.left) Alignment.End else Alignment.Start,
                 verticalArrangement = Arrangement.Center) {
-                IText(node.domain, Infoset.type.mono, Modifier.background(Infoset.palette.base), color = Infoset.palette.ink2)
-                IText(node.name, Infoset.type.label, Modifier.background(Infoset.palette.base),
+                IText(node.domain, Infoset.type.mono, color = Infoset.palette.ink2)
+                IText(node.name, Infoset.type.label,
                     color = if (node.activate == null) Infoset.palette.ink2 else accent)
                 node.status?.let { status ->
-                    IText(status, Infoset.type.micro, Modifier.background(Infoset.palette.base),
+                    IText(status, Infoset.type.micro,
                         color = Infoset.palette.ink2, maxLines = 2)
                 }
             }

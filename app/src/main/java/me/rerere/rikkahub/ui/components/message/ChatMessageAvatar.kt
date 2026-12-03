@@ -77,27 +77,18 @@ fun ChatMessageAssistantAvatar(
             )
         ) {
             if (useAssistantAvatar) {
-                if (showIcon) {
-                    UIAvatar(
-                        name = assistant.name,
-                        modifier = Modifier.size(28.dp),
-                        value = assistant.avatar,
-                        loading = loading,
-                    )
-                }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (settings.displaySetting.showModelName) {
-                        Text(
-                            text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                UIAvatar(
+                    name = assistant.name,
+                    modifier = Modifier.size(28.dp),
+                    value = assistant.avatar,
+                    loading = loading,
+                )
+                Text(
+                    text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             } else if (model != null) {
                 if (showIcon) {
                     AutoAIIcon(

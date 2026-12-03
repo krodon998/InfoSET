@@ -67,11 +67,10 @@ import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
-import me.rerere.rikkahub.data.model.withConversation
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
@@ -89,6 +88,7 @@ private const val ScrollBottomKey = "ScrollBottomKey"
 fun ChatList(
     innerPadding: PaddingValues,
     conversation: Conversation,
+    assistant: Assistant,
     state: LazyListState,
     selectionState: ChatSelectionState,
     fullConversation: suspend () -> Conversation = { conversation },
@@ -252,16 +252,6 @@ private fun ChatListNormal(
     // 自动跟随键盘滚动
     ImeLazyListAutoScroller(lazyListState = state)
 
-    val assistant = remember(
-        settings.assistants,
-        conversation.assistantId,
-        conversation.config,
-        conversation.modeInjectionIds,
-        conversation.lorebookIds,
-    ) {
-        // 工作区等配置在会话开始后以会话上固定的为准
-        settings.getAssistantById(conversation.assistantId)?.withConversation(conversation)
-    }
     val modelById = remember(settings.providers) {
         settings.providers
             .flatMap { it.models }
@@ -487,7 +477,7 @@ private fun ChatListNormal(
                 }
             }
 
-            if (!loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null) {
+            if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
                 item(key = "ConversationSystemPrompt") {
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         ConversationSystemPromptButton(

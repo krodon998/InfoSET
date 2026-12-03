@@ -614,6 +614,7 @@ private fun ChatPageContent(
         ) { innerPadding ->
             CompositionLocalProvider(LocalChatQuestionnaireHandler provides questionnaireHandler) {
                 ChatList(
+                    assistant = assistant,
                     innerPadding = innerPadding,
                     conversation = conversation,
                     state = chatListState,
