@@ -73,7 +73,7 @@ internal fun Conversation.fork(
         customSystemPrompt = customSystemPrompt,
         modeInjectionIds = modeInjectionIds,
         lorebookIds = lorebookIds,
-        config = config?.copy(forkOrigin = ConversationForkOrigin(id, targetNode.id, if (anchorIndex < 0) childId else forkNodeId, if (beforeMessage) null else throughPartId)),
+        config = config?.copy(branchJoin = null, forkOrigin = ConversationForkOrigin(id, targetNode.id, if (anchorIndex < 0) childId else forkNodeId, if (beforeMessage) null else throughPartId)),
         workspaceCwd = workspaceCwd,
         folderId = folderId,
     )

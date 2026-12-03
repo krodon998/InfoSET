@@ -29,6 +29,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
 import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
+import me.rerere.rikkahub.data.ai.tools.ChatToolRegistry
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
@@ -53,6 +54,7 @@ import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.MemoryRecallResult
@@ -71,6 +73,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
+import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -94,7 +97,7 @@ class ChatTurnContext(
     val atomicMemoryActive: Boolean,
     val passiveSurface: MemoryRecallResult?,
     val archiveRecall: List<ContextItem>,
-    val tools: List<Tool>,
+    val toolRegistry: ChatToolRegistry,
     val currentSharedState: String,
     val projectContext: ProjectContext?,
     val resolvedStyleProfile: ResolvedStyleProfile,
@@ -145,6 +148,20 @@ class ChatRequestFactory(
             it.role == MessageRole.USER && !it.isContextCheckpoint
         }
         val projectContext = conversation.config?.projectContext
+        val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
+        val joined = branchMetadata
+            .mapNotNull { it.join }.filter { it.mainId == conversation.id }.sortedByDescending { it.createdAt }.take(4)
+        val joinReferences = joined.map { join ->
+            ContextComposer.item(
+                id = "branch-join:${join.archiveId}",
+                layer = ContextLayerKind.RETRIEVED_EVIDENCE,
+                contentKind = ContextContentKind.SUMMARY,
+                source = "branch_join",
+                selectionReason = "reference summary from a joined branch",
+                provenance = ContextProvenance("branch_join", join.archiveId.toString()),
+                messages = listOf(UIMessage.user("已归档旁支的参考摘要：\n" + conversationRepository.joinSummary(join).first()).copy(isSynthetic = true)),
+            )
+        }
         val archiveRecall = if (assistant.enableMemory && recallQuery != null && recallQuery.toText().isNotBlank()) {
             archiveRawRecallEngine.recall(
                 query = recallQuery.toText(),
@@ -195,12 +212,13 @@ class ChatRequestFactory(
             memories = legacyMemories,
             atomicMemoryActive = atoms.isNotEmpty(),
             passiveSurface = passiveSurface,
-            archiveRecall = archiveRecall,
-            tools = chatToolFactory.createTools(
+            archiveRecall = archiveRecall + joinReferences,
+            toolRegistry = chatToolFactory.createTools(
                 settings = settings,
                 assistant = assistant,
                 model = model,
                 conversationId = conversation.id,
+                hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
                 workspaceCwd = conversation.workspaceCwd,
             ),
             currentSharedState = listOf(configuredSharedState, sharedState)
@@ -236,7 +254,7 @@ class ChatRequestFactory(
             ),
             providerSetting = turn.providerSetting,
             messages = messages,
-            tools = turn.tools,
+            tools = turn.toolRegistry.tools,
             stream = turn.assistant.streamOutput,
             // Runtime fallback treats each exhausted Provider request as one ModelAttempt. Legacy
             // callers keep the existing network retry policy.
@@ -788,7 +806,7 @@ class ChatRequestFactory(
         )
 
         val usedToolNames = modelHistory.activeTurnToolNames()
-        val toolItems = turn.tools.mapIndexed { index, tool ->
+        val toolItems = turn.toolRegistry.tools.mapIndexed { index, tool ->
             val prompt = tool.systemPrompt(turn.model, modelHistory).trim()
             val schemaText = buildString {
                 append(tool.name)
@@ -797,6 +815,7 @@ class ChatRequestFactory(
                 append('\n')
                 append(runCatching { tool.parameters()?.toString().orEmpty() }.getOrDefault(""))
             }
+            val alwaysAvailable = tool.name in turn.toolRegistry.alwaysAvailable
             val relevance = toolRelevance(tool, currentQuery, turn.projectContext != null)
             ContextComposer.item(
                 id = "tool:${tool.name}",
@@ -807,6 +826,7 @@ class ChatRequestFactory(
                 source = "active_tool_registry",
                 selectionReason = when {
                     tool.name in usedToolNames -> "tool already used in the active turn"
+                    alwaysAvailable -> "enabled native chat capability"
                     relevance > 0f -> "tool capability matches the current task"
                     else -> "no current-task capability match"
                 },
@@ -817,8 +837,8 @@ class ChatRequestFactory(
                 priority = ContextLayerKind.TOOL_CONTRACT.retentionPriority + (relevance * 100).toInt(),
                 insertionOrder = index,
                 relevance = relevance,
-                required = tool.name in usedToolNames,
-                enabled = tool.name in usedToolNames || relevance > 0f,
+                required = alwaysAvailable || tool.name in usedToolNames,
+                enabled = alwaysAvailable || tool.name in usedToolNames || relevance > 0f,
                 estimatedTokens = ContextComposer.estimateTextTokens(schemaText) +
                     ContextComposer.estimateTextTokens(prompt) + 8,
             )
@@ -884,7 +904,7 @@ class ChatRequestFactory(
         val selectedToolNames = compiled.selectedItems
             .filter { it.layer == ContextLayerKind.TOOL_CONTRACT }
             .mapTo(linkedSetOf()) { it.provenance.sourceId }
-        val selectedTools = turn.tools.filter { it.name in selectedToolNames }
+        val selectedTools = turn.toolRegistry.tools.filter { it.name in selectedToolNames }
         val projection = ContextProviderAdapter.project(
             compiled = compiled,
             provider = turn.providerSetting,
@@ -956,10 +976,11 @@ private fun List<UIMessage>.activeTurnToolNames(): Set<String> =
         .flatMap(UIMessage::getTools).mapTo(mutableSetOf()) { it.toolName }
 
 private fun ChatTurnContext.toolRequirements(messages: List<UIMessage>): Set<ModelAbility> {
+    val tools = toolRegistry.tools
     if (tools.isEmpty()) return emptySet()
     val query = messages.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
     val used = messages.activeTurnToolNames()
-    val usesTools = tools.any { it.name in used || toolRelevance(it, query, projectContext != null) > 0f }
+    val usesTools = toolRegistry.alwaysAvailable.isNotEmpty() || tools.any { it.name in used || toolRelevance(it, query, projectContext != null) > 0f }
     return if (usesTools) setOf(ModelAbility.TOOL) else emptySet()
 }
 
@@ -975,7 +996,7 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     atomicMemoryActive = atomicMemoryActive,
     passiveSurface = passiveSurface,
     archiveRecall = archiveRecall,
-    tools = if (ModelAbility.TOOL in model.abilities) tools else emptyList(),
+    toolRegistry = if (ModelAbility.TOOL in model.abilities) toolRegistry else ChatToolRegistry(),
     currentSharedState = currentSharedState,
     projectContext = projectContext,
     resolvedStyleProfile = resolvedStyleProfile,

@@ -81,6 +81,24 @@ class ConversationForkTest {
     }
 
     @Test
+    fun `join keeps live relatives across archived parents and rejects disconnected histories`() {
+        val root = BranchMetadata(Uuid.random(), "主线", null)
+        fun child(parent: Uuid) = BranchMetadata(Uuid.random(), "未命名分支",
+            ConversationForkOrigin(parent, Uuid.random(), Uuid.random()))
+        val middle = child(root.id)
+        val leaf = child(middle.id)
+        val archived = middle.copy(join = BranchJoin(root.id, middle.id, null, "user:self", 5L, "摘要"))
+        val missing = Uuid.random()
+        val orphan = child(missing)
+        val siblingOrphan = child(missing)
+        val rows = listOf(root, archived, leaf, orphan, siblingOrphan)
+        assertEquals(listOf(leaf), joinCandidates(root.id, rows))
+        assertEquals(listOf(root), joinCandidates(leaf.id, rows))
+        assertEquals(emptyList<BranchMetadata>(), joinCandidates(archived.id, rows))
+        assertEquals(emptyList<BranchMetadata>(), joinCandidates(orphan.id, rows))
+    }
+
+    @Test
     fun `fork title increments existing numeric suffix instead of stacking`() {
         assertEquals("Chat(2)", forkConversationTitle("Chat(1)", emptySet()))
         assertEquals("Chat(4)", forkConversationTitle("Chat(1)", setOf("Chat(2)", "Chat(3)")))

@@ -9,6 +9,9 @@ import androidx.paging.PagingSource
 import androidx.paging.map
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import me.rerere.ai.core.MessageRole
+import kotlinx.coroutines.flow.flowOf
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -28,6 +31,10 @@ import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.rikkahub.data.model.BranchJoin
+import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.BranchEndpoint
 import me.rerere.rikkahub.data.model.BranchMetadata
 import me.rerere.rikkahub.data.model.ConversationConfig
@@ -80,15 +87,71 @@ class ConversationRepository(
             }
     }
 
-    fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
+    fun observeBranchMetadata(assistantId: Uuid) =
         conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->
-            branchSwitches(current, rows.map { row ->
-                val origin = row.config.takeIf { it.isNotEmpty() }?.let {
-                    runCatching { JsonInstant.decodeFromString<ConversationConfig>(it).forkOrigin }.getOrNull()
-                }
-                BranchMetadata(Uuid.parse(row.id), row.title, origin)
-            })
+            rows.map { row ->
+                val config = row.config.takeIf(String::isNotEmpty)?.let { JsonInstant.decodeFromString<ConversationConfig>(it) }
+                BranchMetadata(Uuid.parse(row.id), row.title, config?.forkOrigin, config?.branchJoin)
+            }
         }
+
+    fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
+        observeBranchMetadata(assistantId).map { branchSwitches(current, it) }
+
+    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = ""): BranchJoin =
+        database.withTransaction {
+            val rows = observeBranchMetadata(assistantId).first()
+            val side = rows.firstOrNull { it.id == sideId } ?: error("找不到旁支")
+            side.join?.let {
+                check(it.mainId == mainId) { "这条旁支已经合流到其他对话" }
+                return@withTransaction it
+            }
+            check(joinCandidates(mainId, rows).any { it.id == sideId }) { "请选择同一对话的两条活动分支" }
+            val main = requireNotNull(getConversationById(mainId))
+            val archive = requireNotNull(getConversationById(sideId))
+            val shared = main.currentMessages.mapTo(HashSet()) { it.id }
+            val additional = archive.currentMessages.filter { it.id !in shared && !it.isPermanentlyDeleted && !it.isHiddenFromTimeline }
+            // Never copy private text, arguments, tool results or attachment URLs into a join record.
+            val calls = additional.flatMap { it.getTools() }.filter { it.isExecuted }
+                .map { it.toolName }.filterNot { me.rerere.ai.core.isPrivateVaultTool(it) }
+            val summary = buildString {
+                if (note.isNotBlank()) appendLine(note.trim().take(300))
+                append("旁支独有消息 ${additional.size} 条")
+                if (calls.isNotEmpty()) append("。已返回结果的工具：").append(calls.distinct().take(6).joinToString("、"))
+                append("。")
+            }
+            val topicNode = archive.messageNodes.firstOrNull { node ->
+                val message = node.currentMessage
+                message.id !in shared && message.joinTopic().isNotEmpty()
+            }
+            val join = BranchJoin(mainId, sideId, main.messageNodes.lastOrNull()?.id, actor, System.currentTimeMillis(),
+                summary, topicNode?.id, topicNode?.currentMessage?.id)
+            val config = (archive.config ?: ConversationConfig()).copy(branchJoin = join)
+            conversationDAO.setBranchConfig(sideId.toString(), JsonInstant.encodeToString(config))
+            join
+        }
+
+    fun joinSummary(join: BranchJoin): Flow<String> {
+        val nodeId = join.topicNodeId ?: return flowOf(join.summary)
+        return messageNodeDAO.observeBranchTopic(join.archiveId.toString(), nodeId.toString()).map { entity ->
+            val message = entity?.toMessageNode(false)?.messages?.find { it.id == join.topicMessageId }
+            val topic = message?.joinTopic().orEmpty()
+            if (topic.isEmpty()) join.summary else "旁支话题：$topic\n${join.summary}"
+        }
+    }
+
+    private fun UIMessage.joinTopic(): String {
+        if (role != MessageRole.USER || isSynthetic || isHiddenFromTimeline || isPermanentlyDeleted) return ""
+        return forOrdinaryChat().parts.filterIsInstance<UIMessagePart.Text>()
+            .firstOrNull { it.text.isNotBlank() }?.text?.trim()?.take(72)?.replace(Regex("""\s+"""), " ").orEmpty()
+    }
+
+    // A session opened before a join may flush an older config after the join transaction.
+    private suspend fun preserveBranchJoin(conversation: Conversation): Conversation {
+        val raw = conversationDAO.joinedConfig(conversation.id.toString()) ?: return conversation
+        val join = JsonInstant.decodeFromString<ConversationConfig>(raw).branchJoin ?: return conversation
+        return conversation.copy(config = (conversation.config ?: ConversationConfig()).copy(branchJoin = join))
+    }
 
     suspend fun hasBranchTarget(assistantId: Uuid, target: BranchEndpoint) =
         conversationDAO.hasBranchTarget(assistantId.toString(), target.conversationId.toString(), target.nodeId.toString())
@@ -380,7 +443,7 @@ class ConversationRepository(
     suspend fun updateConversation(conversation: Conversation) {
         database.withTransaction {
             conversationDAO.update(
-                conversationToConversationEntity(conversation)
+                conversationToConversationEntity(preserveBranchJoin(conversation))
             )
             // 删除旧的节点，插入新的节点
             messageNodeDAO.deleteByConversation(conversation.id.toString())
@@ -586,10 +649,10 @@ class ConversationRepository(
     /**
      * 只更新会话持有的配置（含注入绑定和工作目录），不重写消息节点。
      */
-    suspend fun updateConversationConfig(conversation: Conversation) {
+    suspend fun updateConversationConfig(conversation: Conversation) = database.withTransaction {
         conversationDAO.updateConfig(
             id = conversation.id.toString(),
-            config = conversation.config?.let { JsonInstant.encodeToString(it) } ?: "",
+            config = preserveBranchJoin(conversation).config?.let { JsonInstant.encodeToString(it) } ?: "",
             modeInjectionIds = JsonInstant.encodeToString(conversation.modeInjectionIds),
             lorebookIds = JsonInstant.encodeToString(conversation.lorebookIds),
             workspaceCwd = conversation.workspaceCwd ?: "",

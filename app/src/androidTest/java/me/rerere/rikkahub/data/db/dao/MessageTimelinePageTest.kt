@@ -97,6 +97,34 @@ class MessageTimelinePageTest {
     }
 
     @Test
+    fun joinArchivesOnceAndPreservesBothTimelinesAcrossAStaleSave() = runBlocking {
+        val repo = GlobalContext.get().get<ConversationRepository>()
+        val owner = Uuid.random()
+        val main = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.user("主线原文")))
+        val side = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.user("另一个设想")))
+        val fork = side.copy(config = me.rerere.rikkahub.data.model.ConversationConfig(
+            forkOrigin = me.rerere.rikkahub.data.model.ConversationForkOrigin(main.id,
+                main.messageNodes.single().id, side.messageNodes.single().id)))
+        repo.insertConversation(main)
+        try {
+            repo.insertConversation(fork)
+            val record = repo.joinBranches(owner, main.id, fork.id, "user:self")
+            repo.updateConversation(fork)
+            assertEquals(record, repo.joinBranches(owner, main.id, fork.id, "user:self"))
+            assertEquals(record, repo.getConversationById(fork.id)?.config?.branchJoin)
+            assertEquals(listOf(main.id), repo.getRecentConversations(owner).map { it.id })
+            assertEquals(main.currentMessages, repo.getConversationById(main.id)?.currentMessages)
+            assertEquals(fork.currentMessages, repo.getConversationById(fork.id)?.currentMessages)
+            assertTrue(repo.joinSummary(record).first().contains("另一个设想"))
+        } finally {
+            repo.deleteConversation(fork)
+            repo.deleteConversation(main)
+        }
+    }
+
+    @Test
     fun pagesStayInConversationAcrossAppendsAndRenumbering() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()

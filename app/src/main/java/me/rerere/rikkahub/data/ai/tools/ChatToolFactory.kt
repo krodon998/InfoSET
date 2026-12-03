@@ -47,6 +47,11 @@ internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boo
 class InvalidMcpServerNamesException(val names: List<String>) :
     IllegalStateException("Invalid MCP server names: ${names.joinToString(", ")}")
 
+data class ChatToolRegistry(
+    val tools: List<Tool> = emptyList(),
+    val alwaysAvailable: Set<String> = emptySet(),
+)
+
 /** Creates the complete tool set for one generation run, including approval resumption. */
 class ChatToolFactory(
     private val context: Context,
@@ -74,11 +79,17 @@ class ChatToolFactory(
         assistant: Assistant,
         model: Model,
         conversationId: Uuid,
+        hasRelatedBranches: Boolean,
         workspaceCwd: String? = null,
-    ): List<Tool> {
-        if (ModelAbility.TOOL !in model.abilities) return emptyList()
+    ): ChatToolRegistry {
+        if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry()
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
+        val enabledLocalTools = localTools.getTools(assistant.localTools, mailboxRecipientId = assistant.id.toString())
+        val questionnaireTools = buildQuestionnaireTools(settings, assistant, conversationRepository, conversationId)
+        val joinTools = if (hasRelatedBranches) {
+            listOf(branchJoinTool(conversationRepository, assistant.id, conversationId))
+        } else emptyList()
         val memoryChatSourceRef = if (assistant.enableMemory) {
             conversationRepository.getConversationById(conversationId)
                 ?.currentMessages
@@ -113,14 +124,8 @@ class ChatToolFactory(
                     )
                 )
             }
-            addAll(
-                buildQuestionnaireTools(
-                    settings = settings,
-                    assistant = assistant,
-                    conversationRepository = conversationRepository,
-                    conversationId = conversationId,
-                )
-            )
+            addAll(questionnaireTools)
+            addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
             addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
@@ -144,12 +149,7 @@ class ChatToolFactory(
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
             }
-            addAll(
-                localTools.getTools(
-                    options = assistant.localTools,
-                    mailboxRecipientId = assistant.id.toString(),
-                )
-            )
+            addAll(enabledLocalTools)
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }
@@ -189,7 +189,10 @@ class ChatToolFactory(
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        return if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools
+        return ChatToolRegistry(
+            tools = if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools,
+            alwaysAvailable = (enabledLocalTools + workspaceTools + questionnaireTools + joinTools).mapTo(mutableSetOf()) { it.name },
+        )
     }
 
     private fun withOutputTruncation(tool: Tool): Tool {

@@ -73,7 +73,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.window.Dialog
@@ -723,10 +722,9 @@ internal val ForkBottom = HorizontalAlignmentLine(::maxOf)
 // Alignment lines carry the resting bubble's bounds through its avatars, text and list padding.
 private fun Modifier.markForkBubble() = layout { measurable, constraints ->
     val bubble = measurable.measure(constraints)
-    val labelSpace = 24.sp.roundToPx()
-    layout(bubble.width, bubble.height + labelSpace, mapOf(
-        ForkLeft to 0, ForkRight to bubble.width, ForkTop to labelSpace, ForkBottom to labelSpace + bubble.height,
-    )) { bubble.place(0, labelSpace) }
+    layout(bubble.width, bubble.height, mapOf(
+        ForkLeft to 0, ForkRight to bubble.width, ForkTop to 0, ForkBottom to bubble.height,
+    )) { bubble.place(0, 0) }
 }
 
 @Composable

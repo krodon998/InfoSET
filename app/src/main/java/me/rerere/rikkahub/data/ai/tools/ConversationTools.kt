@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.model.joinCandidates
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -188,3 +190,41 @@ fun createMemoryConversationTools(
 /** 当前分支上用户和助手的消息，位置编号以这个列表为准 */
 internal fun Conversation.dialogueMessages(): List<UIMessage> =
     currentMessages.filter { it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT }
+
+internal fun branchJoinTool(repo: ConversationRepository, assistantId: Uuid, current: Uuid) = Tool(
+    name = "infoset_join_branch",
+    description = "List related active chat branches with an empty object. To merge, supply both IDs, including the current chat. Keeps the main timeline, archives the other branch and records a join summary. Does not delete messages or undo actions.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            for (field in listOf("main_id", "archive_id")) {
+                put(field, buildJsonObject { put("type", "string") })
+            }
+        })
+    },
+    execute = { input ->
+        val args = input.jsonObject
+        val main = args["main_id"]?.jsonPrimitive?.contentOrNull
+        val side = args["archive_id"]?.jsonPrimitive?.contentOrNull
+        val result = if (main == null && side == null) {
+            val rows = repo.observeBranchMetadata(assistantId).first()
+            buildJsonObject {
+                put("current_id", current.toString())
+                put("candidates", buildJsonArray {
+                    for (row in joinCandidates(current, rows)) add(buildJsonObject {
+                        put("id", row.id.toString())
+                        put("title", row.title.ifBlank { "主线" })
+                    })
+                })
+            }
+        } else {
+            require(main != null && side != null && current.toString() in listOf(main, side)) { "请选择当前对话与一条相关分支" }
+            val join = repo.joinBranches(assistantId, Uuid.parse(main), Uuid.parse(side), "assistant:$assistantId")
+            buildJsonObject {
+                put("main_id", join.mainId.toString())
+                put("archive_id", join.archiveId.toString())
+                put("summary", join.summary)
+            }
+        }
+        listOf(UIMessagePart.Text(result.toString()))
+    },
+)

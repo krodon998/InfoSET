@@ -31,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.data.model.branchSwitches
+import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -192,9 +194,20 @@ fun ChatPage(
 
     val chatListState = rememberLazyListState()
     val repository: ConversationRepository = koinInject()
-    val branches by remember(id, conversation.assistantId) {
-        repository.observeBranchSwitches(conversation.assistantId, id)
-    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val routes by remember(conversation.assistantId) {
+        repository.observeBranchMetadata(conversation.assistantId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val branches = remember(id, routes) { branchSwitches(id, routes) }
+    val relatives = remember(id, routes) { joinCandidates(id, routes) }
+    val currentBranch = routes.find { it.id == id }
+    var mergeOpen by rememberSaveable(id.toString()) { mutableStateOf(false) }
+    if (mergeOpen && currentBranch != null) {
+        BranchJoinDialog(currentBranch, relatives, onDismiss = { mergeOpen = false }) { main, side, note ->
+            repository.joinBranches(conversation.assistantId, main, side, "user:self", note)
+            mergeOpen = false
+            if (main != id) navController.switchChatBranch(id.toString(), Screen.Chat(id = main.toString()))
+        }
+    }
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
     val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
     var leaving by remember(id) { mutableStateOf(false) }
@@ -207,7 +220,12 @@ fun ChatPage(
             dismissButton = { TextButton(onClick = { rename = null }) { Text("取消") } },
         )
     }
-    val branchUi = ChatBranchUi(branches, { slide.value }, { rename = it }) { node, next ->
+    val branchUi = ChatBranchUi(
+        branches, { slide.value }, { rename = it },
+        openMerge = if (relatives.isEmpty()) null else ({ mergeOpen = true }),
+        joined = routes.filter { it.join?.mainId == id }.sortedBy { it.join?.createdAt },
+        archivedInto = currentBranch?.join?.mainId,
+    ) { node, next ->
         if (!leaving && arrived) {
             leaving = true
             scope.launch {
@@ -550,7 +568,12 @@ private fun ChatPageContent(
                         onDismiss = { showBackgroundTasks = false },
                     )
                 }
-                ChatInput(
+                val archivedInto = LocalChatBranchUi.current.archivedInto
+                if (archivedInto != null) {
+                    TextButton(onClick = { navController.switchChatBranch(conversation.id.toString(), Screen.Chat(id = archivedInto.toString())) }) {
+                        Text("已归档 · 查看主线")
+                    }
+                } else ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
                     onStopVoiceMode = vm.voiceSession::stop,
@@ -936,6 +959,9 @@ private fun TopBar(
             }
         },
         actions = {
+            LocalChatBranchUi.current.openMerge?.let { open ->
+                TextButton(onClick = open) { Text("合并分支") }
+            }
             ChatTopBarCapsule(
                 hazeState = hazeState,
                 displaySetting = settings.displaySetting,

@@ -66,10 +66,13 @@ internal class ChatBranchUi(
     val switches: Map<Uuid, BranchSwitch>,
     val slide: () -> Float,
     val rename: (String) -> Unit,
+    val openMerge: (() -> Unit)? = null,
+    val joined: List<me.rerere.rikkahub.data.model.BranchMetadata> = emptyList(),
+    val archivedInto: Uuid? = null,
     val switch: (Uuid, BranchEndpoint) -> Unit,
 )
 
-internal val LocalChatBranchUi = staticCompositionLocalOf { ChatBranchUi(emptyMap(), { 0f }, {}, { _, _ -> }) }
+internal val LocalChatBranchUi = staticCompositionLocalOf { ChatBranchUi(emptyMap(), { 0f }, {}) { _, _ -> } }
 
 @Composable
 internal fun ChatBranchFrame(
@@ -98,8 +101,8 @@ internal fun ChatBranchFrame(
         )) { CompositionLocalProvider(LocalForkBubble provides anchor) { content() } }
         Text(
             text = branch.currentTitle.ifBlank { "主线" }, modifier = Modifier.testTag("chat.branch.title")
-                .clickable(role = Role.Button) { ui.rename(branch.currentTitle) }.padding(horizontal = 8.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                .clickable(role = Role.Button) { ui.rename(branch.currentTitle) }.padding(vertical = 1.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Canvas(Modifier) {

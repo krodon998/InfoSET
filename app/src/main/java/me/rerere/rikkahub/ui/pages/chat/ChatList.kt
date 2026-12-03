@@ -302,6 +302,7 @@ private fun ChatListNormal(
 
         val river = LocalSoftwareSurface.current
         val riverColor = MaterialTheme.colorScheme.outlineVariant
+        val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -333,27 +334,27 @@ private fun ChatListNormal(
                 val deleted = current.isPermanentlyDeleted
 
                 if (!hidden || focused) {
+                    val previousTime = conversation.messageNodes
+                        .take(index)
+                        .asReversed()
+                        .map { it.currentMessage }
+                        .firstOrNull { !it.isHiddenFromTimeline }
+                        ?.createdAt
+                    if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                        Text(
+                            text = formatChatTimelineTime(current.createdAt),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                        )
+                    }
                     ChatBranchFrame(
                         node.id, current.role, settings.displaySetting.bubbleOpacity,
                         showControl = !hidden && !deleted && !selectionState.selecting,
                     ) {
-                        val previousTime = conversation.messageNodes
-                            .take(index)
-                            .asReversed()
-                            .map { it.currentMessage }
-                            .firstOrNull { !it.isHiddenFromTimeline }
-                            ?.createdAt
-                        if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
-                            Text(
-                                text = formatChatTimelineTime(current.createdAt),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
-                            )
-                        }
                         ListSelectableItem(
                             key = node.id,
                             onSelectChange = {
@@ -483,8 +484,12 @@ private fun ChatListNormal(
                         }
                     }
                 }
+                joinsByNode[node.id].orEmpty().forEach { BranchJoinRecord(it) }
             }
 
+            joinsByNode[null].orEmpty().forEach { archived ->
+                item(key = "join-${archived.id}") { BranchJoinRecord(archived) }
+            }
             if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
                 item(key = "ConversationSystemPrompt") {
                     Box(Modifier.padding(horizontal = 16.dp)) {

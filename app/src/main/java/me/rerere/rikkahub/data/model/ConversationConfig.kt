@@ -31,6 +31,9 @@ data class ConversationConfig(
     val timelineId: String? = null,
     val activeSegmentId: String? = null,
     val forkOrigin: ConversationForkOrigin? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val branchJoin: BranchJoin? = null,
     val modelContextCursors: List<ModelContextCursor> = emptyList(),
     val styleProfileOverride: StyleProfileOverride? = null,
     val projectContext: ProjectContext? = null,
@@ -93,6 +96,7 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
                 },
                 forkOrigin = config.forkOrigin,
+                branchJoin = config.branchJoin,
                 currentSharedState = config.currentSharedState,
                 timelineId = config.timelineId,
                 activeSegmentId = config.activeSegmentId,
