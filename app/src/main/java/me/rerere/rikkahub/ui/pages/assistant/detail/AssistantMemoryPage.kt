@@ -260,6 +260,7 @@ fun AssistantMemoryPage(
                             onUpdateAssistant = { vm.update(it) },
                             onUpdateSettings = { vm.updateSettings { _ -> it } },
                             management = {
+                                SoftwareVisualHost { MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) } }
                                 SoftwareVisualHost { MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms) }
                                 MemoryManagementItems(
                                     assistant, visibleMemoryAtoms.size, memories.size, consolidation.takeIf { assistant.enableMemory },

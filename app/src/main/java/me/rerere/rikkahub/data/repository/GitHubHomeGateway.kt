@@ -38,6 +38,8 @@ private data class GitHubContentResponse(
     val encoding: String? = null,
 )
 
+internal class GitHubHttpFailure(val status: Int) : IllegalStateException("GitHub HTTP $status")
+
 data class GitHubTextFile(
     val path: String,
     val sha: String,
@@ -333,7 +335,7 @@ class GitHubHomeGateway(
         return try {
             val result = httpClient.newCall(request).await().use { response ->
                 val body = response.body.string()
-                check(response.isSuccessful) { "GitHub request failed: HTTP ${response.code}" }
+                if (!response.isSuccessful) throw GitHubHttpFailure(response.code)
                 decode(body)
             }
             homeRepository.recordAudit(

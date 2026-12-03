@@ -29,15 +29,21 @@ internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<Strin
         pools = modelRoutingPolicy.pools.map { if (it == pool) it.copy(priority = priority, version = it.version + 1) else it }))
 }
 
-internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository) = Tool(
+internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(
     name = "memory_stage_models",
     description = "List authorized memory stage pools, or rank all candidates in one explicitly configured stage. First is preferred; the rest are fallbacks.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("sync_order", buildJsonObject { put("type", "array"); put("description", "Rank already selected GitHub sync categories only."); put("items", buildJsonObject { put("type", "string") }) })
         put("stage", buildJsonObject { put("type", "string"); put("enum", buildJsonArray { memoryStages.forEach { add(it.name) } }) })
         put("priority", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
     }, required = emptyList()) },
     execute = { args ->
         val obj = args.jsonObject
+        obj["sync_order"]?.jsonArray?.let { array ->
+            home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+            val order = array.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
+            store.update { s -> s.updateMemorySync(library) { it.ranked(order) } }
+        }
         obj["priority"]?.jsonArray?.let { list ->
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
             val stage = ModelOperation.valueOf(obj.getValue("stage").jsonPrimitive.content)
@@ -45,6 +51,7 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository) = 
         }
         val settings = store.awaitLoaded()
         listOf(UIMessagePart.Text(buildJsonObject {
+            put("sync_order", buildJsonArray { settings.memorySync[library]?.categories.orEmpty().forEach { add(it.name) } })
             memoryStages.forEach { stage -> put(stage.name, buildJsonArray {
                 val pool = settings.effectiveModelPool(stage)
                 settings.resolveModelCandidates(stage).forEach { c -> add(buildJsonObject {

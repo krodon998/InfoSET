@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import java.util.UUID
 
+@kotlinx.serialization.Serializable
 data class MemoryGalaxy(
     val id: String,
     val memoryId: String,

@@ -113,7 +113,7 @@ class ChatToolFactory(
         }
         val tools = buildList {
             if (assistant.enableMemory) {
-                add(memoryStageTool(settingsStore, daddyHome))
+                add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
                 if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant))
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
                 addAll(

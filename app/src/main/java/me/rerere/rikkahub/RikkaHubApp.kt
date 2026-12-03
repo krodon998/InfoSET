@@ -139,6 +139,9 @@ class RikkaHubApp : Application() {
 
     private fun resumeMediaCreations() {
         get<AppScope>().launch(Dispatchers.IO) {
+            me.rerere.rikkahub.service.observeMemorySyncSchedule(this@RikkaHubApp, get())
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 get<MediaCreationService>().resumePending()
             }.onFailure {
