@@ -1514,6 +1514,7 @@ function frame(ms) {
       point: route === "point",
     });
     pen.drawImage(frame3d, 0, 0, W, H);
+    if (fx.style.visibility) fx.style.removeProperty("visibility");
     focusPass(frame3d, a, route === "line" ? t : 0);
     setVisibleFaces();
     if (!reduce && !route) formation(a);

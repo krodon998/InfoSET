@@ -467,9 +467,11 @@ class RouteActivity : ComponentActivity() {
             Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
             else -> false
         }
+        var openingDarkIcons by remember { mutableStateOf<Boolean?>(null) }
         var lockFaceVisible by remember { mutableStateOf(false) }
         val darkTheme = LocalDarkMode.current
         val useDarkIcons = when {
+            activeScreen == Screen.LockScreen && openingDarkIcons != null -> openingDarkIcons == true
             activeScreen == Screen.LockScreen && lockFaceVisible -> true
             inSet && observation -> false
             activeScreen is Screen.WorkspaceTerminal && !settings.infoOsSettings.automaticAppearance -> false
@@ -569,6 +571,12 @@ class RouteActivity : ComponentActivity() {
                                     if ((opening || holdHorizon) && !settings.init) {
                                         val resolver = koinInject<OpeningSceneResolver>()
                                         val config = rememberSaveable(openingEntry) { resolver.resolve(settings.infoOsSettings.opening) }
+                                        if (opening) {
+                                            androidx.compose.runtime.DisposableEffect(config) {
+                                                openingDarkIcons = config.timeOfDay == "day"
+                                                onDispose { openingDarkIcons = null }
+                                            }
+                                        }
                                         key(openingEntry) {
                                             ConverterOpening(config, onChoose = { software ->
                                                 if (opening) {

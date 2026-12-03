@@ -11,6 +11,8 @@ import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +31,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
+import me.rerere.rikkahub.data.opening.OpeningEnvironment
 import me.rerere.rikkahub.data.opening.OpeningSceneConfig
 import java.io.ByteArrayInputStream
 
@@ -37,6 +40,17 @@ private const val openingHost = "opening.infoset.invalid"
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -> Unit) {
+    // The native surface and HTML share the resolved scene's atmospheric fog colour.
+    val ground = when (config.environment) {
+        OpeningEnvironment.CLEAR_DAY -> "#c6d9e3"
+        OpeningEnvironment.CLEAR_DUSK -> "#d9b29f"
+        OpeningEnvironment.AFTER_RAIN_DAY -> "#c0d4db"
+        OpeningEnvironment.DOWNPOUR_NIGHT -> "#3b506c"
+        OpeningEnvironment.SNOW_DAY -> "#c1d2e1"
+        OpeningEnvironment.SNOW_DUSK -> "#b596a2"
+        OpeningEnvironment.SNOW_NIGHT -> "#354465"
+    }
+    val groundArgb = android.graphics.Color.parseColor(ground)
     val place = Regex.escape(config.scene)
     val assetPath = Regex("""/(?:index\.html|maps\.json|opening-loader\.js|opening\.js|scene3d\.min\.js|scenes/$place\.webp|models/$place\.bin)""")
     val choose by rememberUpdatedState(onChoose)
@@ -71,7 +85,7 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
         }
     }
     AndroidView(
-        modifier = Modifier.fillMaxSize().navigationBarsPadding().semantics {
+        modifier = Modifier.fillMaxSize().background(Color(groundArgb)).navigationBarsPadding().semantics {
             customActions = listOf(
                 CustomAccessibilityAction("进入 InfoOS 锁屏") { choose(false); true },
                 CustomAccessibilityAction("进入 Infoset 软件") { choose(true); true },
@@ -84,7 +98,7 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
         factory = { context ->
             WebView(context).apply {
                 renderer = this
-                setBackgroundColor(android.graphics.Color.rgb(40, 48, 45))
+                setBackgroundColor(groundArgb)
                 settings.javaScriptEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -105,6 +119,11 @@ fun ConverterOpening(config: OpeningSceneConfig, onChoose: (software: Boolean) -
                             }
                             val bytes = runCatching { context.assets.open("converter" + path) }.getOrNull()
                             if (bytes != null) {
+                                if (path == "/index.html") {
+                                    val html = bytes.bufferedReader().use { it.readText() }
+                                        .replace("<!-- opening-ground -->", "<style>:root { --opening-ground: $ground; }</style>")
+                                    return WebResourceResponse(mime, "utf-8", html.byteInputStream())
+                                }
                                 val encoding = if (mime.startsWith("text/") || mime == "application/javascript") "utf-8" else null
                                 return WebResourceResponse(mime, encoding, 200, "OK", emptyMap(), bytes)
                             }

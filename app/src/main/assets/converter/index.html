@@ -9,6 +9,7 @@
       content="default-src 'none'; script-src 'self'; img-src 'self'; connect-src 'self'; style-src 'unsafe-inline'"
     />
     <title>Infoset · 转换器</title>
+    <!-- opening-ground -->
     <style>
       * {
         box-sizing: border-box;
@@ -23,8 +24,8 @@
       }
       html, body { min-height: 100vh; touch-action: none; }
       dialog { touch-action: auto; }
-      body {
-        background: #28302d;
+      html, body {
+        background: var(--opening-ground, #c0d4db);
       }
       canvas {
         position: fixed;
@@ -65,6 +66,7 @@
   <body>
     <canvas
       id="opening"
+      style="visibility: hidden"
       tabindex="0"
       role="application"
       aria-label="转换器。拖动观察，点顶点进入 InfoOS，沿棱滑动进入此间，双指拉开或双击一个面进入设定世界。键盘 P、L、F 分别进入。"
