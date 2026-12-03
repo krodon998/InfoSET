@@ -697,7 +697,9 @@ class ResponseAPI(
                 parts = parts,
             ),
             finishReason = jsonObject["status"]?.jsonPrimitive?.contentOrNull,
-            usage = parseTokenUsage(jsonObject["usage"]?.jsonObject)
+            usage = parseTokenUsage(jsonObject["usage"]?.jsonObject),
+            modelEvidenceSource = jsonObject["model"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf(String::isNotBlank)?.let { "response.model" },
         )
     }
 

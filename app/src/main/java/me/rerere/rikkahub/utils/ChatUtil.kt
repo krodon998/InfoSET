@@ -21,7 +21,7 @@ fun navigateToChatPage(
     partId: Uuid? = null,
 ) {
     Log.i(TAG, "navigateToChatPage: navigate to $chatId")
-    navigator.replaceAppSurface(
+    navigator.openChatSurface(
         Screen.Chat(
             id = chatId.toString(),
             text = initText,

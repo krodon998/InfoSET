@@ -1,10 +1,13 @@
 package me.rerere.rikkahub.ui.pages.search
 
 import android.app.DatePickerDialog
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -26,9 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -61,6 +61,8 @@ import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -71,6 +73,8 @@ import kotlin.uuid.Uuid
 fun SearchPage(vm: SearchVM = koinViewModel()) {
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val software = LocalSoftwareSurface.current
+    val palette = Infoset.palette
     val focusRequester = remember { FocusRequester() }
     var showRebuildDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -125,11 +129,19 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
+                colors = if (software) {
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = palette.base,
+                        scrolledContainerColor = palette.base,
+                        titleContentColor = palette.ink,
+                        navigationIconContentColor = palette.ink,
+                        actionIconContentColor = palette.ink,
+                    )
+                } else CustomColors.topBarColors,
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
+        containerColor = if (software) palette.base else CustomColors.topBarColors.containerColor,
     ) { contentPadding ->
         Column(
             modifier = Modifier
@@ -142,11 +154,30 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(ArchiveSearchMode.entries) { mode ->
-                    FilterChip(
-                        selected = vm.searchMode == mode,
+                    val selected = vm.searchMode == mode
+                    Surface(
                         onClick = { vm.onModeChange(mode) },
-                        label = { Text(stringResource(mode.labelRes())) },
-                    )
+                        shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large,
+                        color = if (software) {
+                            if (selected) palette.lineFaint else palette.paper
+                        } else if (selected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = if (software) {
+                            if (selected) palette.ink else palette.ink2
+                        } else MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (software) {
+                                if (selected) palette.accent else palette.line2
+                            } else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Text(
+                            stringResource(mode.labelRes()),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
 
@@ -159,7 +190,13 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .focusRequester(focusRequester),
                     placeholder = { Text(stringResource(R.string.search_page_placeholder)) },
-                    shape = RoundedCornerShape(50),
+                    shape = if (software) MaterialTheme.shapes.small else RoundedCornerShape(50),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = if (software) palette.paper else MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = if (software) palette.paper else MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = if (software) palette.accent else MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = if (software) palette.line2 else MaterialTheme.colorScheme.outline,
+                    ),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { vm.search() }),
@@ -183,29 +220,46 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                 }
             }
 
-            SingleChoiceSegmentedButtonRow(
+            val scopeShape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp)
+                    .clip(scopeShape)
+                    .border(
+                        1.dp,
+                        if (software) palette.line2 else MaterialTheme.colorScheme.outline,
+                        scopeShape,
+                    ),
             ) {
-                MessageSearchScope.entries.forEachIndexed { index, scope ->
-                    SegmentedButton(
-                        selected = vm.searchScope == scope,
+                MessageSearchScope.entries.forEach { scope ->
+                    val selected = vm.searchScope == scope
+                    Surface(
                         onClick = { vm.onScopeChange(scope) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = MessageSearchScope.entries.size,
-                        ),
+                        modifier = Modifier.weight(1f),
+                        color = if (software) {
+                            if (selected) palette.lineFaint else palette.paper
+                        } else if (selected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else MaterialTheme.colorScheme.surface,
                     ) {
-                        Text(
-                            stringResource(
-                                when (scope) {
-                                    MessageSearchScope.CURRENT_ASSISTANT -> R.string.search_page_scope_current_assistant
-                                    MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
-                                }
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                stringResource(
+                                    when (scope) {
+                                        MessageSearchScope.CURRENT_ASSISTANT -> R.string.search_page_scope_current_assistant
+                                        MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
+                                    }
+                                ),
+                                color = if (software) {
+                                    if (selected) palette.ink else palette.ink2
+                                } else MaterialTheme.colorScheme.onSurface,
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -429,10 +483,13 @@ private fun SearchCard(
     version: String? = null,
     onClick: () -> Unit,
 ) {
+    val software = LocalSoftwareSurface.current
+    val palette = Infoset.palette
     Surface(
         onClick = onClick,
-        color = CustomColors.listItemColors.containerColor,
-        shape = MaterialTheme.shapes.large,
+        color = if (software) palette.paper else CustomColors.listItemColors.containerColor,
+        shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large,
+        border = if (software) BorderStroke(1.dp, palette.line2) else null,
     ) {
         Column(
             modifier = Modifier

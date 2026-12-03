@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.rerere.ai.agent.AgentHooks
 import me.rerere.ai.agent.AgentRequest
+import me.rerere.ai.agent.ModelCallContext
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
@@ -293,10 +294,21 @@ class ChatRequestFactory(
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
                 val step = buildStep(activeTurn, messages, processingStatus)
-                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, step.params)
+                runtimeModelExecutor.annotateAttempt(
+                    attemptId = prepared.attempt.id,
+                    params = step.params,
+                    configuredModel = turn.model.modelId,
+                    fallbackFrom = prepared.fallbackFromModel,
+                )
                 return step.copy(
                     provider = prepared.provider,
                     providerSetting = prepared.providerSetting,
+                    modelCallContext = ModelCallContext(
+                        configuredModel = turn.model.modelId,
+                        attemptId = prepared.attempt.id,
+                        fallbackFrom = prepared.fallbackFromModel,
+                        fallbackReason = prepared.attempt.fallbackReason,
+                    ),
                 )
             }
 
@@ -313,6 +325,9 @@ class ChatRequestFactory(
             override suspend fun onStepCommitted(message: UIMessage) {
                 val taskId = runtimeTaskId ?: return
                 val attemptId = routedAttemptId ?: return
+                message.modelCalls.lastOrNull { it.attemptId == attemptId }?.let { evidence ->
+                    runtimeModelExecutor.recordProviderEvidence(attemptId, evidence)
+                }
                 commitRuntimeState(message)
                 routedStepIndex += 1
                 runtimeModelExecutor.finishSucceeded(

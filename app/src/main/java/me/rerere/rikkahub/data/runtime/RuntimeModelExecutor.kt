@@ -19,6 +19,7 @@ data class RuntimePreparedModelStep(
     val model: Model,
     val providerSetting: ProviderSetting,
     val provider: Provider<ProviderSetting>,
+    val fallbackFromModel: String? = null,
 )
 
 class RuntimeExecutionWaitingException(
@@ -85,12 +86,23 @@ class RuntimeModelExecutor(
             providerManager.getProviderByType(providerSetting),
             usageTag.copy(runtimeAttemptId = attempt.id),
         )
+        val fallbackFromModel = state.value.attempts
+            .filter { previous ->
+                previous.taskId == attempt.taskId &&
+                    previous.stepKey == attempt.stepKey &&
+                    previous.attemptEpoch == attempt.attemptEpoch &&
+                    previous.status == ModelAttemptStatus.FAILED &&
+                    previous.startedAt <= attempt.startedAt
+            }
+            .maxByOrNull(ModelAttemptFact::startedAt)
+            ?.modelName
         return RuntimePreparedModelStep(
             execution = selection.task,
             attempt = attempt,
             model = model,
             providerSetting = providerSetting,
             provider = provider,
+            fallbackFromModel = fallbackFromModel,
         )
     }
 
@@ -149,8 +161,17 @@ class RuntimeModelExecutor(
     suspend fun annotateAttempt(
         attemptId: String,
         params: me.rerere.ai.provider.TextGenerationParams,
+        configuredModel: String = params.model.modelId,
+        fallbackFrom: String? = null,
     ) {
-        runtimeFacts.annotateAttempt(attemptId, params)
+        runtimeFacts.annotateAttempt(attemptId, params, configuredModel, fallbackFrom)
+    }
+
+    suspend fun recordProviderEvidence(
+        attemptId: String,
+        evidence: me.rerere.ai.ui.ModelCallEvidence,
+    ) {
+        runtimeFacts.recordProviderEvidence(attemptId, evidence)
     }
 
     suspend fun finishSingleStepSucceeded(

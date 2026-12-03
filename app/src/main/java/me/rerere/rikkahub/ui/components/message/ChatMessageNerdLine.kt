@@ -214,13 +214,23 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
 
 @Composable
 private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
-    val model = attempt.modelDisplayName ?: attempt.modelName
     UsageDetailRow(
         "调用 #$index",
-        listOfNotNull(attempt.providerName, model, attempt.status).joinToString(" · "),
+        listOfNotNull(attempt.providerName, attempt.status).joinToString(" · "),
     )
+    attempt.configuredModel?.let { UsageDetailRow("配置模型", it) }
+    UsageDetailRow("请求模型", attempt.modelName)
+    UsageDetailRow(
+        "实际模型",
+        attempt.actualModel?.let { "$it · Provider confirmed" } ?: "Provider 未回传",
+    )
+    attempt.actualModelEvidenceSource?.let { UsageDetailRow("Evidence", it) }
+    attempt.responseId?.let { UsageDetailRow("Response ID", it) }
     UsageDetailRow("Step", attempt.stepKey)
-    attempt.fallbackReason?.let { UsageDetailRow("Fallback", it) }
+    if (attempt.fallbackFrom != null && attempt.fallbackTo != null) {
+        UsageDetailRow("Fallback", "${attempt.fallbackFrom} → ${attempt.fallbackTo}")
+    }
+    attempt.fallbackReason?.let { UsageDetailRow("Fallback reason", it) }
     attempt.failureReason?.let { UsageDetailRow("失败原因", it) }
     UsageDetailRow("开始", Instant.ofEpochMilli(attempt.startedAt).toString())
     attempt.finishedAt?.let { UsageDetailRow("结束", Instant.ofEpochMilli(it).toString()) }

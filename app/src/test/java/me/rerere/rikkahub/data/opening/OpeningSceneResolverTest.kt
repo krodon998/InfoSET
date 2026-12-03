@@ -12,6 +12,14 @@ class OpeningSceneResolverTest {
         OpeningMode.AI)
     private fun key(env: OpeningEnvironment) = "${env.weather}/${env.timeOfDay}"
 
+    @Test fun openingDisplayFrequencyHasExactLaunchPolicy() {
+        val today = "2026-12-03"
+        assertTrue(shouldShowOpening(OpeningDisplayFrequency.EVERY_TIME, today, today))
+        assertTrue(shouldShowOpening(OpeningDisplayFrequency.DAILY_FIRST, "2026-12-02", today))
+        assertFalse(shouldShowOpening(OpeningDisplayFrequency.DAILY_FIRST, today, today))
+        assertFalse(shouldShowOpening(OpeningDisplayFrequency.NEVER, null, today))
+    }
+
     @Test fun allowListAndManualEdits() {
         assertEquals(allowed, OpeningEnvironment.entries.map(::key).toSet())
         for (w in OpeningOptions.weather.keys) for (t in OpeningOptions.times.keys) {
@@ -101,5 +109,7 @@ class OpeningSceneResolverTest {
             assertEquals(prefs, Json.decodeFromString<OpeningPreferences>(wire))
             assertEquals(env, OpeningSceneResolver(catalog).resolve(prefs.copy(environmentMode = OpeningMode.FIXED)).environment)
         }
+        val never = fallback.copy(displayFrequency = OpeningDisplayFrequency.NEVER)
+        assertEquals(never, Json.decodeFromString<OpeningPreferences>(Json.encodeToString(never)))
     }
 }

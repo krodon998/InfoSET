@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.border
@@ -98,6 +99,7 @@ import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.partIdAt
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
@@ -159,6 +161,7 @@ fun ChatMessage(
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,
+            onMultiSelect = onShare,
             modifier = modifier,
         )
         return
@@ -170,6 +173,7 @@ fun ChatMessage(
             // 回复失败时这是最后一个节点，没有助手消息可以点重新生成
             onRetry = onRegenerate.takeIf { lastMessage && !loading },
             onDelete = onDelete,
+            onMultiSelect = onShare,
             modifier = modifier,
         )
         return
@@ -250,6 +254,7 @@ fun ChatMessage(
             onRegenerate = onRegenerate,
             onReply = { onReply(target.partIndex, target.segmentIndex) },
             onReact = { reactionTarget = target },
+            onMultiSelect = onShare,
             onTranslate = onTranslate?.let { { showTranslateDialog = true } },
             onEdit = onEdit,
             onDelete = onDelete,
@@ -292,7 +297,7 @@ fun ChatMessage(
     }
 }
 
-private val quickReactionEmoji = listOf("💙", "🥺", "😘", "🍰", "🍦", "👏", "😂", "❤️")
+private val quickReactionEmoji = listOf("💙", "🥺", "😘", "😳", "🤔", "😡", "🏳️")
 
 @Composable
 private fun MessageReactionRow(
@@ -354,6 +359,8 @@ private fun MessageReactionPicker(
     onDismissRequest: () -> Unit,
 ) {
     var allEmoji by rememberSaveable { mutableStateOf(false) }
+    val software = LocalSoftwareSurface.current
+    val infoset = Infoset.palette
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -361,8 +368,9 @@ private fun MessageReactionPicker(
         Surface(
             modifier = Modifier.widthIn(max = 320.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 8.dp,
+            color = if (software) infoset.sheet else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (software) androidx.compose.foundation.BorderStroke(1.dp, infoset.line2) else null,
+            tonalElevation = if (software) 0.dp else 8.dp,
         ) {
             if (allEmoji) {
                 me.rerere.rikkahub.ui.components.ui.EmojiPicker(onEmojiSelected = { onSelect(it.emoji) })
@@ -376,14 +384,33 @@ private fun MessageReactionPicker(
                         onClick = { onSelect(emoji) },
                         modifier = Modifier.size(52.dp),
                         shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = if (software) androidx.compose.foundation.BorderStroke(1.dp, infoset.lineFaint) else null,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(emoji, style = MaterialTheme.typography.titleMedium)
                         }
                     }
                 }
-                androidx.compose.material3.TextButton(onClick = { allEmoji = true }) { Text("更多表情") }
+                Surface(
+                    onClick = { allEmoji = true },
+                    modifier = Modifier.size(52.dp),
+                    shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
+                    color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.5.dp,
+                        if (software) infoset.accent else MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = HugeIcons.Add01,
+                            contentDescription = "更多表情",
+                            tint = if (software) infoset.accent else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
             }
         }
     }

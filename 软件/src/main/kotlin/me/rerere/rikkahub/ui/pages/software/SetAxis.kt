@@ -65,6 +65,9 @@ internal enum class SetAxis(val label: String) {
     HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("栖所"), ARMILLARY("万象")
 }
 
+internal fun shouldSnapAxisSwitch(from: SetAxis, to: SetAxis): Boolean =
+    from == SetAxis.CHAT || to == SetAxis.CHAT
+
 @Composable
 internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis) -> Unit, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -91,8 +94,11 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
 @Composable
 private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean) {
     val palette = Infoset.palette
+    var previous by remember { mutableStateOf(selected) }
+    val instantChatSwitch = shouldSnapAxisSwitch(previous, selected)
+    LaunchedEffect(selected) { previous = selected }
     val at by animateFloatAsState(selected.ordinal.toFloat(),
-        if (Infoset.env.reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
+        if (Infoset.env.reducedMotion || instantChatSwitch) snap() else spring(dampingRatio = .75f, stiffness = 120f),
         label = "SET navigation axis")
     val frame = if (wide) Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().statusBarsPadding()
         else Modifier.fillMaxWidth().navigationBarsPadding()

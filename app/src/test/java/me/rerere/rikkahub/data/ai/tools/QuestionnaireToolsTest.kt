@@ -6,7 +6,6 @@ import me.rerere.ai.ui.InfoSetQuestionOption
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.createInfoSetQuestionnaire
-import me.rerere.ai.ui.infoSetQuestionnaireDraftNotice
 import me.rerere.ai.ui.infoSetQuestionnaireNotice
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
@@ -17,7 +16,7 @@ import kotlin.uuid.Uuid
 
 class QuestionnaireToolsTest {
     @Test
-    fun `tool draft is not discoverable until formally committed`() {
+    fun `presented tool questionnaire is immediately discoverable and answerable`() {
         val questionnaire = createInfoSetQuestionnaire(
             issuerLabel = "Aire",
             recipientLabel = "隐",
@@ -37,8 +36,8 @@ class QuestionnaireToolsTest {
                     toolName = QuestionnaireToolNames.PRESENT,
                     input = """{"type":"single","question":"先做哪一个？"}""",
                     output = listOf(
-                        UIMessagePart.Text("""{"status":"drafted","questionnaire_id":"q-tool"}"""),
-                        infoSetQuestionnaireDraftNotice(questionnaire),
+                        UIMessagePart.Text("""{"status":"presented","questionnaire_id":"q-tool"}"""),
+                        infoSetQuestionnaireNotice(questionnaire),
                     ),
                 )
             ),
@@ -53,20 +52,7 @@ class QuestionnaireToolsTest {
             )
         )
 
-        assertEquals(null, conversation.findInfoSetQuestionnaire("q-tool"))
-
-        val committed = conversation.copy(
-            messageNodes = conversation.messageNodes + MessageNode(
-                messages = listOf(
-                    UIMessage(
-                        role = MessageRole.USER,
-                        parts = listOf(infoSetQuestionnaireNotice(questionnaire)),
-                    )
-                ),
-                selectIndex = 0,
-            )
-        )
-        assertEquals(questionnaire, committed.findInfoSetQuestionnaire("q-tool"))
+        assertEquals(questionnaire, conversation.findInfoSetQuestionnaire("q-tool"))
     }
 
     @Test

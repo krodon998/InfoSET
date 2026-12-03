@@ -108,6 +108,7 @@ fun ChatList(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
+    onDeleteSelected: (List<UIMessage>) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit = {},
@@ -142,6 +143,7 @@ fun ChatList(
         onCorrectText = onCorrectText,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
+        onDeleteSelected = onDeleteSelected,
         onRestoreHidden = onRestoreHidden,
         onReply = onReply,
         onOpenReplyReference = onOpenReplyReference,
@@ -200,6 +202,7 @@ private fun ChatListNormal(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)?,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onDeleteSelected: (List<UIMessage>) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
@@ -255,6 +258,7 @@ private fun ChatListNormal(
     // 聊天选择
     val selectedItems = selectionState.selectedItems
     var showExportSheet by remember { mutableStateOf(false) }
+    var selectionStartTarget by remember { mutableStateOf<Uuid?>(null) }
 
     // 自动跟随键盘滚动
     ImeLazyListAutoScroller(lazyListState = state)
@@ -405,7 +409,7 @@ private fun ChatListNormal(
                                                 onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                             },
                                             onOpenReplyReference = onOpenReplyReference,
-                                            onShare = {},
+                                            onShare = { selectionStartTarget = node.id },
                                             onUpdate = onUpdateMessage,
                                             isFavorite = node.isFavorite,
                                             onToggleFavorite = { onToggleFavorite?.invoke(node) },
@@ -447,13 +451,7 @@ private fun ChatListNormal(
                                         onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                     },
                                     onOpenReplyReference = onOpenReplyReference,
-                                    onShare = {
-                                        scope.launch {
-                                            val ids = fullConversation().messageNodes.map { it.id }
-                                            val at = ids.indexOf(node.id)
-                                            if (at >= 0) selectionState.start(ids.take(at + 1))
-                                        }
-                                    },
+                                    onShare = { selectionStartTarget = node.id },
                                     onUpdate = onUpdateMessage,
                                     isFavorite = node.isFavorite,
                                     onToggleFavorite = { onToggleFavorite?.invoke(node) },
@@ -575,8 +573,25 @@ private fun ChatListNormal(
                 },
                 conversation = conversation,
                 selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage }
+                    .map { it.currentMessage },
+                onDelete = { messages ->
+                    onDeleteSelected(messages)
+                    selectedItems.clear()
+                },
             )
+
+            selectionStartTarget?.let { targetId ->
+                ChatSelectionStartDialog(
+                    onDismiss = { selectionStartTarget = null },
+                    onSelect = { preset ->
+                        selectionStartTarget = null
+                        scope.launch {
+                            val ids = fullConversation().messageNodes.map { it.id }
+                            selectionState.start(selectionIdsForPreset(ids, targetId, preset))
+                        }
+                    },
+                )
+            }
 
             val captureProgress = LocalScrollCaptureInProgress.current
 

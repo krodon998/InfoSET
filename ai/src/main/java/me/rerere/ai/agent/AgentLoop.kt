@@ -18,6 +18,8 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.ui.StreamChunkHandler
+import me.rerere.ai.ui.ModelCallEvidence
+import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -28,6 +30,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import java.util.UUID
 
 // 输出为空的工具会被当成没执行过，之后每一步都会再执行一次，所以换成占位文本
 private const val EMPTY_TOOL_OUTPUT = "(no output)"
@@ -118,9 +121,23 @@ internal class AgentLoop(
             )
             val generated = try {
                 if (request.stream) {
-                    stream(step.messages, params, base, provider, providerSetting)
+                    stream(
+                        step.messages,
+                        params,
+                        base,
+                        provider,
+                        providerSetting,
+                        step.modelCallContext,
+                    )
                 } else {
-                    generate(step.messages, params, base, provider, providerSetting)
+                    generate(
+                        step.messages,
+                        params,
+                        base,
+                        provider,
+                        providerSetting,
+                        step.modelCallContext,
+                    )
                 }
             } catch (e: ProviderRequestException) {
                 // A partial stream belongs to the failed attempt, not the business reply. Project the
@@ -157,6 +174,7 @@ internal class AgentLoop(
         base: UIMessage,
         provider: Provider<ProviderSetting>,
         providerSetting: ProviderSetting,
+        callContext: ModelCallContext?,
     ): UIMessage {
         // 多轮工具调用共用同一条助手消息，消息上已有的 usage 和耗时来自之前的步骤。
         // 本步从清空的统计开始（merge 只适合同一次请求内的快照），再与之前的步骤累加。
@@ -168,8 +186,11 @@ internal class AgentLoop(
                 val handler = StreamChunkHandler(params.model)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
+                var finish: StreamChunk.Finish? = null
+                val requestedAt = System.currentTimeMillis()
                 provider.streamText(providerSetting, messages, params).collect { chunk ->
                     try {
+                        if (chunk is StreamChunk.Finish) finish = chunk
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
                         preview(
@@ -183,7 +204,17 @@ internal class AgentLoop(
                         throw StreamChunkHandlingException(e)
                     }
                 }
-                attempt.withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO, params.model.effectivePricing())
+                attempt
+                    .withModelCallEvidence(
+                        params = params,
+                        providerSetting = providerSetting,
+                        context = callContext,
+                        responseId = finish?.responseId,
+                        responseModel = finish?.model,
+                        evidenceSource = finish?.modelEvidenceSource,
+                        requestedAt = requestedAt,
+                    )
+                    .withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO, params.model.effectivePricing())
             }
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
@@ -200,9 +231,11 @@ internal class AgentLoop(
         base: UIMessage,
         provider: Provider<ProviderSetting>,
         providerSetting: ProviderSetting,
+        callContext: ModelCallContext?,
     ): UIMessage {
         // 非流式拿不到首 token 时间，只能统计最后一次尝试的整个请求耗时
         var requestMark = TimeSource.Monotonic.markNow()
+        val requestedAt = System.currentTimeMillis()
         val result = try {
             withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
                 requestMark = TimeSource.Monotonic.markNow()
@@ -221,7 +254,17 @@ internal class AgentLoop(
             annotations = result.message.annotations.ifEmpty { base.annotations },
             modelId = params.model.id,
             usage = result.usage,
-        ).finishReasoning().withStepStats(base, requestTime, params.model.effectivePricing())
+        ).finishReasoning()
+            .withModelCallEvidence(
+                params = params,
+                providerSetting = providerSetting,
+                context = callContext,
+                responseId = result.id,
+                responseModel = result.model,
+                evidenceSource = result.modelEvidenceSource,
+                requestedAt = requestedAt,
+            )
+            .withStepStats(base, requestTime, params.model.effectivePricing())
         preview(generated, newPartsFrom = base.parts.size)
         return generated
     }
@@ -347,6 +390,42 @@ private fun UIMessage.withStepStats(
         stepCount = (stepBase.stepCount ?: 0) + 1,
         estimatedCostMicros = totalUsage?.estimatedCostMicros(pricing) ?: stepBase.estimatedCostMicros,
     )
+}
+
+private fun UIMessage.withModelCallEvidence(
+    params: TextGenerationParams,
+    providerSetting: ProviderSetting,
+    context: ModelCallContext?,
+    responseId: String?,
+    responseModel: String?,
+    evidenceSource: String?,
+    requestedAt: Long,
+): UIMessage {
+    val confirmedModel = responseModel
+        ?.takeIf(String::isNotBlank)
+        ?.takeIf { !evidenceSource.isNullOrBlank() }
+    val providerEvidence = buildMap {
+        responseId?.takeIf(String::isNotBlank)?.let { put("response.id", it) }
+        if (confirmedModel != null) put(checkNotNull(evidenceSource), confirmedModel)
+    }
+    val fallbackFrom = context?.fallbackFrom
+    val evidence = ModelCallEvidence(
+        providerId = params.providerId?.toString() ?: providerSetting.id.toString(),
+        providerName = params.providerName ?: providerSetting.name,
+        configuredModel = context?.configuredModel ?: params.model.modelId,
+        requestedModel = params.model.modelId,
+        actualModel = confirmedModel,
+        actualModelEvidenceSource = evidenceSource?.takeIf { confirmedModel != null },
+        fallbackFrom = fallbackFrom,
+        fallbackTo = params.model.modelId.takeIf { fallbackFrom != null },
+        fallbackReason = context?.fallbackReason,
+        attemptId = context?.attemptId ?: UUID.randomUUID().toString(),
+        responseId = responseId?.takeIf(String::isNotBlank),
+        usage = usage,
+        timestampEpochMillis = requestedAt,
+        providerEvidence = providerEvidence,
+    )
+    return copy(modelCalls = modelCalls + evidence)
 }
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())

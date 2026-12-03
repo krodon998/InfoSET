@@ -31,6 +31,11 @@ private val modeLabels = mapOf(OpeningMode.FIXED to "固定", OpeningMode.RANDOM
     OpeningMode.AI to "AI 自选", OpeningMode.REAL_WEATHER to "跟随现实天气")
 private val sourceLabels = mapOf(OpeningSource.FIXED to "固定", OpeningSource.RANDOM to "随机",
     OpeningSource.AI to "AI 自选", OpeningSource.REAL_WEATHER to "现实天气", OpeningSource.FALLBACK to "备用")
+private val frequencyLabels = mapOf(
+    OpeningDisplayFrequency.EVERY_TIME to "每次",
+    OpeningDisplayFrequency.DAILY_FIRST to "每天首次",
+    OpeningDisplayFrequency.NEVER to "永不",
+)
 
 @Composable
 internal fun OpeningSceneSettings(
@@ -39,6 +44,8 @@ internal fun OpeningSceneSettings(
     resolver: OpeningSceneResolver = koinInject(),
 ) {
     var preview by remember { mutableStateOf<OpeningSceneConfig?>(null) }
+    var editingFrequency by remember { mutableStateOf(false) }
+    var confirmNever by remember { mutableStateOf(false) }
     Column {
         val catalog = resolver.catalog
         val selected = catalog.preferred(prefs.scene.id)
@@ -58,7 +65,44 @@ internal fun OpeningSceneSettings(
             OpeningSceneMode(prefs.scene.mode) { mode -> update { it.copy(scene = it.scene.copy(mode = mode)) } }
         }
         OpeningEnvironmentGroup(prefs, selected, update)
+        CardGroup {
+            item(
+                onClick = { editingFrequency = true },
+                headlineContent = { Text("观看开屏") },
+                supportingContent = { Text("控制转换器开屏的出现频率") },
+                trailingContent = { Text(frequencyLabels.getValue(prefs.displayFrequency)) },
+            )
+        }
         CardGroup { item(onClick = { preview = resolver.resolve(prefs) }, headlineContent = { Text("预览开屏") }) }
+    }
+    if (editingFrequency) {
+        OpeningPicker(
+            title = "观看开屏",
+            options = frequencyLabels,
+            selected = prefs.displayFrequency,
+            select = { frequency ->
+                if (frequency == OpeningDisplayFrequency.NEVER) confirmNever = true
+                else update { it.copy(displayFrequency = frequency) }
+            },
+            dismiss = { editingFrequency = false },
+        )
+    }
+    if (confirmNever) {
+        AlertDialog(
+            onDismissRequest = { confirmNever = false },
+            title = { Text("永不观看开屏") },
+            text = { Text("跳过三种模式的开屏选择后，需要固定一个直达入口。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    update { it.copy(displayFrequency = OpeningDisplayFrequency.NEVER) }
+                    confirmNever = false
+                    editingFrequency = false
+                }) { Text("直接打开 SET") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmNever = false }) { Text("取消") }
+            },
+        )
     }
     preview?.let { result ->
         Dialog(onDismissRequest = { preview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {

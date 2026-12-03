@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,12 +17,47 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.GitFork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.BranchMetadata
 import me.rerere.rikkahub.ui.context.LocalNavController
 import kotlin.uuid.Uuid
+
+@Composable
+internal fun BranchActionsDialog(
+    title: String,
+    canMerge: Boolean,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onMerge: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                SegmentedListItem(
+                    onClick = onRename,
+                    shapes = ListItemDefaults.segmentedShapes(0, if (canMerge) 2 else 1),
+                    leadingContent = { Icon(HugeIcons.Edit01, null) },
+                ) { Text("更改分支名") }
+                if (canMerge) {
+                    SegmentedListItem(
+                        onClick = onMerge,
+                        shapes = ListItemDefaults.segmentedShapes(1, 2),
+                        leadingContent = { Icon(HugeIcons.GitFork, null) },
+                    ) { Text("合并分支") }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
 
 @Composable
 internal fun BranchJoinDialog(
@@ -102,7 +138,7 @@ internal fun BranchJoinRecord(archive: BranchMetadata) {
             val repository: ConversationRepository = koinInject()
             val summary by remember(join) { repository.joinSummary(join) }.collectAsStateWithLifecycle(join.summary)
             Text(summary, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { nav.navigate(Screen.Chat(id = archive.id.toString())) }) { Text("查看归档原文") }
+            TextButton(onClick = { nav.openChatSurface(Screen.Chat(id = archive.id.toString())) }) { Text("查看归档原文") }
         }
     }
 }

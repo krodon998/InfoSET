@@ -45,7 +45,21 @@ data class OpeningPreferences(
     val scene: OpeningChoice = OpeningChoice("villa"),
     val environment: OpeningEnvironment = OpeningEnvironment.AFTER_RAIN_DAY,
     val environmentMode: OpeningMode = OpeningMode.RANDOM,
+    val displayFrequency: OpeningDisplayFrequency = OpeningDisplayFrequency.EVERY_TIME,
 )
+
+@Serializable
+enum class OpeningDisplayFrequency { EVERY_TIME, DAILY_FIRST, NEVER }
+
+internal fun shouldShowOpening(
+    frequency: OpeningDisplayFrequency,
+    lastShownDate: String?,
+    today: String,
+): Boolean = when (frequency) {
+    OpeningDisplayFrequency.EVERY_TIME -> true
+    OpeningDisplayFrequency.DAILY_FIRST -> lastShownDate != today
+    OpeningDisplayFrequency.NEVER -> false
+}
 
 // Preserve the old weather choice object (including its source) on disk and in settings.json.
 @Serializable
@@ -53,6 +67,7 @@ private data class OpeningPreferencesWire(
     val scene: OpeningChoice = OpeningChoice("villa"),
     val weather: OpeningChoice = OpeningChoice("after_rain"),
     val timeOfDay: String? = null,
+    val displayFrequency: OpeningDisplayFrequency = OpeningDisplayFrequency.EVERY_TIME,
     // Older archives included an independently selected desk detail. Read and discard it.
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -66,11 +81,15 @@ object OpeningPreferencesSerializer : KSerializer<OpeningPreferences> {
     override fun deserialize(decoder: Decoder): OpeningPreferences {
         val value = decoder.decodeSerializableValue(wire)
         val environment = OpeningEnvironment.fromStorage(value.weather.id, value.timeOfDay, OpeningEnvironment.AFTER_RAIN_DAY)
-        return OpeningPreferences(value.scene, environment, value.weather.mode)
+        return OpeningPreferences(value.scene, environment, value.weather.mode, value.displayFrequency)
     }
 
     override fun serialize(encoder: Encoder, value: OpeningPreferences) {
-        encoder.encodeSerializableValue(wire, OpeningPreferencesWire(value.scene,
-            OpeningChoice(value.environment.weather, value.environmentMode), value.environment.timeOfDay))
+        encoder.encodeSerializableValue(wire, OpeningPreferencesWire(
+            value.scene,
+            OpeningChoice(value.environment.weather, value.environmentMode),
+            value.environment.timeOfDay,
+            value.displayFrequency,
+        ))
     }
 }

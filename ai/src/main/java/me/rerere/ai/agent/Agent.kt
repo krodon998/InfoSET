@@ -102,6 +102,15 @@ data class StepRequest(
     val providerSetting: ProviderSetting? = null,
     /** True when Context Composer already selected the Provider-visible tool subset for this step. */
     val toolSelectionApplied: Boolean = false,
+    /** Request identity supplied by Runtime; Provider response evidence is added only after success. */
+    val modelCallContext: ModelCallContext? = null,
+)
+
+data class ModelCallContext(
+    val configuredModel: String,
+    val attemptId: String,
+    val fallbackFrom: String? = null,
+    val fallbackReason: String? = null,
 )
 
 sealed interface AgentEvent {

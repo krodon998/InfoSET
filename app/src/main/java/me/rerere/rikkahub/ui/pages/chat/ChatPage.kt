@@ -223,6 +223,16 @@ fun ChatPage(
     val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
     var leaving by remember(id) { mutableStateOf(false) }
     var rename by rememberSaveable(id.toString()) { mutableStateOf<String?>(null) }
+    var branchActions by rememberSaveable(id.toString()) { mutableStateOf<String?>(null) }
+    branchActions?.let { title ->
+        BranchActionsDialog(
+            title = title.ifBlank { "主线" },
+            canMerge = relatives.isNotEmpty(),
+            onDismiss = { branchActions = null },
+            onRename = { branchActions = null; rename = title },
+            onMerge = { branchActions = null; mergeOpen = true },
+        )
+    }
     rename?.let { value ->
         AlertDialog(
             onDismissRequest = { rename = null }, title = { Text("更改分支名") },
@@ -232,8 +242,7 @@ fun ChatPage(
         )
     }
     val branchUi = ChatBranchUi(
-        branches, { slide.value }, { rename = it },
-        openMerge = if (relatives.isEmpty()) null else ({ mergeOpen = true }),
+        branches, { slide.value }, { branchActions = it },
         joined = routes.filter { it.join?.mainId == id }.sortedBy { it.join?.createdAt },
         archivedInto = currentBranch?.join?.mainId,
     ) { node, next ->
@@ -508,8 +517,7 @@ private fun ChatPageContent(
         AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
         Scaffold(
             topBar = {
-                Column {
-                    TopBar(
+                TopBar(
                         settings = setting,
                         assistant = assistant,
                         hazeState = hazeState,
@@ -525,14 +533,6 @@ private fun ChatPageContent(
                             navController.navigate(Screen.ChatSettings(assistant.id.toString()))
                         },
                     )
-                    val branchUi = LocalChatBranchUi.current
-                    branchUi.switches[conversation.id]?.let { branch ->
-                        Row {
-                            TextButton(onClick = { branchUi.rename(branch.currentTitle) }) { Text(branch.currentTitle) }
-                            TextButton(onClick = { branchUi.switch(conversation.id, branch.next) }) { Text("切换到" + branch.nextTitle.ifBlank { "主线" }) }
-                        }
-                    }
-                }
             },
             bottomBar = {
                 val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
@@ -667,6 +667,13 @@ private fun ChatPageContent(
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
                         lifecycleTarget = it
+                    }
+                },
+                onDeleteSelected = { messages ->
+                    if (loadingJob != null) {
+                        vm.showDeleteBlockedWhileGeneratingError()
+                    } else {
+                        vm.permanentlyDeleteMessages(messages)
                     }
                 },
                 onRestoreHidden = vm::restoreHiddenMessage,
@@ -938,9 +945,6 @@ private fun TopBar(
             }
         },
         actions = {
-            LocalChatBranchUi.current.openMerge?.let { open ->
-                TextButton(onClick = open) { Text("合并分支") }
-            }
             ChatTopBarCapsule(
                 hazeState = hazeState,
                 displaySetting = settings.displaySetting,

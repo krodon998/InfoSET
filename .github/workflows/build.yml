@@ -112,6 +112,7 @@ jobs:
             --tests me.rerere.rikkahub.ui.hooks.ChatInputStateTest \
             --tests me.rerere.rikkahub.ui.floating.FloatingChatUiStateTest \
             --tests me.rerere.rikkahub.ui.components.message.ReasoningVisibilityTest \
+            --tests me.rerere.rikkahub.ui.components.message.ChatMessageDetailSnapshotTest \
             --tests me.rerere.rikkahub.ui.components.ai.ChatInputHoldTargetTest \
             --tests me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest \
             --tests me.rerere.rikkahub.data.ai.account.GitHubAuthTest \
@@ -135,6 +136,8 @@ jobs:
             --tests me.rerere.ai.ui.InfoSetQuestionnaireTest \
             --tests me.rerere.ai.provider.providers.openai.VaultRequestDiagnosticTest \
             --tests me.rerere.ai.provider.providers.openai.ChatCompletionsUsageParsingTest \
+            --tests me.rerere.ai.provider.providers.openai.ChatCompletionsStreamDecoderNullTest \
+            --tests me.rerere.ai.provider.providers.openai.ResponseApiStreamDecoderTest \
             --tests me.rerere.ai.provider.providers.chatgpt.ChatGPTProviderTest \
             --tests me.rerere.ai.provider.QuotaQueryRunnerTest
           ./gradlew :oauth:testDebugUnitTest \
@@ -356,7 +359,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 87, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 90, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

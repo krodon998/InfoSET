@@ -89,6 +89,57 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `provider model metadata is persisted independently from assistant self description`() = runTest {
+        val evidenceHooks = object : AgentHooks by hooks {
+            override suspend fun prepareStep(messages: List<UIMessage>) = StepRequest(
+                messages = messages,
+                params = TextGenerationParams(model = model),
+                modelCallContext = ModelCallContext(
+                    configuredModel = "configured-alias",
+                    attemptId = "attempt-2",
+                    fallbackFrom = "gpt-old",
+                    fallbackReason = "MODEL_UNAVAILABLE",
+                ),
+            )
+        }
+        provider.stream {
+            text("I am definitely the wrong-model")
+            emit(StreamChunk.Finish(
+                finishReason = "stop",
+                responseId = "resp-42",
+                model = "provider-resolved-model",
+                modelEvidenceSource = "response.model",
+            ))
+        }
+
+        val call = runToEnd(hooks = evidenceHooks).finished().message.modelCalls.single()
+
+        assertEquals("configured-alias", call.configuredModel)
+        assertEquals("test-model", call.requestedModel)
+        assertEquals("provider-resolved-model", call.actualModel)
+        assertEquals("response.model", call.actualModelEvidenceSource)
+        assertEquals("resp-42", call.responseId)
+        assertEquals("gpt-old", call.fallbackFrom)
+        assertEquals("test-model", call.fallbackTo)
+        assertEquals("attempt-2", call.attemptId)
+    }
+
+    @Test
+    fun `request model stays unconfirmed when provider omits actual model`() = runTest {
+        provider.stream {
+            text("I claim to be provider-resolved-model")
+            emit(StreamChunk.Finish(finishReason = "stop", responseId = "resp-no-model"))
+        }
+
+        val call = runToEnd().finished().message.modelCalls.single()
+
+        assertEquals("test-model", call.requestedModel)
+        assertNull(call.actualModel)
+        assertNull(call.actualModelEvidenceSource)
+        assertEquals(mapOf("response.id" to "resp-no-model"), call.providerEvidence)
+    }
+
+    @Test
     fun `tool results go back to the model inside the same assistant message`() = runTest {
         val received = mutableListOf<JsonElement>()
         val search = tool("search") { args ->

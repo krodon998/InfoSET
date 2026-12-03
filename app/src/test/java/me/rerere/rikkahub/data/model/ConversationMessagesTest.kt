@@ -68,6 +68,37 @@ class ConversationMessagesTest {
     }
 
     @Test
+    fun `bulk delete applies the single-message lifecycle to every selected message`() {
+        val first = UIMessage.user("first")
+        val second = UIMessage.assistant("second")
+        val third = UIMessage.user("third").copy(
+            annotations = listOf(
+                UIMessageAnnotation.ReplyReference(
+                    targetMessageId = first.id,
+                    targetRole = MessageRole.USER,
+                    speakerSnapshot = "隐",
+                    previewSnapshot = "first",
+                )
+            )
+        )
+        val conversation = conversationOf(
+            first.toMessageNode(),
+            second.toMessageNode(),
+            third.toMessageNode(),
+        )
+
+        val deleted = conversation.deleteMessages(listOf(first.id, second.id, first.id))!!
+        val reference = deleted.currentMessages[2].annotations
+            .filterIsInstance<UIMessageAnnotation.ReplyReference>()
+            .single()
+
+        assertTrue(deleted.currentMessages[0].isPermanentlyDeleted)
+        assertTrue(deleted.currentMessages[1].isPermanentlyDeleted)
+        assertEquals("third", deleted.currentMessages[2].toText())
+        assertEquals(DELETED_REPLY_PREVIEW, reference.previewSnapshot)
+    }
+
+    @Test
     fun `one actor can keep several independent reactions`() {
         val message = UIMessage.assistant("dessert").withStablePartIds()
         val node = message.toMessageNode()

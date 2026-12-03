@@ -280,6 +280,7 @@ class ChatTimelineJourneyTest {
                 compose.onNode(search).performTextReplacement("runtime")
                 compose.onNode(search).performImeAction()
                 clickNode(hasText("设置 / Provider / Runtime", substring = true))
+                clickNode(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
                 val input = hasSetTextAction() and hasAnyAncestor(hasTestTag("settings.root"))
                 awaitNode(input)
                 compose.onNode(input).performTextReplacement("模式注入")

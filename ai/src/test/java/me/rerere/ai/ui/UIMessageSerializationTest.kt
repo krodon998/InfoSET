@@ -2,6 +2,7 @@ package me.rerere.ai.ui
 
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.TokenUsage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -61,6 +62,30 @@ class UIMessageSerializationTest {
         val legacy = """{"role":"assistant","parts":[],"modelId":"00000000-0000-0000-0000-000000000001"}"""
 
         assertNull(Json.decodeFromString<UIMessage>(legacy).snapshotModel())
+    }
+
+    @Test
+    fun `provider model call evidence survives serialization and legacy messages default empty`() {
+        val evidence = ModelCallEvidence(
+            providerId = "provider-1",
+            providerName = "ChatGPT OAuth",
+            configuredModel = "gpt-5.6-sol",
+            requestedModel = "gpt-5.6-sol",
+            actualModel = "gpt-5.6-sol",
+            actualModelEvidenceSource = "response.model",
+            attemptId = "attempt-1",
+            responseId = "resp-1",
+            usage = TokenUsage(promptTokens = 3, completionTokens = 2),
+            timestampEpochMillis = 1_796_300_000_000,
+            providerEvidence = mapOf("response.model" to "gpt-5.6-sol"),
+        )
+        val restored = Json.decodeFromString<UIMessage>(
+            Json.encodeToString(UIMessage.assistant("done").copy(modelCalls = listOf(evidence)))
+        )
+        val legacy = Json.decodeFromString<UIMessage>("""{"role":"assistant","parts":[]}""")
+
+        assertEquals(evidence, restored.modelCalls.single())
+        assertTrue(legacy.modelCalls.isEmpty())
     }
 
     @Test

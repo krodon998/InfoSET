@@ -107,10 +107,11 @@ class ChatGPTProvider(
         val message = result.last()
         return TextGenerationResult(
             id = finish?.responseId.orEmpty(),
-            model = finish?.model ?: params.model.modelId,
+            model = finish?.model.orEmpty(),
             message = message,
             finishReason = finish?.finishReason,
             usage = message.usage,
+            modelEvidenceSource = finish?.modelEvidenceSource,
         )
     }
 

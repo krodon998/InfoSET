@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.setting
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import android.content.ActivityNotFoundException
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -106,6 +110,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     var searchQuery by remember { mutableStateOf("") }
     val context = LocalContext.current
     var searchActive by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     var recentSearchIds by remember {
         mutableStateOf(
             context.readStringPreference(SETTING_RECENT_SEARCH_PREF)
@@ -122,11 +127,19 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         recentSearchIds = (listOf(entry.id) + recentSearchIds.filterNot { it == entry.id }).take(6)
         context.writeStringPreference(SETTING_RECENT_SEARCH_PREF, recentSearchIds.joinToString("|"))
         val destination = entry.destination
-        if (destination == SettingDestination.ROOT) {
-            searchQuery = ""
-        } else {
+        searchActive = false
+        searchQuery = ""
+        if (destination != SettingDestination.ROOT) {
             navController.navigate(destination.screen)
         }
+    }
+
+    LaunchedEffect(searchActive) {
+        if (searchActive) searchFocusRequester.requestFocus()
+    }
+    BackHandler(enabled = searchActive) {
+        searchQuery = ""
+        searchActive = false
     }
 
     val paper = LocalSoftwareSurface.current
@@ -142,6 +155,19 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 navigationIcon = {
                     BackButton()
                 },
+                actions = {
+                    IconButton(onClick = {
+                        if (searchActive) searchQuery = ""
+                        searchActive = !searchActive
+                    }) {
+                        Icon(
+                            if (searchActive) HugeIcons.Cancel01 else HugeIcons.Search01,
+                            contentDescription = stringResource(
+                                if (searchActive) R.string.cancel else R.string.setting_search_placeholder
+                            ),
+                        )
+                    }
+                },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors
             )
@@ -154,35 +180,37 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             contentPadding = innerPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            stickyHeader("settingsSearch") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { state ->
-                            searchActive = state.isFocused
-                            if (state.isFocused) {
-                                scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+            if (searchActive) {
+                stickyHeader("settingsSearch") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+                                }
+                            },
+                        placeholder = { Text(stringResource(R.string.setting_search_placeholder)) },
+                        leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        HugeIcons.Cancel01,
+                                        contentDescription = stringResource(R.string.setting_search_clear),
+                                    )
+                                }
                             }
+                        } else {
+                            null
                         },
-                    placeholder = { Text(stringResource(R.string.setting_search_placeholder)) },
-                    leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    HugeIcons.Cancel01,
-                                    contentDescription = stringResource(R.string.setting_search_clear),
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    shape = if (paper) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge,
-                )
+                        singleLine = true,
+                        shape = if (paper) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge,
+                    )
+                }
             }
 
             if (searchActive && searchQuery.isBlank() && recentSearchEntries.isNotEmpty()) {
