@@ -203,6 +203,7 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 private const val TAG = "RouteActivity"
+private const val ACTION_FLOATING_CONVERSATION = "com.infoset.app.action.FLOATING_CONVERSATION"
 private const val ACTION_TRANSLATE = "com.infoset.app.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "com.infoset.app.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
@@ -214,12 +215,17 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
         putExtra(EXTRA_CONVERSATION_ID, conversationId)
     }
 
+internal fun floatingConversationIntent(context: Context, conversationId: String): Intent =
+    conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION)
+
 class RouteActivity : ComponentActivity() {
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private val mediaCreationRepository by inject<MediaCreationRepository>()
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
+    private var openSoftwareChat: ((Screen.Chat) -> Unit)? = null
+    private var floatingEntryRequested by mutableStateOf(false)
     private var shellUnlocked = false
 
     // Volume key listener registry — last registered handler wins
@@ -309,6 +315,7 @@ class RouteActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent) {
         if (!shellUnlocked) {
+            if (intent.action == ACTION_FLOATING_CONVERSATION) floatingEntryRequested = true
             pendingIntents.addLast(intent)
             return
         }
@@ -332,6 +339,9 @@ class RouteActivity : ComponentActivity() {
             )
             else -> mediaCreationDestination(intent)
                 ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
+        }
+        if (destination is Screen.Chat && intent.action == ACTION_FLOATING_CONVERSATION) {
+            openSoftwareChat?.let { open -> open(destination); return }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
             backStack.add(destination)
@@ -431,6 +441,13 @@ class RouteActivity : ComponentActivity() {
             }
         }
         val backStack = stacks.getValue(axis)
+        fun selectSoftwareChat(chat: Screen.Chat) {
+            val chatStack = stacks.getValue(SetAxis.CHAT)
+            while (chatStack.size > 2) chatStack.removeLastOrNull()
+            if (chatStack.size == 1) chatStack.add(chat) else if (chatStack[1] != chat) chatStack[1] = chat
+            if (axis != SetAxis.CHAT) axisOrigin = axis
+            axis = SetAxis.CHAT
+        }
         fun returnFromAxisRoot(): Boolean {
             val atRoot = if (axis == SetAxis.HOME) axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
                 else backStack.size == 2
@@ -463,6 +480,7 @@ class RouteActivity : ComponentActivity() {
         }
         SideEffect {
             navStack = backStack
+            openSoftwareChat = if (inSet) ::selectSoftwareChat else null
             if (shellUnlocked) drainPendingIntents()
         }
 
@@ -536,6 +554,13 @@ class RouteActivity : ComponentActivity() {
                                 }
                                 var openingEntry by rememberSaveable { mutableStateOf(0) }
                                 var requestSoftware by rememberSaveable { mutableStateOf(false) }
+                                LaunchedEffect(floatingEntryRequested) {
+                                    if (floatingEntryRequested) {
+                                        opening = false
+                                        requestSoftware = true
+                                        floatingEntryRequested = false
+                                    }
+                                }
                                 // Keep the last rendered horizon above the gate while the existing
                                 // lock policy runs. A required PIN takes the foreground immediately.
                                 var holdHorizon by remember { mutableStateOf(false) }
@@ -566,7 +591,7 @@ class RouteActivity : ComponentActivity() {
                                                 if (backStack.lastOrNull() == Screen.LockScreen) {
                                                     shellUnlocked = true
                                                     backStack.add(if (software) Screen.SoftwareHome else Screen.Desktop)
-                                                    drainPendingIntents()
+                                                    // Dispatch after the unlocked shell installs its primary tab stacks.
                                                 }
                                             }
                                         )
@@ -661,11 +686,7 @@ class RouteActivity : ComponentActivity() {
                                         },
                                         onOpenConversation = { id ->
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                val chatStack = stacks.getValue(SetAxis.CHAT)
-                                                while (chatStack.size > 1) chatStack.removeLastOrNull()
-                                                chatStack.add(Screen.Chat(id))
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CHAT
+                                                selectSoftwareChat(Screen.Chat(id))
                                             }
                                         },
                                         onOpenLetter = { id ->

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
@@ -69,6 +70,28 @@ class ChatTimelineJourneyTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun expandingFloatingReplyFromHomeOpensPrimaryChatAndFitsShortTextOnOneLine() {
+        val assistantId = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
+        val chat = Conversation.ofId(Uuid.random(), assistantId = assistantId).updateCurrentMessages(
+            listOf(UIMessage.user("测试"), UIMessage.assistant("收到，测试正常。")),
+        )
+        withPrimaryChat(chat) { scenario ->
+            compose.onNode(hasTestTag("software.axis.home")).performClick()
+            scenario.onActivity { activity ->
+                activity.startActivity(me.rerere.rikkahub.floatingConversationIntent(activity, chat.id.toString()))
+            }
+            val reply = hasText("收到，测试正常。")
+            awaitNode(reply)
+            compose.onNode(hasTestTag("software.axis.chat")).assertIsDisplayed()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNode(reply, useUnmergedTree = true).performSemanticsAction(
+                androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult,
+            ) { get -> get(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+        }
     }
 
     @Test
@@ -438,11 +461,10 @@ class ChatTimelineJourneyTest {
                 compose.onNode(bubble).performTouchInput { doubleClick() }
                 awaitNode(hasText("原始内容"))
                 captureJourneyWindow("chat-details.png")
-                compose.onNode(hasText("展开")).performScrollTo().performClick()
-                awaitNode(hasText("收起"))
+                compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
+                compose.onNode(hasText("原始结构")).performClick()
+                awaitNode(hasText("复制 JSON"))
                 captureJourneyWindow("chat-details-expanded.png")
-                compose.onNode(hasText("收起")).performScrollTo().performClick()
-                awaitNode(hasText("展开"))
                 back()
                 openMenu()
                 captureJourneyWindow("chat-menu.png")
@@ -452,12 +474,26 @@ class ChatTimelineJourneyTest {
                 back()
                 openMenu()
                 compose.onNode(hasText("隐藏 / 删除")).performClick()
-                awaitNode(hasText("永久删除…"))
+                awaitNode(hasText("永久删除"))
+                val hideBounds = compose.onNode(hasText("隐藏")).fetchSemanticsNode().boundsInRoot
+                val deleteBounds = compose.onNode(hasText("永久删除")).fetchSemanticsNode().boundsInRoot
+                assertEquals(hideBounds.center.y, deleteBounds.center.y, 1f)
+                assertTrue(hideBounds.right <= deleteBounds.left)
                 captureJourneyWindow("chat-hide-delete.png")
-                compose.onNode(hasText("永久删除…")).performClick()
+                compose.onNode(hasText("永久删除")).performClick()
                 awaitNode(hasText("永久删除这条消息？"))
                 captureJourneyWindow("chat-confirm.png")
-                compose.onNode(hasText("取消")).performClick()
+                // Tap the dimmed area above the dialog and verify the original survives.
+                val inst = InstrumentationRegistry.getInstrumentation()
+                val now = android.os.SystemClock.uptimeMillis()
+                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                    val metrics = context.resources.displayMetrics
+                    val event = android.view.MotionEvent.obtain(now, android.os.SystemClock.uptimeMillis(), action,
+                        metrics.widthPixels / 2f, metrics.heightPixels * .16f, 0)
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try { inst.sendPointerSync(event) } finally { event.recycle() }
+                }
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText("永久删除这条消息？")).fetchSemanticsNodes().isEmpty() }
                 openMenu()
                 compose.onNode(edit).performClick()
                 compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(corrected)

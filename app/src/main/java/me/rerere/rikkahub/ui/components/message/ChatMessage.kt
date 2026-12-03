@@ -556,7 +556,7 @@ private fun MessagePartsBlock(
                                         .padding(start = 24.dp)
                                         .animateContentSize(),
                                 ) {
-                                    MarkdownBlock(
+                                    ChatBubbleText(
                                         content = part.text.replaceRegexes(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.USER,
@@ -603,7 +603,7 @@ private fun MessagePartsBlock(
                                                             stateDescription = "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
                                                         },
                                                 ) {
-                                                    MarkdownBlock(
+                                                    ChatBubbleText(
                                                         content = segment.text.replaceRegexes(
                                                             assistant = assistant,
                                                             scope = AssistantAffectScope.ASSISTANT,
@@ -717,6 +717,19 @@ private fun MessagePartsBlock(
     val citations = annotations.filterIsInstance<UIMessageAnnotation.UrlCitation>()
     if (citations.isNotEmpty()) {
         ChatMessageCitations(annotations = citations)
+    }
+}
+
+// A single paragraph without markup can be measured and drawn by the same native Text layout.
+private val plainChatLine = Regex("""[\p{L}\p{N} ，。！？、；：]+""")
+
+@Composable
+private fun ChatBubbleText(content: String, onClickCitation: (String) -> Unit, streaming: Boolean = false) {
+    if (!streaming && content.length in 1..128 && !content.first().isWhitespace() &&
+        !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)) {
+        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = LocalTextStyle.current)
+    } else {
+        MarkdownBlock(content = content, streaming = streaming, onClickCitation = onClickCitation)
     }
 }
 

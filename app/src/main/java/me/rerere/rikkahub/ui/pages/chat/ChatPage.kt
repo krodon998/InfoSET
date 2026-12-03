@@ -1,6 +1,17 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import me.rerere.ai.ui.UIMessage
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
@@ -477,49 +488,16 @@ private fun ChatPageContent(
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
     lifecycleTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { lifecycleTarget = null },
-            title = { Text("处理这条消息") },
-            text = {
-                Column {
-                    Text("隐藏后，消息仍保留在归档与模型历史中。永久删除会清除正文、附件和引用快照。")
-                    TextButton(
-                        onClick = {
-                            lifecycleTarget = null
-                            vm.hideMessage(target)
-                        }
-                    ) { Text("隐藏") }
-                    TextButton(
-                        onClick = {
-                            lifecycleTarget = null
-                            permanentDeleteTarget = target
-                        }
-                    ) { Text("永久删除") }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { lifecycleTarget = null }) { Text("取消") }
-            },
+        MessageRemovalDialog(
+            onDismiss = { lifecycleTarget = null },
+            onHide = { lifecycleTarget = null; vm.hideMessage(target) },
+            onDelete = { lifecycleTarget = null; permanentDeleteTarget = target },
         )
     }
     permanentDeleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { permanentDeleteTarget = null },
-            title = { Text("永久删除这条消息？") },
-            text = {
-                Text("正文与附件会被清除，普通搜索和 Archive 不再返回；稳定 messageId 墓碑会留下，旧引用只显示“原文已删除”。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        permanentDeleteTarget = null
-                        vm.permanentlyDeleteMessage(target)
-                    }
-                ) { Text("永久删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { permanentDeleteTarget = null }) { Text("取消") }
-            },
+        MessageRemovalDialog(
+            onDismiss = { permanentDeleteTarget = null },
+            onDelete = { permanentDeleteTarget = null; vm.permanentlyDeleteMessage(target) },
         )
     }
 
@@ -977,4 +955,43 @@ private fun TopBar(
             }
         },
     )
+}
+
+
+@Composable
+private fun MessageRemovalDialog(onDismiss: () -> Unit, onDelete: () -> Unit, onHide: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val paper = if (LocalSoftwareSurface.current) me.rerere.rikkahub.ui.pages.software.visual.Infoset.palette else null
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = paper?.sheet ?: colors.surface,
+            border = BorderStroke(1.dp, paper?.line ?: colors.outlineVariant),
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (onHide != null) "处理这条消息" else "永久删除这条消息？", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (onHide != null) "隐藏后仍可在归档中查看，模型也会保留这条历史。永久删除会清除正文、附件和引用快照。"
+                    else "删除后，正文和附件将从时间线、搜索和归档中移除。已有引用将显示“原文已删除”。",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                    if (onHide != null) {
+                        OutlinedButton(onClick = onHide, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
+                            Text("隐藏", maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        modifier = if (onHide != null) Modifier.weight(1f) else Modifier,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
+                    ) {
+                        Text("永久删除", maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp))
+                    }
+                }
+            }
+        }
+    }
 }

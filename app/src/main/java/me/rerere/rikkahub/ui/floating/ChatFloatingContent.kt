@@ -199,6 +199,13 @@ fun ChatFloatingPanel(
     onSend: (String) -> Unit,
     onResumeQueue: () -> Unit,
 ) {
+    val focus = LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val openChat = {
+        focus.clearFocus()
+        keyboard?.hide()
+        onOpenConversation()
+    }
     // 窗口和屏幕一样宽，大屏上限制宽度并居中
     Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight), contentAlignment = Alignment.TopCenter) {
         Surface(
@@ -216,7 +223,7 @@ fun ChatFloatingPanel(
             ) {
                 PanelHeader(
                     state = state,
-                    onOpenConversation = onOpenConversation,
+                    onOpenConversation = openChat,
                     onCollapse = onCollapse,
                     onDismiss = onDismiss,
                 )
@@ -239,7 +246,7 @@ fun ChatFloatingPanel(
                             PendingToolCard(
                                 tool = tool,
                                 onApproval = { approved -> onToolApproval(tool.toolCallId, approved) },
-                                onOpenConversation = onOpenConversation,
+                                onOpenConversation = openChat,
                             )
                         }
                         if (state.queuedCount > 0) {
