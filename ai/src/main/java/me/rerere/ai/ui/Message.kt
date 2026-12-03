@@ -213,10 +213,10 @@ val UIMessage.isHiddenFromTimeline: Boolean
 val UIMessage.isPermanentlyDeleted: Boolean
     get() = lifecycleState == MessageLifecycleState.DELETED
 
-fun UIMessage.withLifecycleState(state: MessageLifecycleState?): UIMessage {
+fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveBatch: String? = null): UIMessage {
     val kept = annotations.filterNot { it is UIMessageAnnotation.MessageLifecycle }
     return copy(
-        annotations = if (state == null) kept else kept + UIMessageAnnotation.MessageLifecycle(state),
+        annotations = if (state == null) kept else kept + UIMessageAnnotation.MessageLifecycle(state, hiddenByArchiveBatch),
     )
 }
 

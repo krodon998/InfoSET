@@ -52,7 +52,7 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +
-            "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action = 'archive_bulk_insert'"
+            "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action IN ('archive_bulk_insert', 'archive_batch_hide', 'archive_batch_restore')"
     )
     suspend fun archiveImportReceipt(id: String, actorId: String, owner: String): ActorAuditEventEntity?
 

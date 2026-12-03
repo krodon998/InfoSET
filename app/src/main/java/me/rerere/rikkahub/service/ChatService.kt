@@ -77,6 +77,7 @@ import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.editMessage
 import me.rerere.rikkahub.data.model.editMessageAsBranch
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.model.hideMessage
 import me.rerere.rikkahub.data.model.restoreHiddenMessage
 import me.rerere.rikkahub.data.model.fillModelSnapshots
@@ -1944,6 +1945,22 @@ class ChatService(
                 emoji = emoji,
                 segmentIndex = segmentIndex,
             )
+        }
+    }
+
+    internal suspend fun setArchiveBatchHidden(assistantId: Uuid, batchId: String, hidden: Boolean) {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(assistantId, batchId)?.takeIf {
+            it.action == "archive_bulk_insert" && it.result == "SUCCEEDED"
+        }) {
+            "Archive import not found"
+        }
+        val id = Uuid.parse(requireNotNull(receipt.targetRef))
+        withLoadedSession(id, createIfMissing = false) { session ->
+            session.update { latest ->
+                check(latest.assistantId == assistantId)
+                latest.setArchiveBatchHidden(batchId, hidden)
+            }
+            session.flush()
         }
     }
 

@@ -78,6 +78,7 @@ class ChatToolFactory(
     private val backgroundShellManager: BackgroundShellManager,
     private val settingsStore: SettingsStore,
     private val runtimeModels: me.rerere.rikkahub.data.runtime.RuntimeModelExecutor,
+    private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
@@ -134,6 +135,7 @@ class ChatToolFactory(
                     )
                 )
             }
+            add(archiveBatchVisibilityTool(assistant, daddyHome, lazyChatService))
             add(archiveImportReceiptTool(assistant, conversationRepository, daddyHome))
             add(archiveBulkInsertTool(assistant, settingsStore, conversationRepository, daddyHome))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))

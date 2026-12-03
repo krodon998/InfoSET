@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.db.fts
 
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.rikkahub.data.model.hideMessage
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
 import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
 import me.rerere.rikkahub.data.archive.archiveOrigin
@@ -326,6 +329,11 @@ class MessageFtsManagerTest {
         val extra = window(listOf(ArchiveInputMessage(0, "assistant", "earliest")), "earlier")
         assertEquals(1, repository.appendArchiveToolBatch(extra, "earlier", 12).newMessages)
         val archive = requireNotNull(repository.getConversationById(first.id))
+        val manuallyHidden = requireNotNull(archive.hideMessage(first.currentMessages.first().id))
+        val hidden = manuallyHidden.setArchiveBatchHidden("first", true)
+        assertEquals(1000, hidden.currentMessages.count { it.isHiddenFromTimeline })
+        assertEquals(hidden, hidden.setArchiveBatchHidden("first", true))
+        assertEquals(manuallyHidden, hidden.setArchiveBatchHidden("first", false))
         val origins = archive.currentMessages.map { requireNotNull(it.archiveOrigin) }
         assertEquals((0L..1000L).toList(), origins.map { it.sourceOrder })
         assertEquals(january2025, origins.last().sourceTimeEpochMillis)

@@ -224,6 +224,15 @@ class DaddyHomeRepository(
         repository = repository,
     )
 
+    internal suspend fun recordArchiveVisibility(
+        operationId: String, owner: String, batchId: String, hidden: Boolean, result: String,
+    ) = dao.upsertAuditEvent(ActorAuditEventEntity(
+        id = operationId, actorId = DADDY_ACTOR_ID,
+        action = if (hidden) "archive_batch_hide" else "archive_batch_restore",
+        capability = DaddyCapability.ARCHIVE_TOMBSTONE.name, executionSource = "CHAT_TOOL",
+        sourceRef = owner, targetRef = batchId, result = result, occurredAt = System.currentTimeMillis(),
+    ))
+
     suspend fun recordAudit(
         action: String,
         capability: DaddyCapability? = null,

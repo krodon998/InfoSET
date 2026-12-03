@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.model
 
+import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
@@ -66,6 +68,26 @@ internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
         if (messages == node.messages) node else node.copy(messages = messages)
     }
     return if (found) copy(messageNodes = nodes) else null
+}
+
+/** Only undo a hide that this import owns. Existing manual hides and later edits survive. */
+internal fun Conversation.setArchiveBatchHidden(batchId: String, hidden: Boolean): Conversation {
+    require(batchId.isNotBlank())
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            val batch = message.archiveOrigin?.metadata?.get("batch") as? JsonPrimitive
+            val lifecycle = message.annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()
+            when {
+                batch?.content != batchId -> message
+                hidden && lifecycle == null -> message.withLifecycleState(MessageLifecycleState.HIDDEN, batchId)
+                !hidden && lifecycle?.state == MessageLifecycleState.HIDDEN &&
+                    lifecycle.hiddenByArchiveBatch == batchId -> message.withLifecycleState(null)
+                else -> message
+            }
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (nodes == messageNodes) this else copy(messageNodes = nodes)
 }
 
 /** Restore a previously hidden message to the ordinary timeline. */

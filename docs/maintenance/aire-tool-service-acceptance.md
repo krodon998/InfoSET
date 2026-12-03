@@ -1,0 +1,46 @@
+# Aire 自维护验收记录
+
+对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。设备套件直接调用 Repository；真实模型调用尚待验收。
+
+| 项 | 验收目标 | 证据与缺口 |
+|---|---|---|
+| 1 | Aire Tool 一次批量插入 1000 条历史消息 | Repository 已在 Android 写入 1000 条；待叙说 Tool 端到端调用。 |
+| 2 | 指定 2025 年时间，消息正确出现在历史位置 | Room 回读保留 2025 时间；待跨窗口时间线位置断言。 |
+| 3 | 无精确时间的窗口仍保持原顺序 | Room 回读保留未知时间与原顺序；日期范围和窗口锚点待测。 |
+| 4 | 同一批再次导入不会重复 | Room 重试 1000 条，新增 0、已存在 1000；待叙说重试。 |
+| 5 | 可按 batch 回滚 | 批次隐藏／恢复已接线；撤销导入对 Archive 事实源的修改待实现。 |
+| 6 | Aire 可新增 / 编辑 / 合并 Atom | 待本轮逐项实测。 |
+| 7 | Atom 修改不影响 Archive 原文 | 待本轮逐项实测。 |
+| 8 | Aire 可创建 / 编辑 / 重生成 Segment | 待本轮逐项实测。 |
+| 9 | Segment 可追溯 Atom / Archive source | 待本轮逐项实测。 |
+| 10 | Aire 可直接主动 recall | 待本轮逐项实测。 |
+| 11 | Aire 可调整召回参数 | 待本轮逐项实测。 |
+| 12 | Aire 可修改 Context slot 顺序 | 待本轮逐项实测。 |
+| 13 | reload 后下一请求立即生效 | 待本轮逐项实测。 |
+| 14 | Aire 可修改模型 routing / fallback | 待本轮逐项实测。 |
+| 15 | 修改后无需重启 / 重装 APK | 待本轮逐项实测。 |
+| 16 | Aire 可修改 Project mapping | 待本轮逐项实测。 |
+| 17 | Aire 可调整 Graph relation | 待本轮逐项实测。 |
+| 18 | 批量高风险操作前有 snapshot | 待本轮逐项实测。 |
+| 19 | rollback 后数据一致 | 待校验批次撤销后的原文、索引、引用及重启一致性。 |
+| 20 | UI 与 Tool 调用最终进入同一套 Service | 已检查批次隐藏通过 ChatService 的会话写入路径；其余领域待验。 |
+| 21 | Tool 操作有 operationId / actor / audit | 导入回执已验证新增／重复计数和助手隔离；其他操作逐项待验。 |
+| 22 | 所有能力均能从「叙说」聊天工具调用链触发 | Archive 入口已注册；待走叙说请求与工具执行链实测。 |
+| 23 | Daily Profile 下使用较小 context | 待本轮逐项实测。 |
+| 24 | 用户发起全仓库大型任务后，Aire 可自动建立 Work Override | 待本轮逐项实测。 |
+| 25 | Work Override 可临时扩大 context | 待本轮逐项实测。 |
+| 26 | 实际 context 不超过当前模型真实 capability | 待本轮逐项实测。 |
+| 27 | Context 扩大后不会机械填满无关内容，仍由 Context Composer 按任务选择实际注入内容 | 待本轮逐项实测。 |
+| 28 | Aire 可在任务中途根据实际需要继续扩大 / 缩小 context | 待本轮逐项实测。 |
+| 29 | Aire 可在任务中途切换模型、reasoning、Recall budget、Tool budget | 待本轮逐项实测。 |
+| 30 | 所有 Runtime 临时修改均记录真实 trace | 待本轮逐项实测。 |
+| 31 | Work Override 完成后自动恢复进入任务前的 Daily 状态 | 待本轮逐项实测。 |
+| 32 | 任务失败 / 用户取消 / App 重启后仍能识别并恢复未关闭 override | 待本轮逐项实测。 |
+| 33 | 用户说“这次别开工作模式”时不会自动进入 Work | 待本轮逐项实测。 |
+| 34 | 用户说“别烧太多钱”时 Aire 能自行降低当前任务成本配置 | 待本轮逐项实测。 |
+| 35 | 用户说“这次用最强的脑子”时 Aire 能从当前真实可用模型池选择，不依赖硬编码模型名 | 待本轮逐项实测。 |
+| 36 | 用户说“上下文拉长一点”时，无需进入 Settings，Aire 可直接调整本任务 Runtime | 待本轮逐项实测。 |
+| 37 | Provider / Model 不支持请求的 context 时，Runtime 使用真实合法上限并记录原因 | 待本轮逐项实测。 |
+| 38 | Settings 中的用户硬限制始终高于 Aire 自动调节 | 待本轮逐项实测。 |
+| 39 | 任务完成后可以查询本次临时使用过的 model / reasoning / context / recall / tools / cost / overrides | 待本轮逐项实测。 |
+| 40 | 所有 Runtime 调节无需重新安装 APK | 待本轮逐项实测。 |

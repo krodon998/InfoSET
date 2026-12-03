@@ -68,7 +68,7 @@ internal fun archiveImportReceiptTool(
     home: DaddyHomeRepository,
 ) = Tool(
     name = "archive_import_receipt",
-    description = "Look up the committed result of archive_bulk_insert by its operationId.",
+    description = "Look up an archive import or batch visibility operation by its operationId.",
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
             put("operationId", buildJsonObject { put("type", "string") })
@@ -90,11 +90,52 @@ internal fun archiveImportReceiptTool(
                 put("operationId", receipt.id)
                 put("actor", receipt.actorId)
                 put("source", receipt.executionSource)
-                put("conversationId", receipt.targetRef)
+                put("action", receipt.action)
+                if (receipt.action == "archive_bulk_insert") put("conversationId", receipt.targetRef)
+                else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                put("counts", receipt.detail)
+                receipt.detail?.let { put("counts", it) }
             }
+        }.toString()))
+    } },
+)
+
+internal fun archiveBatchVisibilityTool(
+    assistant: Assistant,
+    home: DaddyHomeRepository,
+    chat: Lazy<me.rerere.rikkahub.service.ChatService>,
+) = Tool(
+    name = "archive_batch_visibility",
+    description = "Hide an imported batch from the reading timeline, or restore messages hidden by that batch. Preserves source content and other batches. Use the original archive_bulk_insert operationId.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            put("operationId", buildJsonObject { put("type", "string") })
+            put("hidden", buildJsonObject { put("type", "boolean") })
+        }, required = listOf("operationId", "hidden"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_TOMBSTONE)
+        val batchId = UUID.fromString(args.jsonObject.getValue("operationId").jsonPrimitive.content).toString()
+        val hidden = args.jsonObject.getValue("hidden").jsonPrimitive.boolean
+        val operationId = UUID.randomUUID().toString()
+        suspend fun record(result: String) = home.recordArchiveVisibility(
+            operationId, assistant.id.toString(), batchId, hidden, result,
+        )
+        record("STARTED")
+        try {
+            chat.value.setArchiveBatchHidden(assistant.id, batchId, hidden)
+        } catch (failure: Exception) {
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            record("FAILED")
+            throw failure
+        }
+        record("SUCCEEDED")
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("operationId", operationId)
+            put("batchId", batchId)
+            put("hidden", hidden)
         }.toString()))
     } },
 )

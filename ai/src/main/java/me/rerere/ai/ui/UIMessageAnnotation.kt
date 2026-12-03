@@ -57,6 +57,7 @@ sealed class UIMessageAnnotation {
     @SerialName("message_lifecycle")
     data class MessageLifecycle(
         val state: MessageLifecycleState,
+        val hiddenByArchiveBatch: String? = null,
     ) : UIMessageAnnotation()
 
     /**
