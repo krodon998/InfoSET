@@ -380,6 +380,8 @@ data class DisplaySetting(
     val enableVolumeKeyScroll: Boolean = false,
     val volumeKeyScrollRatio: Float = 1.0f,
     val conversationSortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
+    // Existing installations that turned off thinking content start with the reasoning row hidden.
+    val hideThinkingProcess: Boolean = !showThinkingContent,
 )
 
 @Serializable

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.Tool
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
@@ -9,6 +10,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContextComposerV2Test {
+    @Test
+    fun chineseRequestsSelectEnabledDeviceAndQuestionnaireTools() {
+        val screen = Tool("get_screen_time", "Read device usage") { emptyList() }
+        val card = Tool("infoset_questionnaire_present", "Draft a poll") { emptyList() }
+        val search = Tool("infoset_app_local_search", "Search one app") { emptyList() }
+        val request = "查看屏幕使用时间的工具，有没有？"
+        assertTrue(toolRelevance(screen, request, false) > toolRelevance(search, request, false))
+        assertTrue(toolRelevance(card, "使用问卷卡片", false) > 0f)
+        assertEquals(0f, toolRelevance(screen, "使用问卷卡片", false), 0f)
+    }
+
     private fun claim(
         id: String, kind: ContextLayerKind, text: String, priority: Int = 100,
         time: Long? = null, key: String? = null, required: Boolean = false,

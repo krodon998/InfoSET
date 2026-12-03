@@ -440,7 +440,8 @@ private fun MessagePartsBlock(
     }
 
     // Render parts in original order (group thinking/tool as chain-of-thought)
-    val groupedParts = remember(parts) { parts.groupMessageParts() }
+    val hideThinking = settings.displaySetting.hideThinkingProcess
+    val groupedParts = remember(parts, hideThinking) { parts.groupMessageParts(hideThinking) }
     groupedParts.fastForEach { block ->
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {

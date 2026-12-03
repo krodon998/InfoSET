@@ -1,0 +1,6 @@
+<resources>
+  <string name="interface_hide_reasoning">隱藏思考過程</string>
+  <string name="interface_hide_reasoning_desc">聊天中隱藏思考原文、標題與耗時，保留工具呼叫和問卷。</string>
+  <string name="interface_omit_reasoning">省略思考過程</string>
+  <string name="interface_omit_reasoning_desc">生成時只顯示摺疊列，點開可讀思考原文。</string>
+</resources>

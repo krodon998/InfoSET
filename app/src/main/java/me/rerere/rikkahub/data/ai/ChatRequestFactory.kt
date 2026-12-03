@@ -28,6 +28,7 @@ import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
+import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
@@ -1013,7 +1014,7 @@ private fun ProjectContext.asContextText(): String = buildString {
     append("</project_context>")
 }
 
-private fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): Float {
+internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): Float {
     val normalizedQuery = query.lowercase()
     if (normalizedQuery.isBlank()) return 0f
     val searchable = "${tool.name.replace('_', ' ')} ${tool.description}".lowercase()
@@ -1028,6 +1029,8 @@ private fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): Fl
     val terms = (latinTerms + cjkTerms).distinct()
     val lexical = if (terms.isEmpty()) 0f else terms.count(searchable::contains).toFloat() / terms.size
     val category = when {
+        tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
         tool.name.startsWith("workspace_") && (projectActive || PROJECT_TOOL_CUES.any(normalizedQuery::contains)) -> 0.8f
         (tool.name.contains("search") || tool.name.contains("web")) && SEARCH_TOOL_CUES.any(normalizedQuery::contains) -> 0.8f
         tool.name.contains("memory") && MEMORY_TOOL_CUES.any(normalizedQuery::contains) -> 0.8f
@@ -1037,6 +1040,8 @@ private fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): Fl
     return maxOf(lexical, category).coerceIn(0f, 1f)
 }
 
+private val SCREEN_TIME_CUES = listOf("屏幕时间", "屏幕使用", "应用使用时长", "亮屏时间", "螢幕時間", "螢幕使用", "screen time")
+private val QUESTIONNAIRE_CUES = listOf("问卷", "問卷", "选择卡", "選擇卡", "选项卡片", "单选题", "多选题", "questionnaire", "poll")
 private val PROJECT_TOOL_CUES = listOf("file", "code", "repo", "project", "文件", "代码", "项目", "仓库")
 private val SEARCH_TOOL_CUES = listOf("search", "find", "latest", "news", "搜索", "查", "最新", "新闻")
 private val MEMORY_TOOL_CUES = listOf("remember", "memory", "past", "以前", "记得", "记住", "记忆", "过去")

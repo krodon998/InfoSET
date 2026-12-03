@@ -70,8 +70,8 @@ private class ReasoningState(
     var expandState by mutableStateOf(ReasoningCardState.Collapsed)
     var duration by mutableStateOf(initialDuration)
 
-    fun onExpandedChange(nextExpanded: Boolean, loading: Boolean) {
-        expandState = if (loading) {
+    fun onExpandedChange(nextExpanded: Boolean, previewWhenCollapsed: Boolean) {
+        expandState = if (previewWhenCollapsed) {
             if (nextExpanded) ReasoningCardState.Expanded else ReasoningCardState.Preview
         } else {
             if (nextExpanded) ReasoningCardState.Expanded else ReasoningCardState.Collapsed
@@ -85,7 +85,7 @@ private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<Rea
     val loading = reasoning.finishedAt == null
     val scrollState = rememberScrollState()
 
-    val state = remember(reasoning.createdAt) {
+    val state = remember(reasoning.createdAt, settings.displaySetting.showThinkingContent) {
         ReasoningState(
             scrollState = scrollState,
             initialDuration = reasoning.finishedAt?.let { it - reasoning.createdAt }
@@ -93,7 +93,7 @@ private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<Rea
         )
     }
 
-    LaunchedEffect(reasoning.reasoning, loading) {
+    LaunchedEffect(state, reasoning.reasoning, loading) {
         if (loading) {
             if (!state.expandState.expanded && settings.displaySetting.showThinkingContent)
                 state.expandState = ReasoningCardState.Preview
@@ -108,7 +108,7 @@ private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<Rea
         }
     }
 
-    LaunchedEffect(loading) {
+    LaunchedEffect(state, loading) {
         if (loading) {
             while (isActive) {
                 state.duration = (reasoning.finishedAt ?: Clock.System.now()) - reasoning.createdAt
@@ -200,12 +200,13 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
 ) {
     val (state, loading) = rememberReasoningState(reasoning)
     val thinkingTitle = reasoning.reasoning.extractThinkingTitle()
-    val showThinkingTitle = loading && thinkingTitle != null
+    val showPreview = LocalSettings.current.displaySetting.showThinkingContent
+    val showThinkingTitle = loading && showPreview && thinkingTitle != null
     val chatFontFamily = LocalTextStyle.current.fontFamily
 
     ControlledChainOfThoughtStep(
         expanded = state.expandState == ReasoningCardState.Expanded,
-        onExpandedChange = { state.onExpandedChange(it, loading) },
+        onExpandedChange = { state.onExpandedChange(it, loading && showPreview) },
         icon = {
             Icon(
                 imageVector = HugeIcons.Idea01,
