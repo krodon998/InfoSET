@@ -159,7 +159,13 @@ fun ChatInput(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    val containerShape = if (paper) RoundedCornerShape(22.dp) else MaterialTheme.shapes.largeIncreased
+    val corners = MaterialTheme.shapes.largeIncreased
+    val containerShape = if (paper) RoundedCornerShape(22.dp) else RoundedCornerShape(
+        topStart = corners.topStart,
+        topEnd = corners.topEnd,
+        bottomEnd = corners.bottomEnd,
+        bottomStart = corners.bottomStart,
+    )
     val modelListState = rememberModelListState(
         modelId = chatModel?.id,
         providers = settings.providers,

@@ -137,18 +137,23 @@ class ChatFloatingWindows(
         val error = combine(chatService.errors, chatService.getGenerationStartedAtFlow(id)) { errors, since ->
             since?.let { errors.lastOrNull { it.conversationId == id && it.timestamp >= since } }
         }
-        val conversation = combine(chatService.getConversationFlow(id), settingsStore.settingsFlow) { chat, settings ->
-            if (chat.title.isNotBlank()) chat
-            else chat.copy(title = settings.getAssistantById(chat.assistantId)?.name.orEmpty())
-        }.combine(chatService.getReplyMessageIdFlow(id), ::Pair)
+        val conversation = combine(
+            chatService.getConversationFlow(id),
+            chatService.getReplyMessageIdFlow(id),
+            settingsStore.settingsFlow,
+        ) { chat, replyId, settings ->
+            val titled = if (chat.title.isNotBlank()) chat
+                else chat.copy(title = settings.getAssistantById(chat.assistantId)?.name.orEmpty())
+            Triple(titled, replyId, settings.displaySetting.hideThinkingProcess)
+        }
         return combine(
             conversation,
             chatService.getGenerationJobStateFlow(id).map { it != null },
             chatService.getProcessingStatusFlow(id),
             chatService.getInboxFlow(id),
             error,
-        ) { (conversation, replyMessageId), generating, processingStatus, queue, error ->
-            buildFloatingChatUiState(conversation, replyMessageId, generating, processingStatus, queue, error)
+        ) { (conversation, replyMessageId, hideThinking), generating, processingStatus, queue, error ->
+            buildFloatingChatUiState(conversation, replyMessageId, generating, processingStatus, queue, error, hideThinking)
         }.flowOn(Dispatchers.Default)
     }
 
@@ -276,23 +281,25 @@ internal fun buildFloatingChatUiState(
     processingStatus: String?,
     queue: InboxState,
     error: ChatError?,
+    hideThinking: Boolean = false,
 ): FloatingChatUiState {
     // 不看末尾也不看节点选中的分支：重新生成较早的消息时，后面的节点还在，用户也可能切回了旧回复
     val reply = replyMessageId?.let { id ->
         conversation.messageNodes.firstNotNullOfOrNull { node -> node.messages.firstOrNull { it.id == id } }
     }
-    val text = reply?.parts?.filterIsInstance<UIMessagePart.Text>()?.lastOrNull()?.text?.trim().orEmpty()
-    val reasoning = reply?.parts?.filterIsInstance<UIMessagePart.Reasoning>()?.lastOrNull()?.reasoning?.trim().orEmpty()
+    val visible = if (reply != null && hideThinking) reply.copy(parts = reply.parts.filterNot { it is UIMessagePart.Reasoning }) else reply
+    val text = visible?.parts?.filterIsInstance<UIMessagePart.Text>()?.lastOrNull()?.text?.trim().orEmpty()
+    val reasoning = visible?.parts?.filterIsInstance<UIMessagePart.Reasoning>()?.lastOrNull()?.reasoning?.trim().orEmpty()
     return FloatingChatUiState(
         conversationId = conversation.id,
         title = conversation.title,
         generating = generating,
         processingStatus = processingStatus,
-        phase = reply?.generationPhase() ?: GenerationPhase.Waiting,
+        phase = visible?.generationPhase() ?: GenerationPhase.Waiting,
         hasReply = reply != null,
         // 还没写正文时显示思考内容。按 Markdown 渲染，不能截断，切在代码块中间后面会整段错乱
         preview = text.ifEmpty { reasoning },
-        previewIsReasoning = text.isEmpty(),
+        previewIsReasoning = text.isEmpty() && reasoning.isNotEmpty(),
         // 和 ChatService 判断是否在等审批用同一个条件，否则快速回复会被审批挡住却看不到原因
         pendingTools = conversation.pendingToolCalls,
         queuedCount = queue.items.size,

@@ -109,6 +109,8 @@ jobs:
             --tests me.rerere.rikkahub.service.ConversationInboxTest \
             --tests me.rerere.rikkahub.service.QueuedAttachmentCleanupTest \
             --tests me.rerere.rikkahub.ui.hooks.ChatInputStateTest \
+            --tests me.rerere.rikkahub.ui.floating.FloatingChatUiStateTest \
+            --tests me.rerere.rikkahub.ui.components.message.ReasoningVisibilityTest \
             --tests me.rerere.rikkahub.ui.components.ai.ChatInputHoldTargetTest \
             --tests me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest \
             --tests me.rerere.rikkahub.data.ai.account.GitHubAuthTest \
@@ -126,6 +128,7 @@ jobs:
             --tests '*Provider*Test' \
             --tests me.rerere.ai.agent.AgentLoopTest \
             --tests me.rerere.ai.core.UsageCostTest \
+            --tests me.rerere.ai.ui.MessageBreakParserTest \
             --tests me.rerere.ai.ui.UIMessageSerializationTest \
             --tests me.rerere.ai.ui.InfoSetLifeEventTest \
             --tests me.rerere.ai.ui.InfoSetQuestionnaireTest \
