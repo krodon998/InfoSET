@@ -17,7 +17,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
@@ -46,6 +49,7 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
@@ -440,6 +444,58 @@ class ConversationRepository(
         }
     }
 
+    /**
+     * Merge a complete importer batch in one Room transaction. Cancellation or a malformed later
+     * conversation rolls back every conversation/message/index change from this run.
+     */
+    suspend fun mergeArchiveImport(conversations: List<Conversation>): ArchiveImportMergeResult =
+        database.withTransaction {
+            var newConversations = 0
+            var newMessages = 0
+            var existingMessages = 0
+            for (incoming in conversations) {
+                val existing = getConversationById(incoming.id)
+                if (existing == null) {
+                    insertConversation(incoming)
+                    newConversations++
+                    newMessages += incoming.messageNodes.sumOf { it.messages.size }
+                    continue
+                }
+                val merged = mergeArchiveConversation(existing, incoming)
+                newMessages += merged.newMessages
+                existingMessages += merged.existingMessages
+                if (merged.conversation != existing) updateConversation(merged.conversation)
+            }
+            ArchiveImportMergeResult(newConversations, newMessages, existingMessages)
+        }
+
+    suspend fun archiveAttachmentUrls(conversationIds: Collection<Uuid>): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        conversationIds.forEach { id ->
+            val conversation = getConversationById(id) ?: return@forEach
+            conversation.messageNodes.asSequence().flatMap { it.messages.asSequence() }
+                .flatMap { it.parts.asSequence() }
+                .forEach partLoop@ { part ->
+                    val key = part.metadata?.get("archive_attachment_key")
+                        ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                        ?.contentOrNull
+                        ?: return@partLoop
+                    val state = part.metadata?.get("archive_restoration_state")
+                        ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                        ?.contentOrNull
+                    val url = when (part) {
+                        is UIMessagePart.Image -> part.url
+                        is UIMessagePart.Document -> part.url
+                        is UIMessagePart.Video -> part.url
+                        is UIMessagePart.Audio -> part.url
+                        else -> null
+                    }
+                    if (state == "restored" && !url.isNullOrBlank()) result[key] = url
+                }
+        }
+        return result
+    }
+
     suspend fun updateConversation(conversation: Conversation) {
         database.withTransaction {
             conversationDAO.update(
@@ -533,7 +589,11 @@ class ConversationRepository(
             results += conversation.projectArchive(kind = kind, date = date)
         }
         return results
-            .sortedByDescending(ArchiveBrowseResult::createdAt)
+            .sortedWith(
+                compareByDescending<ArchiveBrowseResult> { it.provenance.messageTimeEpochMillis != null }
+                    .thenByDescending { it.provenance.messageTimeEpochMillis ?: Long.MIN_VALUE }
+                    .thenByDescending { it.provenance.sourceOrder }
+            )
             .take(limit)
     }
 
@@ -809,3 +869,113 @@ data class ConversationPageResult(
     val items: List<Conversation>,
     val nextOffset: Int?,
 )
+
+data class ArchiveImportMergeResult(
+    val newConversations: Int,
+    val newMessages: Int,
+    val existingMessages: Int,
+)
+
+internal data class MergedArchiveConversation(
+    val conversation: Conversation,
+    val newMessages: Int,
+    val existingMessages: Int,
+)
+
+internal fun mergeArchiveConversation(
+    existing: Conversation,
+    incoming: Conversation,
+): MergedArchiveConversation {
+    val existingNodes = existing.messageNodes.associateBy(MessageNode::id)
+    var added = 0
+    var alreadyPresent = 0
+    val incomingNodeIds = incoming.messageNodes.mapTo(linkedSetOf(), MessageNode::id)
+    val mergedNodes = incoming.messageNodes.map { incomingNode ->
+        val currentNode = existingNodes[incomingNode.id]
+        if (currentNode == null) {
+            added += incomingNode.messages.size
+            incomingNode
+        } else {
+            val currentBySource = currentNode.messages.associateBy(UIMessage::archiveIdentity)
+            val mergedMessages = currentNode.messages.toMutableList()
+            incomingNode.messages.forEach { incomingMessage ->
+                val identity = incomingMessage.archiveIdentity()
+                val current = currentBySource[identity]
+                if (current == null) {
+                    mergedMessages += incomingMessage
+                    added++
+                } else {
+                    val index = mergedMessages.indexOfFirst { it.id == current.id }
+                    mergedMessages[index] = mergeArchiveMessage(current, incomingMessage)
+                    alreadyPresent++
+                }
+            }
+            val selectedIdentity = incomingNode.messages.getOrNull(incomingNode.selectIndex)?.archiveIdentity()
+            val selectedIndex = mergedMessages.indexOfFirst { it.archiveIdentity() == selectedIdentity }
+                .takeIf { it >= 0 }
+                ?: currentNode.selectIndex.coerceIn(mergedMessages.indices)
+            currentNode.copy(messages = mergedMessages, selectIndex = selectedIndex)
+        }
+    } + existing.messageNodes.filter { it.id !in incomingNodeIds }
+
+    val merged = existing.copy(
+        title = incoming.title.ifBlank { existing.title },
+        messageNodes = mergedNodes,
+        createAt = minOf(existing.createAt, incoming.createAt),
+        updateAt = maxOf(existing.updateAt, incoming.updateAt),
+    )
+    return MergedArchiveConversation(merged, added, alreadyPresent)
+}
+
+private fun UIMessage.archiveIdentity(): String {
+    val origin = archiveOrigin
+    return if (origin == null) {
+        "local:$id"
+    } else {
+        "${origin.source}:${origin.sourceConversationId}:${origin.sourceNodeId}:${origin.sourceMessageId}"
+    }
+}
+
+private fun mergeArchiveMessage(existing: UIMessage, incoming: UIMessage): UIMessage {
+    val currentOrigin = existing.archiveOrigin
+    val incomingOrigin = incoming.archiveOrigin
+    val annotations = existing.annotations.filterNot { it is UIMessageAnnotation.ArchiveOrigin } +
+        listOfNotNull(incomingOrigin ?: currentOrigin)
+    val improvedTime = currentOrigin != null && incomingOrigin != null &&
+        currentOrigin.sourceTimePrecision != me.rerere.ai.ui.ArchiveTimePrecision.EXACT &&
+        incomingOrigin.sourceTimePrecision == me.rerere.ai.ui.ArchiveTimePrecision.EXACT
+    return existing.copy(
+        parts = mergeArchiveParts(existing.parts, incoming.parts),
+        annotations = annotations,
+        createdAt = if (improvedTime) incoming.createdAt else existing.createdAt,
+        modelSnapshot = existing.modelSnapshot ?: incoming.modelSnapshot,
+        providerSnapshot = existing.providerSnapshot ?: incoming.providerSnapshot,
+    )
+}
+
+private fun mergeArchiveParts(
+    existing: List<UIMessagePart>,
+    incoming: List<UIMessagePart>,
+): List<UIMessagePart> {
+    val incomingAttachments = incoming.mapNotNull { part -> part.archiveAttachmentKey()?.let { it to part } }.toMap()
+    if (incomingAttachments.isEmpty()) return existing
+    val seen = mutableSetOf<String>()
+    val merged = existing.map { part ->
+        val key = part.archiveAttachmentKey() ?: return@map part
+        seen += key
+        val replacement = incomingAttachments[key] ?: return@map part
+        if (part.archiveRestorationState() == "missing" && replacement.archiveRestorationState() == "restored") {
+            replacement
+        } else {
+            part
+        }
+    }.toMutableList()
+    incomingAttachments.forEach { (key, part) -> if (key !in seen) merged += part }
+    return merged
+}
+
+private fun UIMessagePart.archiveAttachmentKey(): String? =
+    metadata?.get("archive_attachment_key")?.let { it as? JsonPrimitive }?.contentOrNull
+
+private fun UIMessagePart.archiveRestorationState(): String? =
+    metadata?.get("archive_restoration_state")?.let { it as? JsonPrimitive }?.contentOrNull

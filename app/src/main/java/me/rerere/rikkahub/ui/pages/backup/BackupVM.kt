@@ -26,6 +26,9 @@ import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
+import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
+import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
+import me.rerere.rikkahub.data.sync.importer.StagedChatGptExport
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.utils.UiState
@@ -40,7 +43,9 @@ class BackupVM(
     private val conversationRepository: ConversationRepository,
     private val filesManager: FilesManager,
     private val deepSeekMigrator: DeepSeekMigrator,
+    private val chatGptExportMigrator: ChatGptExportMigrator,
 ) : ViewModel() {
+    private var stagedChatGptExport: StagedChatGptExport? = null
     val settings = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -189,6 +194,27 @@ class BackupVM(
     }
 
     suspend fun restoreFromDeepSeek(uri: Uri): DeepSeekImportResult = deepSeekMigrator.import(uri)
+
+    suspend fun scanChatGptExport(uri: Uri): StagedChatGptExport {
+        stagedChatGptExport?.let(chatGptExportMigrator::discard)
+        return chatGptExportMigrator.stage(uri).also { stagedChatGptExport = it }
+    }
+
+    suspend fun importScannedChatGptExport(): ChatGptImportResult {
+        val staged = checkNotNull(stagedChatGptExport) { "请先选择 ChatGPT 数据导出 ZIP" }
+        stagedChatGptExport = null
+        return chatGptExportMigrator.import(staged)
+    }
+
+    fun discardScannedChatGptExport() {
+        stagedChatGptExport?.let(chatGptExportMigrator::discard)
+        stagedChatGptExport = null
+    }
+
+    override fun onCleared() {
+        discardScannedChatGptExport()
+        super.onCleared()
+    }
 
     fun restoreFromCherryStudio(file: File) {
         val importProviders = CherryStudioProviderImporter.importProviders(file)

@@ -1984,6 +1984,15 @@
   <string name="workspace_terminal_mounts_unavailable">Mounted folders are unavailable: %1$s. Fix or remove them in the workspace settings.</string>
   <string name="workspace_terminal_start_failed">Failed to start the terminal</string>
   <string name="backup_page_import_from_deepseek">Import from DeepSeek</string>
+  <string name="backup_page_import_from_chatgpt">Import ChatGPT data export</string>
+  <string name="backup_page_import_chatgpt_desc">Select the complete official ZIP. InfoSET finds conversations.json, previews it, and incrementally adds only new conversations, messages, branches, and attachments to Conversation Archive.</string>
+  <string name="backup_page_import_chatgpt_preview_title">ChatGPT data export</string>
+  <string name="backup_page_import_chatgpt_preview_summary">Found:\n• %1$d conversations\n• %2$d messages\n• %3$d attachments\n\nAnomalies:\n• %4$d messages without an exact timestamp</string>
+  <string name="backup_page_import_chatgpt_confirm">Import</string>
+  <string name="backup_page_import_chatgpt_complete">ChatGPT data export</string>
+  <string name="backup_page_import_chatgpt_result_summary">Found:\n• %1$d conversations\n• %2$d messages\n• %3$d attachments\n\nAdded this time:\n• %4$d conversations\n• %5$d messages\n• %6$d attachments\n\nAlready present:\n• %7$d messages\n\nAnomalies:\n• %8$d attachments missing\n• %9$d messages without an exact timestamp</string>
+  <string name="backup_page_import_chatgpt_details">Details</string>
+  <string name="backup_page_import_chatgpt_details_summary">Existing messages skipped: %1$d\nExisting attachments reused: %2$d\nAttachments not included or not restored: %3$d\nMessages with date-only or unknown time: %4$d</string>
   <string name="backup_page_import_deepseek_desc">Import only the current branch of each chat, including reasoning and attachments, from a DeepSeek export ZIP into the current assistant. Existing conversations are skipped.</string>
   <string name="backup_page_import_deepseek_read_error">Unable to read the DeepSeek export file</string>
   <string name="backup_page_import_deepseek_complete">DeepSeek import complete</string>

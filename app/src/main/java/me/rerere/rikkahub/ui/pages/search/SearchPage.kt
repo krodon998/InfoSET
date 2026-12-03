@@ -415,7 +415,7 @@ private fun ArchiveResultItem(
     SearchCard(
         title = result.title.ifBlank { stringResource(R.string.search_page_untitled) },
         preview = result.preview,
-        time = result.createdAt.toString().replace('T', ' '),
+        time = result.displayTime,
         version = archiveVersionLabel(result.branchIndex, result.branchCount, result.selectedBranch),
         onClick = onClick,
     )

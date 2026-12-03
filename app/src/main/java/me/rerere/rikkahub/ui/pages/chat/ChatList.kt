@@ -344,7 +344,7 @@ private fun ChatListNormal(
                         ?.currentMessage?.createdAt
                     if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                         Text(
-                            text = formatChatTimelineTime(current.createdAt),
+                            text = formatChatTimelineTime(current),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 8.dp),

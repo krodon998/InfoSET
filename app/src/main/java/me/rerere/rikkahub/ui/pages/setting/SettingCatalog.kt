@@ -469,6 +469,8 @@ object SettingCatalog {
             R.string.setting_page_data_backup, aliases = setOf("导出备份", "本地导出", "export backup")),
         entry("backup.local_import", R.string.backup_page_local_backup_import, SettingDestination.BACKUP, general,
             R.string.setting_page_data_backup, aliases = setOf("导入备份", "本地导入", "import backup")),
+        entry("backup.chatgpt_import", R.string.backup_page_import_from_chatgpt, SettingDestination.BACKUP, general,
+            R.string.setting_page_data_backup, aliases = setOf("聊天记录", "数据管理", "ChatGPT ZIP", "conversations.json", "原文档案")),
         entry("backup.webdav", R.string.backup_page_webdav_backup, SettingDestination.BACKUP, general,
             R.string.setting_page_data_backup, aliases = setOf("WebDAV")),
         entry("backup.s3", R.string.backup_page_s3_backup, SettingDestination.BACKUP, general,

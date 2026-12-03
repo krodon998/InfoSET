@@ -31,6 +31,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.BackupCategory
 import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
+import me.rerere.rikkahub.data.sync.importer.ArchiveImportScan
+import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
@@ -56,6 +58,9 @@ fun ImportExportTab(
     var isRestoring by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
+    var chatGptImportPreview by remember { mutableStateOf<ArchiveImportScan?>(null) }
+    var chatGptImportResult by remember { mutableStateOf<ChatGptImportResult?>(null) }
+    var showChatGptDetails by remember { mutableStateOf(false) }
 
     // 导入类型：local、chatbox、cherry、deepseek
     var importType by remember { mutableStateOf("local") }
@@ -146,6 +151,10 @@ fun ImportExportTab(
                             deepSeekImportResult = vm.restoreFromDeepSeek(sourceUri)
                         }
 
+                        "chatgpt" -> {
+                            chatGptImportPreview = vm.scanChatGptExport(sourceUri).scan
+                        }
+
                         "cherry" -> {
                             // Cherry Studio导入：处理zip文件
                             val tempFile =
@@ -165,7 +174,7 @@ fun ImportExportTab(
                         }
                     }
 
-                    if (importType != "deepseek") {
+                    if (importType != "deepseek" && importType != "chatgpt") {
                         toaster.show(
                             context.getString(R.string.backup_page_restore_success),
                             type = ToastType.Success
@@ -260,6 +269,20 @@ fun ImportExportTab(
             item(
                 onClick = if (!isRestoring) {
                     {
+                        importType = "chatgpt"
+                        openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
+                    }
+                } else null,
+                headlineContent = { Text(stringResource(R.string.backup_page_import_from_chatgpt)) },
+                supportingContent = { Text(stringResource(R.string.backup_page_import_chatgpt_desc)) },
+                leadingContent = {
+                    BackupActionIcon(HugeIcons.FileImport, loading = isRestoring && importType == "chatgpt")
+                },
+            )
+
+            item(
+                onClick = if (!isRestoring) {
+                    {
                         importType = "deepseek"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
                     }
@@ -324,6 +347,111 @@ fun ImportExportTab(
                 }
             },
         )
+    }
+
+    chatGptImportPreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = {
+                vm.discardScannedChatGptExport()
+                chatGptImportPreview = null
+            },
+            title = { Text(stringResource(R.string.backup_page_import_chatgpt_preview_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.backup_page_import_chatgpt_preview_summary,
+                        preview.conversations,
+                        preview.messages,
+                        preview.attachments,
+                        preview.messagesWithoutExactTimestamp,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        chatGptImportPreview = null
+                        scope.launch {
+                            isRestoring = true
+                            runCatching { vm.importScannedChatGptExport() }
+                                .onSuccess { chatGptImportResult = it }
+                                .onFailure { error ->
+                                    toaster.show(
+                                        context.getString(R.string.backup_page_restore_failed, error.message ?: ""),
+                                        type = ToastType.Error,
+                                    )
+                                }
+                            isRestoring = false
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.backup_page_import_chatgpt_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        vm.discardScannedChatGptExport()
+                        chatGptImportPreview = null
+                    }
+                ) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    chatGptImportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = { chatGptImportResult = null },
+            title = { Text(stringResource(R.string.backup_page_import_chatgpt_complete)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.backup_page_import_chatgpt_result_summary,
+                        result.discovered.conversations,
+                        result.discovered.messages,
+                        result.discovered.attachments,
+                        result.newConversations,
+                        result.newMessages,
+                        result.newAttachments,
+                        result.existingMessages,
+                        result.missingAttachments,
+                        result.discovered.messagesWithoutExactTimestamp,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { chatGptImportResult = null }) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChatGptDetails = true }) {
+                    Text(stringResource(R.string.backup_page_import_chatgpt_details))
+                }
+            },
+        )
+        if (showChatGptDetails) {
+            AlertDialog(
+                onDismissRequest = { showChatGptDetails = false },
+                title = { Text(stringResource(R.string.backup_page_import_chatgpt_details)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.backup_page_import_chatgpt_details_summary,
+                            result.existingMessages,
+                            result.existingAttachments,
+                            result.missingAttachments,
+                            result.discovered.messagesWithoutExactTimestamp,
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { showChatGptDetails = false }) {
+                        Text(stringResource(R.string.confirm))
+                    }
+                },
+            )
+        }
     }
 
     if (showImportConfirmDialog) {

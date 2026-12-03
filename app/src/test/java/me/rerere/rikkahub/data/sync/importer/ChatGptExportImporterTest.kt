@@ -1,0 +1,171 @@
+package me.rerere.rikkahub.data.sync.importer
+
+import kotlinx.coroutines.runBlocking
+import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.repository.mergeArchiveConversation
+import me.rerere.rikkahub.data.search.ArchiveBrowseKind
+import me.rerere.rikkahub.data.search.projectArchive
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.uuid.Uuid
+
+class ChatGptExportImporterTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun `scans complete official zip and preserves windows graph time and attachments`() = runBlocking {
+        val imageBytes = byteArrayOf(1, 2, 3, 4)
+        val zip = archive(
+            conversations = """[
+              ${conversationA(includeNewBranch = true)},
+              ${conversationB()}
+            ]""",
+            files = mapOf("file-1-photo.png" to imageBytes),
+        )
+        val scan = ChatGptExportImporter.scan(zip)
+        assertEquals(2, scan.conversations)
+        assertEquals(5, scan.messages)
+        assertEquals(2, scan.attachments)
+        assertEquals(2, scan.messagesWithoutExactTimestamp)
+
+        val saved = mutableListOf<ArchiveAttachmentDescriptor>()
+        val batch = ChatGptExportImporter.parse(
+            zip,
+            Uuid.random(),
+            ArchiveAttachmentResolver { descriptor, readBytes ->
+                saved += descriptor
+                assertArrayEquals(imageBytes, readBytes())
+                "file:///managed/${descriptor.fileName}"
+            },
+        )
+        assertEquals(2, batch.conversations.size)
+        assertEquals(1, batch.missingAttachments)
+        assertEquals(listOf("photo.png"), saved.map { it.fileName })
+
+        val first = batch.conversations.first { it.title == "Window A" }
+        assertEquals(3, first.messageNodes.size)
+        assertEquals(2, first.messageNodes.last().messages.size)
+        val allMessages = first.messageNodes.flatMap { it.messages }
+        assertEquals(4, allMessages.size)
+        assertEquals(4, allMessages.map { it.id }.distinct().size)
+        val root = allMessages.first { it.archiveOrigin?.sourceNodeId == "n1" }.archiveOrigin!!
+        assertEquals(listOf("n3", "n4"), root.sourceBranchIds)
+        assertEquals("c-a", root.sourceConversationId)
+        assertEquals("n2", root.sourceChildNodeIds.single())
+        val selected = allMessages.first { it.archiveOrigin?.sourceNodeId == "n3" }.archiveOrigin!!
+        assertTrue(selected.selectedBranch)
+        assertEquals(ArchiveTimePrecision.DATE, selected.sourceTimePrecision)
+        val unknown = allMessages.first { it.archiveOrigin?.sourceNodeId == "n4" }
+        assertEquals(ArchiveTimePrecision.UNKNOWN, unknown.archiveOrigin!!.sourceTimePrecision)
+        val missing = unknown.parts.filterIsInstance<UIMessagePart.Document>().single()
+        assertTrue(missing.url.startsWith("infoset-missing://chatgpt/"))
+        assertEquals("missing", missing.metadata?.get("archive_restoration_state")?.toString()?.trim('"'))
+
+        val projected = first.projectArchive(ArchiveBrowseKind.MESSAGE)
+        assertEquals("2026-12-01", projected.first { it.messageId == allMessages.first { m -> m.archiveOrigin?.sourceNodeId == "n3" }.id.toString() }.displayTime)
+        val unknownResult = projected.first { it.messageId == unknown.id.toString() }
+        assertEquals("time unknown", unknownResult.displayTime)
+        assertEquals("c-a", unknownResult.target.provenance.conversation)
+        assertEquals("n4", unknownResult.target.provenance.sourceNodeId)
+    }
+
+    @Test
+    fun `same zip and later zip merge idempotently while adding continuation and branch`() = runBlocking {
+        val assistant = Uuid.random()
+        val first = parseSingle(archive("[${conversationA(includeNewBranch = false)}]"), assistant)
+        val later = parseSingle(archive("[${conversationA(includeNewBranch = true)}]"), assistant)
+        assertEquals(first.id, later.id)
+        val initialIds = first.messageNodes.flatMap { it.messages }.map { it.id }
+        assertTrue(later.messageNodes.flatMap { it.messages }.map { it.id }.containsAll(initialIds))
+
+        val incremental = mergeArchiveConversation(first, later)
+        assertEquals(2, incremental.newMessages)
+        assertEquals(2, incremental.existingMessages)
+        assertEquals(4, incremental.conversation.messageNodes.flatMap { it.messages }.size)
+        val repeat = mergeArchiveConversation(incremental.conversation, later)
+        assertEquals(0, repeat.newMessages)
+        assertEquals(4, repeat.existingMessages)
+        assertEquals(4, repeat.conversation.messageNodes.flatMap { it.messages }.size)
+    }
+
+    @Test
+    fun `parser identity is deterministic and keeps raw text unchanged`() = runBlocking {
+        val zip = archive("[${conversationB()}]")
+        val assistant = Uuid.random()
+        val first = parseSingle(zip, assistant)
+        val second = parseSingle(zip, assistant)
+        assertEquals(first, second)
+        val message = first.messageNodes.single().messages.single()
+        assertEquals("between", message.toText())
+        assertNotEquals(Uuid.random(), message.id)
+        assertTrue(message.parts.all { it.partId != null })
+    }
+
+    @Test
+    fun `rejects zip without conversations json`() {
+        val zip = archive(null, mapOf("other.json" to "[]".encodeToByteArray()))
+        assertThrows(IllegalStateException::class.java) { ChatGptExportImporter.scan(zip) }
+    }
+
+    private suspend fun parseSingle(file: File, assistant: Uuid) = ChatGptExportImporter.parse(
+        file,
+        assistant,
+        ArchiveAttachmentResolver { _, _ -> null },
+    ).conversations.single()
+
+    private fun conversationA(includeNewBranch: Boolean): String {
+        val extra = if (includeNewBranch) """,
+          "n3":{"id":"n3","parent":"n2","children":[],"message":{"id":"m3","author":{"role":"user"},"create_time":"2026-12-01","content":{"content_type":"text","parts":["later"]},"metadata":{}}},
+          "n4":{"id":"n4","parent":"n2","children":[],"message":{"id":"m4","author":{"role":"assistant"},"create_time":null,"content":{"content_type":"multimodal_text","parts":[]},"metadata":{"attachments":[{"id":"file-missing","name":"missing.pdf","mime_type":"application/pdf"}]}}}
+        """ else ""
+        val children = if (includeNewBranch) "[\"n3\",\"n4\"]" else "[]"
+        val current = if (includeNewBranch) "n3" else "n2"
+        return """{
+          "title":"Window A","create_time":1000,"update_time":1004,"conversation_id":"c-a","current_node":"$current",
+          "mapping":{
+            "root":{"id":"root","parent":null,"children":["n1"],"message":null},
+            "n1":{"id":"n1","parent":"root","children":["n2"],"message":{"id":"m1","author":{"role":"user"},"create_time":1000,"content":{"content_type":"multimodal_text","parts":["hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file-1","file_name":"photo.png","mime_type":"image/png"}]},"metadata":{"attachments":[{"id":"file-1","name":"photo.png","mime_type":"image/png"}]}}},
+            "n2":{"id":"n2","parent":"n1","children":$children,"message":{"id":"m2","author":{"role":"assistant"},"create_time":1002,"content":{"content_type":"text","parts":["answer"]},"metadata":{"model_slug":"gpt-test"}}}
+            $extra
+          }
+        }"""
+    }
+
+    private fun conversationB(): String = """{
+      "title":"Window B","create_time":1001,"update_time":1001,"conversation_id":"c-b","current_node":"b1",
+      "mapping":{"b1":{"id":"b1","parent":null,"children":[],"message":{"id":"bm1","author":{"role":"user"},"create_time":1001,"content":{"content_type":"text","parts":["between"]},"metadata":{}}}}
+    }"""
+
+    private fun archive(
+        conversations: String?,
+        files: Map<String, ByteArray> = emptyMap(),
+    ): File {
+        val file = temporaryFolder.newFile()
+        ZipOutputStream(file.outputStream()).use { zip ->
+            if (conversations != null) {
+                zip.putNextEntry(ZipEntry("export/conversations.json"))
+                zip.write(conversations.encodeToByteArray())
+                zip.closeEntry()
+            }
+            files.forEach { (path, bytes) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return file
+    }
+}
