@@ -40,7 +40,6 @@ import androidx.compose.material3.Text
 import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -547,13 +546,11 @@ class RouteActivity : ComponentActivity() {
                                             openingEntry++
                                             opening = true
                                         }
-                                        DisposableEffect(Unit) {
-                                            lockFaceVisible = true
-                                            onDispose { lockFaceVisible = false }
-                                        }
                                         InfoSetLockScreenPage(
                                             infoOsSettings = settings.infoOsSettings,
                                             openSoftwareOnEntry = requestSoftware,
+                                            leavingForSoftware = currentScreen == Screen.SoftwareHome,
+                                            onOsFaceVisible = { lockFaceVisible = it },
                                             onEntryHandled = { needsPasscode ->
                                                 requestSoftware = false
                                                 if (needsPasscode) holdHorizon = false
