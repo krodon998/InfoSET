@@ -383,6 +383,22 @@ class MessageFtsManagerTest {
         repository.changeArchivePatch(owner, first.id, changeId, null, snapshots)
         assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         assertTrue(repository.searchMessages("patchedquartz").isEmpty())
+        val group = "fixture-corrected"
+        val firstGroup = repository.changeArchivePatch(owner, first.id, "first",
+            listOf(ArchiveMessagePatch(target, maintenanceGroup = group)), snapshots)
+        val extraTarget = requireNotNull(extra.currentMessages.single().archiveOrigin).sourceMessageId
+        val secondGroup = repository.changeArchivePatch(owner, first.id, "earlier",
+            listOf(ArchiveMessagePatch(extraTarget, maintenanceGroup = group)), snapshots)
+        database.close()
+        open()
+        val grouped = requireNotNull(repository.getConversationById(first.id))
+        val groupHidden = grouped.setArchiveBatchHidden("first", true, group)
+        assertEquals(setOf(target, extraTarget), groupHidden.currentMessages.filter { it.isHiddenFromTimeline }
+            .map { requireNotNull(it.archiveOrigin).sourceMessageId }.toSet())
+        assertEquals(grouped, groupHidden.setArchiveBatchHidden("earlier", false, group))
+        repository.changeArchivePatch(owner, first.id, secondGroup, null, snapshots)
+        repository.changeArchivePatch(owner, first.id, firstGroup, null, snapshots)
+        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         val rollback = repository.changeArchiveRollback(owner, "first", false, snapshots)
         assertEquals(rollback, repository.changeArchiveRollback(owner, "first", false, snapshots))
         assertEquals("archive_rollback", repository.archiveImportReceipt(owner, rollback)?.action)

@@ -98,7 +98,7 @@ internal fun archiveImportReceiptTool(
                 else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search") "detail" else "counts", it) }
+                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || it.startsWith("group=")) "detail" else "counts", it) }
             }
         }.toString()))
     } },
@@ -110,10 +110,11 @@ internal fun archiveBatchVisibilityTool(
     chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(
     name = "archive_batch_visibility",
-    description = "Hide an imported batch from the reading timeline, or restore messages hidden by that batch. Preserves source content and other batches. Use the original archive_bulk_insert operationId.",
+    description = "Hide an imported batch from the reading timeline, or restore messages hidden by that batch. Preserves source content and other batches. Use the original archive_bulk_insert operationId to select the window. Optionally pass maintenanceGroup to select a named group across imports within that window.",
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
             put("operationId", buildJsonObject { put("type", "string") })
+            put("maintenanceGroup", buildJsonObject { put("type", "string") })
             put("hidden", buildJsonObject { put("type", "boolean") })
         }, required = listOf("operationId", "hidden"))
     },
@@ -121,14 +122,16 @@ internal fun archiveBatchVisibilityTool(
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         home.requireCapability(DaddyCapability.ARCHIVE_TOMBSTONE)
         val batchId = UUID.fromString(args.jsonObject.getValue("operationId").jsonPrimitive.content).toString()
+        val group = args.jsonObject["maintenanceGroup"]?.jsonPrimitive?.content
+        require(group == null || group.isNotBlank())
         val hidden = args.jsonObject.getValue("hidden").jsonPrimitive.boolean
         val operationId = UUID.randomUUID().toString()
         suspend fun record(result: String) = home.recordArchiveVisibility(
-            operationId, assistant.id.toString(), batchId, hidden, result,
+            operationId, assistant.id.toString(), batchId, hidden, result, group,
         )
         record("STARTED")
         try {
-            chat.value.setArchiveBatchHidden(assistant.id, batchId, hidden)
+            chat.value.setArchiveBatchHidden(assistant.id, batchId, hidden, group)
         } catch (failure: Exception) {
             if (failure is kotlinx.coroutines.CancellationException) throw failure
             record("FAILED")
@@ -138,6 +141,7 @@ internal fun archiveBatchVisibilityTool(
         listOf(UIMessagePart.Text(buildJsonObject {
             put("operationId", operationId)
             put("batchId", batchId)
+            group?.let { put("maintenanceGroup", it) }
             put("hidden", hidden)
         }.toString()))
     } },
@@ -196,7 +200,7 @@ internal fun archiveBulkPatchTool(
     chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(
     name = "archive_bulk_patch",
-    description = "Correct imported messages in a closed window by sourceMessageId. Use the original import operationId and changes, or undo=true with the patch operationId. Time changes require timePrecision and epoch-millisecond occurredAt except UNKNOWN. Supply sourceTime for approximate dates. Metadata merges into source metadata.",
+    description = "Correct imported messages in a closed window by sourceMessageId. Use the original import operationId and changes, or undo=true with the patch operationId. Time changes require timePrecision and epoch-millisecond occurredAt except UNKNOWN. Supply sourceTime for approximate dates. Metadata merges into source metadata. Assign maintenanceGroup to selected rows to split a batch or group records from several imports in this window. Undo with the patch receipt.",
     parameters = {
         fun typed(type: String) = buildJsonObject { put("type", type) }
         InputSchema.Obj(properties = buildJsonObject {
@@ -207,7 +211,7 @@ internal fun archiveBulkPatchTool(
                 put("items", buildJsonObject {
                     put("type", "object")
                     put("properties", buildJsonObject {
-                        for (key in listOf("sourceMessageId", "source", "content", "timePrecision", "sourceTime")) put(key, typed("string"))
+                        for (key in listOf("sourceMessageId", "source", "content", "timePrecision", "sourceTime", "maintenanceGroup")) put(key, typed("string"))
                         for (key in listOf("sequence", "occurredAt")) put(key, typed("integer"))
                         put("metadata", typed("object"))
                     })

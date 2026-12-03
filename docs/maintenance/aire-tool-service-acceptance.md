@@ -8,7 +8,9 @@
 
 本批新增 archive_bulk_patch。按导入回执与来源消息 ID 批量纠正文本、来源、时间、顺序及来源元数据，写入前保存本机加密快照。可凭修改回执撤销；后续编辑或窗口顺序冲突时保留现状。[#439 设备日志](https://github.com/krodon998/InfoSET/actions/runs/47206901040/job/144618278238) 记录 93/93 通过，覆盖修订整批原子性和重开后撤销。该轮 archive-search 与 moment-chat 另两组失败。跨窗口重新映射、合并与拆分批次仍待补。
 
-新增 archive_rebuild_search：凭原导入回执从该助手的窗口原文重建全文索引，复用 MessageFtsManager，审计与索引同事务。合成数据 Tool.execute 用例新增拒绝越权、索引恢复、原文不变、回执查询与 rowid 表一致性断言，待本批 CI。
+新增 archive_rebuild_search：凭原导入回执从该助手的窗口原文重建全文索引，复用 MessageFtsManager，审计与索引同事务。合成数据 Tool.execute 用例新增拒绝越权、索引恢复、原文不变、回执查询与 rowid 表一致性断言，[#440](https://github.com/krodon998/InfoSET/actions/runs/47216622222) 在下载 Gradle 依赖时遇到 Maven HTTP 429，设备用例未执行，随下一提交验证。
+
+批量修订新增 maintenanceGroup，可将同一窗口内不同导入批次的指定行重新分组。批次可见性支持操作命名组，原始导入回执继续用于追溯和撤销。新增合成数据设备断言覆盖重开、分组隐藏恢复、撤销两次修订和原节点相等，待 CI。跨窗口移动节点和调整物理导入批次仍待实现。
 
 | 项 | 验收目标 | 证据与缺口 |
 |---|---|---|

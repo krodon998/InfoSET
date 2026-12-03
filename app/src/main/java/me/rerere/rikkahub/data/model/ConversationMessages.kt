@@ -71,17 +71,22 @@ internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
 }
 
 /** Only undo a hide that this import owns. Existing manual hides and later edits survive. */
-internal fun Conversation.setArchiveBatchHidden(batchId: String, hidden: Boolean): Conversation {
-    require(batchId.isNotBlank())
+internal fun Conversation.setArchiveBatchHidden(batchId: String, hidden: Boolean, group: String? = null): Conversation {
+    require(batchId.isNotBlank() && (group == null || group.isNotBlank()))
+    val marker = group?.let { "group:$it" } ?: batchId
     val nodes = messageNodes.map { node ->
         val messages = node.messages.map { message ->
-            val batch = message.archiveOrigin?.metadata?.get("batch") as? JsonPrimitive
+            val metadata = message.archiveOrigin?.metadata
+            val batch = metadata?.get("batch") as? JsonPrimitive
+            val selected = if (group == null) batch?.content == batchId
+                else (metadata?.get("maintenanceGroup") as? JsonPrimitive)?.content == group
             val lifecycle = message.annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()
             when {
-                batch?.content != batchId -> message
-                hidden && lifecycle == null -> message.withLifecycleState(MessageLifecycleState.HIDDEN, batchId)
+                batch == null -> message
+                hidden && lifecycle == null && selected ->
+                    message.withLifecycleState(MessageLifecycleState.HIDDEN, marker)
                 !hidden && lifecycle?.state == MessageLifecycleState.HIDDEN &&
-                    lifecycle.hiddenByArchiveBatch == batchId -> message.withLifecycleState(null)
+                    lifecycle.hiddenByArchiveBatch == marker -> message.withLifecycleState(null)
                 else -> message
             }
         }

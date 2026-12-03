@@ -21,6 +21,7 @@ internal data class ArchiveMessagePatch(
     val timePrecision: String? = null,
     val occurredAt: Long? = null,
     val sourceTime: String? = null,
+    val maintenanceGroup: String? = null,
 ) {
     fun apply(message: UIMessage): UIMessage {
         val origin = requireNotNull(message.archiveOrigin)
@@ -31,19 +32,21 @@ internal data class ArchiveMessagePatch(
             require((precision == ArchiveTimePrecision.UNKNOWN) == (occurredAt == null))
             require(precision == ArchiveTimePrecision.UNKNOWN || precision == ArchiveTimePrecision.EXACT || !sourceTime.isNullOrBlank())
         }
+        require(maintenanceGroup == null || maintenanceGroup.isNotBlank())
         val nextOrigin = origin.copy(
             source = source ?: origin.source,
             sourceOrder = sequence ?: origin.sourceOrder,
             sourceTimePrecision = precision ?: origin.sourceTimePrecision,
             sourceTimeEpochMillis = if (precision == null) origin.sourceTimeEpochMillis else occurredAt,
             sourceTime = if (precision == null) origin.sourceTime else sourceTime,
-            metadata = metadata?.let { patch ->
-                buildJsonObject {
-                    origin.metadata?.forEach { (key, value) -> put(key, value) }
+            metadata = if (metadata == null && maintenanceGroup == null) origin.metadata else buildJsonObject {
+                origin.metadata?.forEach { (key, value) -> put(key, value) }
+                maintenanceGroup?.let { put("maintenanceGroup", it) }
+                metadata?.let { patch ->
                     val prior = origin.metadata?.get("sourceMetadata") as? JsonObject
                     put("sourceMetadata", JsonObject(prior.orEmpty() + patch))
                 }
-            } ?: origin.metadata,
+            },
         )
         val updated = if (content == null) message else {
             val text = message.parts.singleOrNull() as? UIMessagePart.Text ?: error("Expected a text message")

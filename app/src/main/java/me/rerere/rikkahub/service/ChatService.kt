@@ -1974,7 +1974,7 @@ class ChatService(
         }
     }
 
-    internal suspend fun setArchiveBatchHidden(assistantId: Uuid, batchId: String, hidden: Boolean) {
+    internal suspend fun setArchiveBatchHidden(assistantId: Uuid, batchId: String, hidden: Boolean, group: String? = null) {
         val receipt = requireNotNull(conversationRepo.archiveImportReceipt(assistantId, batchId)?.takeIf {
             it.action == "archive_bulk_insert" && it.result == "SUCCEEDED"
         }) {
@@ -1984,7 +1984,7 @@ class ChatService(
         withLoadedSession(id, createIfMissing = false) { session ->
             session.update { latest ->
                 check(latest.assistantId == assistantId)
-                latest.setArchiveBatchHidden(batchId, hidden)
+                latest.setArchiveBatchHidden(batchId, hidden, group)
             }
             session.flush()
         }

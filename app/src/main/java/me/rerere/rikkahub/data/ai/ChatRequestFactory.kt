@@ -1225,7 +1225,7 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
 }
 
 private val ARCHIVE_IMPORT_TOOLS = setOf("archive_bulk_patch", "archive_batch_rollback", "archive_batch_visibility", "archive_import_receipt", "archive_bulk_insert", "memory_import_github_archive")
-private val ARCHIVE_IMPORT_CUES = listOf("导入", "批次结果", "导入回执", "隐藏批次", "恢复批次", "修正原文", "修改历史消息", "调整顺序", "撤销导入", "回滚批次", "rollback", "import receipt", "搬进", "插到", "插入", "旧窗口", "旧聊天", "历史聊天", "import archive")
+private val ARCHIVE_IMPORT_CUES = listOf("导入", "批次结果", "导入回执", "隐藏批次", "恢复批次", "修正原文", "修改历史消息", "调整顺序", "拆分批次", "合并批次", "撤销导入", "回滚批次", "rollback", "import receipt", "搬进", "插到", "插入", "旧窗口", "旧聊天", "历史聊天", "import archive")
 private val SCREEN_TIME_CUES = listOf("屏幕时间", "屏幕使用", "应用使用时长", "亮屏时间", "螢幕時間", "螢幕使用", "screen time")
 private val QUESTIONNAIRE_CUES = listOf("问卷", "問卷", "选择卡", "選擇卡", "选项卡片", "单选题", "多选题", "questionnaire", "poll")
 private val PROJECT_TOOL_CUES = listOf("file", "code", "repo", "project", "文件", "代码", "项目", "仓库")
