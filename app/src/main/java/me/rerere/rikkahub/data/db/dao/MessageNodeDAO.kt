@@ -49,6 +49,9 @@ interface MessageNodeDAO {
     """)
     suspend fun getOlderTimelineNodes(conversationId: String, beforeNodeId: String): List<MessageNodeEntity>
 
+    @Query("SELECT id FROM message_node WHERE id IN (:ids) AND conversation_id != :windowId")
+    suspend fun nodesOutsideWindow(ids: List<String>, windowId: String): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(nodes: List<MessageNodeEntity>)
 

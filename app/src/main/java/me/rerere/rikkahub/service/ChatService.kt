@@ -1952,6 +1952,26 @@ class ChatService(
         me.rerere.rikkahub.data.archive.ArchiveSnapshotStore(java.io.File(context.noBackupFilesDir, "archive-rollback"))
     }
 
+    internal suspend fun relocateArchiveNodes(
+        owner: Uuid, batch: String, destination: String, selected: Set<String>?, undo: String?,
+    ): String {
+        val windows = listOf(batch, destination).map {
+            val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, it))
+            require(receipt.action == "archive_bulk_insert")
+            Uuid.parse(requireNotNull(receipt.targetRef))
+        }.sortedBy { it.toString() }
+        require(windows.first() != windows.last())
+        return sessionManager.withSession(windows.first()) { first ->
+            first.changeUnloadedArchive {
+                sessionManager.withSession(windows.last()) { last ->
+                    last.changeUnloadedArchive {
+                        conversationRepo.relocateArchiveNodes(owner, batch, destination, selected, undo, archiveSnapshots)
+                    }
+                }
+            }
+        }
+    }
+
     internal suspend fun changeArchivePatch(
         owner: Uuid, reference: String, changes: List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>?,
     ): String {

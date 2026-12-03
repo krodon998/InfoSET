@@ -600,6 +600,66 @@ class ConversationRepository(
         operationId.toString()
     }
 
+    internal suspend fun relocateArchiveNodes(
+        owner: Uuid, batch: String, destinationBatch: String, selected: Set<String>?, undo: String?,
+        snapshots: ArchiveSnapshotStore,
+    ): String = database.withTransaction {
+        suspend fun window(reference: String): Conversation {
+            val receipt = requireNotNull(archiveImportReceipt(owner, reference))
+            require(receipt.action == "archive_bulk_insert")
+            return requireNotNull(getConversationById(Uuid.parse(requireNotNull(receipt.targetRef)))).also {
+                require(it.assistantId == owner)
+            }
+        }
+        val source = window(batch)
+        val target = window(destinationBatch)
+        require(source.id != target.id)
+        val operation = java.util.UUID.randomUUID()
+        if (undo == null) {
+            val nodes = source.archiveBatchNodes(batch).filter { node ->
+                selected == null || node.messages.any { it.archiveOrigin?.sourceMessageId in selected }
+            }
+            require(nodes.isNotEmpty() && nodes.all { it.messages.size == 1 && !it.isFavorite })
+            val origins = nodes.map { requireNotNull(it.messages.single().archiveOrigin) }
+            require(selected == null || origins.map { it.sourceMessageId }.toSet() == selected)
+            val sourceIds = origins.mapTo(hashSetOf()) { it.sourceNodeId }
+            require(origins.all { it.sourceParentNodeId == null || it.sourceParentNodeId in sourceIds })
+            requireRollbackReferencesClear(source, nodes)
+            val moved = nodes.mapTo(hashSetOf()) { it.id }
+            check(target.messageNodes.none { it.id in moved })
+            val snapshot = ArchiveRollbackSnapshot(owner, source.id, batch, source.messageNodes.map { it.id },
+                nodes, destinationId = target.id)
+            snapshots.write(operation, snapshot)
+            check(snapshots.read(operation) == snapshot)
+            updateConversation(source.copy(messageNodes = source.messageNodes.filterNot { it.id in moved }))
+            updateConversation(target.copy(messageNodes = target.messageNodes + nodes))
+        } else {
+            require(selected == null)
+            val receipt = requireNotNull(archiveImportReceipt(owner, undo))
+            require(receipt.action == "archive_relocate" && receipt.targetRef == target.id.toString())
+            database.daddyHomeDao().relocationUndo(owner.toString(), DADDY_ACTOR_ID, "undo=$undo")?.let {
+                return@withTransaction it
+            }
+            val snapshot = snapshots.read(java.util.UUID.fromString(undo))
+            require(snapshot.destinationId == target.id && snapshot.batchId == batch)
+            val moved = snapshot.removed.mapTo(hashSetOf()) { it.id }
+            val live = target.messageNodes.filter { it.id in moved }
+            check(live == snapshot.removed) { "Relocated messages changed" }
+            requireRollbackReferencesClear(target, live)
+            val restored = snapshot.restore(source)
+            updateConversation(target.copy(messageNodes = target.messageNodes.filterNot { it.id in moved }))
+            updateConversation(restored)
+        }
+        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operation.toString(), actorId = DADDY_ACTOR_ID,
+            action = if (undo == null) "archive_relocate" else "archive_undo_relocation",
+            capability = DaddyCapability.ARCHIVE_EDIT_VERSIONED.name, executionSource = "CHAT_TOOL",
+            sourceRef = owner.toString(), targetRef = target.id.toString(), result = "SUCCEEDED",
+            detail = if (undo == null) "sourceBatch=$batch destinationBatch=$destinationBatch" else "undo=$undo", occurredAt = System.currentTimeMillis(),
+        ))
+        operation.toString()
+    }
+
     private suspend fun requireRollbackReferencesClear(window: Conversation, owned: List<MessageNode>) {
         if (owned.isEmpty()) return
         val ids = owned.flatMap { node -> node.messages.map { it.id } }.toSet()
@@ -638,9 +698,12 @@ class ConversationRepository(
             val existing = getConversationById(window.id)
             check(existing == null || existing.assistantId == window.assistantId)
             val known = existing?.messageNodes.orEmpty().mapTo(hashSetOf()) { it.id }
-            val additions = window.messageNodes.filterNot { it.id in known }
+            val relocated = window.messageNodes.map { it.id.toString() }.chunked(400).flatMap {
+                messageNodeDAO.nodesOutsideWindow(it, window.id.toString())
+            }.toHashSet()
+            val additions = window.messageNodes.filterNot { it.id in known || it.id.toString() in relocated }
             val merged = when {
-                existing == null -> mergeArchiveImport(listOf(window))
+                existing == null -> mergeArchiveImport(listOf(window.copy(messageNodes = additions)))
                 additions.isEmpty() -> ArchiveImportMergeResult(0, 0, 0)
                 else -> {
                     val combined = (existing.messageNodes + additions).sortedWith(

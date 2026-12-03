@@ -19,6 +19,7 @@ internal data class ArchiveRollbackSnapshot(
     val removed: List<MessageNode>,
     val patchedLayout: List<Uuid>? = null,
     val patchedBaseline: ArchiveBatchBaseline? = null,
+    val destinationId: Uuid? = null,
 ) {
     fun restore(current: Conversation): Conversation {
         check(current.assistantId == owner && current.id == conversationId)

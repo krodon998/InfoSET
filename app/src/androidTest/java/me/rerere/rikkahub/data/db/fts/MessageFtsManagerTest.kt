@@ -416,6 +416,39 @@ class MessageFtsManagerTest {
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
     }
 
+    @Test
+    fun moveSelectedArchiveNodesPreservesSearchAndReplayAcrossRestart() = runBlocking {
+        val owner = Uuid.random()
+        val rows = listOf(
+            ArchiveInputMessage(1, "user", "quartzmove", sourceMessageId = "move"),
+            ArchiveInputMessage(2, "user", "quartzkeep", sourceMessageId = "keep"),
+        )
+        val source = archiveInputWindow(owner, "fixture", "one", "One", rows, "first", 1)
+        val destination = archiveInputWindow(owner, "fixture", "two", "Two",
+            listOf(ArchiveInputMessage(1, "user", "original")), "second", 1)
+        repository.appendArchiveToolBatch(source, "first", 1)
+        repository.appendArchiveToolBatch(destination, "second", 1)
+        val store = ArchiveSnapshotStore(File(directory, "snapshots"))
+        val before = requireNotNull(repository.getConversationById(source.id)).messageNodes
+        val destinationBefore = requireNotNull(repository.getConversationById(destination.id)).messageNodes
+        assertTrue(runCatching {
+            repository.relocateArchiveNodes(owner, "first", "second", setOf("move", "missing"), null, store)
+        }.isFailure)
+        val op = repository.relocateArchiveNodes(owner, "first", "second", setOf("move"), null, store)
+        assertEquals(destination.id.toString(), repository.searchMessages("quartzmove").single().conversationId)
+        assertEquals(source.id.toString(), repository.searchMessages("quartzkeep").single().conversationId)
+        val retry = archiveInputWindow(owner, "fixture", "one", "One", rows, "retry", 2)
+        assertEquals(0, repository.appendArchiveToolBatch(retry, "retry", 2).newMessages)
+        database.close()
+        open()
+        val undo = repository.relocateArchiveNodes(owner, "first", "second", null, op, store)
+        assertEquals(undo, repository.relocateArchiveNodes(owner, "first", "second", null, op, store))
+        assertEquals(before, repository.getConversationById(source.id)?.messageNodes)
+        assertEquals(destinationBefore, repository.getConversationById(destination.id)?.messageNodes)
+        assertEquals(source.id.toString(), repository.searchMessages("quartzmove").single().conversationId)
+        assertRowidTableMatches()
+    }
+
     @Test(timeout = 120_000)
     fun chatArchiveToolEnforcesGrantsAndReportsThousandRowsOnReplay() = runBlocking {
         val assistant = Assistant(id = assistantId)

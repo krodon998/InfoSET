@@ -94,11 +94,11 @@ internal fun archiveImportReceiptTool(
                     put("rollbackInputState", archive.inspectArchiveRollback(assistant.id, id))
                 }
                 put("action", receipt.action)
-                if (receipt.action in setOf("archive_rebuild_search", "archive_bulk_insert", "archive_bulk_patch", "archive_undo_patch")) put("conversationId", receipt.targetRef)
+                if (receipt.action in setOf("archive_relocate", "archive_undo_relocation", "archive_rebuild_search", "archive_bulk_insert", "archive_bulk_patch", "archive_undo_patch")) put("conversationId", receipt.targetRef)
                 else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || it.startsWith("group=")) "detail" else "counts", it) }
+                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || receipt.action == "archive_undo_relocation" || it.startsWith("sourceBatch=") || it.startsWith("group=")) "detail" else "counts", it) }
             }
         }.toString()))
     } },
@@ -190,6 +190,33 @@ internal fun archiveRebuildSearchTool(
         home.requireCapability(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
         val batch = args.jsonObject.getValue("operationId").jsonPrimitive.content
         val operation = archive.rebuildArchiveSearch(assistant.id, batch)
+        listOf(UIMessagePart.Text(buildJsonObject { put("operationId", operation) }.toString()))
+    } },
+)
+
+internal fun archiveRelocateTool(assistant: Assistant, home: DaddyHomeRepository,
+                                chat: Lazy<me.rerere.rikkahub.service.ChatService>) = Tool(
+    name = "archive_relocate",
+    description = "Move all or selected imported messages between two closed archive windows belonging to this assistant. Use their import receipts. To undo, supply the same receipts and undoOperationId.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            for (key in listOf("sourceBatch", "destinationBatch", "undoOperationId"))
+                put(key, buildJsonObject { put("type", "string") })
+            put("sourceMessageIds", buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject { put("type", "string") })
+            })
+        }, required = listOf("sourceBatch", "destinationBatch"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_READ)
+        home.requireCapability(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
+        val obj = args.jsonObject
+        val operation = chat.value.relocateArchiveNodes(assistant.id, obj.getValue("sourceBatch").jsonPrimitive.content,
+            obj.getValue("destinationBatch").jsonPrimitive.content,
+            obj["sourceMessageIds"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet(),
+            obj["undoOperationId"]?.jsonPrimitive?.content)
         listOf(UIMessagePart.Text(buildJsonObject { put("operationId", operation) }.toString()))
     } },
 )

@@ -47,12 +47,16 @@ interface DaddyHomeDAO {
         revokedBy: String,
     ): Int
 
+    @Query("SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
+        "AND action = 'archive_undo_relocation' AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1")
+    suspend fun relocationUndo(owner: String, actor: String, reference: String): String?
+
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +
-            "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action IN ('archive_bulk_insert', 'archive_rebuild_search', 'archive_batch_hide', 'archive_batch_restore', 'archive_bulk_patch', 'archive_undo_patch', 'archive_rollback', 'archive_undo_rollback')"
+            "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action IN ('archive_relocate', 'archive_undo_relocation', 'archive_bulk_insert', 'archive_rebuild_search', 'archive_batch_hide', 'archive_batch_restore', 'archive_bulk_patch', 'archive_undo_patch', 'archive_rollback', 'archive_undo_rollback')"
     )
     suspend fun archiveImportReceipt(id: String, actorId: String, owner: String): ActorAuditEventEntity?
 
