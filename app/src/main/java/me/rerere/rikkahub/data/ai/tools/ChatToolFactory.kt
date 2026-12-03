@@ -11,6 +11,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.enabledModelCandidates
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
@@ -75,8 +77,11 @@ class ChatToolFactory(
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val settingsStore: SettingsStore,
+    private val runtimeModels: me.rerere.rikkahub.data.runtime.RuntimeModelExecutor,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
+    private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
+
     suspend fun createTools(
         settings: Settings,
         assistant: Assistant,
@@ -108,6 +113,8 @@ class ChatToolFactory(
         }
         val tools = buildList {
             if (assistant.enableMemory) {
+                add(memoryStageTool(settingsStore, daddyHome))
+                if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant))
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
                 addAll(
                     buildAtomicMemoryTools(

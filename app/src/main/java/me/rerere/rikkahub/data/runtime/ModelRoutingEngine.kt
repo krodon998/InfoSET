@@ -8,6 +8,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
@@ -91,7 +92,7 @@ class ModelRoutingEngine(
         previousTask?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
         settingsStore.awaitLoaded()
         val settings = settingsStore.settingsFlow.value
-        val explicitPool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
+        val explicitPool = settings.effectiveModelPool(operation)
         val now = System.currentTimeMillis()
         val candidates = buildList {
             addAll(settings.resolveModelCandidates(operation).map { it.ref })
@@ -109,6 +110,7 @@ class ModelRoutingEngine(
                 policyVersion = settings.modelRoutingPolicy.version,
                 candidatePoolVersion = explicitPool?.version ?: 0L,
                 candidates = candidates,
+                priority = explicitPool?.priority.orEmpty().filter { it in candidates },
                 createdAt = now,
                 preferredCandidate = preferredCandidate?.takeIf { it in candidates },
                 requiredAbilities = requiredAbilities.toList(),
@@ -214,6 +216,8 @@ class ModelRoutingEngine(
         val preferred = initial.routingSnapshot.preferredCandidate
         val ranked = ready.sortedWith(
             compareBy<Triple<ModelCandidateRef, me.rerere.ai.provider.ProviderSetting, Model>> {
+                initial.routingSnapshot.priority.indexOf(it.first).let { index -> if (index < 0) Int.MAX_VALUE else index }
+            }.thenBy {
                 if (it.first == preferred) 0 else 1
             }.thenBy {
                 metrics[it.first.providerId.toString() to it.first.modelId.toString()]
