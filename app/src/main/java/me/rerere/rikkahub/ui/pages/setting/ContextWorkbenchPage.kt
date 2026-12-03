@@ -230,7 +230,14 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
 
     selectedSlotId?.let { id ->
         val slot = draft.slots.find { it.id == id }
-        if (slot != null) {
+        if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
+            AlertDialog(
+                onDismissRequest = { selectedSlotId = null },
+                title = { Text("本轮用户消息") },
+                text = { Text("每次发送时，叙说会把你刚发的消息以 user 角色放入对话。此项始终启用，最小上下文也会保留。可在回复的消息详情中查看本轮 token 估算。") },
+                confirmButton = { TextButton(onClick = { selectedSlotId = null }) { Text("知道了") } },
+            )
+        } else if (slot != null) {
             ContextSlotEditor(
                 original = slot,
                 actualContent = slot.displayContent(settings),
@@ -304,6 +311,7 @@ private fun ContextSlotCard(
     onEdit: () -> Unit,
     onMove: (Int) -> Unit,
 ) {
+    val currentMessage = slot.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE
     var dragDistance by remember(slot.id) { mutableFloatStateOf(0f) }
     Surface(
         onClick = onEdit,
@@ -334,19 +342,23 @@ private fun ContextSlotCard(
         ) {
             Text(if (slot.locked) "◈" else "↕", style = MaterialTheme.typography.titleMedium)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(slot.name, style = MaterialTheme.typography.titleMedium)
+                Text(if (currentMessage) "本轮用户消息" else slot.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "#${slot.order} · ${slot.insertionPoint.label()} · ${slot.role.name.lowercase()} · ${estimateTokens(displayContent)} token",
+                    if (currentMessage) "user · 发送时计入本轮 token" else "#${slot.order} · ${slot.insertionPoint.label()} · ${slot.role.name.lowercase()} · ${estimateTokens(displayContent)} token",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    if (slot.editable) displayContent.take(120).ifBlank { "正文为空" } else "运行时生成 · 点按查看来源与预算",
+                    if (currentMessage) "来自叙说中本轮发送的内容" else if (slot.editable) displayContent.take(120).ifBlank { "正文为空" } else "运行时生成 · 点按查看来源与预算",
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                 )
             }
-            Switch(checked = slot.enabled || slot.locked, onCheckedChange = onToggle, enabled = !slot.locked)
+            if (currentMessage) {
+                Text("始终启用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            } else {
+                Switch(checked = slot.enabled || slot.locked, onCheckedChange = onToggle, enabled = !slot.locked)
+            }
         }
     }
 }
