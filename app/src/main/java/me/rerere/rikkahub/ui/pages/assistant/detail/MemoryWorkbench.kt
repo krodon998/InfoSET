@@ -53,33 +53,71 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
                     pool?.priority.isNullOrEmpty() -> ordered.joinToString("、") { it.model.displayName } + " · 运行时选择"
                     else -> ordered.mapIndexed { i, c -> (if (i == 0) "首选 " else "备用 ") + c.model.displayName }.joinToString(" · ")
                 }
-                IText(detail, t.bodySmall, color = p.ink2)
+                val source = when (pool?.operation) {
+                    stage -> "步骤池"
+                    ModelOperation.MEMORY -> "共用记忆池"
+                    else -> if (stage == ModelOperation.MEMORY_EMBED) "向量模型" else "默认配置"
+                }
+                IText("$source · $detail", t.bodySmall, color = p.ink2)
             }
         }
         HorizontalDivider(color = p.lineFaint)
-        IText("GitHub 长期账本", t.section)
-        IText("空闲时写入 Aire-memory 绑定目录下的 InfoSET/忆脉/$library", t.bodySmall)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IText("空闲同步", t.title, Modifier.weight(1f))
-            Switch(checked = sync.enabled, enabled = sync.categories.isNotEmpty() || sync.enabled,
-                onCheckedChange = { enabled -> change { it.copy(enabled = enabled) } })
+        var syncExpanded by androidx.compose.runtime.saveable.rememberSaveable(library) { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { syncExpanded = !syncExpanded }.heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IText("GitHub 多端同步", t.title, Modifier.weight(1f))
+            IText(if (syncExpanded) "收起" else if (sync.enabled) "已开启 ›" else "未开启 ›", t.label)
         }
-        (sync.categories + MemorySyncCategory.entries).distinct().forEach { category ->
-            val selected = category in sync.categories
-            Row(Modifier.fillMaxWidth().toggleable(value = selected, role = Role.Checkbox) { checked ->
-                change { current ->
-                    val next = if (checked) (current.categories + category).distinct() else current.categories - category
-                    current.copy(categories = next, enabled = current.enabled && next.isNotEmpty())
+        if (syncExpanded) {
+            val home = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.DaddyHomeRepository>()
+            val bindings by remember(home) { home.observeRepositoryBindings() }.collectAsState(initial = emptyList())
+            var pickRepository by remember { mutableStateOf(false) }
+            val chosen = bindings.find { it.id == sync.bindingId }
+            Box {
+                TextButton(onClick = { pickRepository = true }) {
+                    Text(chosen?.let { "${it.owner}/${it.repository}" } ?: if (sync.bindingId == null) "默认仓库 · Aire-memory" else "重新选择仓库")
                 }
-            }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = selected, onCheckedChange = null)
-                IText(category.label, t.body, Modifier.weight(1f).padding(start = 10.dp))
-                if (selected) IText("优先级 ${sync.categories.indexOf(category) + 1}", t.label)
+                DropdownMenu(expanded = pickRepository, onDismissRequest = { pickRepository = false }) {
+                    DropdownMenuItem(text = { Text("默认仓库 · Aire-memory") }, onClick = {
+                        change { it.copy(bindingId = null) }; pickRepository = false
+                    })
+                    bindings.forEach { binding ->
+                        DropdownMenuItem(text = { Text("${binding.owner}/${binding.repository}") }, onClick = {
+                            change { it.copy(bindingId = binding.id) }; pickRepository = false
+                        })
+                    }
+                }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            HourChoice("开始", sync.startHour) { hour -> change { it.copy(startHour = hour) } }
-            HourChoice("结束", sync.endHour) { hour -> change { it.copy(endHour = hour) } }
+            var directory by remember(library, sync.directory) { mutableStateOf(sync.directory.orEmpty()) }
+            val validDirectory = runCatching { syncDirectory(directory) }
+            OutlinedTextField(value = directory, onValueChange = { directory = it }, singleLine = true,
+                label = { Text("同步目录") }, placeholder = { Text(sync.copy(directory = null).root(library)) },
+                isError = validDirectory.isFailure, modifier = Modifier.fillMaxWidth())
+            if (directory != sync.directory.orEmpty()) TextButton(enabled = validDirectory.isSuccess,
+                onClick = { change { it.copy(directory = validDirectory.getOrThrow()) }; directory = validDirectory.getOrNull().orEmpty() }) { Text("保存目录") }
+            IText("空闲时上传和下载所选类别。两端同时修改的文件会保留，供核对。", t.bodySmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IText("空闲同步", t.title, Modifier.weight(1f))
+                Switch(checked = sync.enabled, enabled = sync.categories.isNotEmpty() || sync.enabled,
+                    onCheckedChange = { enabled -> change { it.copy(enabled = enabled) } })
+            }
+            (sync.categories + MemorySyncCategory.entries).distinct().forEach { category ->
+                val selected = category in sync.categories
+                Row(Modifier.fillMaxWidth().toggleable(value = selected, role = Role.Checkbox) { checked ->
+                    change { current ->
+                        val next = if (checked) (current.categories + category).distinct() else current.categories - category
+                        current.copy(categories = next, enabled = current.enabled && next.isNotEmpty())
+                    }
+                }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = selected, onCheckedChange = null)
+                    IText(category.label, t.body, Modifier.weight(1f).padding(start = 10.dp))
+                    if (selected) IText("优先级 ${sync.categories.indexOf(category) + 1}", t.label)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                HourChoice("开始", sync.startHour) { hour -> change { it.copy(startHour = hour) } }
+                HourChoice("结束", sync.endHour) { hour -> change { it.copy(endHour = hour) } }
+            }
         }
         status?.let { IText(it, t.bodySmall) }
     }

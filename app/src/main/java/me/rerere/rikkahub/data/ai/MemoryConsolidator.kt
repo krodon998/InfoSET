@@ -37,6 +37,7 @@ import me.rerere.rikkahub.data.ai.tools.dialogueMessages
 import me.rerere.rikkahub.data.ai.tools.memoryAtomWriteId
 import me.rerere.rikkahub.data.ai.tools.memoryWritePath
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -216,12 +217,6 @@ class MemoryConsolidator(
             memoryId = memoryId,
             chatSourcesByMessageId = chatSourcesByMessageId,
         ) +
-            buildMemoryGalaxyTools(
-                assistant = assistants.first(),
-                repository = memoryGalaxyRepository,
-                atoms = atomicMemoryRepository,
-                allowStructureChanges = false,
-            ) +
             buildMemoryTools(memoryRepository, memoryId)
                 .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
             createMemoryConversationTools(conversationRepo, assistantIds)
@@ -254,7 +249,7 @@ class MemoryConsolidator(
                     stepKey = "model:0",
                     checkpointRef = taskId,
                     usageTag = usageTag,
-                    preferredCandidate = preferredCandidate,
+                    preferredCandidate = preferredCandidate.takeIf { settings.effectiveModelPool(operation) == null },
                     requiredAbilities = setOf(ModelAbility.TOOL),
                 )
             }
@@ -328,10 +323,10 @@ class MemoryConsolidator(
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
         val organizationTools = buildMemoryTools(memoryRepository, memoryId) +
-            buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, allowStructureChanges = false)
+            buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, organizeOnly = true)
         val organized = groups.flatMapIndexed { index, group ->
             val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
-            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] ${it.statement}" }
+            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}" }
             runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 buildMemoryOrganizationPrompt(fullReview),

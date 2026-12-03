@@ -187,6 +187,7 @@ fun ChatMessage(
     )
     var actionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var previewTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
+    var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var reactionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -256,7 +257,11 @@ fun ChatMessage(
             onReact = { reactionTarget = target },
             onMultiSelect = onShare,
             onTranslate = onTranslate?.let { { showTranslateDialog = true } },
-            onEdit = onEdit,
+            onEdit = {
+                if (!loading && onCorrectText != null && target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
+                    directEditTarget = target
+                } else onEdit()
+            },
             onDelete = onDelete,
             onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
             onDismissRequest = { actionTarget = null },
@@ -273,6 +278,10 @@ fun ChatMessage(
         )
     }
 
+    directEditTarget?.let { target ->
+        ChatMessageCopySheet(message = message, target = target, onCorrectText = onCorrectText,
+            editImmediately = true, onDismissRequest = { directEditTarget = null })
+    }
     previewTarget?.let { target ->
         ChatMessageCopySheet(
             message = message,

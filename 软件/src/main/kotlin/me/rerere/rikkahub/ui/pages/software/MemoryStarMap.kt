@@ -128,33 +128,6 @@ internal fun MemoryStarMap(
         val projected = remember(atoms, galaxies, focused, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
-            } else if (galaxies.isEmpty()) {
-                val ordered = atoms.sortedWith(
-                    compareBy<MemoryAtom> { memoryVisualTime(it) }
-                        .thenBy { it.id }
-                )
-                val firstTime = ordered.firstOrNull()?.let(::memoryVisualTime) ?: 0L
-                val lastTime = ordered.lastOrNull()?.let(::memoryVisualTime) ?: firstTime
-                val coreId = ordered.firstOrNull()?.id
-                ordered.mapIndexed { index, atom ->
-                    projectMemoryAtom(
-                        atom = atom,
-                        index = index,
-                        count = ordered.size,
-                        firstTime = firstTime,
-                        lastTime = lastTime,
-                        coreId = coreId,
-                        origin = GalaxyWorldPoint(0f, 0f, 0f),
-                        localScale = 1f,
-                        galaxyId = null,
-                        colorKey = null,
-                        width = widthPx.toFloat(),
-                        height = heightPx.toFloat(),
-                        yaw = yaw,
-                        pitch = pitch,
-                        zoom = zoom,
-                    )
-                }.sortedBy { it.depth }
             } else {
                 val atomsById = atoms.associateBy { it.id }
                 val assignedIds = galaxies.flatMapTo(hashSetOf()) { it.atomIds }
@@ -378,9 +351,6 @@ internal fun MemoryStarMap(
                             drawPath(path, tint.copy(alpha = .12f), style = Stroke(.7.dp.toPx()))
                         }
                     }
-                    if (galaxies.isEmpty() && atoms.isNotEmpty()) {
-                        drawArms(GalaxyWorldPoint(0f, 0f, 0f), 1f, p.accent)
-                    }
                     galaxies.forEachIndexed { index, galaxy ->
                         drawArms(galaxyWorldCenter(galaxy.id, index, galaxies.size),
                             galaxyLocalScale(galaxies.size), galaxyColor(galaxy.colorKey, galaxy.id))
@@ -464,6 +434,9 @@ internal fun MemoryStarMap(
                         }
                     }
                 }
+                if (galaxies.isEmpty() && atoms.isNotEmpty() && selected == null) {
+                    IText("游离星 · ${atoms.size}", t.label, Modifier.align(Alignment.BottomStart).padding(16.dp))
+                }
                 if (galaxies.isNotEmpty() && selected == null) {
                     Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState())
                         .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -471,6 +444,7 @@ internal fun MemoryStarMap(
                             QuietAction("全部星系", { changeGalaxy(null) })
                             IText(focused.name, t.label, Modifier.align(Alignment.CenterVertically))
                         } else {
+                            IText("星系总览 · ${galaxies.size}", t.label, Modifier.align(Alignment.CenterVertically))
                             galaxies.forEach { galaxy ->
                                 QuietAction(galaxy.name, { changeGalaxy(galaxy.id) },
                                     modifier = Modifier.background(p.sheet, RoundedCornerShape(14.dp)),

@@ -435,6 +435,23 @@ private fun ChatPageContent(
         listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
     }?.takeIf { it.isNotBlank() }
     val aireMoment = aireMomentEvent?.value?.takeIf { it.isNotBlank() }
+    var editTarget by remember(conversation.id) { mutableStateOf<UIMessage?>(null) }
+    editTarget?.let { target ->
+        val editor = remember(target) { ChatInputState().apply { editingMessage = target.id; setContents(target.parts) } }
+        me.rerere.rikkahub.ui.components.message.MessageEditorPage(
+            value = editor.textContent.text.toString(), onChange = editor::setMessageText, onClose = { editTarget = null },
+            canSave = !editor.isEmpty(),
+            onSave = { vm.handleMessageEdit(editor.getContents(), target.id); editTarget = null },
+            onFork = {
+                val parts = editor.getContents()
+                scope.launch {
+                    val fork = vm.forkEditedMessage(target.id, parts)
+                    editTarget = null
+                    navigateToChatPage(navController, chatId = fork.id)
+                }
+            },
+        )
+    }
     var lifecycleTarget by remember { mutableStateOf<UIMessage?>(null) }
     var permanentDeleteTarget by remember { mutableStateOf<UIMessage?>(null) }
 
@@ -651,10 +668,7 @@ private fun ChatPageContent(
                         vm.regenerateAtMessage(it)
                     },
                     onCorrectText = vm::correctTextPart,
-                    onEdit = {
-                        inputState.editingMessage = it.id
-                        inputState.setContents(it.parts)
-                    },
+                    onEdit = { editTarget = it },
                 onForkMessage = { message, throughPartId ->
                     scope.launch {
                         val fork = vm.forkMessage(message = message, throughPartId = throughPartId)

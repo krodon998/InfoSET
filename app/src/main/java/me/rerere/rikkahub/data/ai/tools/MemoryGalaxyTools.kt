@@ -26,26 +26,26 @@ fun buildMemoryGalaxyTools(
     assistant: Assistant,
     repository: MemoryGalaxyRepository,
     atoms: AtomicMemoryRepository,
-    allowStructureChanges: Boolean = true,
+    organizeOnly: Boolean = false,
 ): List<Tool> = listOf(
     Tool(
         name = MemoryGalaxyToolNames.MANAGE,
-        description = if (allowStructureChanges) {
+        description = if (!organizeOnly) {
             """
                 Manage real InfoSET memory galaxies for your own current memory library.
                 Galaxies classify MemoryAtoms without changing atom text. Actions: list, create, update, delete.
                 Deleting a galaxy only removes its memberships; the MemoryAtoms remain intact.
             """.trimIndent().replace("\n", " ")
         } else {
-            "List existing InfoSET memory galaxies. Background consolidation may inspect structure but cannot create, rename, or delete galaxies."
+            "List existing galaxies or create one for a durable theme in the current memory library."
         },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
                     put(
                         "action",
-                        if (allowStructureChanges) enumSchema("list", "create", "update", "delete")
-                        else enumSchema("list")
+                        if (!organizeOnly) enumSchema("list", "create", "update", "delete")
+                        else enumSchema("list", "create")
                     )
                     put("galaxy_id", stringSchema("Existing galaxy id for update/delete."))
                     put("name", stringSchema("Galaxy display name."))
@@ -83,10 +83,11 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "create" -> {
-                    check(allowStructureChanges) { "background memory organization cannot create galaxies" }
-                    val galaxy = repository.create(
+                    val name = obj.string("name").trim()
+                    val existing = repository.observe(memoryId).first().firstOrNull { it.name.equals(name, ignoreCase = true) }
+                    val galaxy = existing ?: repository.create(
                         memoryId = memoryId,
-                        name = obj.string("name"),
+                        name = name,
                         description = obj.optionalString("description"),
                         colorKey = obj.optionalString("color_key"),
                         actorId = actorId,
@@ -95,7 +96,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "update" -> {
-                    check(allowStructureChanges) { "background memory organization cannot update galaxies" }
+                    check(!organizeOnly) { "background memory organization cannot update galaxies" }
                     val galaxyId = obj.string("galaxy_id")
                     val existing = repository.observe(memoryId).first().firstOrNull { it.id == galaxyId }
                         ?: error("galaxy is not in your current memory library")
@@ -109,7 +110,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "delete" -> {
-                    check(allowStructureChanges) { "background memory organization cannot delete galaxies" }
+                    check(!organizeOnly) { "background memory organization cannot delete galaxies" }
                     val galaxyId = obj.string("galaxy_id")
                     val existing = repository.observe(memoryId).first().firstOrNull { it.id == galaxyId }
                         ?: error("galaxy is not in your current memory library")
@@ -123,7 +124,7 @@ fun buildMemoryGalaxyTools(
     ),
     Tool(
         name = MemoryGalaxyToolNames.ASSIGN,
-        description = """
+        description = if (organizeOnly) "Add galaxy memberships for a supplied atom. Existing memberships are preserved." else """
             Replace one MemoryAtom's galaxy memberships in your own current memory library.
             One atom may belong to zero, one, or many galaxies. Passing an empty galaxy_ids array
             makes the atom an unassigned/free star. This never edits or deletes the atom itself.
@@ -151,7 +152,9 @@ fun buildMemoryGalaxyTools(
             val allowed = repository.observe(memoryId).first().associateBy { it.id }
             val invalid = requested - allowed.keys
             require(invalid.isEmpty()) { "galaxy_ids contain galaxies outside your current memory library" }
-            repository.setAtomMemberships(
+            if (organizeOnly) {
+                requested.forEach { repository.addAtomToGalaxy(atomId, it, actorId) }
+            } else repository.setAtomMemberships(
                 atomId = atom.id,
                 galaxyIds = requested,
                 actorId = actorId,

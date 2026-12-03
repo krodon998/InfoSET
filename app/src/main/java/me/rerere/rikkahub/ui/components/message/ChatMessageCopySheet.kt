@@ -65,6 +65,7 @@ internal fun ChatMessageCopySheet(
     message: UIMessage,
     target: MessageBubbleTarget = MessageBubbleTarget(),
     onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
+    editImmediately: Boolean = false,
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
@@ -99,9 +100,9 @@ internal fun ChatMessageCopySheet(
         }
     }
     var showDetails by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(false) }
-    var editPart by remember(message.id, target) { mutableStateOf<UIMessagePart.Text?>(null) }
-    var selectedRange by remember(message.id, target) { mutableStateOf(IntRange.EMPTY) }
-    var draft by remember(message.id, target) { mutableStateOf("") }
+    var editPart by remember(message.id, target) { mutableStateOf(part.takeIf { editImmediately && editRange != null }) }
+    var selectedRange by remember(message.id, target) { mutableStateOf(editRange ?: IntRange.EMPTY) }
+    var draft by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(if (editImmediately && editRange != null) part?.text?.substring(editRange).orEmpty() else "") }
     var error by remember(message.id, target) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -110,6 +111,32 @@ internal fun ChatMessageCopySheet(
     val callScroll = rememberScrollState()
     val rawScroll = rememberScrollState()
     val paper = LocalSoftwareSurface.current
+    val expected = editPart
+    if (expected != null && partIndex != null && onCorrectText != null) {
+        fun closeEditor() {
+            if (editImmediately) onDismissRequest() else editPart = null
+        }
+        MessageEditorPage(
+            value = draft, onChange = { draft = it }, onClose = ::closeEditor,
+            canSave = draft.isNotBlank() && draft != expected.text.substring(selectedRange),
+            busy = saving, error = error,
+            onSave = {
+                saving = true
+                scope.launch {
+                    try {
+                        val replacement = expected.text.replaceRange(selectedRange, draft)
+                        if (onCorrectText(message.id, partIndex, expected, replacement)) closeEditor()
+                        else error = "原文已变化，请重新打开编辑"
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = "保存失败，请重试"
+                    } finally { saving = false }
+                }
+            },
+        )
+        return
+    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -179,36 +206,7 @@ internal fun ChatMessageCopySheet(
                         }
                     }
 
-                    val expected = editPart
-                    if (expected != null && partIndex != null && onCorrectText != null) {
-                        OutlinedTextField(
-                            value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(),
-                            label = { Text("编辑原文") }, minLines = 3, enabled = !saving,
-                        )
-                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { editPart = null }, enabled = !saving) { Text(stringResource(R.string.cancel)) }
-                            TextButton(
-                                enabled = !saving && draft.isNotBlank() && draft != expected.text.substring(selectedRange),
-                                onClick = {
-                                    saving = true
-                                    scope.launch {
-                                        try {
-                                            val replacement = expected.text.replaceRange(selectedRange, draft)
-                                            if (onCorrectText(message.id, partIndex, expected, replacement)) editPart = null
-                                            else error = "原文已变化，请取消后重新编辑"
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            error = "保存失败，请重试"
-                                        } finally {
-                                            saving = false
-                                        }
-                                    }
-                                },
-                            ) { Text(stringResource(R.string.chat_page_save)) }
-                        }
-                    } else if (originalText.isBlank()) {
+                    if (originalText.isBlank()) {
                         Text(stringResource(R.string.no_text_content_to_copy), style = MaterialTheme.typography.bodyMedium)
                     } else {
                         SelectionContainer { Text(originalText, style = MaterialTheme.typography.bodyMedium) }

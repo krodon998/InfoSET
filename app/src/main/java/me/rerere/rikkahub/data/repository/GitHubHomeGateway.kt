@@ -5,6 +5,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.common.http.await
@@ -62,6 +65,30 @@ class GitHubHomeGateway(
         return requireNotNull(homeRepository.findRepositoryBinding(account.accountId, "krodon998", "Aire-memory")) {
             "请在星核绑定当前 GitHub 账号的 krodon998/Aire-memory 仓库"
         }
+    }
+
+    suspend fun listSyncFiles(bindingId: String, directory: String, revision: String): Map<String, String> {
+        val binding = requireBinding(bindingId)
+        val path = binding.controlledPath(directory)
+        val capability = DaddyCapability.GITHUB_REPOSITORY_READ
+        suspend fun read(endpoint: String): JsonObject {
+            homeRepository.requireCapability(capability, binding.scope)
+            return auditedRequest("GITHUB_DIRECTORY_READ", capability, binding, "GET",
+                "${apiUrl(binding)}/git/$endpoint", targetSuffix = path) { JsonInstant.parseToJsonElement(it).jsonObject }
+        }
+        var sha = read("commits/${encode(revision)}").getValue("tree").jsonObject.getValue("sha").jsonPrimitive.content
+        suspend fun tree(recursive: Boolean): List<JsonObject> {
+            val result = read("trees/${encode(sha)}" + if (recursive) "?recursive=1" else "")
+            check(result["truncated"]?.jsonPrimitive?.booleanOrNull != true) { "同步目录过大，GitHub 未返回完整文件列表" }
+            return result.getValue("tree").jsonArray.map { it.jsonObject }
+        }
+        for (segment in path.split('/')) {
+            val row = tree(false).firstOrNull { it.getValue("path").jsonPrimitive.content == segment } ?: return emptyMap()
+            check(row.getValue("type").jsonPrimitive.content == "tree") { "同步目录被文件占用" }
+            sha = row.getValue("sha").jsonPrimitive.content
+        }
+        return tree(true).filter { it.getValue("mode").jsonPrimitive.content in setOf("100644", "100755") }
+            .associate { it.getValue("path").jsonPrimitive.content to it.getValue("sha").jsonPrimitive.content }
     }
 
     suspend fun resolveRevision(bindingId: String, branch: String): String {

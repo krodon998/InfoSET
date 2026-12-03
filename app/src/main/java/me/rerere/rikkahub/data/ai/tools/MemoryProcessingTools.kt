@@ -31,18 +31,36 @@ internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<Strin
 
 internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(
     name = "memory_stage_models",
-    description = "List authorized memory stage pools, or rank all candidates in one explicitly configured stage. First is preferred; the rest are fallbacks.",
+    description = "Inspect and rank memory stage model pools. Read or update GitHub multi-device sync destination, idle hours, enablement and order within the selected categories.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("sync_directory", buildJsonObject { put("type", "string"); put("description", "Sync folder relative to the authorized repository prefix. Empty restores the default.") })
+        put("sync_binding", buildJsonObject { put("type", "string"); put("description", "Existing repository binding ID. Empty restores Aire-memory.") })
+        put("sync_enabled", buildJsonObject { put("type", "boolean") })
+        for (key in listOf("sync_start_hour", "sync_end_hour")) put(key, buildJsonObject {
+            put("type", "integer"); put("minimum", 0); put("maximum", 23)
+        })
         put("sync_order", buildJsonObject { put("type", "array"); put("description", "Rank already selected GitHub sync categories only."); put("items", buildJsonObject { put("type", "string") }) })
         put("stage", buildJsonObject { put("type", "string"); put("enum", buildJsonArray { memoryStages.forEach { add(it.name) } }) })
         put("priority", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
     }, required = emptyList()) },
     execute = { args ->
         val obj = args.jsonObject
-        obj["sync_order"]?.jsonArray?.let { array ->
+        if (obj.keys.any { it.startsWith("sync_") }) {
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
-            val order = array.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
-            store.update { s -> s.updateMemorySync(library) { it.ranked(order) } }
+            val binding = obj["sync_binding"]?.jsonPrimitive?.content?.ifBlank { null }
+            if (binding != null) require(home.observeRepositoryBindings().first().any { it.id == binding })
+            store.update { s -> s.updateMemorySync(library) { current ->
+                val order = obj["sync_order"]?.jsonArray?.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
+                val next = (order?.let(current::ranked) ?: current).copy(
+                    bindingId = if ("sync_binding" in obj) binding else current.bindingId,
+                    directory = if ("sync_directory" in obj) syncDirectory(obj.getValue("sync_directory").jsonPrimitive.content) else current.directory,
+                    startHour = obj["sync_start_hour"]?.jsonPrimitive?.int ?: current.startHour,
+                    endHour = obj["sync_end_hour"]?.jsonPrimitive?.int ?: current.endHour,
+                    enabled = obj["sync_enabled"]?.jsonPrimitive?.boolean ?: current.enabled,
+                )
+                require(next.startHour in 0..23 && next.endHour in 0..23 && (!next.enabled || next.categories.isNotEmpty()))
+                next
+            } }
         }
         obj["priority"]?.jsonArray?.let { list ->
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
@@ -51,6 +69,14 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
         }
         val settings = store.awaitLoaded()
         listOf(UIMessagePart.Text(buildJsonObject {
+            val sync = settings.memorySync[library] ?: MemorySyncPolicy()
+            put("bound_repositories", buildJsonArray {
+                home.observeRepositoryBindings().first().forEach { binding -> add(buildJsonObject {
+                    put("id", binding.id); put("repository", "${binding.owner}/${binding.repository}")
+                }) }
+            })
+            put("sync_directory", sync.root(library)); put("sync_binding", sync.bindingId)
+            put("sync_enabled", sync.enabled); put("sync_start_hour", sync.startHour); put("sync_end_hour", sync.endHour)
             put("sync_order", buildJsonArray { settings.memorySync[library]?.categories.orEmpty().forEach { add(it.name) } })
             memoryStages.forEach { stage -> put(stage.name, buildJsonArray {
                 val pool = settings.effectiveModelPool(stage)

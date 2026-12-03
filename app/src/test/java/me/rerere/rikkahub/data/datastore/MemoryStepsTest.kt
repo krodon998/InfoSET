@@ -3,9 +3,9 @@ package me.rerere.rikkahub.data.datastore
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.ai.tools.cosine
 import me.rerere.rikkahub.data.ai.tools.rankMemoryStage
-import me.rerere.rikkahub.service.MemoryUploadAction
+import me.rerere.rikkahub.service.MemorySyncAction
 import me.rerere.rikkahub.service.gitBlobId
-import me.rerere.rikkahub.service.memoryUploadAction
+import me.rerere.rikkahub.service.memorySyncAction
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,10 +31,13 @@ class MemoryStepsTest {
         assertFalse(rule.copy(enabled = false).permits(23))
         assertThrows(IllegalArgumentException::class.java) { rule.ranked(listOf(MemorySyncCategory.ATOMS)) }
         assertEquals("ce013625030ba8dba906f756967f9e9ca394464a", gitBlobId("hello\n"))
-        assertEquals(MemoryUploadAction.PUSH, memoryUploadAction(null, "A", null))
-        assertEquals(MemoryUploadAction.IDENTICAL, memoryUploadAction(null, "A", "A"))
-        assertEquals(MemoryUploadAction.CONFLICT, memoryUploadAction("A", "B", "C"))
-        assertEquals(MemoryUploadAction.CONFLICT, memoryUploadAction("A", "B", null))
+        assertEquals(MemorySyncAction.PULL, memorySyncAction(null, null, null, "remote"))
+        assertEquals(MemorySyncAction.PULL, memorySyncAction("old", "old", "old", "new"))
+        assertEquals(MemorySyncAction.CONFLICT, memorySyncAction("old", "old", null, "new"))
+        assertEquals(MemorySyncAction.PUSH, memorySyncAction(null, null, "A", null))
+        assertEquals(MemorySyncAction.IDENTICAL, memorySyncAction(null, null, "A", "A"))
+        assertEquals(MemorySyncAction.CONFLICT, memorySyncAction("A", "A", "B", "C"))
+        assertEquals(MemorySyncAction.CONFLICT, memorySyncAction("A", "A", "B", null))
     }
 
     @Test fun vectorRankingChecksDimensionsAndZeroNorm() {
