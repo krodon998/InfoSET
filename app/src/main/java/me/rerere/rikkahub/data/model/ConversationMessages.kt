@@ -74,6 +74,7 @@ internal sealed interface ArchiveVisibilityScope {
     data object Batch : ArchiveVisibilityScope
     data object Window : ArchiveVisibilityScope
     data class Group(val name: String) : ArchiveVisibilityScope
+    data class AssistantSource(val name: String) : ArchiveVisibilityScope
     data class Source(val name: String) : ArchiveVisibilityScope
     data class Message(val id: Uuid) : ArchiveVisibilityScope
 }
@@ -87,6 +88,7 @@ internal fun Conversation.setArchiveBatchHidden(
         ArchiveVisibilityScope.Batch -> batchId
         ArchiveVisibilityScope.Window -> "window:$id"
         is ArchiveVisibilityScope.Group -> "group:${scope.name}"
+        is ArchiveVisibilityScope.AssistantSource -> "assistant-source:$assistantId:${scope.name}"
         is ArchiveVisibilityScope.Source -> "source:$id:${scope.name}"
         is ArchiveVisibilityScope.Message -> "message:${scope.id}"
     }
@@ -97,6 +99,7 @@ internal fun Conversation.setArchiveBatchHidden(
                 ArchiveVisibilityScope.Batch -> (origin?.metadata?.get("batch") as? JsonPrimitive)?.content == batchId
                 ArchiveVisibilityScope.Window -> origin != null
                 is ArchiveVisibilityScope.Group -> (origin?.metadata?.get("maintenanceGroup") as? JsonPrimitive)?.content == scope.name
+                is ArchiveVisibilityScope.AssistantSource -> origin?.source == scope.name
                 is ArchiveVisibilityScope.Source -> origin?.source == scope.name
                 is ArchiveVisibilityScope.Message -> message.id == scope.id
             }

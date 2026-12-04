@@ -444,6 +444,24 @@ class MessageFtsManagerTest {
         repository.appendArchiveToolBatch(source, "first", 1)
         repository.appendArchiveToolBatch(destination, "second", 1)
         val store = ArchiveSnapshotStore(File(directory, "snapshots"))
+        val outsider = archiveInputWindow(Uuid.random(), "fixture", "one", "Other assistant",
+            listOf(ArchiveInputMessage(1, "user", "outsider")), "outside", 1)
+        repository.appendArchiveToolBatch(outsider, "outside", 1)
+        val windows = repository.sourceVisibilityWindows(owner, "fixture", true)
+        assertEquals(setOf(source.id, destination.id), windows)
+        assertTrue(runCatching {
+            repository.changeSourceVisibility(owner, "fixture", true, setOf(source.id), store)
+        }.isFailure)
+        assertEquals(windows, repository.sourceVisibilityWindows(owner, "fixture", true))
+        val hide = repository.changeSourceVisibility(owner, "fixture", true, windows, store)
+        assertEquals("archive_source_hide", repository.archiveImportReceipt(owner, hide)?.action)
+        database.close()
+        open()
+        assertTrue(repository.sourceVisibilityWindows(owner, "fixture", true).isEmpty())
+        assertEquals(windows, repository.sourceVisibilityWindows(owner, "fixture", false))
+        assertTrue(requireNotNull(repository.getConversationById(outsider.id)).currentMessages.none { it.isHiddenFromTimeline })
+        repository.changeSourceVisibility(owner, "fixture", false, windows, store)
+        assertEquals(windows, repository.sourceVisibilityWindows(owner, "fixture", true))
         val before = requireNotNull(repository.getConversationById(source.id)).messageNodes
         val destinationBefore = requireNotNull(repository.getConversationById(destination.id)).messageNodes
         assertTrue(runCatching {

@@ -1960,16 +1960,10 @@ class ChatService(
             val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, it))
             require(receipt.action == "archive_bulk_insert")
             Uuid.parse(requireNotNull(receipt.targetRef))
-        }.sortedBy { it.toString() }
-        require(windows.first() != windows.last())
-        return sessionManager.withSession(windows.first()) { first ->
-            first.changeUnloadedArchive {
-                sessionManager.withSession(windows.last()) { last ->
-                    last.changeUnloadedArchive {
-                        conversationRepo.relocateArchiveNodes(owner, batch, destination, selected, undo, archiveSnapshots)
-                    }
-                }
-            }
+        }.toSet()
+        require(windows.size == 2)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.relocateArchiveNodes(owner, batch, destination, selected, undo, archiveSnapshots)
         }
     }
 
@@ -1992,6 +1986,13 @@ class ChatService(
         val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
         return sessionManager.withSession(windowId) { session ->
             session.changeUnloadedArchive { conversationRepo.changeArchiveRollback(owner, batchId, restore, archiveSnapshots) }
+        }
+    }
+
+    internal suspend fun setArchiveSourceHidden(owner: Uuid, source: String, hidden: Boolean): String {
+        val windows = conversationRepo.sourceVisibilityWindows(owner, source, hidden)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.changeSourceVisibility(owner, source, hidden, windows, archiveSnapshots)
         }
     }
 

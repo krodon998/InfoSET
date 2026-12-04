@@ -139,6 +139,7 @@ class ChatToolFactory(
             add(archiveRelocateTool(assistant, daddyHome, lazyChatService))
             add(archiveBulkPatchTool(assistant, daddyHome, lazyChatService))
             add(archiveRollbackTool(assistant, daddyHome, lazyChatService))
+            add(archiveSourceVisibilityTool(assistant, daddyHome, lazyChatService))
             add(archiveBatchVisibilityTool(assistant, daddyHome, lazyChatService))
             add(archiveImportReceiptTool(assistant, conversationRepository, daddyHome))
             add(archiveBulkInsertTool(assistant, settingsStore::awaitLoaded, conversationRepository, daddyHome))

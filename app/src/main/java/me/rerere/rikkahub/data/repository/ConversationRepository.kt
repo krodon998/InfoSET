@@ -37,6 +37,8 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.rikkahub.data.model.BranchJoin
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
+import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.BranchEndpoint
 import me.rerere.rikkahub.data.model.BranchMetadata
@@ -497,6 +499,50 @@ class ConversationRepository(
             baseline.count == 0 -> "NO_ADDITIONS"
             else -> "UNCHANGED"
         }
+    }
+
+    internal suspend fun sourceVisibilityWindows(owner: Uuid, source: String, hidden: Boolean): Set<Uuid> {
+        require(source.isNotBlank())
+        val scope = ArchiveVisibilityScope.AssistantSource(source)
+        return buildSet {
+            for (rawId in conversationDAO.idsForOwner(owner.toString())) {
+                val current = getConversationById(Uuid.parse(rawId)) ?: continue
+                if (current.assistantId == owner && current.setArchiveBatchHidden(source, hidden, scope) !== current)
+                    add(current.id)
+            }
+        }
+    }
+
+    internal suspend fun changeSourceVisibility(
+        owner: Uuid, source: String, hidden: Boolean, locked: Set<Uuid>, snapshots: ArchiveSnapshotStore,
+    ): String = database.withTransaction {
+        val targets = sourceVisibilityWindows(owner, source, hidden)
+        check(locked.containsAll(targets)) { "Archive window set changed. Retry the operation." }
+        val operation = java.util.UUID.randomUUID()
+        val snapshotIds = mutableListOf<String>()
+        for (id in targets) {
+            val current = requireNotNull(getConversationById(id))
+            val updated = current.setArchiveBatchHidden(source, hidden, ArchiveVisibilityScope.AssistantSource(source))
+            val changed = current.messageNodes.filterIndexed { index, node -> node != updated.messageNodes[index] }
+            val snapshotId = java.util.UUID.randomUUID()
+            val changedIds = changed.mapTo(hashSetOf()) { it.id }
+            val layout = current.messageNodes.map { it.id }
+            val snapshot = ArchiveRollbackSnapshot(owner, id, operation.toString(), layout,
+                changed.map { it.copy(isFavorite = false) }, layout,
+                ArchiveBatchBaseline.capture(updated.messageNodes.filter { it.id in changedIds }))
+            snapshots.write(snapshotId, snapshot)
+            check(snapshots.read(snapshotId) == snapshot)
+            snapshotIds.add(snapshotId.toString())
+            updateConversation(updated)
+        }
+        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operation.toString(), actorId = DADDY_ACTOR_ID,
+            action = if (hidden) "archive_source_hide" else "archive_source_restore",
+            capability = DaddyCapability.ARCHIVE_TOMBSTONE.name, executionSource = "CHAT_TOOL",
+            sourceRef = owner.toString(), targetRef = source, result = "SUCCEEDED",
+            detail = "windows=${targets.size} snapshots=${snapshotIds.joinToString(",")}", occurredAt = System.currentTimeMillis(),
+        ))
+        operation.toString()
     }
 
     internal suspend fun rebuildArchiveSearch(owner: Uuid, batch: String): String = database.withTransaction {

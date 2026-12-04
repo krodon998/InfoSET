@@ -96,12 +96,35 @@ internal fun archiveImportReceiptTool(
                 }
                 put("action", receipt.action)
                 if (receipt.action in setOf("archive_relocate", "archive_undo_relocation", "archive_rebuild_search", "archive_bulk_insert", "archive_bulk_patch", "archive_undo_patch")) put("conversationId", receipt.targetRef)
+                else if (receipt.action.startsWith("archive_source_")) put("archiveSource", receipt.targetRef)
                 else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || receipt.action == "archive_undo_relocation" || it.startsWith("sourceBatch=") || receipt.action in setOf("archive_batch_hide", "archive_batch_restore")) "detail" else "counts", it) }
+                receipt.detail?.let { put(if (receipt.action.startsWith("archive_source_") || receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || receipt.action == "archive_undo_relocation" || it.startsWith("sourceBatch=") || receipt.action in setOf("archive_batch_hide", "archive_batch_restore")) "detail" else "counts", it) }
             }
         }.toString()))
+    } },
+)
+
+internal fun archiveSourceVisibilityTool(
+    assistant: Assistant, home: DaddyHomeRepository, chat: Lazy<me.rerere.rikkahub.service.ChatService>,
+) = Tool(
+    name = "archive_source_visibility",
+    description = "Hide archived messages from one exact source across this assistant's windows, or restore messages hidden by this operation type. Affected windows must be closed. Returns a queryable receipt.",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            put("source", buildJsonObject { put("type", "string") })
+            put("hidden", buildJsonObject { put("type", "boolean") })
+        }, required = listOf("source", "hidden"))
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_READ)
+        home.requireCapability(DaddyCapability.ARCHIVE_TOMBSTONE)
+        val source = args.jsonObject.getValue("source").jsonPrimitive.content
+        val hidden = args.jsonObject.getValue("hidden").jsonPrimitive.boolean
+        val operation = chat.value.setArchiveSourceHidden(assistant.id, source, hidden)
+        listOf(UIMessagePart.Text(buildJsonObject { put("operationId", operation) }.toString()))
     } },
 )
 

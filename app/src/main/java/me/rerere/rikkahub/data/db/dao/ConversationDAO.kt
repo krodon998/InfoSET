@@ -88,6 +88,9 @@ interface ConversationDAO {
     @Query("SELECT * FROM conversationentity WHERE id = :id")
     fun getConversationFlowById(id: String): Flow<ConversationEntity?>
 
+    @Query("SELECT id FROM conversationentity WHERE assistant_id = :owner ORDER BY id")
+    suspend fun idsForOwner(owner: String): List<String>
+
     @Query("SELECT id FROM conversationentity")
     suspend fun getAllIds(): List<String>
 
