@@ -256,6 +256,7 @@ class ChatToolFactory(
             }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) },
                 androidContext = context))
             addAll(buildBackupScopeTools(assistant))
+            add(operationAuditTool(assistant.id.toString(), daddyHome))
             add(activityJournalTool(
                 assistant.id,
                 settingsStore,
