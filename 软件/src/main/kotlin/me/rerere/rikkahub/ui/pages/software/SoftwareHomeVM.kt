@@ -42,12 +42,12 @@ class SoftwareHomeVM(
     val editingDraftId = state.getStateFlow<String?>("editingDraftId", null)
     val editingScheduledAt = state.getStateFlow<Long?>("editingScheduledAt", null)
     val taskId = state.getStateFlow<String?>("taskId", null)
-    val objectRefs = state.getStateFlow("objectRefs", emptyList<String>())
+    val objectRefs = state.getStateFlow("objectRefs", arrayListOf<String>())
 
     fun toggleObjectRef(key: String) {
         if (publishing || importingVideo) return
         val current = objectRefs.value
-        state["objectRefs"] = if (key in current) current - key else current + key
+        state["objectRefs"] = ArrayList(if (key in current) current - key else current + key)
     }
 
     fun selectTask(id: String?) {
@@ -141,7 +141,7 @@ class SoftwareHomeVM(
                 state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
                 state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                 state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
-                state["objectRefs"] = objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref }
+                state["objectRefs"] = ArrayList(objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref })
                 state["editingDraftId"] = id
                 state.set<Long?>("editingScheduledAt", null)
             } catch (cancelled: CancellationException) {
@@ -252,7 +252,7 @@ class SoftwareHomeVM(
                 state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
                 state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                 state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
-                state["objectRefs"] = objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref }
+                state["objectRefs"] = ArrayList(objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref })
                 state["editingDraftId"] = id
                 state["editingScheduledAt"] = post.scheduledAt
             } catch (cancelled: CancellationException) {
@@ -345,7 +345,7 @@ class SoftwareHomeVM(
                     state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
                     state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                     state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
-                    state["objectRefs"] = objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref }
+                    state["objectRefs"] = ArrayList(objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref })
                     state["editingDraftId"] = id
                     state.set<Long?>("editingScheduledAt", null)
                 } else if (editingDraftId.value == id) {
@@ -505,7 +505,7 @@ class SoftwareHomeVM(
         state.set<String?>("editingDraftId", null)
         state.set<Long?>("editingScheduledAt", null)
         state.set<String?>("taskId", null)
-        state["objectRefs"] = emptyList<String>()
+        state["objectRefs"] = arrayListOf<String>()
         state.set<String?>("video", null)
         state.set<String?>("photo", null)
         state["draft"] = ""

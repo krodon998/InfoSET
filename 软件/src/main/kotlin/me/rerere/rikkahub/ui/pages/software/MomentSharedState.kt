@@ -363,6 +363,12 @@ private fun SharedStateOverviewDialog(
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        runCatching { repo.snapshot(INFOSET_USER_ACTOR_ID).defaultDurationMs }
+            .getOrNull()
+            ?.let { durationMs = it }
+    }
+
     fun save() {
         if (saving) return
         saving = true

@@ -15,8 +15,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.InfoSetObjectTypes
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectRef
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
@@ -32,7 +34,7 @@ internal const val MOMENT_OBJECT_REF_KIND = "OBJECT_REF"
 
 internal fun parseMomentObjectRef(key: String): ObjectRef? {
     val parts = key.split("/", limit = 3)
-    if (parts.size != 3 || parts.any(String::isBlank)) return null
+    if (parts.size != 3 || parts.any { it.isBlank() }) return null
     return runCatching { ObjectRef(parts[0], parts[1], parts[2]) }.getOrNull()
 }
 
@@ -43,8 +45,23 @@ internal fun MomentObjectReferencePicker(
     toggle: (String) -> Unit,
 ) {
     val repo = koinInject<ObjectReferenceRepository>()
+    val database = koinInject<AppDatabase>()
     val edges by remember(repo) { repo.observeAllEdges() }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val refs = remember(edges) { edges.map { it.sourceRef() }.distinctBy { it.stableKey } }
+    val openedLetters by remember(database) {
+        database.mailboxLetterDao().observeArchived()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val refs = remember(edges, openedLetters) {
+        (
+            edges.map { it.sourceRef() } +
+                openedLetters.map {
+                    ObjectRef(
+                        sourceAppId = InfoSetObjectTypes.MAILBOX_APP,
+                        objectType = InfoSetObjectTypes.MAILBOX_LETTER,
+                        objectId = it.id,
+                    )
+                }
+        ).distinctBy { it.stableKey }
+    }
     var open by rememberSaveable { mutableStateOf(false) }
 
     QuietAction(
