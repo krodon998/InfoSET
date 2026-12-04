@@ -342,7 +342,7 @@ data class DisplaySetting(
     val userAvatar: Avatar = Avatar.Dummy,
     val userNickname: String = "",
     val showUserAvatar: Boolean = true,
-    val showAssistantBubble: Boolean = false,
+    val showAssistantBubble: Boolean = true,
     val splitAssistantBubbleByParagraph: Boolean = false,
     val enableAssistantMessageBreaks: Boolean = true,
     val messageBreakMaxSegments: Int = 3,

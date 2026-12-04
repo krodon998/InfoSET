@@ -110,7 +110,7 @@ fun ChatSettingsPage(assistantId: String) {
                         onClick = { navController.navigate(Screen.WindowPreview(assistant.id.toString())) },
                         leadingContent = { CardGroupIcon(HugeIcons.Folder01) },
                         trailingContent = { TrailingArrow() },
-                        headlineContent = { Text("查看所有窗口") },
+                        headlineContent = { Text("所有窗口") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.Favorite) },

@@ -856,10 +856,11 @@ internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit
  * 消息气泡：大圆角，靠头像一侧的顶角收紧；可点击时按下其余圆角也跟着收紧
  */
 @Composable
-private fun ChatMessageBubble(
+internal fun ChatMessageBubble(
     role: MessageRole,
     forkAnchor: Boolean = false,
     color: Color,
+    showBubble: Boolean = role == MessageRole.USER || forkAnchor || LocalSettings.current.displaySetting.showAssistantBubble,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -876,9 +877,7 @@ private fun ChatMessageBubble(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
-    val user = role == MessageRole.USER
     val corner = lerp(restingBubbleCorner(), if (paper) 6.dp else BubblePressedCorner, pressProgress)
-    val showBubble = user || forkAnchor || LocalSettings.current.displaySetting.showAssistantBubble
     val shape = if (showBubble) chatBubbleShape(role, corner) else RectangleShape
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {

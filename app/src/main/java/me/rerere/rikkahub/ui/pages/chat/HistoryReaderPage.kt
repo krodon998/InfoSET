@@ -2,10 +2,28 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
+import me.rerere.rikkahub.ui.pages.history.HistoryVM
+import org.koin.androidx.compose.koinViewModel
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,7 +34,6 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Search01
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,7 +55,6 @@ import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.data.archive.archiveProvenance
 import me.rerere.rikkahub.data.archive.displayTime
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -53,37 +69,58 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 @Composable
-private fun ReaderBar(title: String, onSearch: (() -> Unit)? = null) {
-    val nav = LocalNavController.current
+private fun ReaderBar(title: String, actions: @Composable () -> Unit = {}) {
     TopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { BackButton() },
-        actions = {
-            if (nav.backStackSnapshot().any { it is Screen.Chat }) {
-                TextButton(onClick = nav::returnToCurrentChat) { Text("回到当前聊天") }
-            }
-            if (onSearch != null) IconButton(onClick = onSearch) {
-                Icon(HugeIcons.Search01, contentDescription = "搜索消息")
-            }
-        },
+        actions = { actions() },
         colors = CustomColors.topBarColors,
     )
 }
 
 @Composable
-fun WindowPreviewPage(assistantId: String) {
+fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     val repository = koinInject<ConversationRepository>()
     val nav = LocalNavController.current
     val windows by remember(assistantId) {
         repository.getConversationsOfAssistant(Uuid.parse(assistantId))
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    Scaffold(topBar = { ReaderBar("查看所有窗口", onSearch = { nav.navigate(Screen.MessageSearch) }) }) { padding ->
+    var selected by rememberSaveable(assistantId) { mutableStateOf(arrayListOf<String>()) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val selecting = selected.isNotEmpty()
+    fun toggle(id: String) {
+        selected = ArrayList(if (id in selected) selected - id else selected + id)
+    }
+    BackHandler(enabled = selecting && !confirmDelete) { selected = arrayListOf() }
+    Scaffold(topBar = {
+        ReaderBar(if (selecting) "已选 ${selected.size}" else "所有窗口") {
+            if (selecting) {
+                TextButton(onClick = { selected = ArrayList(windows.map { it.id.toString() }) }) { Text("全选") }
+                TextButton(onClick = { confirmDelete = true }) { Text("删除") }
+            } else {
+                IconButton(onClick = { nav.navigate(Screen.MessageSearch) }) {
+                    Icon(HugeIcons.Search01, contentDescription = "搜索消息")
+                }
+            }
+        }
+    }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
             if (windows.isEmpty()) item { Text("暂无聊天窗口") }
             items(windows, key = { it.id.toString() }) { window ->
+                val id = window.id.toString()
                 val title = window.title.ifBlank { "未命名窗口" }
-                Surface(onClick = { nav.navigate(Screen.HistoryReader(window.id.toString(), title)) }) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().combinedClickable(
+                        onLongClick = { toggle(id) },
+                        onClick = {
+                            if (selecting) toggle(id) else nav.navigate(Screen.HistoryReader(id, title))
+                        },
+                    ).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (selecting) Checkbox(checked = id in selected, onCheckedChange = null)
+                    Column {
                         Text(title, style = MaterialTheme.typography.titleMedium)
                         if (window.createAt != java.time.Instant.EPOCH) {
                             Text(window.createAt.toLocalDate(), style = MaterialTheme.typography.labelSmall,
@@ -94,6 +131,21 @@ fun WindowPreviewPage(assistantId: String) {
             }
         }
     }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除选中的 ${selected.size} 个窗口？") },
+            text = { Text("这些窗口及其中的聊天记录会一起删除。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteConversations(selected.map { Uuid.parse(it) })
+                    confirmDelete = false
+                    selected = arrayListOf()
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        )
+    }
 }
 
 @Composable
@@ -103,17 +155,32 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
         value = route.nodeId?.let { repository.readerOffset(route.conversationId, it) } ?: 0
     }
     Scaffold(topBar = { ReaderBar(route.title.ifBlank { "聊天记录" }) }) { padding ->
-        val start = offset ?: return@Scaffold
+        val start = offset
+        if (start == null) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            return@Scaffold
+        }
         val rows = remember(route, start) { repository.readerPages(route.conversationId, start) }.collectAsLazyPagingItems()
-        val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
+        val state = rememberLazyListState()
+        var anchored by rememberSaveable(route.conversationId, route.nodeId) { mutableStateOf(false) }
+        LaunchedEffect(rows.itemSnapshotList, route.nodeId) {
+            if (!anchored && route.nodeId != null) {
+                val index = rows.itemSnapshotList.items.indexOfFirst { it.id.toString() == route.nodeId }
+                if (index >= 0) {
+                    state.scrollToItem(index)
+                    anchored = true
+                }
+            }
+        }
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = state) {
+            if (rows.loadState.refresh is LoadState.Loading && rows.itemCount == 0) item {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
             if (rows.loadState.refresh is LoadState.Error) item { TextButton(onClick = rows::retry) { Text("重新加载") } }
             if (rows.loadState.refresh is LoadState.NotLoading && rows.itemCount == 0) item { Text("暂无消息") }
             items(rows.itemCount, key = rows.itemKey { it.id.toString() }) { index ->
                 val node = rows[index]
-                if (node == null) {
-                    Spacer(Modifier.height(64.dp))
-                } else {
+                if (node != null) {
                     val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
                     HistoryMessage(target ?: node.currentMessage, focused = target != null, partId = route.partId)
                 }
@@ -127,35 +194,38 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
     if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL || (raw.isHiddenFromTimeline && !focused)) return
     val message = remember(raw) { raw.forOrdinaryChat() }
     val settings = LocalSettings.current
-    val speaker = when (message.role) {
-        MessageRole.USER -> settings.displaySetting.userNickname.ifBlank { "我" }
-        MessageRole.ASSISTANT -> "助手"
-        else -> "系统"
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        color = if (focused) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.medium,
+    val user = raw.role == MessageRole.USER
+    val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("history.message.${raw.id}")
+            .then(if (focused) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier),
+        horizontalAlignment = if (user) Alignment.End else Alignment.Start,
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(listOfNotNull(speaker, raw.archiveOrigin?.frontend).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            message.parts.forEachIndexed { index, part ->
-                val content = when (part) {
-                    is UIMessagePart.Text -> part.text
-                    is UIMessagePart.Image -> "图片"
-                    is UIMessagePart.Video -> "视频"
-                    is UIMessagePart.Audio -> "音频"
-                    is UIMessagePart.Document -> part.fileName
-                    is UIMessagePart.Notice -> part.text
-                    else -> return@forEachIndexed
+        ChatMessageBubble(
+            role = raw.role, showBubble = true,
+            color = fill.copy(alpha = settings.displaySetting.bubbleOpacity),
+            modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * .84f).dp),
+        ) {
+            Column {
+                message.parts.forEachIndexed { index, part ->
+                    val content = when (part) {
+                        is UIMessagePart.Text -> part.text
+                        is UIMessagePart.Image -> "图片"
+                        is UIMessagePart.Video -> "视频"
+                        is UIMessagePart.Audio -> "音频"
+                        is UIMessagePart.Document -> part.fileName
+                        is UIMessagePart.Notice -> part.text
+                        else -> return@forEachIndexed
+                    }
+                    val color = if (partId != null && message.partIdAt(index).toString() == partId)
+                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    if (part is UIMessagePart.Text) MarkdownBlock(content, style = MaterialTheme.typography.bodyMedium.copy(color = color))
+                    else Text(content, color = color)
                 }
-                val color = if (partId != null && message.partIdAt(index).toString() == partId)
-                    MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                if (part is UIMessagePart.Text) MarkdownBlock(content, style = MaterialTheme.typography.bodyMedium.copy(color = color))
-                else Text(content, color = color)
+                Text(raw.archiveProvenance("").displayTime(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f))
             }
-            Text(raw.archiveProvenance("").displayTime(), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

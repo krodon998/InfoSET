@@ -449,7 +449,7 @@ class ConversationRepository(
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
 
     fun readerPages(window: String, offset: Int) = Pager(
-        PagingConfig(pageSize = 32), initialKey = offset,
+        PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false), initialKey = offset,
     ) { messageNodeDAO.readerPages(window) }.flow.map { page ->
         page.map { row -> row.toMessageNode(false) }
     }

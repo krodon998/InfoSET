@@ -344,7 +344,7 @@ class ChatTimelineJourneyTest {
             assertEquals(63, indexForKey(nodes.last().id))
             assertEquals(-1, indexForKey(target.id))
 
-            for (entry in listOf(hasContentDescription("聊天设置"), hasText("查找聊天记录"))) {
+            for (entry in listOf(hasContentDescription("聊天设置"), hasText("所有窗口"), hasContentDescription("搜索消息"))) {
                 awaitNode(entry)
                 compose.onNode(entry).performClick()
             }
@@ -356,7 +356,7 @@ class ChatTimelineJourneyTest {
             awaitNode(hit)
             compose.onNode(hit).performClick()
 
-            val originalInChat = hasText(original) and hasAnyAncestor(hasTestTag("chat.node.${target.id}"))
+            val originalInChat = hasText(original) and hasAnyAncestor(hasTestTag("history.message.${target.messages.last().id}"))
             awaitNode(originalInChat)
             compose.onNode(originalInChat).assertIsDisplayed()
             Log.i("ChatHistory", "Opened the older branch from Archive search outside the initial page")
