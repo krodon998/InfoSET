@@ -203,7 +203,7 @@ class ChatToolFactory(
             add(discoverHistorySources(toList()))
             addAll(questionnaireTools)
             addAll(joinTools)
-            addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))
+            addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository, home = daddyHome))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
             addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
             addAll(buildHabitatMaintenanceTools(crossAppOperationRepository, daddyHome))
