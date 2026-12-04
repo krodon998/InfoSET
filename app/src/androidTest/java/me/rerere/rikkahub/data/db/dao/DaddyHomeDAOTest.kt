@@ -120,6 +120,44 @@ class DaddyHomeDAOTest {
     }
 
     @Test
+    fun assistantCurrentActivityLifecycleIsOwnershipScoped() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+
+        val mine = home.startAssistantActivity(
+            assistantId = "assistant:aire",
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Current task",
+        )
+        assertEquals("RUNNING", mine.result)
+        assertNull(mine.endedAt)
+
+        assertTrue(runCatching {
+            home.finishAssistantActivity(
+                assistantId = "assistant:other",
+                id = mine.id,
+                result = me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED,
+            )
+        }.isFailure)
+
+        val finished = home.finishAssistantActivity(
+            assistantId = "assistant:aire",
+            id = mine.id,
+            result = me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED,
+            waitingDurationMs = 5,
+        )
+        assertEquals("SUCCEEDED", finished.result)
+        assertTrue(finished.endedAt != null)
+        assertTrue(runCatching {
+            home.finishAssistantActivity(
+                assistantId = "assistant:aire",
+                id = mine.id,
+                result = me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED,
+            )
+        }.isFailure)
+    }
+
+    @Test
     fun protectedEntrancesResolveSingleReferenceAndAuditOnlyActions() = runBlocking {
         val home = DaddyHomeRepository(dao)
         home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
