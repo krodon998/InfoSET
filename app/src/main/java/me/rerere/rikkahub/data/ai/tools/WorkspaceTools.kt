@@ -38,7 +38,7 @@ val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_edit_file" to false,
     "workspace_move_file" to true,
     "workspace_delete_file" to true,
-    "workspace_text_batch" to true,
+    "workspace_text_batch" to false,
     "workspace_shell" to true,
 )
 
