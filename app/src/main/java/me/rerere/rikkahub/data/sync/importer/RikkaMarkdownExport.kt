@@ -70,27 +70,36 @@ private fun parseRikkaTool(lines: List<String>, start: Int): ParsedTool? {
                     reasoning += lines[index].removePrefix(">").removePrefix(" ")
                     index++
                 }
-                output += UIMessagePart.Reasoning(reasoning.joinToString("\n"))
+                val archivedAt = kotlin.time.Instant.fromEpochMilliseconds(0)
+                output += UIMessagePart.Reasoning(
+                    reasoning = reasoning.joinToString("\n"),
+                    createdAt = archivedAt,
+                    finishedAt = archivedAt,
+                )
                 continue
             }
 
-            rikkaToolImage.matchEntire(line)?.let { match ->
-                output += UIMessagePart.Image(match.groupValues[1])
+            val image = rikkaToolImage.matchEntire(line)
+            if (image != null) {
+                output += UIMessagePart.Image(image.groupValues[1])
                 index++
                 continue
             }
-            rikkaToolDocument.matchEntire(line)?.let { match ->
-                output += UIMessagePart.Document(url = match.groupValues[2], fileName = match.groupValues[1])
+            val document = rikkaToolDocument.matchEntire(line)
+            if (document != null) {
+                output += UIMessagePart.Document(url = document.groupValues[2], fileName = document.groupValues[1])
                 index++
                 continue
             }
-            rikkaToolVideo.matchEntire(line)?.let { match ->
-                output += UIMessagePart.Video(match.groupValues[1])
+            val video = rikkaToolVideo.matchEntire(line)
+            if (video != null) {
+                output += UIMessagePart.Video(video.groupValues[1])
                 index++
                 continue
             }
-            rikkaToolAudio.matchEntire(line)?.let { match ->
-                output += UIMessagePart.Audio(match.groupValues[1])
+            val audio = rikkaToolAudio.matchEntire(line)
+            if (audio != null) {
+                output += UIMessagePart.Audio(audio.groupValues[1])
                 index++
                 continue
             }
