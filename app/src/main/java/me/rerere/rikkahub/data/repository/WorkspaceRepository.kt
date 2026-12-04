@@ -45,6 +45,13 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlin.uuid.Uuid
 
+data class WorkspaceTextSearchMatch(
+    val path: String,
+    val line: Int?,
+    val text: String?,
+    val pathMatch: Boolean,
+)
+
 class WorkspaceRepository(
     private val dao: WorkspaceDAO,
     private val manager: WorkspaceManager,
@@ -259,6 +266,59 @@ class WorkspaceRepository(
         id: String,
         path: String,
     ): String = readFromBackend(id) { it.readText(path) }
+
+    suspend fun searchFiles(
+        id: String,
+        query: String,
+        path: String = "",
+        limit: Int = 50,
+    ): List<WorkspaceTextSearchMatch> = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val needle = query.trim()
+        require(needle.isNotEmpty()) { "Search query is required" }
+        require(limit in 1..100) { "limit must be between 1 and 100" }
+
+        val pending = ArrayDeque<String>()
+        pending.addLast(path.trim('/'))
+        val results = mutableListOf<WorkspaceTextSearchMatch>()
+        val visited = hashSetOf<String>()
+
+        while (pending.isNotEmpty() && results.size < limit) {
+            val directory = pending.removeFirst()
+            if (!visited.add(directory)) continue
+            val entries = runCatching {
+                backend.listFiles(WorkspaceStorageArea.FILES, directory)
+            }.getOrElse { emptyList() }
+            for (entry in entries) {
+                if (results.size >= limit) break
+                val relative = entry.path.trimStart('/')
+                if (entry.isDirectory) {
+                    pending.addLast(relative)
+                    continue
+                }
+                val pathMatch = relative.contains(needle, ignoreCase = true)
+                if (pathMatch) {
+                    results += WorkspaceTextSearchMatch(relative, null, null, true)
+                    if (results.size >= limit) break
+                }
+                val text = runCatching { backend.readText(relative) }.getOrNull() ?: continue
+                text.lineSequence().forEachIndexed { index, line ->
+                    if (results.size >= limit) return@forEachIndexed
+                    if (line.contains(needle, ignoreCase = true)) {
+                        results += WorkspaceTextSearchMatch(
+                            path = relative,
+                            line = index + 1,
+                            text = line.take(2_000),
+                            pathMatch = pathMatch,
+                        )
+                    }
+                }
+            }
+        }
+        results
+    }
+
 
     suspend fun writeText(
         id: String,
