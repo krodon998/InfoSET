@@ -218,7 +218,7 @@ class ChatToolFactory(
             addAll(questionnaireTools)
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository, home = daddyHome))
-            addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
+            addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository, home = daddyHome))
             add(favoriteTool(
                 assistant.id,
                 favoriteRepository,
