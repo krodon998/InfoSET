@@ -579,6 +579,8 @@ class MessageFtsManagerTest {
         assertEquals("fixture two", requireNotNull(ledger().getFile(library, path)).body.trim())
         database.close()
         open()
+        val revision = buildJsonObject { put("action", "revision"); put("operationId", edit.getValue("operationId")) }
+        assertTrue(runCatching { invoke(revision) }.isFailure)
         val undo = buildJsonObject { put("action", "undo"); put("operationId", edit.getValue("operationId")) }
         val reverted = invoke(undo)
         assertEquals(version, reverted.getValue("version").jsonPrimitive.content)
@@ -588,6 +590,12 @@ class MessageFtsManagerTest {
             assertTrue(runCatching { invoke(read) }.isFailure)
             DaddyHomeRepository(database.daddyHomeDao()).grant(DaddyCapability.MEMORY_READ)
             assertEquals(atom.id, invoke(read).getValue("sourceAtomIds").jsonArray.single().jsonPrimitive.content)
+            val previous = invoke(revision)
+            assertEquals(first.getValue("version"), previous.getValue("version"))
+            assertEquals(first.getValue("updatedAt"), previous.getValue("updatedAt"))
+            assertEquals("fixture one", previous.getValue("body").jsonPrimitive.content.trim())
+            assertEquals(first.getValue("sourceArchiveRefs"), previous.getValue("sourceArchiveRefs"))
+
             suspend fun search(query: String, after: String? = null) = invoke(buildJsonObject {
                 put("action", "search")
                 put("query", query)
@@ -604,6 +612,7 @@ class MessageFtsManagerTest {
             assertTrue(search("unmatched").getValue("segments").jsonArray.isEmpty())
             val removed = invoke(buildJsonObject { put("action", "delete"); put("path", path); put("ifVersion", version) })
             assertEquals(null, ledger().getFile(library, path))
+            assertFalse(invoke(revision).getValue("hasFile").jsonPrimitive.boolean)
             invoke(buildJsonObject { put("action", "undo"); put("operationId", removed.getValue("operationId")) })
             assertEquals("fixture one", invoke(read).getValue("body").jsonPrimitive.content.trim())
         }

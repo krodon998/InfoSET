@@ -12,7 +12,7 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 
 @Serializable
-internal data class SegmentEdit(val library: String, val path: String, val before: String?, val afterVersion: String?)
+internal data class SegmentEdit(val library: String, val path: String, val before: String?, val afterVersion: String?, val beforeUpdatedAt: Long? = null)
 
 internal class MemorySegmentService(
     private val files: MemoryRepository, private val atoms: AtomicMemoryRepository,
@@ -75,6 +75,18 @@ internal class MemorySegmentService(
     }
 
     suspend fun inspect(library: String, reference: String) = audit.segmentReceipt(library, DADDY_ACTOR_ID, reference)
+
+    suspend fun revision(library: String, reference: String): SegmentEdit? = database.withTransaction {
+        val receipt = inspect(library, reference) ?: return@withTransaction null
+        if (receipt.action != "memory_segment_write") return@withTransaction null
+        val path = requireNotNull(receipt.targetRef)
+        if (read(library, path) == null) return@withTransaction null
+        val snapshot = snapshots.read(UUID.fromString(reference))
+        check(snapshot.library == library && snapshot.path == path && snapshot.afterVersion == receipt.detail)
+        val content = snapshot.before ?: return@withTransaction null
+        validateSources(library, content)
+        snapshot
+    }
 
     suspend fun recordRead(library: String, target: String, found: Boolean): String {
         val id = UUID.randomUUID().toString()
@@ -142,7 +154,7 @@ internal class MemorySegmentService(
 
     private suspend fun record(library: String, path: String, action: String, old: MemoryFile?, next: MemoryFile?): Pair<String, MemoryFile?> {
         val id = UUID.randomUUID()
-        val snapshot = SegmentEdit(library, path, old?.content, next?.version)
+        val snapshot = SegmentEdit(library, path, old?.content, next?.version, old?.updatedAt)
         snapshots.write(id, snapshot)
         check(snapshots.read(id) == snapshot)
         log(id.toString(), library, path, action, next?.version)

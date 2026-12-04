@@ -12,7 +12,7 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 
 internal fun memorySegmentTool(library: String, service: MemorySegmentService, home: DaddyHomeRepository) = Tool(
     name = "memory_segment",
-    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Undo and receipt take operationId.",
+    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Undo and receipt take operationId. Use revision with a write operationId to inspect the version before that edit.",
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId", "query", "after"))
@@ -28,7 +28,7 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
         fun string(key: String) = args.getValue(key).jsonPrimitive.content
         val action = string("action")
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-        home.requireCapability(if (action in setOf("read", "receipt", "search")) DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
+        home.requireCapability(if (action in setOf("read", "receipt", "search", "revision")) DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
         val response = when (action) {
             "search" -> {
                 val limit = args["limit"]?.jsonPrimitive?.int ?: 20
@@ -52,6 +52,15 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
                 val path = string("path")
                 val file = service.read(library, path)
                 segmentOutput(service.recordRead(library, path, file != null), file)
+            }
+            "revision" -> {
+                val reference = string("operationId")
+                val snapshot = service.revision(library, reference)
+                val operation = service.recordRead(library, reference, snapshot != null)
+                val previous = snapshot?.let {
+                    MemoryFile(it.path, requireNotNull(it.before), it.beforeUpdatedAt ?: 0L)
+                }
+                segmentOutput(operation, previous, includeUpdatedAt = snapshot?.beforeUpdatedAt != null)
             }
             "receipt" -> {
                 val id = string("operationId")
@@ -87,12 +96,13 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
     },
 )
 
-private fun segmentOutput(operation: String, file: MemoryFile?) = buildJsonObject {
+private fun segmentOutput(operation: String, file: MemoryFile?, includeUpdatedAt: Boolean = true) = buildJsonObject {
     put("operationId", operation)
     put("hasFile", file != null)
     if (file != null) {
         val meta = SkillFrontmatterParser.parse(file.content)
-        put("path", file.path); put("version", file.version); put("body", file.body); put("updatedAt", file.updatedAt)
+        put("path", file.path); put("version", file.version); put("body", file.body)
+        if (includeUpdatedAt) put("updatedAt", file.updatedAt)
         put("eligible", file.segmentEligible)
         (meta.toMap()["createdAt"] as? Number)?.let { put("createdAt", it.toLong()) }
         (meta.toMap()["importance"] as? Number)?.let { put("importance", it.toDouble()) }

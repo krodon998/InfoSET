@@ -26,6 +26,10 @@ Atom 编辑现在保留本机加密的编辑前后版本和来源集合。memory
 
 memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固定状态、Atom 关系和星系归属；保留输入 ID 血缘和加密快照。撤销核对整个写集，恢复原始关系及手动归属的操作人、时间。新增独立设备用例覆盖拒绝越权、双来源继承、关联重定向、重开、重复撤销及 Archive 原文不变。memory_atom_split 使首条保留原 ID，其余结果继承来源、关系和星系归属，回执记录子 ID。拆分后新建依赖会阻止撤销。设备用例扩展到拆分后重开、撤销及来源一致性。
 
+[Build #432](https://github.com/krodon998/InfoSET/actions/runs/47152803626) 的 assistant-edit、memory-library 与记忆设备测试通过，axis 和 wanxiang 失败。[Build #453](https://github.com/krodon998/InfoSET/actions/runs/47265807687) 的记忆设备套件通过（含段落检索翻页），万象首次执行超时，已申请单独重跑。
+
+本批给 memory_segment 增加 revision。凭编辑回执检查修改前的正文、版本和来源。当前段落已删除时不返回旧正文；读取时复核来源与库权限。新快照保存编辑前的更新时间，旧快照省略该字段。设备断言使用测试原文，包含重开后授权、历史版本、删除后不可读，结果待本提交 CI。
+
 | 项 | 验收目标 | 证据与缺口 |
 |---|---|---|
 | 1 | Aire Tool 一次批量插入 1000 条历史消息 | Android Tool.execute 已通过，一次新增 1000 条。模型自动选工具待验。 |
