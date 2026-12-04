@@ -63,7 +63,9 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.Screen
 import org.koin.androidx.compose.koinViewModel
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -73,7 +75,7 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
     val navController = LocalNavController.current
     val context = LocalContext.current
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     val focusRequester = remember { FocusRequester() }
     var showRebuildDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -483,7 +485,7 @@ private fun SearchCard(
     onClick: () -> Unit,
 ) {
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     Surface(
         onClick = onClick,
         color = if (software) palette.paper else CustomColors.listItemColors.containerColor,
