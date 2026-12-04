@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run against a disposable Android emulator booted by the release workflow.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Upgrade verification failed at line $LINENO" >&2' ERR
 : "${UPGRADE_FROM:?}" "${INFOSET_VERSION_CODE:?}" "${INFOSET_VERSION_NAME:?}"
 build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
 old_dir="$RUNNER_TEMP/infoset-upgrade-base"
@@ -8,14 +9,14 @@ new_dir=app/build/outputs/apk/github/release
 package=com.infoset.app
 
 cert() {
-    "$build_tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+    "$build_tools/apksigner" verify --print-certs "$1" | sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' | sort -u
 }
 verify_pair() {
     local abi=$1 old new old_badge new_badge old_code old_cert
     old="$old_dir/app-github-$abi-release.apk"
     new="$new_dir/app-github-$abi-release.apk"
     old_cert=$(cert "$old")
-    [[ -n "$old_cert" && "$old_cert" == "$(cert "$new")" ]]
+    [[ "$old_cert" =~ ^[[:xdigit:]]{64}$ && "$old_cert" == "$(cert "$new")" ]]
     old_badge=$("$build_tools/aapt" dump badging "$old")
     new_badge=$("$build_tools/aapt" dump badging "$new")
     grep -Fx "native-code: '$abi'" <<< "$old_badge"
