@@ -110,9 +110,14 @@ internal object GitHubArchiveMarkdown {
         val key = "$assistantId:$originId"
         val nodes = entries.mapIndexed { i, entry ->
             val number = entry.number.toString()
+            val messageParts = if (kind == GitHubArchiveKind.RIKKAHUB) {
+                parseRikkaMarkdownParts(entry.body)
+            } else {
+                listOf(UIMessagePart.Text(entry.body))
+            }
             val message = UIMessage(
                 id = uuid("$key/message/$number"), role = entry.role,
-                parts = listOf(UIMessagePart.Text(entry.body)),
+                parts = messageParts,
                 createdAt = kotlin.time.Instant.fromEpochMilliseconds(entry.time?.toEpochMilli() ?: 0)
                     .toLocalDateTime(TimeZone.currentSystemDefault()),
                 annotations = listOf(UIMessageAnnotation.ArchiveOrigin(
