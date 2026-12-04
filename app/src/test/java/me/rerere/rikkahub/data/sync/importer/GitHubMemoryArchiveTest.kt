@@ -96,6 +96,31 @@ Output:
         val stored = conversation.currentMessages.single().parts.filterIsInstance<UIMessagePart.Tool>().single()
         assertEquals("infoset_tool_directory", stored.toolName)
         assertTrue(stored.partId != null)
+        val githubFile = GitHubTextFile(
+            "01.md",
+            "blob",
+            """# 原窗
+
+**Aire**：
+
+**Tool**: `infoset_tool_directory`
+- Call ID: `call-github`
+Input:
+```json
+{"action":"list"}
+```
+Output:
+```text
+{"items":["github"]}
+```
+""",
+        )
+        val githubArchive = GitHubArchiveMarkdown.conversation(
+            GitHubArchiveKind.RIKKAHUB, "01", listOf(githubFile), assistant,
+        )
+        val githubTool = githubArchive.currentMessages.single().parts.filterIsInstance<UIMessagePart.Tool>().single()
+        assertEquals("call-github", githubTool.toolCallId)
+        assertEquals("{\"items\":[\"github\"]}", githubTool.output.filterIsInstance<UIMessagePart.Text>().single().text)
     }
 
     @Test fun movingAndSplittingUntimedVolumesKeepsMessageIdentityAndOrder() {
