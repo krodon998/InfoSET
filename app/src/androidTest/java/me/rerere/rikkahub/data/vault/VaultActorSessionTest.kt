@@ -119,7 +119,10 @@ class VaultActorSessionTest {
         assertEquals(draft, stored)
     }
     private val organizeCap = DaddyCapability.PRIVATE_VAULT_ORGANIZE
-    private suspend fun metadataSession(apply: (String, JsonObject) -> Unit) {
+    private suspend fun metadataSession(
+        apply: (String, JsonObject) -> Unit,
+        rollback: (String) -> Unit = {},
+    ) {
         home.grant(organizeCap)
         home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
         val grant = object : VaultMetadataGrant {
@@ -129,6 +132,7 @@ class VaultActorSessionTest {
                 put("version", "fixture-v1"); put("category", "journal"); put("title", JsonNull)
             }
             override suspend fun revise(version: String, patch: JsonObject) = apply(version, patch)
+            override suspend fun rollback(version: String) = rollback(version)
         }
         VaultOrganizer.current.value = VaultOrganization(VaultActorLease(binding, Long.MAX_VALUE, organizeCap,
             checkNotNull(activeVaultGrants(home, organizeCap))), grant)
@@ -136,15 +140,27 @@ class VaultActorSessionTest {
 
     @Test fun organizingTouchesOnlyMetadataAndReturnsFixedStatus() = runBlocking {
         var calls = 0
-        metadataSession { version, patch ->
-            assertEquals("fixture-v1", version)
-            assertEquals(setOf("category"), patch.keys)
-            assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
-            calls++
-        }
+        var rollbacks = 0
+        metadataSession(
+            apply = { version, patch ->
+                assertEquals("fixture-v1", version)
+                assertEquals(setOf("category"), patch.keys)
+                assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
+                calls++
+            },
+            rollback = { version ->
+                assertEquals("fixture-v1", version)
+                rollbacks++
+            },
+        )
         val tool = vaultActorTools(home, brain { """{"category":"fixture-category"}""" }, { error("ordinary context") }, {}).single { it.name == "infoset_vault_organize" }
         val input = buildJsonObject { put("change", "category") }
         assertEquals("已整理", (tool.execute(input).single() as UIMessagePart.Text).text)
+        assertEquals(
+            "已整理",
+            (tool.execute(buildJsonObject { put("change", "rollback") }).single() as UIMessagePart.Text).text,
+        )
+        assertEquals(1, rollbacks)
         assertEquals("私密操作暂不可用", (tool.execute(JsonObject(input + ("title" to JsonPrimitive("fixture")))).single() as UIMessagePart.Text).text)
         assertEquals(1, calls)
         val cache = ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir
