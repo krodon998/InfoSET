@@ -287,8 +287,10 @@ fun ChatPage(
             }
         }
     }
-    val archive = if (readImported && pagedTimeline) remember(repository, conversation.assistantId, id) {
-        repository.importedHistory(conversation.assistantId, id)
+    val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
+    val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
+    val archive = if ((readImported || hideCurrentFromTimeline) && pagedTimeline) remember(repository, conversation.assistantId, id, hiddenWindows) {
+        repository.importedHistory(conversation.assistantId, id, hiddenWindows)
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
     LaunchedEffect(historyCount > 0, vm) {
@@ -381,6 +383,7 @@ fun ChatPage(
 
     CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
         ChatPageContent(
+            hideCurrentFromTimeline = hideCurrentFromTimeline,
             archive = archive,
             onOpenReplyReference = { pendingReply = it },
             onStartVoiceMode = startVoiceMode,
@@ -406,6 +409,7 @@ fun ChatPage(
 
 @Composable
 private fun ChatPageContent(
+    hideCurrentFromTimeline: Boolean,
     archive: LazyPagingItems<MessageNode>?,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onStartVoiceMode: () -> Unit,
@@ -676,7 +680,7 @@ private fun ChatPageContent(
                     archive = archive,
                     assistant = assistant,
                     innerPadding = innerPadding,
-                    conversation = conversation,
+                    conversation = if (hideCurrentFromTimeline) conversation.copy(messageNodes = emptyList()) else conversation,
                     state = chatListState,
                     selectionState = selectionState,
                     loading = loadingJob != null,

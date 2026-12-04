@@ -190,6 +190,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(HABITAT_SETTING, Settings::habitatSetting) { copy(habitatSetting = it) },
         json(INFO_OS_SETTINGS, Settings::infoOsSettings) { copy(infoOsSettings = it) },
         json(STYLE_PROFILE, Settings::styleProfile) { copy(styleProfile = it) },
+        json(TIMELINE_HIDDEN_WINDOWS, Settings::timelineHiddenWindows) { copy(timelineHiddenWindows = it) },
         json(MEMORY_SYNC, Settings::memorySync) { copy(memorySync = it) },
         json(CONTEXT_CONFIGURATION, Settings::contextConfiguration) { copy(contextConfiguration = it) },
 

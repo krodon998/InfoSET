@@ -34,6 +34,9 @@ class HistoryVM(
         Log.e(TAG, "Error: ${it.message}")
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    suspend fun setTimelineHidden(owner: Uuid, ids: Set<Uuid>, hidden: Boolean) =
+        me.rerere.rikkahub.data.repository.WindowTimelineVisibility(settingsStore, conversationRepo).change(owner, ids, hidden)
+
     fun deleteConversations(conversationIds: Collection<Uuid>) {
         viewModelScope.launch {
             conversationIds.forEach { chatService.deleteConversation(it) }

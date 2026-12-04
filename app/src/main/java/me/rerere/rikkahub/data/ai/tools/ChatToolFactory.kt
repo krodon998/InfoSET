@@ -167,6 +167,7 @@ class ChatToolFactory(
             add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
             add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
             add(githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository))
+            add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             addAll(questionnaireTools)
             addAll(joinTools)

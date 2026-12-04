@@ -94,6 +94,7 @@ class SettingsFieldsTest {
         assertEquals(DEFAULT_ASSISTANT_ID, settings.assistantId)
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)
         assertEquals(null, settings.selectedASRProviderId)
+        assertEquals(emptyMap<String, Set<String>>(), settings.timelineHiddenWindows)
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
@@ -134,6 +135,7 @@ private fun id(n: Int) = Uuid.parse("00000000-0000-0000-0000-%012d".format(n))
 
 // 每个字段都取了和默认值不同的值
 private val SAMPLE = Settings(
+    timelineHiddenWindows = mapOf("fixture-assistant" to setOf("window-a", "window-b")),
     dynamicColor = false,
     themeId = "custom",
     customThemes = listOf(CustomTheme(id = "theme", name = "Theme")),

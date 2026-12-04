@@ -1726,7 +1726,18 @@ class ChatService(
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
         session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
-            conversationRepo.getConversationById(conversationId)?.let { conversationRepo.deleteConversation(it) }
+            conversationRepo.getConversationById(conversationId)?.let { window ->
+                conversationRepo.deleteConversation(window)
+                val owner = window.assistantId.toString()
+                settingsStore.update { settings ->
+                    val hidden = settings.timelineHiddenWindows[owner].orEmpty()
+                    if (conversationId.toString() !in hidden) settings else {
+                        val remaining = hidden - conversationId.toString()
+                        settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) settings.timelineHiddenWindows - owner
+                            else settings.timelineHiddenWindows + (owner to remaining))
+                    }
+                }
+            }
             // 数据库那份不知道只在内存里出现过的附件
             previous?.let { filesManager.deleteChatFiles(it.files) }
         }

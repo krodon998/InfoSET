@@ -174,6 +174,17 @@ class MessageFtsManager(private val database: AppDatabase) {
         }
     }
 
+    suspend fun matchingWindows(keyword: String, owner: String): Set<String> = withContext(Dispatchers.IO) {
+        val query = buildFtsMatchQuery(keyword, ::simpleQuery) ?: return@withContext emptySet()
+        db.query("""
+            SELECT DISTINCT c.id FROM message_fts
+            JOIN conversationentity c ON c.id = message_fts.conversation_id
+            WHERE c.assistant_id = ? AND message_fts.text MATCH ?
+        """.trimIndent(), arrayOf(owner, query)).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+    }
+
     suspend fun search(
         keyword: String,
         sort: MessageSearchSort = MessageSearchSort.RELEVANCE,

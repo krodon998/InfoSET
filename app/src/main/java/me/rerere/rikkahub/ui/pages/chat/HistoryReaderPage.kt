@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -86,11 +91,34 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
         repository.getConversationsOfAssistant(Uuid.parse(assistantId))
     }.collectAsStateWithLifecycle(initialValue = null)
     val windows = loadedWindows.orEmpty()
+    val hidden = LocalSettings.current.timelineHiddenWindows[assistantId].orEmpty()
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var changing by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var selected by rememberSaveable(assistantId) { mutableStateOf(arrayListOf<String>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val selecting = selected.isNotEmpty()
     fun toggle(id: String) {
         selected = ArrayList(if (id in selected) selected - id else selected + id)
+    }
+    fun applyVisibility(hide: Boolean) {
+        if (changing) return
+        menu = false
+        changing = true
+        val ids = selected.map { Uuid.parse(it) }.toSet()
+        scope.launch {
+            try {
+                vm.setTimelineHidden(Uuid.parse(assistantId), ids, hide)
+                selected = arrayListOf()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                android.widget.Toast.makeText(context, "窗口已变动，请重新选择", android.widget.Toast.LENGTH_SHORT).show()
+            } finally {
+                changing = false
+            }
+        }
     }
     BackHandler(enabled = selecting && !confirmDelete) { selected = arrayListOf() }
     Scaffold(topBar = {
@@ -107,7 +135,20 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
         if (selecting) HistorySelectionBar(
             selectedCount = selected.size,
             onExit = { selected = arrayListOf() },
-            onDelete = { confirmDelete = true },
+            onDelete = { if (!changing) confirmDelete = true },
+            timelineActions = {
+                val canHide = selected.any { it !in hidden }
+                val canRestore = selected.any { it in hidden }
+                Box {
+                    TextButton(enabled = !changing, onClick = {
+                        if (canHide && canRestore) menu = true else applyVisibility(canHide)
+                    }) { Text(if (canHide && canRestore) "时间线" else if (canHide) "从时间线隐藏" else "恢复到时间线") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("从时间线隐藏") }, onClick = { applyVisibility(true) })
+                        DropdownMenuItem(text = { Text("恢复到时间线") }, onClick = { applyVisibility(false) })
+                    }
+                }
+            },
         )
     }) { padding ->
         LazyColumn(
@@ -122,6 +163,7 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                 val title = window.title.ifBlank { "未命名窗口" }
                 ConversationItem(
                     conversation = window,
+                    timelineHidden = id in hidden,
                     selected = if (selecting) id in selected else null,
                     onClick = {
                         if (selecting) toggle(id) else nav.navigate(Screen.HistoryReader(id, title))

@@ -457,11 +457,11 @@ class ConversationRepository(
         page.map { row -> row.toMessageNode(false) }
     }
 
-    fun importedHistory(assistantId: Uuid, current: Uuid) = Pager(
+    fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()) = Pager(
         PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false),
     ) {
         messageNodeDAO.importedReaderPages(androidx.sqlite.db.SimpleSQLiteQuery(
-            IMPORTED_HISTORY_SQL, arrayOf(assistantId.toString(), current.toString())
+            IMPORTED_HISTORY_SQL, arrayOf(assistantId.toString(), current.toString(), JsonInstant.encodeToString(hidden))
         ))
     }.flow.map { page -> page.map { row -> row.toMessageNode(false) } }
 
@@ -1039,6 +1039,11 @@ class ConversationRepository(
     ) = searchMessagesInScope(keyword, sort, assistantId?.let { listOf(it.toString()) })
 
     /** 只在 [assistantIds] 这些助手的对话里搜索 */
+    suspend fun matchingTimelineWindows(keyword: String, owner: Uuid): Set<String> {
+        indexPendingConversations()
+        return messageFtsManager.matchingWindows(keyword, owner.toString())
+    }
+
     suspend fun searchMessagesOfAssistants(keyword: String, assistantIds: Set<Uuid>) =
         searchMessagesInScope(keyword, MessageSearchSort.RELEVANCE, assistantIds.map { it.toString() })
 
@@ -1517,7 +1522,8 @@ internal const val IMPORTED_HISTORY_SQL = """
         SELECT n.id, json_extract(n.messages,
             CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
         FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
-        WHERE c.assistant_id = ? AND c.id <> ? AND instr(n.messages, '"archive_origin"') > 0
+        WHERE c.assistant_id = ? AND c.id <> ? AND c.id NOT IN (SELECT value FROM json_each(?))
+          AND instr(n.messages, '"archive_origin"') > 0
     ), ranked AS (
         SELECT s.id, a.value AS origin,
             ROW_NUMBER() OVER (PARTITION BY json_extract(a.value,'$.source'),

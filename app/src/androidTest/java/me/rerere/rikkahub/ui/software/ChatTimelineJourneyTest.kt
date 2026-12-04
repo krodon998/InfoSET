@@ -34,6 +34,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.ai.tools.windowTimelineTool
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import me.rerere.ai.provider.Model
@@ -351,7 +355,17 @@ class ChatTimelineJourneyTest {
             else -> UIMessage.assistant("助手第 ${index} 条")
         } }
         val old = window("测试旧窗口", hidden + visible)
-        val extra = window("另一个测试窗口", listOf(UIMessage.user("待删除")))
+        val work = UIMessage.user("fixtureworklog").copy(annotations = listOf(UIMessageAnnotation.ArchiveOrigin(
+            source = "fixture", sourceConversationId = "work", sourceNodeId = "work-node",
+            sourceMessageId = "work-message", sourceOrder = 1, frontend = "fixture",
+        )))
+        val extra = window("另一个测试窗口", listOf(work))
+        fun projectedWork(): Int {
+            val omitted = runBlocking { store.awaitLoaded() }.timelineHiddenWindows[assistant.id.toString()].orEmpty()
+            val query = androidx.sqlite.db.SimpleSQLiteQuery(me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL,
+                arrayOf(assistant.id.toString(), primary.id.toString(), me.rerere.rikkahub.utils.JsonInstant.encodeToString(omitted)))
+            return koin.get<me.rerere.rikkahub.data.db.AppDatabase>().openHelper.readableDatabase.query(query).use { it.count }
+        }
         val back = hasContentDescription(ctx.getString(R.string.back))
         val listButton = hasContentDescription("所有窗口")
         fun click(matcher: SemanticsMatcher) {
@@ -390,6 +404,47 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText(old.title)).performTouchInput { longClick() }
                 click(hasText(extra.title))
                 awaitNode(hasText("已选 2"))
+                assertEquals(1, projectedWork())
+                click(hasText("从时间线隐藏"))
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().size == 2 }
+                assertEquals(0, projectedWork())
+                click(back)
+                click(listButton)
+                click(hasText(extra.title))
+                awaitNode(hasText("fixtureworklog"))
+                click(back)
+                compose.onNode(hasText(old.title)).performTouchInput { longClick() }
+                click(hasText(extra.title))
+                click(hasText("恢复到时间线"))
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().isEmpty() }
+                assertEquals(1, projectedWork())
+                runBlocking {
+                    val home = koin.get<DaddyHomeRepository>()
+                    val grants = listOf(DaddyCapability.TOOL_EXECUTE, DaddyCapability.ARCHIVE_READ, DaddyCapability.SETTINGS_WRITE)
+                        .filterNot { home.hasCapability(it) }
+                    try {
+                        for (grant in grants) home.grant(grant)
+                        val tool = windowTimelineTool(assistant.id, store, repository, home)
+                        suspend fun execute(payload: JsonObject): JsonObject {
+                            val result = tool.execute(payload).single() as me.rerere.ai.ui.UIMessagePart.Text
+                            return Json.parseToJsonElement(result.text).jsonObject
+                        }
+                        val matches = execute(buildJsonObject { put("action", "search"); put("query", "fixtureworklog") })
+                        val match = matches.getValue("windows").jsonArray.single().jsonObject
+                        assertEquals(extra.id.toString(), match.getValue("id").jsonPrimitive.content)
+                        val ids = buildJsonArray { add(extra.id.toString()); add(old.id.toString()) }
+                        suspend fun apply(action: String) = execute(buildJsonObject { put("action", action); put("windowIds", ids) })
+                        assertEquals(2, apply("hide").getValue("changed").jsonPrimitive.int)
+                        assertEquals(0, apply("hide").getValue("changed").jsonPrimitive.int)
+                        assertEquals(0, projectedWork())
+                        assertEquals(2, apply("restore").getValue("changed").jsonPrimitive.int)
+                        assertEquals(1, projectedWork())
+                    } finally {
+                        for (grant in grants) home.revoke(grant)
+                    }
+                }
+                compose.onNode(hasText(old.title)).performTouchInput { longClick() }
+                click(hasText(extra.title))
                 click(hasText("全选"))
                 awaitNode(hasText("已选 3"))
                 click(hasText(primary.title))

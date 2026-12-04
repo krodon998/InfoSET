@@ -244,6 +244,7 @@ internal fun HistorySelectionBar(
     selectedCount: Int,
     onExit: () -> Unit,
     onDelete: () -> Unit,
+    timelineActions: @Composable () -> Unit = {},
 ) {
     val software = LocalSoftwareSurface.current
     val palette = Infoset.palette
@@ -272,6 +273,7 @@ internal fun HistorySelectionBar(
                 }
             }
             Spacer(Modifier.weight(1f))
+            timelineActions()
             Button(
                 onClick = onDelete,
                 enabled = selectedCount > 0,
@@ -298,6 +300,7 @@ internal fun ConversationItem(
     conversation: Conversation,
     selected: Boolean?,
     modifier: Modifier = Modifier,
+    timelineHidden: Boolean = false,
     onTogglePin: () -> Unit = {},
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
@@ -357,7 +360,8 @@ internal fun ConversationItem(
                 }
             },
             supportingContent = {
-                if (conversation.createAt != java.time.Instant.EPOCH) Text(
+                if (timelineHidden) Text("已从时间线隐藏", style = MaterialTheme.typography.bodySmall)
+                else if (conversation.createAt != java.time.Instant.EPOCH) Text(
                     stringResource(
                         if (branch) R.string.history_page_branch_window
                         else R.string.history_page_independent_window,
