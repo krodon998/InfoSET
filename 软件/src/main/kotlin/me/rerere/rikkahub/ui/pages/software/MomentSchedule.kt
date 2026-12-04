@@ -35,6 +35,7 @@ internal fun MomentScheduleBox(
     files: FilesManager?,
     hasComposerContent: Boolean,
     onContinue: () -> Unit,
+    showCurrentAction: Boolean = true,
 ) {
     val rows by vm.scheduled.collectAsStateWithLifecycle(initialValue = emptyList())
     val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
@@ -53,16 +54,8 @@ internal fun MomentScheduleBox(
             enabled = !vm.scheduleBusy && !vm.draftBusy && !vm.publishing && !vm.importingVideo,
         )
     }
-    if (hasComposerContent) {
-        QuietAction(
-            if (editingScheduledAt == null) "定时当前动态" else "修改发布时间",
-            {
-                pickMomentSchedule(context, editingScheduledAt) { at ->
-                    vm.scheduleCurrent(authorLabel, at, files)
-                }
-            },
-            enabled = !vm.scheduleBusy && !vm.draftBusy && !vm.publishing && !vm.importingVideo,
-        )
+    if (hasComposerContent && showCurrentAction) {
+        MomentScheduleCurrentAction(vm, authorLabel, files, hasComposerContent = true)
     }
     if (vm.scheduleFailed) IText("排程没有保存，请检查时间后重试。", Infoset.type.bodySmall)
 
@@ -107,6 +100,30 @@ internal fun MomentScheduleBox(
             }
         },
         confirmButton = { QuietAction("关闭", { open = false }, enabled = !vm.scheduleBusy) },
+    )
+}
+
+@Composable
+internal fun MomentScheduleCurrentAction(
+    vm: SoftwareHomeVM,
+    authorLabel: String,
+    files: FilesManager?,
+    hasComposerContent: Boolean,
+) {
+    val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    QuietAction(
+        if (editingScheduledAt == null) "定时发布" else "修改发布时间",
+        {
+            pickMomentSchedule(context, editingScheduledAt) { at ->
+                vm.scheduleCurrent(authorLabel, at, files)
+            }
+        },
+        enabled = hasComposerContent &&
+            !vm.scheduleBusy &&
+            !vm.draftBusy &&
+            !vm.publishing &&
+            !vm.importingVideo,
     )
 }
 

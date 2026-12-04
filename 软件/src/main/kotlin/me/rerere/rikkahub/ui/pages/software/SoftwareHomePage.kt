@@ -182,7 +182,17 @@ fun SoftwareHomePage(
                 onPublish = { vm.publish(authorLabel, files) },
                 hasPhoto = photo != null || video != null || taskId != null,
                 archive = {
-                    MomentSharedStateEditor(authorLabel)
+                    if (momentsOnly) MomentArchive(vm)
+                },
+                sharedState = { if (momentsOnly) MomentSharedStateSummary(authorLabel) },
+                attachmentPicker = {
+                    MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
+                    if (files != null) {
+                        MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
+                        if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)
+                    }
+                },
+                editorTools = {
                     val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
                     MomentDraftBox(
                         vm = vm,
@@ -197,17 +207,19 @@ fun SoftwareHomePage(
                         files = files,
                         hasComposerContent = hasComposerContent,
                         onContinue = { composing = true },
+                        showCurrentAction = false,
                     )
-                    MomentArchive(vm)
                 },
-                sharedState = { if (momentsOnly) MomentSharedStateSummary(authorLabel) },
-                attachmentPicker = {
-                    MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
-                    if (files != null) {
-                        MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
-                        if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)
-                    }
+                scheduleAction = {
+                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
+                    MomentScheduleCurrentAction(
+                        vm = vm,
+                        authorLabel = authorLabel,
+                        files = files,
+                        hasComposerContent = hasComposerContent,
+                    )
                 },
+                onClose = { composing = false },
             ),
             onOpenMoment = { m, _ -> openFrom(m.id) },
             onOpenChat = onOpenChat,

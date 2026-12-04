@@ -220,12 +220,13 @@ class SoftwareMomentJourneyTest {
             }
             compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
             compose.onNodeWithText("写一条").performClick()
+            compose.onNodeWithTag("moment.composer.fullscreen").assertExists()
             compose.onNodeWithText("添加图片").performScrollTo().performClick()
             awaitText("选择一张图片")
             awaitText("合成色块.png")
             compose.onNodeWithText("合成色块.png").performClick()
             compose.waitUntil(10_000) { home.photo.value == image.relativePath }
-            compose.onNodeWithText("发布").performScrollTo().performClick()
+            compose.onNodeWithText("记下此刻").performScrollTo().performClick()
             compose.waitUntil(10_000) { home.timeline.value?.size == 1 || home.publishFailed }
             check(!home.publishFailed) { "Publishing the readable, selected synthetic image failed" }
             val row = home.timeline.value!!.single()

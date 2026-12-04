@@ -52,6 +52,9 @@ class HomeComposerState(
     val archive: @Composable () -> Unit = {},
     val sharedState: @Composable () -> Unit = {},
     val attachmentPicker: @Composable () -> Unit = {},
+    val editorTools: @Composable () -> Unit = {},
+    val scheduleAction: @Composable () -> Unit = {},
+    val onClose: () -> Unit = onToggle,
 )
 
 @Composable
@@ -124,9 +127,6 @@ fun InfosetHomeScreen(
                     }
                     composer.sharedState()
                     composer.archive()
-                    if (composer.composing) {
-                        MomentComposer(composer.draft, composer.onDraft, composer.publishing, composer.failed, composer.onPublish, fieldModifier = composerField, hasPhoto = composer.hasPhoto, attachmentPicker = composer.attachmentPicker)
-                    }
                 }
             }
             if (moments.isNullOrEmpty()) {
@@ -191,6 +191,23 @@ fun InfosetHomeScreen(
         if (showHorizon) {
             HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset))
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomInset).background(p.base))
+        }
+        if (composer.composing) {
+            MomentComposerFullScreen(
+                draft = composer.draft,
+                onDraft = composer.onDraft,
+                publishing = composer.publishing,
+                failed = composer.failed,
+                onPublish = composer.onPublish,
+                hasAttachment = composer.hasPhoto,
+                attachmentPicker = composer.attachmentPicker,
+                editorTools = composer.editorTools,
+                scheduleAction = composer.scheduleAction,
+                onBack = composer.onClose,
+                statusInset = statusInset,
+                bottomInset = bottomInset,
+                fieldModifier = composerField,
+            )
         }
     }
 }

@@ -11,13 +11,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +37,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -233,6 +239,93 @@ fun MomentComposer(
             if (failed) IText("发布失败，内容已保留，可以再试一次。", t.label.copy(color = p.signal), Modifier.weight(1f))
             else Mono("${draft.length} 字", Modifier.weight(1f), micro = true)
             PrimaryCapsule(if (publishing) "发布中…" else "发布", onPublish, enabled = (hasPhoto || draft.isNotBlank()) && !publishing)
+        }
+    }
+}
+
+@Composable
+fun MomentComposerFullScreen(
+    draft: String,
+    onDraft: (String) -> Unit,
+    publishing: Boolean,
+    failed: Boolean,
+    onPublish: () -> Unit,
+    hasAttachment: Boolean,
+    attachmentPicker: @Composable () -> Unit,
+    editorTools: @Composable () -> Unit,
+    scheduleAction: @Composable () -> Unit,
+    onBack: () -> Unit,
+    statusInset: Dp,
+    bottomInset: Dp,
+    fieldModifier: Modifier = Modifier,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(p.base)
+            .paperGrain(.045f, p.night)
+            .testTag("moment.composer.fullscreen")
+            .padding(top = statusInset),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundBack(onBack, label = "返回此刻")
+            Spacer(Modifier.weight(1f))
+            QuietAction(
+                if (publishing) "记下中…" else "记下此刻",
+                onPublish,
+                enabled = !publishing && (draft.isNotBlank() || hasAttachment),
+                color = p.accent,
+                leading = { GlyphIcon(Glyph.Pen, p.accent, size = 15.dp) },
+            )
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 180.dp)) {
+                if (draft.isEmpty()) {
+                    IText("这一刻的想法…", t.section.copy(color = p.ink3))
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = onDraft,
+                    readOnly = publishing,
+                    textStyle = t.bodyLong,
+                    cursorBrush = SolidColor(p.accent),
+                    modifier = fieldModifier.fillMaxWidth().testTag("moment.composer.body"),
+                )
+            }
+            SectionHead("附件", "ATTACHMENTS · 可选") 
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .border(.75.dp, p.line2, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IText("+", t.display.copy(color = p.ink3))
+                    attachmentPicker()
+                }
+            }
+            editorTools()
+            if (failed) IText("没有记下，内容还在这里。", t.label.copy(color = p.signal))
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(p.sheet)
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + bottomInset),
+        ) {
+            scheduleAction()
         }
     }
 }
