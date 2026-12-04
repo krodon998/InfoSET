@@ -596,6 +596,29 @@ class MessageFtsManagerTest {
             assertEquals("fixture one", previous.getValue("body").jsonPrimitive.content.trim())
             assertEquals(first.getValue("sourceArchiveRefs"), previous.getValue("sourceArchiveRefs"))
 
+            val additional = atoms().create(library, "additional fixture")
+            fun sources(expected: JsonElement, add: String? = null, remove: String? = null) = buildJsonObject {
+                put("action", "change_sources")
+                put("path", path)
+                put("ifVersion", expected)
+                add?.let { put("addAtomIds", buildJsonArray { add(JsonPrimitive(it)) }) }
+                remove?.let { put("removeAtomIds", buildJsonArray { add(JsonPrimitive(it)) }) }
+            }
+            val initialVersion = first.getValue("version")
+            assertTrue(runCatching { invoke(sources(initialVersion, remove = atom.id)) }.isFailure)
+            assertTrue(runCatching { invoke(sources(initialVersion, add = "missing-fixture")) }.isFailure)
+            val changed = invoke(sources(initialVersion, add = additional.id, remove = atom.id))
+            assertTrue(changed.getValue("sourceArchiveRefs").jsonArray.isEmpty())
+            assertEquals(additional.id, changed.getValue("sourceAtomIds").jsonArray.single().jsonPrimitive.content)
+            assertEquals(first.getValue("body"), changed.getValue("body"))
+            assertEquals(first.getValue("eligible"), changed.getValue("eligible"))
+            assertTrue(runCatching { invoke(sources(initialVersion, add = atom.id)) }.isFailure)
+            database.close()
+            open()
+            val restored = invoke(buildJsonObject { put("action", "undo"); put("operationId", changed.getValue("operationId")) })
+            assertEquals(initialVersion, restored.getValue("version"))
+            assertEquals(first.getValue("sourceArchiveRefs"), restored.getValue("sourceArchiveRefs"))
+
             suspend fun search(query: String, after: String? = null) = invoke(buildJsonObject {
                 put("action", "search")
                 put("query", query)

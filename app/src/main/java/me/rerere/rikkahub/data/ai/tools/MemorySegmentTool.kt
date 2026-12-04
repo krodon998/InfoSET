@@ -12,12 +12,13 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 
 internal fun memorySegmentTool(library: String, service: MemorySegmentService, home: DaddyHomeRepository) = Tool(
     name = "memory_segment",
-    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Undo and receipt take operationId. Use revision with a write operationId to inspect the version before that edit.",
+    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Use change_sources with path, ifVersion, addAtomIds and/or removeAtomIds to edit just the source membership. At least one source must remain. Undo and receipt take operationId. Use revision with a write operationId to inspect the version before that edit.",
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId", "query", "after"))
                 put(key, buildJsonObject { put("type", "string") })
-            put("sourceAtomIds", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+            for (key in listOf("sourceAtomIds", "addAtomIds", "removeAtomIds"))
+                put(key, buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
             put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 50) })
             put("eligible", buildJsonObject { put("type", "boolean") })
             put("importance", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
@@ -75,7 +76,7 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
                     }
                 }
             }
-            "write", "delete", "undo" -> {
+            "write", "delete", "undo", "change_sources" -> {
                 val (operation, file) = when (action) {
                     "write" -> {
                         val body = string("body")
@@ -84,6 +85,11 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
                         service.write(library, string("path"), string("ifVersion"), body,
                             args.getValue("sourceAtomIds").jsonArray.map { it.jsonPrimitive.content }, title,
                             args["importance"]?.jsonPrimitive?.double, args["eligible"]?.jsonPrimitive?.boolean)
+                    }
+                    "change_sources" -> {
+                        home.requireCapability(DaddyCapability.MEMORY_READ)
+                        fun ids(key: String) = args[key]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+                        service.changeSources(library, string("path"), string("ifVersion"), ids("addAtomIds"), ids("removeAtomIds"))
                     }
                     "delete" -> service.remove(library, string("path"), string("ifVersion"))
                     else -> service.undo(library, string("operationId"))

@@ -125,6 +125,27 @@ internal class MemorySegmentService(
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }
 
+    suspend fun changeSources(
+        library: String, path: String, version: String, add: List<String>, remove: List<String>,
+    ): Pair<String, MemoryFile?> {
+        require(add.isNotEmpty() || remove.isNotEmpty()) { "Specify a source change" }
+        require(add.distinct() == add && remove.distinct() == remove && add.none { it in remove })
+        val normalized = segmentPath(path)
+        return files.editSegmentFile(database, library, normalized, version, content = { current ->
+            val file = requireNotNull(current)
+            require(file.isMemorySegment)
+            validateSources(library, file.content)
+            val frontmatter = SkillFrontmatterParser.parse(file.content)
+            val previous = frontmatter.getList("sourceAtomIds")
+            require(previous.containsAll(remove) && add.none { it in previous }) { "Source membership conflict" }
+            val ids = previous.filterNot { it in remove } + add
+            val values = frontmatter.toMap().toMutableMap()
+            values["sourceArchiveRefs"] = archiveRefs(library, ids)
+            values["sourceAtomIds"] = ids
+            SkillFrontmatterParser.compose(values, "") + "\n" + file.body
+        }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
+    }
+
     suspend fun remove(library: String, path: String, version: String): Pair<String, MemoryFile?> {
         val normalized = segmentPath(path)
         return files.editSegmentFile(database, library, normalized, version, content = { old ->
