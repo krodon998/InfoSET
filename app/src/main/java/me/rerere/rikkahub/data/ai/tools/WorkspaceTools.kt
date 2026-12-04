@@ -627,7 +627,7 @@ private fun JsonObjectBuilder.putPathProperty(layout: WorkspaceLayout, required:
 }
 
 private fun WorkspaceLayout.workspaceRelativePath(path: String): String {
-    val normalized = path.replace('\\\\', '/').trimEnd('/')
+    val normalized = path.replace('\\', '/').trimEnd('/')
     val root = workspaceDir.trimEnd('/')
     require(normalized == root || normalized.startsWith("$root/")) {
         "path must stay inside workspace files area: $workspaceDir"
