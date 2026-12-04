@@ -12,6 +12,7 @@ object VaultToolRequest
 
 private val successStatuses = mapOf(
     "infoset_vault_read" to "已阅读",
+    "infoset_vault_recall" to "已阅读",
     "infoset_vault_append" to "已写入",
     "infoset_vault_organize" to "已整理",
     "infoset_vault_delete" to "已删除",
@@ -57,6 +58,11 @@ private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
             }
         }
         "infoset_vault_read", "infoset_vault_delete" -> obj.takeIf { it.isEmpty() }
+        "infoset_vault_recall" -> obj.takeIf {
+            obj.keys == setOf("ref") &&
+                (obj["ref"] as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
+                    ?.matches(Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) == true
+        }
         "infoset_vault_append" -> obj.controls("kind", setOf("journal", "handoff", "intent"), "use_authorized_record")
         "infoset_vault_organize" -> obj.controls("change", setOf("title", "category", "both", "clear_title", "rollback"), "use_authorized_body")
         else -> null
