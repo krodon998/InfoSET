@@ -13,6 +13,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.ObjectRef
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.sourceRef
 
@@ -24,6 +26,7 @@ object ObjectReferenceToolNames {
 fun buildObjectReferenceTools(
     assistant: Assistant,
     repository: ObjectReferenceRepository,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = ObjectReferenceToolNames.MANAGE,
@@ -50,9 +53,11 @@ fun buildObjectReferenceTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.string("action")
             val actorId = assistant.id.toString()
-            val result = when (obj.string("action")) {
+            val result = when (action) {
                 "link" -> {
                     val edge = repository.link(
                         ownerActorId = actorId,
@@ -111,6 +116,16 @@ fun buildObjectReferenceTools(
                     }
                 }
                 else -> error("Unsupported object reference action")
+            }
+            if (action in setOf("link", "unlink")) {
+                home?.recordAudit(
+                    action = "OBJECT_REFERENCE_" + action.uppercase(),
+                    capability = DaddyCapability.TOOL_EXECUTE,
+                    sourceRef = actorId,
+                    targetRef = result["edge_id"]?.jsonPrimitive?.contentOrNull,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
             }
             listOf(UIMessagePart.Text(result.toString()))
         },
