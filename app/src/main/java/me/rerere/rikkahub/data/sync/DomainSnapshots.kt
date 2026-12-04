@@ -22,6 +22,18 @@ internal data class DomainSnapshot(
     val sha256: String,
 )
 
+@Serializable
+internal data class DomainSnapshotComparison(
+    val snapshotId: String,
+    val appId: String,
+    val snapshotBytes: Long,
+    val snapshotSha256: String,
+    val currentBytes: Long,
+    val currentSha256: String,
+    val changed: Boolean,
+)
+
+
 /** Only receipts enter chat. The payload stays in private storage and uses the UI backup format. */
 internal class DomainSnapshots(private val directory: File, private val manager: BackupManager) {
     private val restoreLock = Mutex()
@@ -122,6 +134,26 @@ internal class DomainSnapshots(private val directory: File, private val manager:
             if (staging.exists()) staging.deleteRecursively()
         }
     }
+
+    suspend fun compareCurrent(actor: Uuid, id: String): DomainSnapshotComparison =
+        withContext(Dispatchers.IO) {
+            val target = inspect(actor, id)
+            val archive = manager.createBackup(selection(target.appId))
+            try {
+                val currentHash = digest(archive)
+                DomainSnapshotComparison(
+                    snapshotId = target.id,
+                    appId = target.appId,
+                    snapshotBytes = target.bytes,
+                    snapshotSha256 = target.sha256,
+                    currentBytes = archive.length(),
+                    currentSha256 = currentHash,
+                    changed = currentHash != target.sha256 || archive.length() != target.bytes,
+                )
+            } finally {
+                archive.delete()
+            }
+        }
 
     suspend fun stageRestore(actor: Uuid, id: String): DomainSnapshot = restoreLock.withLock {
         val source = inspect(actor, id)
