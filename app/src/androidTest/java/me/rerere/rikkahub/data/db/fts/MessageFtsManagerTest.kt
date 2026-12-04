@@ -442,6 +442,27 @@ class MessageFtsManagerTest {
         assertEquals(ArchiveTimePrecision.UNKNOWN, origins[1].sourceTimePrecision)
         assertEquals(null, origins[1].sourceTimeEpochMillis)
         assertEquals("first", origins[1].metadata?.get("batch")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+
+        val ranged = window(
+            listOf(
+                ArchiveInputMessage(
+                    sequence = 1001,
+                    role = "assistant",
+                    content = "range fixture",
+                    occurredAt = january2025 + 86_400_000L,
+                    timePrecision = "RANGE",
+                    sourceTime = "2025-01-02",
+                ),
+            ),
+            "range",
+        )
+        assertEquals(1, repository.appendArchiveToolBatch(ranged, "range", 13).newMessages)
+        val rangedStored = requireNotNull(repository.getConversationById(first.id)).currentMessages
+            .single { it.toText() == "range fixture" }
+            .archiveOrigin!!
+        assertEquals(ArchiveTimePrecision.RANGE, rangedStored.sourceTimePrecision)
+        assertEquals(january2025 + 86_400_000L, rangedStored.sourceTimeEpochMillis)
+        assertEquals("2025-01-02", rangedStored.sourceTime)
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
         assertEquals("NO_ADDITIONS", repository.inspectArchiveRollback(owner, "retry"))
         assertEquals("NOT_FOUND", repository.inspectArchiveRollback(Uuid.random(), "first"))
