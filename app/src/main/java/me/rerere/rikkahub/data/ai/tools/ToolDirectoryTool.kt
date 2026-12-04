@@ -125,6 +125,14 @@ internal fun toolDirectoryTool(
             catalog returns compact capability categories only. Hidden tools keep their original permission,
             approval, audit, snapshot and rollback behavior when executed through this directory.
         """.trimIndent().replace("\n", " "),
+        systemPrompt = { _, _ ->
+            """
+            For an InfoSET action that is not already available as a direct tool, use infoset_tool_directory
+            before claiming the capability is unavailable. Search from the user's goal, describe the chosen
+            candidate before execution, execute it, then verify from the returned result. Never invent hidden
+            tool names, schemas, permissions or success.
+            """.trimIndent().replace("\n", " ")
+        },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
