@@ -459,8 +459,11 @@ class ChatTimelineJourneyTest {
                             return Json.parseToJsonElement(result.text).jsonObject
                         }
                         val matches = execute(buildJsonObject { put("action", "search"); put("query", "fixtureworklog") })
-                        val match = matches.getValue("windows").jsonArray.single().jsonObject
+                        val match = matches.getValue("windows").jsonArray
+                            .map { it.jsonObject }
+                            .single { it.getValue("id").jsonPrimitive.content == extra.id.toString() }
                         assertEquals(extra.id.toString(), match.getValue("id").jsonPrimitive.content)
+                        assertTrue(match.getValue("messageMatch").jsonPrimitive.boolean)
                         val ids = buildJsonArray { add(extra.id.toString()); add(old.id.toString()) }
                         suspend fun apply(action: String) = execute(buildJsonObject { put("action", action); put("windowIds", ids) })
                         assertEquals(2, apply("hide").getValue("changed").jsonPrimitive.int)
