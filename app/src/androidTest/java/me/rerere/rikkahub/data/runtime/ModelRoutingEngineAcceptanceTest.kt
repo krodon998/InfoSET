@@ -197,7 +197,7 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun capabilityModalityProviderAvailabilityAndFailureFallbackUseLiveFacts() = runBlocking {
+    fun capabilityModalityProviderAvailabilityAndFailureFallbackUseLiveFacts() = runBlocking<Unit> {
         val disabled = ref(disabledProvider, disabledToolVision)
         val mismatch = ref(primaryProvider, plainMismatch)
         val primary = ref(primaryProvider, primaryToolVision)
@@ -237,6 +237,7 @@ class ModelRoutingEngineAcceptanceTest {
         )
         println(
             "RUNTIME_ROUTING_EVIDENCE operation=CHAT selected=${fallback.providerId}/${fallback.modelId} " +
+                "fallbackReason=${second.attempt?.fallbackReason} " +
                 "skipped=${second.skipped.joinToString { "${it.ref.providerId}/${it.ref.modelId}:${it.reason}" }}"
         )
 
