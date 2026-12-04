@@ -94,11 +94,15 @@ internal fun workspaceTextBatchTool(
             if (entry == null) return WorkspaceTextSnapshot(path, null)
             require(!entry.isDirectory) { "Text batch does not support directories: $path" }
             val text = repository.readText(workspaceId, relative)
+            require('\u0000' !in text) { "Text batch does not support binary files: $path" }
             return WorkspaceTextSnapshot(path, text)
         }
 
-        suspend fun capture(paths: Collection<String>): List<WorkspaceTextSnapshot> =
-            paths.distinct().sorted().map { state(it) }
+        suspend fun capture(paths: Collection<String>): List<WorkspaceTextSnapshot> {
+            val result = mutableListOf<WorkspaceTextSnapshot>()
+            for (path in paths.distinct().sorted()) result += state(path)
+            return result
+        }
 
         suspend fun restore(states: List<WorkspaceTextSnapshot>) {
             for (snapshot in states.asReversed()) {
@@ -111,8 +115,10 @@ internal fun workspaceTextBatchTool(
             }
         }
 
-        suspend fun currentMatches(states: List<WorkspaceTextSnapshot>): Boolean =
-            states.all { state(it.path) == it }
+        suspend fun currentMatches(states: List<WorkspaceTextSnapshot>): Boolean {
+            for (snapshot in states) if (state(snapshot.path) != snapshot) return false
+            return true
+        }
 
         fun affected(op: JsonObject): List<String> = when (op.getValue("action").jsonPrimitive.content) {
             "write", "edit", "delete" -> listOf(op.getValue("path").jsonPrimitive.content)
@@ -207,11 +213,14 @@ internal fun workspaceTextBatchTool(
                 val receipt = store.read(id)
                 require(receipt.workspaceId == workspaceId) { "Receipt belongs to another workspace" }
                 val after = requireNotNull(receipt.after) { "Batch did not finish; no safe after-state is available" }
-                check(currentMatches(after)) { "Workspace files changed after this batch" }
-                restore(receipt.before)
+                val alreadyRestored = currentMatches(receipt.before)
+                if (!alreadyRestored) {
+                    check(currentMatches(after)) { "Workspace files changed after this batch" }
+                    restore(receipt.before)
+                }
                 buildJsonObject {
                     put("receipt", id.toString())
-                    put("restored", receipt.before.size)
+                    put("restored", if (alreadyRestored) 0 else receipt.before.size)
                 }
             }
 
