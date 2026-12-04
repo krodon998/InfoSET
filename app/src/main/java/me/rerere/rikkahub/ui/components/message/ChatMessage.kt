@@ -213,9 +213,9 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onBubbleLongPress = if (readOnly) null else { { actionTarget = it } },
-                onBubbleDoubleClick = if (readOnly) null else { { previewTarget = it } },
-                onBubbleSwipeReply = if (readOnly) null else { { target -> onReply(target.partIndex, target.segmentIndex) } },
+                onBubbleLongPress = if (readOnly) null else ({ target -> actionTarget = target }),
+                onBubbleDoubleClick = if (readOnly) null else ({ target -> previewTarget = target }),
+                onBubbleSwipeReply = if (readOnly) null else ({ target -> onReply(target.partIndex, target.segmentIndex) }),
             )
 
             message.translation?.let { translation ->
