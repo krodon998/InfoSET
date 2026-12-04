@@ -541,14 +541,16 @@ class MessageFtsManagerTest {
     @Test
     fun chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart() = runBlocking {
         val archive = archiveInputWindow(assistantId, "fixture", "atom", "Atom fixture",
-            listOf(ArchiveInputMessage(1, "user", "quartzhistory")), "atom-origin", 1)
+            listOf(ArchiveInputMessage(1, "user", "quartzhistory"), ArchiveInputMessage(2, "user", "secondfixture")), "atom-origin", 1)
         repository.appendArchiveToolBatch(archive, "atom-origin", 1)
         val original = requireNotNull(repository.getConversationById(archive.id)).messageNodes
         val source = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), original.first().currentMessage.id.toString())
+        val secondSource = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), original.last().currentMessage.id.toString())
         val library = assistantId.toString()
-        suspend fun call(name: String, args: JsonObject, memory: String = library): JsonObject {
+        suspend fun call(name: String, args: JsonObject, memory: String = library, chatSource: String = source): JsonObject {
             val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
-            val tool = buildAtomicMemoryTools(atoms, memory, source, database, DaddyHomeRepository(database.daddyHomeDao()))
+            val tool = buildAtomicMemoryTools(atoms, memory, chatSource, database, DaddyHomeRepository(database.daddyHomeDao()),
+                me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(directory, "atom-revisions")))
                 .single { it.name == name }
             return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
         }
@@ -566,19 +568,28 @@ class MessageFtsManagerTest {
             put("action", "update"); put("atom_id", atomId); put("expected_updated_at", first.getValue("updated_at"))
             put("statement", "revised fixture"); put("state", "DORMANT"); put("activation", 0.25)
         }
-        val updated = call("memory_atom_write", edit)
+        val updated = call("memory_atom_write", edit, chatSource = secondSource)
         assertTrue(runCatching { call("memory_atom_write", edit) }.isFailure)
         database.close()
         open()
         val read = call("memory_atom_read", lookup)
         assertEquals("DORMANT", read.getValue("state").jsonPrimitive.content)
         assertEquals(0.25, read.getValue("activation").jsonPrimitive.double, 0.0)
-        assertEquals(source, read.getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content)
+        assertEquals(setOf(source, secondSource), read.getValue("sources").jsonArray.map { it.jsonObject.getValue("ref").jsonPrimitive.content }.toSet())
         val receiptArgs = buildJsonObject { put("operationId", updated.getValue("operationId")) }
         val receipt = call("memory_atom_receipt", receiptArgs)
         assertEquals("memory_atom_update", receipt.getValue("action").jsonPrimitive.content)
         assertEquals("not_found", call("memory_atom_receipt", receiptArgs, "other").getValue("status").jsonPrimitive.content)
+        val previous = call("memory_atom_revision", receiptArgs)
+        assertEquals("fictional fixture", previous.getValue("statement").jsonPrimitive.content)
+        val restoreArgs = JsonObject(receiptArgs + ("restore" to JsonPrimitive(true)))
+        val reverted = call("memory_atom_revision", restoreArgs)
+        assertEquals("ACTIVE", reverted.getValue("state").jsonPrimitive.content)
+        assertEquals("fictional fixture", reverted.getValue("statement").jsonPrimitive.content)
+        assertEquals(reverted.getValue("operationId"), call("memory_atom_revision", restoreArgs).getValue("operationId"))
+        assertEquals(source, call("memory_atom_read", lookup).getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content)
         call("memory_atom_write", buildJsonObject { put("action", "delete"); put("atom_id", atomId) })
+        assertTrue(runCatching { call("memory_atom_revision", receiptArgs) }.isFailure)
         assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
         assertEquals(archive.id.toString(), repository.searchMessages("quartzhistory").single().conversationId)
     }

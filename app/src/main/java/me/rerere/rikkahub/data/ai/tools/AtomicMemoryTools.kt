@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import java.util.UUID
 import androidx.room.withTransaction
+import me.rerere.rikkahub.data.repository.AtomSnapshotStore
+import me.rerere.rikkahub.data.repository.AtomEditSnapshot
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
@@ -23,12 +26,13 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 
-fun buildAtomicMemoryTools(
+internal fun buildAtomicMemoryTools(
     repository: AtomicMemoryRepository,
     memoryId: String,
     chatSourceRef: String,
     database: AppDatabase,
     home: DaddyHomeRepository,
+    snapshots: AtomSnapshotStore,
 ): List<Tool> {
     val receipt = Tool(
         name = "memory_atom_receipt",
@@ -53,26 +57,73 @@ fun buildAtomicMemoryTools(
             }
         },
     )
-    return (atomReadWriteTools(repository, memoryId, chatSourceRef) + receipt).map { tool ->
-        val capability = if (tool.name == "memory_atom_write") DaddyCapability.MEMORY_WRITE else DaddyCapability.MEMORY_READ
+    val revision = Tool(
+        name = "memory_atom_revision",
+        description = "Inspect the previous version of an edited atom by update operationId, or set restore=true to reverse the edit, including its source links.",
+        parameters = {
+            InputSchema.Obj(buildJsonObject {
+                put("operationId", stringSchema("Operation ID from memory_atom_write update."))
+                put("restore", buildJsonObject { put("type", "boolean") })
+            }, listOf("operationId"))
+        },
+        execute = { args ->
+            val id = args.jsonObject.requiredString("operationId")
+            val event = requireNotNull(database.daddyHomeDao().atomOperationReceipt(memoryId, DADDY_ACTOR_ID, id))
+            require(event.action == "memory_atom_update" && event.result == "SUCCEEDED")
+            val current = repository.revision(memoryId, requireNotNull(event.targetRef))
+            val snapshot = snapshots.read(UUID.fromString(id))
+            require(snapshot.before.atom.id == current.atom.id && snapshot.before.atom.memoryId == memoryId)
+            check(current.atom.state != MemoryAtomState.TOMBSTONED && current.sources.containsAll(snapshot.before.sources)) {
+                "Atom or original source was removed"
+            }
+            if (args.jsonObject.optionalBoolean("restore") == true) {
+                check(current == snapshot.after) { "Atom or provenance changed since this edit" }
+                val restored = repository.restoreRevision(snapshot.before, current)
+                atomOutput(restored, snapshot.before.sources.toList())
+            } else atomOutput(snapshot.before.atom, snapshot.before.sources.toList())
+        },
+    )
+    return (atomReadWriteTools(repository, memoryId, chatSourceRef) + listOf(receipt, revision)).map { tool ->
         tool.copy(execute = { args ->
             database.withTransaction {
                 home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                val restoring = tool.name == "memory_atom_revision" && args.jsonObject.optionalBoolean("restore") == true
+                val capability = if (tool.name == "memory_atom_write" || restoring) DaddyCapability.MEMORY_WRITE else DaddyCapability.MEMORY_READ
                 home.requireCapability(capability)
+                val action = when {
+                    tool.name == "memory_atom_write" -> "memory_atom_" + args.jsonObject.requiredString("action").lowercase()
+                    restoring -> "memory_atom_restore"
+                    else -> tool.name
+                }
+                val restoreReference = if (restoring) args.jsonObject.requiredString("operationId") else null
+                if (restoreReference != null) {
+                    database.daddyHomeDao().restoredAtomRevision(memoryId, DADDY_ACTOR_ID, restoreReference)?.let { prior ->
+                        return@withTransaction atomToolOutput {
+                            put("status", "already_restored")
+                            put("operationId", prior.id)
+                            put("atom_id", prior.targetRef)
+                        }
+                    }
+                }
+                val before = if (action == "memory_atom_update")
+                    repository.revision(memoryId, args.jsonObject.requiredString("atom_id")) else null
                 val response = tool.execute(args).single() as UIMessagePart.Text
                 val result = Json.parseToJsonElement(response.text).jsonObject
-                val operationId = java.util.UUID.randomUUID().toString()
-                val action = if (tool.name == "memory_atom_write")
-                    "memory_atom_" + args.jsonObject.requiredString("action").lowercase() else tool.name
+                val operationId = UUID.randomUUID()
+                if (before != null) {
+                    val snapshot = AtomEditSnapshot(before, repository.revision(memoryId, before.atom.id))
+                    snapshots.write(operationId, snapshot)
+                    check(snapshots.read(operationId) == snapshot)
+                }
                 database.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(
-                    id = operationId, actorId = DADDY_ACTOR_ID, action = action, capability = capability.name,
+                    id = operationId.toString(), actorId = DADDY_ACTOR_ID, action = action, capability = capability.name,
                     executionSource = "CHAT_TOOL", sourceRef = memoryId, targetRef = result.optionalString("atom_id"),
                     result = if (result.optionalString("status") == "not_found") "NOT_FOUND" else "SUCCEEDED",
-                    occurredAt = System.currentTimeMillis(),
+                    detail = restoreReference, occurredAt = System.currentTimeMillis(),
                 ))
                 atomToolOutput {
                     result.forEach { (key, value) -> put(key, value) }
-                    put("operationId", operationId)
+                    put("operationId", operationId.toString())
                 }
             }
         })

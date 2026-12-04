@@ -82,6 +82,7 @@ class ChatToolFactory(
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
+    private val atomSnapshots = me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(context.noBackupFilesDir, "atom-revisions"))
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
 
     suspend fun createTools(
@@ -125,6 +126,7 @@ class ChatToolFactory(
                         chatSourceRef = memoryChatSourceRef,
                         database = database,
                         home = daddyHome,
+                        snapshots = atomSnapshots,
                     )
                 )
                 addAll(buildMemoryGalaxyTools(assistant, memoryGalaxyRepository, atomicMemoryRepository))

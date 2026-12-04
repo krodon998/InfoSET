@@ -56,8 +56,12 @@ interface DaddyHomeDAO {
     suspend fun purgeUndo(owner: String, actor: String, reference: String, action: String): String?
 
     @Query("SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND id = :id " +
-        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_read', 'memory_atom_receipt')")
+        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore')")
     suspend fun atomOperationReceipt(memoryId: String, actor: String, id: String): ActorAuditEventEntity?
+
+    @Query("SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
+        "AND action = 'memory_atom_restore' AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED' LIMIT 1")
+    suspend fun restoredAtomRevision(memoryId: String, actor: String, reference: String): ActorAuditEventEntity?
 
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)

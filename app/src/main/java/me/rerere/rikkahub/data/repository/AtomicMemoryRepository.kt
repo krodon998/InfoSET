@@ -56,6 +56,27 @@ class AtomicMemoryRepository(
         return edges.distinct()
     }
 
+    internal suspend fun revision(memoryId: String, id: String): AtomRevision {
+        val atom = requireNotNull(getAtom(memoryId, id))
+        return AtomRevision(atom, sourcesOf(memoryId, id).toSet())
+    }
+
+    /** Called inside the maintenance transaction, after validating the complete post-edit state. */
+    internal suspend fun restoreRevision(saved: AtomRevision, current: AtomRevision): MemoryAtom {
+        val atom = saved.atom
+        require(atom.id == current.atom.id && atom.memoryId == current.atom.memoryId)
+        check(current.sources.containsAll(saved.sources)) { "An original source no longer exists" }
+        validateRelations(atom.memoryId, atom.id, atom.relations)
+        val restored = atom.copy(updatedAt = maxOf(clock(), current.atom.updatedAt + 1))
+        upsert(restored)
+        for ((kind, ref) in current.sources - saved.sources) {
+            val edge = requireNotNull(encodeSource(kind, ref))
+            objectReferenceDao.deleteOwnerSourceEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id,
+                edge.appId, edge.objectType, listOf(edge.objectId))
+        }
+        return restored
+    }
+
     private suspend fun sourceEdgesOf(atomId: String): List<Pair<String, String>> =
         objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
             .mapNotNull(::decodeSourceEdge)
