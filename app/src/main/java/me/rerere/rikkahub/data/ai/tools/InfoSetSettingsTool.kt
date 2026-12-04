@@ -209,7 +209,7 @@ internal fun infosetSettingsTool(
             patch["assistant.timeReminderIntervalMinutes"]?.jsonPrimitive?.intOrNull?.let {
                 require(it in 1..100_800) { "assistant.timeReminderIntervalMinutes is out of range" }
             }
-            patch["assistant.reasoningLevel"]?.jsonPrimitive?.contentOrNull?.let(ReasoningLevel::valueOf)
+            patch["assistant.reasoningLevel"]?.jsonPrimitive?.contentOrNull?.let { ReasoningLevel.valueOf(it) }
             patch["assistant.modeInjectionIds"]?.jsonArray?.let { ids ->
                 val available = settings.modeInjections.mapTo(hashSetOf()) { it.id.toString() }
                 require(ids.all { it.jsonPrimitive.content in available }) { "Unknown prompt-injection id" }
@@ -256,7 +256,7 @@ internal fun infosetSettingsTool(
                 autoConsolidateMemory = bool("assistant.autoConsolidateMemory", current.autoConsolidateMemory),
                 enableRecentChatsReference = bool("assistant.enableRecentChatsReference", current.enableRecentChatsReference),
                 reasoningLevel = patch["assistant.reasoningLevel"]?.jsonPrimitive?.contentOrNull
-                    ?.let(ReasoningLevel::valueOf) ?: current.reasoningLevel,
+                    ?.let { ReasoningLevel.valueOf(it) } ?: current.reasoningLevel,
                 maxTokens = if ("assistant.maxTokens" in patch) {
                     nullableInt(patch.getValue("assistant.maxTokens"), "assistant.maxTokens")
                 } else current.maxTokens,
