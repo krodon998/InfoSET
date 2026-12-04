@@ -197,6 +197,7 @@ class ChatToolFactory(
             if (runtimeTaskId != null) add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
             add(windowRemoveTool(assistant.id, conversationId, lazyChatService, daddyHome))
             add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
+            add(conversationMessageManageTool(assistant.id, lazyChatService, daddyHome))
             add(githubFilesTool(assistant.id.toString(), github, daddyHome, File(context.noBackupFilesDir, "github-file-revisions")))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             add(discoverHistorySources(toList()))
