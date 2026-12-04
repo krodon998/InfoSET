@@ -93,7 +93,7 @@ Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset
 
 现有 WindowPromptFixture 合成 Provider 链已扩为：Context Workbench read → Model Routing read → Project Context read → Task Runtime Profile read → 窗口搜索 → 分页原文读取 → 消息检查 → 时间线隐藏，用真实 Tool.execute 路径覆盖叙说工具注册与执行，不只检查函数名。
 
-Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\nPrivate Vault 远端函数已升级到 `aire-private-vault v11`：新增独立 native/delete resource 与 delete OAuth scope，只授权单条记录；删除事务先清该 entry 的 metadata revisions，再清 ciphertext entry。metadata organize 新增 rollback，按 expected revision 复制上一版已加密 title envelope 与 category 形成新 revision。Android 新增 PRIVATE_VAULT_DELETE、DeleteGrant 与 `infoset_vault_delete`，普通聊天只收到固定状态，不接触正文或私密 metadata。\n\nArchive / Window 删除现已区分“可恢复删除”和“最终清理”：普通 purge / window_remove 继续保留本机加密快照；`archive_purge(scope=finalize)`、`archive_source_purge(finalizeOperationId=...)`、`window_remove(action=finalize)` 才丢快照并回收无引用 managed attachments。Android 合成测试覆盖 finalize 后 snapshot 不可再恢复。\n\nGitHub 绑定映射新增 `github_repository_bindings`：当前登录账号可 list / inspect / export / bind / update / remove / import / rollback；导出不含 credential，mutation 保存加密 before/after 快照，rollback 检查映射未被后续修改。Activity Journal 的自主活动 policy 现有 update_policy / rollback_policy receipt，并在合成 Provider 旅程中真实执行修改与恢复。Recall policy 的整份迁移复用 configuration_transfer(RECALL)。\n\n收藏现已通过 `infoset_favorites` 给 Aire 留手：list/search/add/remove/export/import/rollback 全部复用 FavoriteRepository；跨助手 ref 会拒绝，mutation 保存加密 before/after 快照。Android 合成测试覆盖跨助手拒绝、export→remove→import→rollback→remove rollback。另新增 `infoset_operation_audit` 供 Aire 查询无凭据/无 Vault 正文的高层审计。\n\nFavorites 已有完整 Tool.execute 验收：add/remove/export/import/rollback 均走 FavoriteRepository，并验证助手所有权隔离。本轮补齐缺失的 FAVORITES_WRITE capability，使既有 infoset_favorites 注册链可实际编译并执行。
+Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\nPrivate Vault 远端函数当前为 `aire-private-vault v12`：新增独立 native/delete resource 与 delete OAuth scope，只授权单条记录；删除事务先清该 entry 的 metadata revisions，再清 ciphertext entry。metadata organize 新增 rollback，按 expected revision 复制上一版已加密 title envelope 与 category 形成新 revision。Android 新增 PRIVATE_VAULT_DELETE、DeleteGrant 与 `infoset_vault_delete`，普通聊天只收到固定状态，不接触正文或私密 metadata。\n\nArchive / Window 删除现已区分“可恢复删除”和“最终清理”：普通 purge / window_remove 继续保留本机加密快照；`archive_purge(scope=finalize)`、`archive_source_purge(finalizeOperationId=...)`、`window_remove(action=finalize)` 才丢快照并回收无引用 managed attachments。Android 合成测试覆盖 finalize 后 snapshot 不可再恢复。\n\nGitHub 绑定映射新增 `github_repository_bindings`：当前登录账号可 list / inspect / export / bind / update / remove / import / rollback；导出不含 credential，mutation 保存加密 before/after 快照，rollback 检查映射未被后续修改。Activity Journal 的自主活动 policy 现有 update_policy / rollback_policy receipt，并在合成 Provider 旅程中真实执行修改与恢复。Recall policy 的整份迁移复用 configuration_transfer(RECALL)。\n\n收藏现已通过 `infoset_favorites` 给 Aire 留手：list/search/add/remove/export/import/rollback 全部复用 FavoriteRepository；跨助手 ref 会拒绝，mutation 保存加密 before/after 快照。Android 合成测试覆盖跨助手拒绝、export→remove→import→rollback→remove rollback。另新增 `infoset_operation_audit` 供 Aire 查询无凭据/无 Vault 正文的高层审计。\n\nFavorites 已有完整 Tool.execute 验收：add/remove/export/import/rollback 均走 FavoriteRepository，并验证助手所有权隔离。本轮补齐缺失的 FAVORITES_WRITE capability，使既有 infoset_favorites 注册链可实际编译并执行。
 
 通用设置新增 `infoset_settings`：search/read/catalog/export/update/import/rollback 只覆盖显式安全白名单；Provider API key、OAuth、Vault、WebDAV/S3、custom headers/bodies 永不进入 Tool。合成 Provider 旅程真实执行安全设置 update → rollback。\n\nWorkspace 新增 `workspace_inventory`：递归 SHA-256 派生索引支持 rebuild、inspect、compare、resolve by hash、duplicates，并可用 previousIndexId 输出 added/removed/changed/movedOrRenamed change set。Backup 的单 App selective export/import 原本已由 BackupSelection + domain_snapshot/domain_transfer 提供；本轮新增 domain_snapshot(compare)，使用解密后的单 App 数据库内容指纹预览 restore change set，不读取业务正文。\n\nVault 远端 v12 新增独立 native/list OAuth scope；`infoset_vault_search` 将 title/category 只送入独立 privateBrain 做 metadata 匹配，普通叙说只拿 opaque record ref 与 journal/handoff/intent 粗类型。Archive bulk patch 新增 parentId/clearParent/childIds/branchIds/selectedBranch，合成用例验证 source graph 修复后整批 undo 恢复原映射。\n\n此刻与信箱日常 Tool 现均进入受控 TOOL_EXECUTE 链并写高层审计：Now publish/draft/schedule/edit/archive/restore/delete/interact；Mailbox write/open/query/selective export。Activity Journal 新增 start/finish 当前活动，并以 assistant relatedRef 做所有权隔离。Vault search → recall 形成 metadata 搜索后单条私密召回闭环。\n\n关系与恢复层也完成受控入口：infoset_object_reference、infoset_cross_app_operation、infoset_recovery_schedule、infoset_navigation_path 均在聊天入口先过 TOOL_EXECUTE；scheduler mutation 另需 BACKGROUND_WAKE，mutation 写高层 audit。\n\n## 2026-12-04 附件核对
 
@@ -130,3 +130,49 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 本次运行配置只对当前任务生效。设置费用预算后，下一次请求用模型配置的单价和本任务已记录的费用估算可用输出。已有调用费用未知或新模型缺价时停止；真实供应商账单金额仍待核对。文件改名和挪动时，已支持的来源可在应用内重新发现与导入。增加一种尚无解析器的文件格式或一种新的系统权限仍需更新应用。
 
 历史证据：第 473 轮编译、单元测试、记忆设备套件与全部 22 组 Android 15 操作旅程通过；第 475 轮编译和单元测试通过。以上只证明对应历史提交。本轮 Chat 续补新增了消息维护、Workspace inventory/batch、Project batch、Settings、Activity lifecycle、Vault v12 search/recall/delete/metadata rollback、Archive source graph/finalize、GitHub bindings、Backup compare 等代码与针对性测试源码；按本轮约束尚未启动新的整套 CI、设备套件、APK 构建或签名，因此这些新增提交仍等待后续验收窗执行。
+
+
+## 2026-12-04 出 APK 前功能冻结总审计
+
+本轮从 PR #106 `b83d626dd8e5bff77aa56cc4c8f12384b202e1ab` 开始，只做已有功能代码审计、真实缺陷修复和针对性测试补强；未新增业务功能、页面、UI/动效，未构建或签名 APK，未执行真实历史数据搬家。功能代码审计后的候选 HEAD 为 `678050b7a9790970b481f26b5d0593524b1cb9b8`，本节文档提交只记录证据。
+
+本轮发现并修复的真实问题：
+
+- Tool Directory 的包装层原先没有把隐藏目标 Tool 的 `runtimeKey` 与安全自动重试策略完整传给 Runtime；现由 `ToolExecutionPolicy` 原样解析目标策略，审批型或不安全写操作不会因 Directory 包装而被自动重放。并保持旧 `Tool(..., execute)` 位置参数源码兼容。
+- Directory 包装的 Private Vault 调用原先存在普通导出识别不足和 opaque ref 持久化风险；现 Vault 搜索 ref 只保存在当前 AgentLoop 内存并仅传给下一次 live Provider step，持久化消息、普通导出、Inspector/Checkpoint 只保留固定安全状态。异常与 ToolUnavailable 继续 fail-closed。
+- Archive 跨窗口 relocation 原先只检查被移动节点的 parent，可能留下 source graph 跨窗口断边；现同时验证移动集与留存集的 parent/children 闭包，rollback 仍保存完整原 MessageNode/source graph。
+- 单 App Snapshot 的 compare 原先比较 SQLite 文件物理字节；现比较排序后的业务表/字段/值确定性内容指纹，排除 SQLite header/page layout、FTS 与 sequence 的物理差异。
+- 现行 `message_node` 已保存带 reactions 的 PersistedMessageNodePayload，聊天选择性导出仍按旧 `List<UIMessage>` 解码；现兼容旧数组与新 payload，并保留 message id、selectIndex 和 reactions。
+- Archive finalize 的附件回收计数曾按候选 URL 计数；现只统计实际成功删除的 InfoSET managed UPLOAD 文件，外部 `file://`、目录、无效 URI 均不会删除或计数。
+- 整库 Backup 原先直接打包数据库快照，未走选择性 Chat 导出的 Vault/未来信脱敏投影；现只在独立快照上统一投影普通聊天边界并丢弃派生 FTS，恢复后由 canonical message nodes 重建索引，live DB 不被改写。
+- Mailbox 长期 Domain Tools 因复用 LocalTools 曾继续直接进入 Provider schema；现 `mailbox_*` 统一隐藏到 Tool Directory，Provider 默认只直接看到 Directory 与即时交互工具。
+- Workspace 搜索/Inventory 曾吞掉 coroutine cancellation；Inventory 还会把目录读取失败当成空目录，形成“完整”假指纹。现 cancellation 原样传播，Inventory 的目录读取失败直接失败；普通文本搜索仅对不可读文件保持 best-effort。
+- Workspace text batch 捕获修改前状态时曾把 `listFiles` 失败当成“文件不存在”，可能使 rollback 删除原本存在的文件；现 pre-state 读取失败即拒绝施工。
+- `infoset_settings` 的部分 bool/int/float/string 错误类型曾静默退化成旧值并返回成功；现安全白名单内字段也严格校验 JSON primitive 类型。显式 null 继续可清 temperature/topP/maxTokens/context override。
+- Habitat maintenance Tool 原先读取并处理全局 Cross-App incident；现 list/diagnose/verify 均按当前 assistant actor 隔离。
+- Activity Journal 的 start/finish/delete 已按 assistant ownership 隔离，list 原先仍读取 Daddy 总账；现 list 只返回 `relatedKind=assistant && relatedRef=<current assistant>` 的记录。
+
+本轮静态核验结论：
+
+- Tool Directory：本机完整 Registry 仍存在；Provider 可见集合已收窄。catalog/search/describe 无业务副作用，execute 调原 Tool；目标 capability、approval、audit、snapshot/rollback、ToolUnavailable/Runtime 恢复策略不由 Directory 复制。AgentRequest 持有可执行 Directory，StepRequest 只声明 Context Composer 选中的 Provider-visible Tool，不存在“Provider 能调用但执行器找不到 Directory”的断层。
+- Tool collision：Directory 对同名隐藏 Tool 分组，歧义名不进入可执行 byName，并在 catalog 报告；本轮 PR diff 的静态重复名只来自生产代码与测试 fixture 的同名样例，未发现新增生产 Tool 名冲突。PR 新增代码未留下 TODO/FIXME/XXX。
+- Private Vault：Supabase project `dqlwhpuiyuabghyzkvoz` 的 `aire-private-vault` 已只读核验为 ACTIVE v12。list/read/organize/delete 使用独立授权资源；organize/delete 绑定单条 entry id；list 只取 metadata；recall 逐条重新授权；普通 audit/export 不保存正文。远端函数本轮未修改。
+- Archive/import：稳定 sourceMessageId/node/message/part、parent/children/branch、时间精度、sourceTime、去重、FTS、relocation/rollback/purge/finalize 路径均继续使用 canonical Conversation Archive。GitHub source 可按 blob 重定位，Workspace 可按 SHA-256 重定位，source path 不作为唯一对象 identity。
+- Workspace/GitHub：Local/SSH 均走 WorkspaceBackend/WorkspaceRepository；GitHub binding 的 SETTINGS_WRITE 与仓库 GITHUB_REPOSITORY_READ/WRITE 分离，配置绑定不会因尚未授权仓库访问而死锁；credential 只在 Gateway 构造 Authorization header 时读取，不进入 binding export。
+- Memory/Recall/Graph：Atom revision/merge/split/bulk/provenance、Segment sourceAtomIds/sourceArchiveRefs/sourceRefs/revision/group undo、Recall settings/trace、Galaxy membership/transfer/recluster、Graph edge snapshot/rollback 均继续落到共用 Repository/Service；Archive 原文不被 Atom/Segment 修改。
+- Runtime/Provider：ModelOperation 覆盖 CHAT/MEMORY/MEMORY_EXTRACT/MEMORY_ORGANIZE/MEMORY_EMBED/TOOL_REASONING/BACKGROUND/TRANSLATION/COMPRESSION/OCR/TITLE/SUGGESTION；Runtime Profile 覆盖 daily/work/deep_work/creative/cheap/minimal/debug/custom；context/output/recall/tool/cost/reasoning/model override 均进入实际请求或路由状态，terminal task 不再保留 active override。
+- Room：当前 schema v52。1→52 的 auto/manual migration 链连续，51→52 Habitat 手工迁移及测试源码存在；AppDatabaseFactory 未启用 destructive migration。
+- Backup/Restore：single-app snapshot、selective export/restore、receive/inspect/compare、restore 前 current snapshot、staging/Room validation 均保留；compare 已改为业务内容指纹；Settings projection 排除 API/OAuth/Vault/WebDAV/S3 credential、敏感 headers/bodies。
+
+本轮新增/补强的针对性测试源码包括：
+
+- `ToolDirectoryToolTest`：目标 runtime/retry/approval forwarding 与 fail-closed。
+- `AgentLoopTest`、`VaultActorSessionTest`、`VaultMessageBoundaryTest`：Directory 包装 Vault、临时 opaque ref、普通导出脱敏、异常固定状态。
+- `ArchiveRelocationBoundaryTest`：source graph parent/child relocation 闭包。
+- `BackupManagerTest`：逻辑业务指纹、新 message-node payload/reactions、整库 Vault 脱敏/FTS 丢弃/live DB 不改。
+- `CrossAppOperationDAOTest`：Habitat maintenance actor 隔离。
+- `DaddyHomeDAOTest`：Activity Journal list ownership。
+
+这些冻结审计提交全部使用 `[skip ci]`，因此上述新增测试源码在本轮尚未实际执行。此前 Archive/Room/设备合成证据（#438～#443 等）继续有效；下一阶段“最终合成数据验收”应执行当前 HEAD 的 JVM targeted tests、Android instrumentation、loopback Provider 全链以及 v51→v52 migration/backup round-trip，再决定 release APK。该阶段只验证现有功能，不继续新增功能。
+
+**冻结判断：功能施工层可在当前代码状态停止新增并进入最终合成数据验收；当前状态尚未作为 release APK 验收结论。**
