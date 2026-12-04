@@ -61,6 +61,8 @@ internal class ArchiveSnapshotStore(private val directory: File) {
         }
     }
 
+    fun discard(id: UUID) = file(id).delete()
+
     fun read(id: UUID): ArchiveRollbackSnapshot =
         JsonInstant.decodeFromString(SecretCipher.decrypt(file(id).readFully().toString(Charsets.UTF_8)))
 }

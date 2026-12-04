@@ -1967,6 +1967,13 @@ class ChatService(
         }
     }
 
+    internal suspend fun purgeArchiveSource(owner: Uuid, source: String?, undo: String?): String {
+        val windows = conversationRepo.sourcePurgeWindows(owner, source, undo)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.purgeArchiveSource(owner, source, undo, windows, archiveSnapshots)
+        }
+    }
+
     internal suspend fun purgeArchive(owner: Uuid, reference: String, scope: String, messageId: Uuid?): String {
         val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, reference))
         val id = Uuid.parse(requireNotNull(receipt.targetRef))

@@ -129,6 +129,27 @@ internal fun archivePurgeTool(
     } },
 )
 
+internal fun archiveSourcePurgeTool(
+    assistant: Assistant, home: DaddyHomeRepository, chat: Lazy<me.rerere.rikkahub.service.ChatService>,
+) = Tool(
+    name = "archive_source_purge",
+    description = "Clear archive content and search results for one exact source across this assistant's closed windows. Supply source to purge, or undoOperationId to restore the entire operation from local encrypted snapshots.",
+    needsApproval = { true },
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            for (key in listOf("source", "undoOperationId")) put(key, buildJsonObject { put("type", "string") })
+        })
+    },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_PURGE)
+        val obj = args.jsonObject
+        val result = chat.value.purgeArchiveSource(assistant.id, obj["source"]?.jsonPrimitive?.content,
+            obj["undoOperationId"]?.jsonPrimitive?.content)
+        listOf(UIMessagePart.Text(buildJsonObject { put("operationId", result) }.toString()))
+    } },
+)
+
 internal fun archiveSourceVisibilityTool(
     assistant: Assistant, home: DaddyHomeRepository, chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(

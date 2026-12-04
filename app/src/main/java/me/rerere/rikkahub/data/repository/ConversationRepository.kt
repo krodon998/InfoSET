@@ -573,7 +573,7 @@ class ConversationRepository(
         require(current.assistantId == owner)
         val operation = java.util.UUID.randomUUID()
         val updated = if (undo) {
-            database.daddyHomeDao().purgeUndo(owner.toString(), DADDY_ACTOR_ID, "scope=undo reference=$reference messageId=null")
+            database.daddyHomeDao().purgeUndo(owner.toString(), DADDY_ACTOR_ID, "scope=undo reference=$reference messageId=null", "archive_undo_purge")
                 ?.let { return@withTransaction it }
             val snapshot = snapshots.read(java.util.UUID.fromString(reference))
             require(snapshot.priorSuggestions != null)
@@ -588,19 +588,7 @@ class ConversationRepository(
                     else -> true
                 }
             }
-            require(messages.isNotEmpty()) { "No matching archive messages" }
-            val patched = requireNotNull(current.deleteMessages(messages.map { it.id }))
-            val changed = current.messageNodes.filterIndexed { i, node -> patched.messageNodes[i] != node }
-            require(changed.none { it.isFavorite }) { "Archive messages have saved favorites" }
-            requireRollbackReferencesClear(current, changed)
-            val touched = changed.mapTo(hashSetOf()) { it.id }
-            val layout = current.messageNodes.map { it.id }
-            val snapshot = ArchiveRollbackSnapshot(owner, windowId, reference, layout, changed, layout,
-                ArchiveBatchBaseline.capture(patched.messageNodes.filter { it.id in touched }),
-                priorSuggestions = current.chatSuggestions)
-            snapshots.write(operation, snapshot)
-            check(snapshots.read(operation) == snapshot)
-            patched
+            snapshotAndPurge(current, reference, messages, operation, snapshots)
         }
         updateConversation(updated)
         database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
@@ -610,6 +598,88 @@ class ConversationRepository(
             detail = "scope=$scope reference=$reference messageId=$messageId", occurredAt = System.currentTimeMillis(),
         ))
         operation.toString()
+    }
+
+    private suspend fun snapshotAndPurge(
+        current: Conversation, reference: String, messages: List<UIMessage>,
+        snapshotId: java.util.UUID, snapshots: ArchiveSnapshotStore,
+    ): Conversation {
+        require(messages.isNotEmpty()) { "No matching archive messages" }
+        val patched = requireNotNull(current.deleteMessages(messages.map { it.id }))
+        val changed = current.messageNodes.filterIndexed { i, node -> patched.messageNodes[i] != node }
+        require(changed.none { it.isFavorite }) { "Archive messages have saved favorites" }
+        requireRollbackReferencesClear(current, changed)
+        val touched = changed.mapTo(hashSetOf()) { it.id }
+        val layout = current.messageNodes.map { it.id }
+        val snapshot = ArchiveRollbackSnapshot(current.assistantId, current.id, reference, layout, changed, layout,
+            ArchiveBatchBaseline.capture(patched.messageNodes.filter { it.id in touched }),
+            priorSuggestions = current.chatSuggestions)
+        snapshots.write(snapshotId, snapshot)
+        check(snapshots.read(snapshotId) == snapshot)
+        return patched
+    }
+
+    private suspend fun sourcePurgeManifest(owner: Uuid, reference: String): Map<String, String> {
+        val receipt = requireNotNull(archiveImportReceipt(owner, reference))
+        require(receipt.action == "archive_source_purge" && receipt.result == "SUCCEEDED")
+        return JsonInstant.decodeFromString(requireNotNull(receipt.detail))
+    }
+
+    internal suspend fun sourcePurgeWindows(owner: Uuid, source: String?, undo: String?): Set<Uuid> {
+        require((source != null) != (undo != null)) { "Specify one source or one purge operation" }
+        if (undo != null) return sourcePurgeManifest(owner, undo).keys.map { Uuid.parse(it) }.toSet()
+        require(!source.isNullOrBlank())
+        return buildSet {
+            for (rawId in conversationDAO.idsForOwner(owner.toString())) {
+                val window = getConversationById(Uuid.parse(rawId)) ?: continue
+                if (window.assistantId == owner && window.messageNodes.any { node ->
+                        node.messages.any { it.archiveOrigin?.source == source }
+                    }) add(window.id)
+            }
+        }
+    }
+
+    internal suspend fun purgeArchiveSource(
+        owner: Uuid, source: String?, undo: String?, locked: Set<Uuid>, snapshots: ArchiveSnapshotStore,
+    ): String = database.withTransaction {
+        val windows = sourcePurgeWindows(owner, source, undo)
+        check(windows == locked) { "Archive window set changed. Retry the operation." }
+        require(windows.isNotEmpty()) { "No matching archive messages" }
+        val operation = java.util.UUID.randomUUID().toString()
+        val snapshotIds = mutableMapOf<String, String>()
+        val archiveSource = if (undo != null) {
+            database.daddyHomeDao().purgeUndo(owner.toString(), DADDY_ACTOR_ID, undo, "archive_source_undo_purge")
+                ?.let { return@withTransaction it }
+            snapshotIds.putAll(sourcePurgeManifest(owner, undo))
+            requireNotNull(archiveImportReceipt(owner, undo)?.targetRef)
+        } else requireNotNull(source)
+        try {
+            for (id in windows) {
+                val current = requireNotNull(getConversationById(id))
+                require(current.assistantId == owner)
+                val updated = if (undo != null) {
+                    val snapshot = snapshots.read(java.util.UUID.fromString(snapshotIds.getValue(id.toString())))
+                    check(snapshot.batchId == undo && snapshot.priorSuggestions != null)
+                    snapshot.restore(current)
+                } else {
+                    val matches = current.messageNodes.flatMap { it.messages }.filter { it.archiveOrigin?.source == archiveSource }
+                    val snapshotId = java.util.UUID.randomUUID()
+                    snapshotIds[id.toString()] = snapshotId.toString()
+                    snapshotAndPurge(current, operation, matches, snapshotId, snapshots)
+                }
+                updateConversation(updated)
+            }
+            database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = operation, actorId = DADDY_ACTOR_ID, action = if (undo == null) "archive_source_purge" else "archive_source_undo_purge",
+                capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL",
+                sourceRef = owner.toString(), targetRef = archiveSource, result = "SUCCEEDED",
+                detail = undo ?: JsonInstant.encodeToString(snapshotIds.toMap()), occurredAt = System.currentTimeMillis(),
+            ))
+            operation
+        } catch (failure: Throwable) {
+            if (undo == null) snapshotIds.values.forEach { snapshots.discard(java.util.UUID.fromString(it)) }
+            throw failure
+        }
     }
 
     internal suspend fun changeArchivePatch(
