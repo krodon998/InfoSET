@@ -688,6 +688,10 @@ class MessageFtsManagerTest {
         home.grant(DaddyCapability.MEMORY_WRITE)
         val first = invoke(write("new", "fixture one"))
         assertEquals(source, first.getValue("sourceArchiveRefs").jsonArray.single().jsonPrimitive.content)
+        assertEquals(
+            "CHAT:$source",
+            first.getValue("sourceRefs").jsonArray.single().jsonPrimitive.content,
+        )
         assertFalse(requireNotNull(ledger().getFile(library, path)).segmentEligible)
         assertEquals(listOf(atom.id), atoms().getAtoms(library).map { it.id })
         val version = first.getValue("version").jsonPrimitive.content
@@ -741,7 +745,13 @@ class MessageFtsManagerTest {
             assertEquals(null, ledger().getFile(library, draftPath))
             atoms().upsert(atom)
 
-            val additional = atoms().create(library, "additional fixture")
+            val historicalPath = "/historical-ledger/entry.md"
+            val additional = atoms().create(
+                library,
+                "additional fixture",
+                sourceKind = AtomicMemoryRepository.MARKDOWN_SOURCE,
+                sourceRef = historicalPath,
+            )
             fun sources(expected: JsonElement, add: String? = null, remove: String? = null) = buildJsonObject {
                 put("action", "change_sources")
                 put("path", path)
@@ -754,6 +764,10 @@ class MessageFtsManagerTest {
             assertTrue(runCatching { invoke(sources(initialVersion, add = "missing-fixture")) }.isFailure)
             val changed = invoke(sources(initialVersion, add = additional.id, remove = atom.id))
             assertTrue(changed.getValue("sourceArchiveRefs").jsonArray.isEmpty())
+            assertEquals(
+                "MARKDOWN:$historicalPath",
+                changed.getValue("sourceRefs").jsonArray.single().jsonPrimitive.content,
+            )
             assertEquals(additional.id, changed.getValue("sourceAtomIds").jsonArray.single().jsonPrimitive.content)
             assertEquals(first.getValue("body"), changed.getValue("body"))
             assertEquals(first.getValue("eligible"), changed.getValue("eligible"))
@@ -763,6 +777,7 @@ class MessageFtsManagerTest {
             val restored = invoke(buildJsonObject { put("action", "undo"); put("operationId", changed.getValue("operationId")) })
             assertEquals(initialVersion, restored.getValue("version"))
             assertEquals(first.getValue("sourceArchiveRefs"), restored.getValue("sourceArchiveRefs"))
+            assertEquals(first.getValue("sourceRefs"), restored.getValue("sourceRefs"))
 
             suspend fun search(query: String, after: String? = null) = invoke(buildJsonObject {
                 put("action", "search")
