@@ -117,6 +117,7 @@ class ChatToolFactory(
         }
         val tools = buildList {
             if (assistant.enableMemory) {
+                add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
                 if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant))

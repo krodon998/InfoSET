@@ -54,7 +54,8 @@ internal fun buildAtomicMemoryTools(
                     put("occurredAt", it.occurredAt)
                     put("result", it.result)
                     if (it.action == "memory_atom_merge") put("mergedAtomIds", Json.parseToJsonElement(requireNotNull(it.detail)))
-                    if (it.action == "memory_atom_undo_merge") put("reversedOperationId", it.detail)
+                    if (it.action == "memory_atom_split") put("createdAtomIds", Json.parseToJsonElement(requireNotNull(it.detail)))
+                    if (it.action in setOf("memory_atom_undo_merge", "memory_atom_undo_split")) put("reversedOperationId", it.detail)
                     it.targetRef?.let { target -> put("atom_id", target) }
                 }
             }
@@ -151,7 +152,7 @@ internal fun atomMergeTool(memoryId: String, merge: AtomMergeService, home: Dadd
         val undo = obj.optionalString("undoOperationId")
         val operation = if (undo != null) {
             require(obj.keys == setOf("undoOperationId"))
-            merge.undo(memoryId, undo)
+            merge.undo(memoryId, undo, "memory_atom_merge")
         } else {
             val statement = obj.requiredString("statement")
             guardAtomContent(obj, statement)
@@ -159,6 +160,34 @@ internal fun atomMergeTool(memoryId: String, merge: AtomMergeService, home: Dadd
             merge.merge(memoryId, obj.requiredString("targetAtomId"), donors.map {
                 requireNotNull((it as? JsonPrimitive)?.contentOrNull).also { id -> require(id.isNotBlank()) }
             }, statement)
+        }
+        atomToolOutput { put("operationId", operation) }
+    },
+)
+
+internal fun atomSplitTool(memoryId: String, service: AtomMergeService, home: DaddyHomeRepository) = Tool(
+    name = "memory_atom_split",
+    description = "Split one editable atom into distinct statements. The first retains the original ID; others inherit the sources and groups. The receipt lists createdAtomIds. Supply undoOperationId alone to reverse.",
+    parameters = {
+        InputSchema.Obj(buildJsonObject {
+            put("atomId", stringSchema("Source atom in the current library."))
+            put("statements", stringArraySchema("Two or more replacement statements, in order."))
+            put("undoOperationId", stringSchema("Split receipt to reverse."))
+        })
+    },
+    execute = { args ->
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.MEMORY_WRITE)
+        val obj = args.jsonObject
+        val undo = obj.optionalString("undoOperationId")
+        val operation = if (undo != null) {
+            require(obj.keys == setOf("undoOperationId"))
+            service.undo(memoryId, undo, "memory_atom_split")
+        } else {
+            val statements = (obj.getValue("statements") as JsonArray).map {
+                requireNotNull((it as? JsonPrimitive)?.contentOrNull).also { line -> guardAtomContent(obj, line) }
+            }
+            service.split(memoryId, obj.requiredString("atomId"), statements)
         }
         atomToolOutput { put("operationId", operation) }
     },

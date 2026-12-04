@@ -17,6 +17,7 @@ import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.ai.tools.atomSplitTool
 import me.rerere.rikkahub.data.ai.tools.atomMergeTool
 import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
 import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
@@ -558,9 +559,10 @@ class MessageFtsManagerTest {
         val group = galaxies().create(library, "fixture group", "tester")
         galaxies().addAtomToGalaxy(donor.id, group.id, "tester")
         val membership = database.memoryGalaxyDao().getMembershipsForAtom(donor.id)
-        suspend fun invoke(args: JsonObject, memory: String = library): String {
-            val tool = atomMergeTool(memory, AtomMergeService(database, atoms(), File(directory, "atom-merges")),
-                DaddyHomeRepository(database.daddyHomeDao()))
+        suspend fun invoke(args: JsonObject, memory: String = library, split: Boolean = false): String {
+            val service = AtomMergeService(database, atoms(), File(directory, "atom-merges"))
+            val home = DaddyHomeRepository(database.daddyHomeDao())
+            val tool = if (split) atomSplitTool(memory, service, home) else atomMergeTool(memory, service, home)
             val response = tool.execute(args).single() as UIMessagePart.Text
             return Json.parseToJsonElement(response.text).jsonObject.getValue("operationId").jsonPrimitive.content
         }
@@ -591,6 +593,26 @@ class MessageFtsManagerTest {
         assertEquals(listOf("CHAT" to refs.last()), atoms().sourcesOf(library, donor.id))
         assertEquals(membership, database.memoryGalaxyDao().getMembershipsForAtom(donor.id))
         assertTrue(galaxies().galaxyIdsForAtom(target.id).isEmpty())
+        val division = invoke(buildJsonObject {
+            put("atomId", donor.id)
+            put("statements", buildJsonArray { add(JsonPrimitive("part one")); add(JsonPrimitive("part two")) })
+        }, split = true)
+        val part = atoms().getAtoms(library).single { it.statement == "part two" }
+        assertEquals("part one", atoms().getAtom(library, donor.id)?.statement)
+        assertEquals(listOf("CHAT" to refs.last()), atoms().sourcesOf(library, part.id))
+        assertEquals(setOf(group.id), galaxies().galaxyIdsForAtom(part.id))
+        val undoSplit = buildJsonObject { put("undoOperationId", division) }
+        assertTrue(runCatching { invoke(undoSplit) }.isFailure)
+        val dependent = atoms().create(library, "dependent fixture", relations = listOf(part.id))
+        assertTrue(runCatching { invoke(undoSplit, split = true) }.isFailure)
+        assertEquals("part two", atoms().getAtom(library, part.id)?.statement)
+        atoms().upsert(dependent.copy(relations = emptyList()))
+        database.close()
+        open()
+        assertEquals(invoke(undoSplit, split = true), invoke(undoSplit, split = true))
+        assertEquals(donor.statement, atoms().getAtom(library, donor.id)?.statement)
+        assertEquals("TOMBSTONED", atoms().getAtom(library, part.id)?.state?.name)
+        assertTrue(galaxies().galaxyIdsForAtom(part.id).isEmpty())
         assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
         assertEquals(archive.id.toString(), repository.searchMessages("quartzbeta").single().conversationId)
     }

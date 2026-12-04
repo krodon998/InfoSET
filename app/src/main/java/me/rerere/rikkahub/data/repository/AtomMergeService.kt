@@ -54,11 +54,7 @@ internal class AtomMergeService(
             pinned = revisions.any { it.atom.pinned },
         )
         atoms.validateRelations(memoryId, target, merged.relations)
-        val operation = UUID.randomUUID()
-        val baseline = AtomMergeSnapshot(before)
-        snapshots.write(operation, baseline)
-        try {
-            check(snapshots.read(operation) == baseline)
+        recordChange(memoryId, target, "memory_atom_merge", donors, before) {
             atoms.replaceRevision(AtomRevision(merged, revisions.flatMap { it.sources }.toSet()), original)
             linked.forEach { atom ->
                 atoms.upsert(atom.copy(relations = atom.relations.map { if (it in donors) target else it }.distinct(),
@@ -69,30 +65,78 @@ internal class AtomMergeService(
                 galaxy.deleteMembershipsForAtom(id)
                 check(atoms.delete(id))
             }
-            val finished = baseline.copy(after = capture(memoryId, before.keys))
+            before.keys
+        }
+    }
+
+    suspend fun split(memoryId: String, target: String, statements: List<String>): String = database.withTransaction {
+        require(statements.size >= 2 && statements.none { it.isBlank() })
+        val before = capture(memoryId, listOf(target))
+        val original = before.getValue(target)
+        val parent = original.revision.atom
+        require(parent.state != MemoryAtomState.TOMBSTONED && parent.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)
+        val children = statements.drop(1).map { UUID.randomUUID().toString() }
+        recordChange(memoryId, target, "memory_atom_split", children, before) {
+            atoms.replaceRevision(original.revision.copy(atom = parent.copy(statement = statements.first().trim())), original.revision)
+            children.zip(statements.drop(1)).forEach { (id, statement) ->
+                val now = System.currentTimeMillis()
+                val child = parent.copy(id = id, statement = statement.trim(), createdAt = now, updatedAt = now,
+                    recallCount = 0, lastRecalledAt = null, surfaceCount = 0, lastSurfacedAt = null,
+                    positiveFeedbackCount = 0, negativeFeedbackCount = 0)
+                atoms.upsert(child)
+                atoms.replaceRevision(AtomRevision(child, original.revision.sources), atoms.revision(memoryId, id))
+                original.memberships.forEach { galaxy.insertMembership(it.copy(atomId = id)) }
+            }
+            listOf(target) + children
+        }
+    }
+
+    private suspend fun recordChange(
+        memoryId: String, target: String, action: String, related: List<String>, before: Map<String, MergeAtomState>,
+        apply: suspend () -> Collection<String>,
+    ): String {
+        val operation = UUID.randomUUID()
+        val baseline = AtomMergeSnapshot(before)
+        try {
+            snapshots.write(operation, baseline)
+            check(snapshots.read(operation) == baseline)
+            val finished = baseline.copy(after = capture(memoryId, apply()))
             snapshots.write(operation, finished)
             check(snapshots.read(operation) == finished)
             audit.upsertAuditEvent(ActorAuditEventEntity(
-                id = operation.toString(), actorId = DADDY_ACTOR_ID, action = "memory_atom_merge",
+                id = operation.toString(), actorId = DADDY_ACTOR_ID, action = action,
                 capability = DaddyCapability.MEMORY_WRITE.name, executionSource = "CHAT_TOOL",
                 sourceRef = memoryId, targetRef = target, result = "SUCCEEDED",
-                detail = JsonInstant.encodeToString(donors), occurredAt = System.currentTimeMillis(),
+                detail = JsonInstant.encodeToString(related), occurredAt = System.currentTimeMillis(),
             ))
-            operation.toString()
+            return operation.toString()
         } catch (failure: Throwable) {
             snapshots.discard(operation)
             throw failure
         }
     }
 
-    suspend fun undo(memoryId: String, reference: String): String = database.withTransaction {
+    suspend fun undo(memoryId: String, reference: String, expectedAction: String): String = database.withTransaction {
         val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
-        require(receipt.action == "memory_atom_merge" && receipt.result == "SUCCEEDED")
-        audit.restoredAtomMerge(memoryId, DADDY_ACTOR_ID, reference)?.let { return@withTransaction it }
+        require(expectedAction == "memory_atom_merge" || expectedAction == "memory_atom_split")
+        require(receipt.action == expectedAction && receipt.result == "SUCCEEDED")
+        val undoAction = if (expectedAction == "memory_atom_merge") "memory_atom_undo_merge" else "memory_atom_undo_split"
+        audit.restoredAtomChange(memoryId, DADDY_ACTOR_ID, reference, undoAction)?.let { return@withTransaction it }
         val snapshot = snapshots.read(UUID.fromString(reference))
-        check(snapshot.after.isNotEmpty() && snapshot.before.keys == snapshot.after.keys)
-        val current = capture(memoryId, snapshot.before.keys)
+        check(snapshot.after.isNotEmpty() && snapshot.after.keys.containsAll(snapshot.before.keys))
+        val current = capture(memoryId, snapshot.after.keys)
         check(current == snapshot.after) { "Atoms, sources or galaxy membership changed since merge" }
+        val children = snapshot.after.keys - snapshot.before.keys
+        if (children.isNotEmpty()) {
+            check(children.chunked(400).none { database.objectReferenceDao().referencesMemoryAtoms(it) })
+            check(atoms.getAtoms(memoryId).none { atom -> atom.id !in children && atom.relations.any { it in children } }) {
+                "A retained atom references a split result"
+            }
+            for (id in children) {
+                galaxy.deleteMembershipsForAtom(id)
+                check(atoms.delete(id))
+            }
+        }
         val originals = snapshot.before.values.map { it.revision.atom.id }.toSet()
         for ((id, prior) in snapshot.before) {
             atoms.validateRelations(memoryId, id, prior.revision.atom.relations.filterNot { it in originals })
@@ -101,7 +145,7 @@ internal class AtomMergeService(
         }
         val operation = UUID.randomUUID().toString()
         audit.upsertAuditEvent(ActorAuditEventEntity(
-            id = operation, actorId = DADDY_ACTOR_ID, action = "memory_atom_undo_merge",
+            id = operation, actorId = DADDY_ACTOR_ID, action = undoAction,
             capability = DaddyCapability.MEMORY_WRITE.name, executionSource = "CHAT_TOOL", sourceRef = memoryId,
             targetRef = receipt.targetRef, result = "SUCCEEDED", detail = reference, occurredAt = System.currentTimeMillis(),
         ))
