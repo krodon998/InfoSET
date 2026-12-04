@@ -19,6 +19,16 @@ class ContextSlotsTest {
         assertTrue(runCatching { config.copy(slots = listOf(slot.copy(locked = true))).removeEditableSlot(slot.id) }.isFailure)
     }
 
+    @Test fun customSlotImportIsVersionedIdempotentAndRejectsSystemSlots() {
+        val config = ContextConfiguration()
+        val slot = ContextSlot(id = "portable", name = "提示", content = "test")
+        val changed = config.importCustomSlots(listOf(slot), config.version, "fixture")
+        assertEquals(changed, changed.importCustomSlots(listOf(slot), changed.version, "fixture"))
+        assertTrue(runCatching { changed.importCustomSlots(listOf(slot), config.version, "fixture") }.isFailure)
+        assertTrue(runCatching { config.importCustomSlots(listOf(slot.copy(id = "current_user_message")), config.version, "fixture") }.isFailure)
+        assertFalse(changed.rollbackLast().slots.any { it.id == slot.id })
+    }
+
     private val environment = ContextSlotEnvironment(
         assistantId = "assistant-a",
         conversationId = "conversation-a",

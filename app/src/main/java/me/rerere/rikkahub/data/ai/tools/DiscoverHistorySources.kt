@@ -79,6 +79,7 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                                             put("action", if (githubFiles && domain == "chat") "scan_file" else "scan")
                                             if (source == "attachment") {
                                                 put("attachmentId", row.getValue("attachmentId"))
+                                                if (domain == "chat" && path.endsWith(".zip", true)) put("domain", "chatgpt")
                                                 if (domain != "chat") put("domain", if (domain == "mailbox" && path.endsWith(".zip", true)) "mailbox" else if (domain == "posts") "posts-json" else "mailbox-json")
                                             } else put("path",path)
                                             if (githubFiles) {

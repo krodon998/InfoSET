@@ -502,6 +502,7 @@ class ConversationRepository(
                     newMessages += incoming.messageNodes.sumOf { it.messages.size }
                     continue
                 }
+                require(existing.assistantId == incoming.assistantId) { "Archive window belongs to another assistant" }
                 val merged = mergeArchiveConversation(existing, incoming)
                 newMessages += merged.newMessages
                 existingMessages += merged.existingMessages
@@ -943,10 +944,11 @@ class ConversationRepository(
             result
         }
 
-    suspend fun archiveAttachmentUrls(conversationIds: Collection<Uuid>): Map<String, String> {
+    suspend fun archiveAttachmentUrls(conversationIds: Collection<Uuid>, owner: Uuid): Map<String, String> {
         val result = linkedMapOf<String, String>()
         conversationIds.forEach { id ->
             val conversation = getConversationById(id) ?: return@forEach
+            require(conversation.assistantId == owner) { "Archive window belongs to another assistant" }
             conversation.messageNodes.asSequence().flatMap { it.messages.asSequence() }
                 .flatMap { it.parts.asSequence() }
                 .forEach partLoop@ { part ->
@@ -1002,6 +1004,82 @@ class ConversationRepository(
             }
         }
         return changed
+    }
+
+    internal suspend fun prepareWindowRemoval(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, source: String) =
+        database.withTransaction {
+            val key = "window-selection/$owner/$batch"
+            val selected = JsonInstant.encodeToString(ids.map { it.toString() }.sorted())
+            val audit = database.daddyHomeDao()
+            val prior = audit.windowSelection(key, owner.toString())
+            if (prior == null) {
+                require(ids.all { belongsToAssistant(it, owner) })
+                audit.upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                    id = key, actorId = DADDY_ACTOR_ID, action = "window_selection", capability = DaddyCapability.ARCHIVE_PURGE.name,
+                    executionSource = source, sourceRef = owner.toString(), targetRef = batch.toString(),
+                    result = "SUCCEEDED", detail = selected, occurredAt = System.currentTimeMillis(),
+                ))
+            } else require(prior == selected) { "重试必须使用原来选择的窗口" }
+        }
+
+    internal suspend fun removedWindows(owner: Uuid, batch: java.util.UUID) =
+        database.daddyHomeDao().removedWindows(owner.toString(), DADDY_ACTOR_ID, batch.toString())
+
+    internal suspend fun removeSelectedWindow(
+        owner: Uuid, id: Uuid, batch: java.util.UUID, store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
+        executionSource: String,
+    ) = database.withTransaction {
+        val current = requireNotNull(getConversationById(id))
+        require(current.assistantId == owner)
+        val key = id.toString()
+        val saved = me.rerere.rikkahub.data.archive.RemovedWindow(
+            current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }), favoriteDAO.favoritesInWindow(key),
+        )
+        val operation = store.member(owner.toString(), batch, key)
+        store.write(operation, saved)
+        check(store.read(operation) == saved)
+        messageFtsManager.deleteConversation(key)
+        favoriteDAO.deleteNodeFavoritesOfConversation(key)
+        conversationDAO.delete(conversationToConversationEntity(current))
+        // Reversible deletion keeps the managed attachments available to the snapshot and other chats.
+        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operation.toString(), actorId = DADDY_ACTOR_ID, action = "window_remove",
+            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = executionSource,
+            sourceRef = owner.toString(), targetRef = key, result = "SUCCEEDED",
+            detail = batch.toString(), occurredAt = System.currentTimeMillis(),
+        ))
+    }
+
+    internal suspend fun restoreSelectedWindows(
+        owner: Uuid, batch: java.util.UUID, store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
+    ): Int = database.withTransaction {
+        val audit = database.daddyHomeDao()
+        val records = removedWindows(owner, batch)
+        require(records.isNotEmpty())
+        if (audit.purgeUndo(owner.toString(), DADDY_ACTOR_ID, batch.toString(), "window_restore") != null)
+            return@withTransaction 0
+        for (record in records) {
+            val id = requireNotNull(record.targetRef)
+            val snapshot = store.read(store.member(owner.toString(), batch, id))
+            val saved = snapshot.conversation
+            require(saved.assistantId == owner && saved.id.toString() == id && !existsConversationById(saved.id)) {
+                "Window identity is already in use"
+            }
+            require(saved.messageNodes.map { it.id.toString() }.chunked(400).all {
+                messageNodeDAO.nodesOutsideWindow(it, id).isEmpty()
+            }) { "Message nodes have moved to another window" }
+            insertConversation(saved)
+            for (favorite in snapshot.favorites) {
+                require(favoriteDAO.getByRefKey(favorite.refKey) == null)
+                favoriteDAO.upsert(favorite)
+            }
+        }
+        audit.upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = java.util.UUID.randomUUID().toString(), actorId = DADDY_ACTOR_ID, action = "window_restore",
+            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL", sourceRef = owner.toString(),
+            targetRef = owner.toString(), result = "SUCCEEDED", detail = batch.toString(), occurredAt = System.currentTimeMillis(),
+        ))
+        records.size
     }
 
     suspend fun deleteConversation(conversation: Conversation) {

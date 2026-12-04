@@ -38,8 +38,9 @@ class HistoryVM(
         me.rerere.rikkahub.data.repository.WindowTimelineVisibility(settingsStore, conversationRepo).change(owner, ids, hidden)
 
     fun deleteConversations(conversationIds: Collection<Uuid>) {
+        val owner = assistant.value?.id ?: return
         viewModelScope.launch {
-            conversationIds.forEach { chatService.deleteConversation(it) }
+            chatService.deleteSelectedWindows(owner, conversationIds.distinct(), java.util.UUID.randomUUID(), "UI")
         }
     }
 

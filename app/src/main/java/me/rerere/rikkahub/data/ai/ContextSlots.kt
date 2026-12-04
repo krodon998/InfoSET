@@ -400,3 +400,22 @@ internal fun ContextConfiguration.removeEditableSlot(id: String): ContextConfigu
         presets = presets.map { preset -> preset.copy(slots = preset.slots.filterNot { it.slotId == id }) },
     )
 }
+
+internal fun ContextConfiguration.importCustomSlots(incoming: List<ContextSlot>, expectedVersion: Int, actor: String): ContextConfiguration {
+    require(version == expectedVersion) { "插槽配置已变化" }
+    require(incoming.isNotEmpty() && incoming.distinctBy { it.id }.size == incoming.size)
+    val byId = slots.associateBy { it.id }.toMutableMap()
+    val reserved = defaultContextSlots().mapTo(hashSetOf()) { it.id }
+    for (slot in incoming) {
+        require(slot.sourceType == ContextSlotSourceType.CUSTOM_PROMPT && slot.editable && !slot.locked &&
+            slot.managedBy != ContextSlotManager.SYSTEM && slot.id.isNotBlank() && slot.id !in reserved)
+        require(slot.name.isNotBlank() && slot.name.length <= 120 && slot.version >= 1)
+        require(listOfNotNull(slot.tokenBudget, slot.maxTokens).all { it > 0 })
+        val old = byId[slot.id]
+        require(old == null || old.editable && !old.locked && old.sourceType == ContextSlotSourceType.CUSTOM_PROMPT)
+        if (old != null && old.copy(version = slot.version, updatedAt = slot.updatedAt) == slot) continue
+        byId[slot.id] = if (old == null) slot else slot.copy(version = old.version + 1, updatedAt = System.currentTimeMillis())
+    }
+    val next = byId.values.toList()
+    return if (next == slots) this else changed(actor, "导入选定提示词插槽", "aire_context_workbench") { it.copy(slots = next) }
+}

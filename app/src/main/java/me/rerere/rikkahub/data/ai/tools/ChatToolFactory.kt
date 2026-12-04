@@ -62,6 +62,7 @@ class ChatToolFactory(
     private val context: Context,
     private val database: me.rerere.rikkahub.data.db.AppDatabase,
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
+    private val chatGptMigrator: me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator,
     private val filesManager: me.rerere.rikkahub.data.files.FilesManager,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
@@ -185,10 +186,11 @@ class ChatToolFactory(
                     conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
             }
             if (settings.webDavConfig.url.isNotBlank()) add(webDavHistoryTool(assistant, settingsStore, sourceHttpClient, daddyHome, conversationRepository, historicalImports, recoverySchedulerRepository))
-            add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
+            add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository, chatGptMigrator))
             add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
             add(githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository))
             if (runtimeTaskId != null) add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
+            add(windowRemoveTool(assistant.id, conversationId, lazyChatService, daddyHome))
             add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
             add(githubFilesTool(assistant.id.toString(), github, daddyHome, File(context.noBackupFilesDir, "github-file-revisions")))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
@@ -223,6 +225,8 @@ class ChatToolFactory(
             add(activityJournalTool(assistant.id, settingsStore, daddyHome))
             add(projectContextTool(assistant.id, conversationId, lazyChatService, daddyHome, File(context.noBackupFilesDir, "project-revisions")))
             add(modelRoutingTool(assistant.id, settingsStore, daddyHome, File(context.noBackupFilesDir, "routing-revisions")))
+            add(domainTransferTool(assistant, conversationId, conversationRepository, File(context.filesDir, FileFolders.UPLOAD),
+                domainSnapshots, filesManager, daddyHome))
             add(domainSnapshotTool(assistant.id, domainSnapshots, daddyHome))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))

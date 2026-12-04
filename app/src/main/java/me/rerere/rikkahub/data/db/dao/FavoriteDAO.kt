@@ -27,6 +27,9 @@ interface FavoriteDAO {
         WHERE f.type = 'node'""")
     fun observeFavoriteNodes(): Flow<List<FavoriteNodeContent>>
 
+    @Query("SELECT * FROM favorites WHERE type = 'node' AND ref_key LIKE 'node:' || :conversationId || ':%' ORDER BY id")
+    suspend fun favoritesInWindow(conversationId: String): List<FavoriteEntity>
+
     @Query("SELECT ref_key FROM favorites WHERE type = :type")
     suspend fun getRefKeysByType(type: String): List<String>
 

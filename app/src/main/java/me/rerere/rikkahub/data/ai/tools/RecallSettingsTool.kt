@@ -16,7 +16,7 @@ private val recallJson = Json { encodeDefaults = true }
 
 internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeRepository) = Tool(
     name = "memory_recall_settings",
-    description = "Read, update or undo this assistant's recall defaults. Read first and pass revision to update/undo. topK and tokenBudget accept null to restore automatic limits. threshold and weights apply to atoms. Patch individual weights (0 to 1). chronology weights the original event date; preferRecent ranges from older (0) to newer (1).",
+    description = "Read, export, import, update or undo this assistant's recall defaults. Export returns a portable preferences document; import requires the current revision. includeSegments controls summary segments; evidencePreference gives RAW or SUMMARY evidence priority when space is tight. Read first and pass revision to update/undo. topK and tokenBudget accept null to restore automatic limits. threshold and weights apply to atoms. Patch individual weights (0 to 1). chronology weights the original event date; preferRecent ranges from older (0) to newer (1).",
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (name in listOf("action", "revision")) put(name, buildJsonObject { put("type", "string") })
@@ -24,7 +24,10 @@ internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeR
                 put("type", buildJsonArray { add("integer"); add("null") })
             })
             put("threshold", buildJsonObject { put("type", "number") })
-            for (name in listOf("includeArchive", "includeAtoms")) put(name, buildJsonObject { put("type", "boolean") })
+            put("evidencePreference", buildJsonObject { put("type", "string"); put("enum", JsonArray(
+                me.rerere.rikkahub.data.model.EvidencePreference.entries.map { JsonPrimitive(it.name) })) })
+            put("document", buildJsonObject { put("type", "object") })
+            for (name in listOf("includeArchive", "includeAtoms", "includeSegments")) put(name, buildJsonObject { put("type", "boolean") })
             put("weights", buildJsonObject {
                 put("type", "object")
                 put("properties", buildJsonObject {
@@ -41,21 +44,27 @@ internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeR
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         home.requireCapability(DaddyCapability.MEMORY_READ)
         val action = args.getValue("action").jsonPrimitive.content
-        require(action in setOf("read", "update", "undo"))
+        require(action in setOf("read", "export", "import", "update", "undo"))
         fun nullableInt(key: String, fallback: Int?) =
             if (key in args) args.getValue(key).takeUnless { it == JsonNull }?.jsonPrimitive?.int else fallback
         var assistant = store.awaitLoaded().assistants.first { it.id == id }
-        if (action != "read") {
+        if (action !in setOf("read", "export")) {
             home.requireCapability(DaddyCapability.CONTEXT_TUNE)
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
             val revision = args.getValue("revision").jsonPrimitive.content
             store.update { settings ->
                 settings.editRecallPolicy(id) { policy ->
                     val prefs = policy.current
-                    if (action == "undo") policy.undo(revision) else policy.change(revision, prefs.copy(
+                    if (action == "import") policy.change(revision, recallJson.decodeFromJsonElement(
+                        me.rerere.rikkahub.data.model.RecallPreferences.serializer(), args.getValue("document")))
+                    else if (action == "undo") policy.undo(revision) else policy.change(revision, prefs.copy(
                         topK = nullableInt("topK", prefs.topK),
                         tokenBudget = nullableInt("tokenBudget", prefs.tokenBudget),
                         threshold = args["threshold"]?.jsonPrimitive?.double ?: prefs.threshold,
+                        includeSegments = args["includeSegments"]?.jsonPrimitive?.boolean ?: prefs.includeSegments,
+                        evidencePreference = args["evidencePreference"]?.jsonPrimitive?.content?.let {
+                            me.rerere.rikkahub.data.model.EvidencePreference.valueOf(it)
+                        } ?: prefs.evidencePreference,
                         includeAtoms = args["includeAtoms"]?.jsonPrimitive?.boolean ?: prefs.includeAtoms,
                         weights = args["weights"]?.jsonObject?.let { patch ->
                             val current = recallJson.encodeToJsonElement(RecallWeights.serializer(), prefs.weights).jsonObject
@@ -67,6 +76,8 @@ internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeR
             }
         }
         listOf(UIMessagePart.Text(buildJsonObject {
+            if (action == "export") put("document", recallJson.encodeToJsonElement(
+                me.rerere.rikkahub.data.model.RecallPreferences.serializer(), assistant.recallPolicy.current))
             put("policy", recallJson.encodeToJsonElement(RecallPolicy.serializer(), assistant.recallPolicy))
             put("effectiveTokenBudget", assistant.recallPolicy.current.budget(assistant.contextRecallTokenBudget))
         }.toString()))

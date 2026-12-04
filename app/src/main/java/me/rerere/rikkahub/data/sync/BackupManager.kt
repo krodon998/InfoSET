@@ -123,6 +123,17 @@ class BackupManager(
         }
     }
 
+    internal suspend fun inspectSingleApp(archive: File): InfoSetBackupManifest = withContext(Dispatchers.IO) {
+        ProtectedBackupArchive.read(archive, context.cacheDir, backupKeys::read, requireProtected = true) { zip ->
+            val entry = requireNotNull(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+            require(entry.size in 1L..65536L)
+            val manifest = zip.getInputStream(entry).bufferedReader().use { json.decodeFromString<InfoSetBackupManifest>(it.readText()) }
+            require(manifest.selection.validated().isSingleAppExport)
+            requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+            manifest
+        }
+    }
+
     suspend fun stageRestore(archive: File, includeDatabase: Boolean, includeFiles: Boolean) =
         stageRestore(archive, BackupSelection.legacy(includeDatabase, includeFiles))
 

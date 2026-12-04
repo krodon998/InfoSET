@@ -1745,16 +1745,44 @@ class ChatService(
      * 删除会话：停掉生成后在会话的写锁内删库，内存换成一个还没落过库的新会话。
      * 还停在这个会话上的页面看到的是空会话，之后再发消息会新建记录，不会写回已删除的那条。
      */
-    suspend fun deleteConversation(conversationId: Uuid) {
+    private val removedWindowStore by lazy {
+        me.rerere.rikkahub.data.archive.WindowRemovalStore(java.io.File(context.noBackupFilesDir, "removed-windows"))
+    }
+
+    internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
+        require(ids.isNotEmpty() && ids.distinct().size == ids.size)
+        conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource)
+        val previous = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
+        require(ids.containsAll(previous))
+        val remaining = ids.filterNot { it in previous }
+        require(remaining.all { conversationRepo.belongsToAssistant(it, owner) }) { "窗口或所属助手已变化" }
+        for (id in remaining) deleteConversationInternal(id, owner, batch, executionSource)
+        return remaining.size
+    }
+
+    internal suspend fun restoreSelectedWindows(owner: Uuid, batch: java.util.UUID): Int {
+        val ids = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
+        return sessionManager.withClosedArchiveWindows(ids) {
+            conversationRepo.restoreSelectedWindows(owner, batch, removedWindowStore)
+        }
+    }
+
+    suspend fun deleteConversation(conversationId: Uuid) =
+        deleteConversationInternal(conversationId, null, null, "UI")
+
+    private suspend fun deleteConversationInternal(conversationId: Uuid, owner: Uuid?, batch: java.util.UUID?, source: String) {
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
         session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
             conversationRepo.getConversationById(conversationId)?.let { window ->
-                conversationRepo.deleteConversation(window)
+                if (batch != null) {
+                    check(window.assistantId == owner)
+                    conversationRepo.removeSelectedWindow(window.assistantId, conversationId, batch, removedWindowStore, source)
+                } else conversationRepo.deleteConversation(window)
                 val owner = window.assistantId.toString()
                 settingsStore.update { settings ->
                     val hidden = settings.timelineHiddenWindows[owner].orEmpty()
-                    if (conversationId.toString() !in hidden) settings else {
+                    if (batch != null || conversationId.toString() !in hidden) settings else {
                         val remaining = hidden - conversationId.toString()
                         settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) settings.timelineHiddenWindows - owner
                             else settings.timelineHiddenWindows + (owner to remaining))
@@ -1762,7 +1790,7 @@ class ChatService(
                 }
             }
             // 数据库那份不知道只在内存里出现过的附件
-            previous?.let { filesManager.deleteChatFiles(it.files) }
+            if (batch == null) previous?.let { filesManager.deleteChatFiles(it.files) }
         }
         sessionManager.removeIfIdle(session)
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除

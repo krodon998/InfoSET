@@ -22,11 +22,12 @@ internal data class ProjectChange(val actor: Uuid, val conversation: Uuid, val b
 internal fun projectContextTool(actor: Uuid, conversation: Uuid, chat: Lazy<ChatService>, home: DaddyHomeRepository, directory: File) = Tool(
     name = "project_context",
     description = "读取或修改本窗口的项目映射、文档引用、当前任务、项目状态、指令和检索范围。Read to inspect. Patch only the supplied fields. Clear removes this conversation's project. Rollback accepts a change receipt.",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content != "read" },
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content !in setOf("read", "export") },
     parameters = { InputSchema.Obj(buildJsonObject {
-        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("read","patch","clear","rollback").map(::JsonPrimitive))) })
+        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("read","export","import","patch","clear","rollback").map(::JsonPrimitive))) })
         for (field in listOf("projectId", "instructions", "currentTask", "currentState", "retrievalScope", "receipt"))
             put(field, buildJsonObject { put("type", "string") })
+        put("project", buildJsonObject { put("type", "object") })
         put("activeDocumentRefs", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
     }, listOf("action")) },
     execute = { raw -> withContext(Dispatchers.IO) {
@@ -38,9 +39,10 @@ internal fun projectContextTool(actor: Uuid, conversation: Uuid, chat: Lazy<Chat
         val before = selected.config?.projectContext
         val saved = EncryptedSnapshotStore(directory, ProjectChange.serializer())
         var receipt: String? = null
-        val after = if (action == "read") before else {
+        val after = if (action in setOf("read","export")) before else {
             home.requireCapability(DaddyCapability.CONTEXT_TUNE)
             val next = when (action) {
+                "import" -> Json.decodeFromJsonElement(ProjectContext.serializer(), args.getValue("project"))
                 "clear" -> null
                 "rollback" -> saved.read(UUID.fromString(args.getValue("receipt").jsonPrimitive.content)).let {
                     check(it.actor == actor && it.conversation == conversation && it.after == before) { "修订记录或当前项目不匹配" }

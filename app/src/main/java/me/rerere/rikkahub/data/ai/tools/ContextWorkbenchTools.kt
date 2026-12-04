@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.rikkahub.data.ai.importCustomSlots
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -47,11 +51,14 @@ fun buildContextWorkbenchTools(
             visible to the next request, and can be rolled back. Locked system slots cannot be
             disabled, moved, deleted, or overwritten. Use list before editing.
         """.trimIndent().replace("\n", " "),
-        needsApproval = { it.jsonObject.text("action") == "delete" },
+        needsApproval = { it.jsonObject.text("action") in setOf("delete", "export_slots", "import_slots") },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("list", "inspect_compiled", "update", "create", "delete", "save_preset", "activate_preset", "rollback", "reload"))
+                    put("action", enumSchema("list", "export_slots", "import_slots", "inspect_compiled", "update", "create", "delete", "save_preset", "activate_preset", "rollback", "reload"))
+                    put("slot_ids", buildJsonObject { put("type","array"); put("items",buildJsonObject { put("type","string") }) })
+                    put("slots", buildJsonObject { put("type","array"); put("items",buildJsonObject { put("type","object") }) })
+                    put("version", integerSchema("Expected current configuration version for import."))
                     put("slot_id", stringSchema("Slot id for update."))
                     put("name", stringSchema("Slot or preset name."))
                     put("content", stringSchema("Editable prompt body."))
@@ -76,7 +83,7 @@ fun buildContextWorkbenchTools(
         execute = { args ->
             val obj = args.jsonObject
             val action = obj.text("action") ?: error("action is required")
-            if (action !in setOf("list", "inspect_compiled")) {
+            if (action !in setOf("list", "inspect_compiled", "export_slots")) {
                 check(home.hasCapability(DaddyCapability.CONTEXT_TUNE)) { "Context tuning capability is not granted" }
                 check(home.hasCapability(DaddyCapability.SETTINGS_WRITE)) { "Settings write capability is not granted" }
             }
@@ -103,6 +110,25 @@ fun buildContextWorkbenchTools(
                     }.asToolResult()
                 }
 
+                "export_slots" -> {
+                    home.requireCapability(DaddyCapability.CONTEXT_TUNE)
+                    val current = settingsStore.awaitLoaded().contextConfiguration
+                    val ids = obj.getValue("slot_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
+                    val slots = current.slots.filter { it.id in ids && it.editable && !it.locked &&
+                        it.sourceType == me.rerere.rikkahub.data.ai.ContextSlotSourceType.CUSTOM_PROMPT }
+                    require(ids.isNotEmpty() && slots.size == ids.size)
+                    buildJsonObject {
+                        put("version", current.version)
+                        put("slots", JsonArray(slots.map { Json.encodeToJsonElement(ContextSlot.serializer(), it) }))
+                    }.asToolResult()
+                }
+                "import_slots" -> {
+                    val slots = obj.getValue("slots").jsonArray.map { Json.decodeFromJsonElement(ContextSlot.serializer(), it) }
+                    val version = requireNotNull(obj.integer("version"))
+                    settingsStore.update { it.copy(contextConfiguration = it.contextConfiguration.importCustomSlots(
+                        slots, version, assistant.name.ifBlank { "Aire" })) }
+                    ok("imported")
+                }
                 "inspect_compiled" -> {
                     home.requireCapability(DaddyCapability.CONTEXT_TUNE)
                     val blocks = lastCompiled()

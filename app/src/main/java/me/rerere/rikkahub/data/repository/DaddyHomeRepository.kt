@@ -32,6 +32,7 @@ enum class DaddyCapability(val label: String, val description: String) {
     MODEL_SWITCH("切换模型", "选择 Provider、模型与 reasoning effort"),
     REMOTE_SOURCE_READ("读取远程来源", "从已绑定的 WebDAV 或 NAS 目录发现和读取导入文件"),
     DOMAIN_SNAPSHOT("创建应用快照", "创建和检查单一应用的本机数据快照"),
+    DOMAIN_TRANSFER("传递应用快照", "将单应用备份导出为加密附件或从本次对话接收快照"),
     DOMAIN_RESTORE("恢复应用快照", "在下一次启动时将指定应用的数据恢复到选中的快照"),
     TOOL_EXECUTE("使用工具", "使用获准工具、MCP 与工作区"),
     SETTINGS_WRITE("修改设置", "修改获准的软件设置"),
@@ -235,6 +236,8 @@ class DaddyHomeRepository(
         capability = DaddyCapability.ARCHIVE_TOMBSTONE.name, executionSource = "CHAT_TOOL",
         sourceRef = owner, targetRef = batchId, result = result, detail = scopeDetail, occurredAt = System.currentTimeMillis(),
     ))
+
+    internal suspend fun windowRemovalReceipts(owner: String) = dao.windowRemovalReceipts(owner, DADDY_ACTOR_ID)
 
     suspend fun recordAudit(
         action: String,

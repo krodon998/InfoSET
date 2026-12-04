@@ -21,12 +21,13 @@ internal data class RoutingChange(val actor: Uuid, val operation: ModelOperation
 internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHomeRepository, directory: File) = Tool(
     name = "model_routing",
     description = "检查各任务类型可用模型、配置主模型和备用顺序、恢复继承默认值或撤销。Read operation first to obtain policyVersion and model keys. Set ordered model keys to use first/next for new tasks. Credentials are never returned.",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content != "read" },
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content !in setOf("read","export") },
     parameters = { InputSchema.Obj(buildJsonObject {
         put("operation", buildJsonObject { put("type", "string"); put("enum", JsonArray(ModelOperation.entries.map { JsonPrimitive(it.name) })) })
-        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("read","set","inherit","rollback").map(::JsonPrimitive))) })
+        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("read","export","import","set","inherit","rollback").map(::JsonPrimitive))) })
         put("policyVersion", buildJsonObject { put("type","integer") })
         put("order", buildJsonObject { put("type","array"); put("items", buildJsonObject { put("type","string") }) })
+        put("configuredPool", buildJsonObject { put("type", buildJsonArray { add("object"); add("null") }) })
         put("receipt", buildJsonObject { put("type","string") })
     }, listOf("operation", "action")) },
     execute = { raw -> withContext(Dispatchers.IO) {
@@ -34,10 +35,10 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
         val args = raw.jsonObject
         val op = ModelOperation.valueOf(args.getValue("operation").jsonPrimitive.content)
         val action = args.getValue("action").jsonPrimitive.content
-        require(action in setOf("read", "set", "inherit", "rollback"))
+        require(action in setOf("read", "export", "import", "set", "inherit", "rollback"))
         val snapshots = EncryptedSnapshotStore(directory, RoutingChange.serializer())
         var receipt: UUID? = null
-        if (action != "read") {
+        if (action !in setOf("read","export")) {
             home.requireCapability(DaddyCapability.MODEL_SWITCH)
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
             val version = args.getValue("policyVersion").jsonPrimitive.long
@@ -47,6 +48,18 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
                 check(settings.modelRoutingPolicy.version == version) { "模型设置已变动，请重新读取" }
                 val old = settings.modelRoutingPolicy.pools.find { it.operation == op }
                 val next = when (action) {
+                    "import" -> {
+                        val value = args.getValue("configuredPool")
+                        if (value == JsonNull) settings.withoutOperationModelPool(op) else {
+                            val imported = Json.decodeFromJsonElement(OperationModelPool.serializer(), value)
+                            require(imported.operation == op && imported.allowedCandidates.distinct() == imported.allowedCandidates)
+                            val available = settings.providers.flatMap { p ->
+                                p.models.filter { it.supportsOperation(op) }.map { ModelCandidateRef(p.id, it.id) }
+                            }.toSet()
+                            require(available.containsAll(imported.allowedCandidates)) { "目标设备缺少候选模型" }
+                            settings.withOrderedPool(op, imported.allowedCandidates, imported.priority)
+                        }
+                    }
                     "inherit" -> settings.withoutOperationModelPool(op)
                     "rollback" -> {
                         check(old == inverse!!.after) { "候选池已有后续修改" }
@@ -73,12 +86,11 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
             receipt?.let { home.recordAudit("MODEL_ROUTING_CHANGE", DaddyCapability.MODEL_SWITCH, actor.toString(), it.toString(), "SUCCEEDED", op.name, "CHAT_TOOL") }
         }
         val current = store.awaitLoaded()
-        val pool = current.effectiveModelPool(op)
         val result = buildJsonObject {
             put("policyVersion", current.modelRoutingPolicy.version)
             put("operation", op.name)
             put("receipt", receipt?.toString())
-            put("configuredPool", pool?.let { Json.encodeToJsonElement(OperationModelPool.serializer(), it) } ?: JsonNull)
+            put("configuredPool", current.modelRoutingPolicy.pools.find { it.operation == op }?.let { Json.encodeToJsonElement(OperationModelPool.serializer(), it) } ?: JsonNull)
             put("available", buildJsonArray {
                 for (p in current.providers) for (m in p.models.filter { it.supportsOperation(op) }) add(buildJsonObject {
                     put("key", "${p.id}/${m.id}")

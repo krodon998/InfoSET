@@ -25,11 +25,11 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 internal fun archiveAttachmentTool(
     assistant: Assistant, conversationId: Uuid, uploads: File, store: SettingsStore,
     archive: ConversationRepository, home: DaddyHomeRepository,
-    history: HistoricalImportService, scheduler: RecoverySchedulerRepository,
+    history: HistoricalImportService, scheduler: RecoverySchedulerRepository, chatGpt: ChatGptExportMigrator,
 ) = Tool(
     name = "archive_import_attachment",
-    description = "Find RikkaHub Markdown exports or historical mailbox ZIPs (domain=mailbox) or historical post JSON (domain=posts-json: {collection, posts:[{externalId,sourceRef,author,body,publishedAt}]}), or incoming letter JSON (domain=mailbox-json: {collection, letters:[{externalId,sourceRef,author,title,body,writtenAt,unlockAt,summary?,salutation?,signature?}]}, times in epoch milliseconds) attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
-    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("mailbox", "mailbox-json", "posts-json") &&
+    description = "Find official ChatGPT export ZIPs (domain=chatgpt), RikkaHub Markdown exports or historical mailbox ZIPs (domain=mailbox) or historical post JSON (domain=posts-json: {collection, posts:[{externalId,sourceRef,author,body,publishedAt}]}), or incoming letter JSON (domain=mailbox-json: {collection, letters:[{externalId,sourceRef,author,title,body,writtenAt,unlockAt,summary?,salutation?,signature?}]}, times in epoch milliseconds) attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
+    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("chatgpt", "mailbox", "mailbox-json", "posts-json") &&
         it.jsonObject["action"]?.jsonPrimitive?.content == "import" },
     parameters = { InputSchema.Obj(properties = buildJsonObject {
         put("action", buildJsonObject {
@@ -55,6 +55,38 @@ internal fun archiveAttachmentTool(
         require(action in setOf("scan", "import"))
         val doc = documents.getValue(requireNotNull(arg("attachmentId")))
         val file = sourceDocumentFile(doc, uploads)
+        if (arg("domain") == "chatgpt") {
+            val staged = chatGpt.stage(Uri.fromFile(file))
+            try {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                staged.file.inputStream().buffered().use { input ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val size = input.read(buffer)
+                        if (size < 0) break
+                        digest.update(buffer, 0, size)
+                    }
+                }
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                val result = buildJsonObject {
+                    put("sha256", hash); put("windows", staged.scan.conversations); put("messages", staged.scan.messages)
+                    put("unknownOrApproximateTime", staged.scan.messagesWithoutExactTimestamp)
+                    put("attachments", staged.scan.attachments)
+                    if (action == "import") {
+                        require(arg("sha256") == hash) { "请重新扫描附件" }
+                        home.requireCapability(DaddyCapability.ARCHIVE_APPEND)
+                        val imported = chatGpt.import(staged, assistant.id)
+                        put("inserted", imported.newMessages); put("existing", imported.existingMessages)
+                        put("newWindows", imported.newConversations); put("missingAttachments", imported.missingAttachments)
+                        home.recordAudit("chatgpt_zip_import", DaddyCapability.ARCHIVE_APPEND, assistant.id.toString(),
+                            hash, "SUCCEEDED", "inserted=" + imported.newMessages, "CHAT_TOOL")
+                    }
+                }
+                return@withContext listOf(UIMessagePart.Text(result.toString()))
+            } finally {
+                chatGpt.discard(staged)
+            }
+        }
         if (arg("domain") in setOf("mailbox-json", "posts-json")) {
             require(file.length() in 1L..32L * 1024 * 1024)
             val bytes = file.readBytes()

@@ -33,6 +33,7 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.model.RecallPreferences
 import java.time.Instant
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.data.archive.sourceClock
 import java.time.LocalDate
 import java.time.ZoneId
@@ -74,6 +75,7 @@ fun buildActiveMemoryRecallTools(
                     put("person", stringSchema("Person/name filter."))
                     put("topic", stringSchema("Topic filter."))
                     put("conversation_id", stringSchema("Restrict archive/source results to one conversation id."))
+                    put("source_ref", stringSchema("Source reference or original external window ID. Restricts both atoms and archive hits."))
                     put("context_radius", intSchema("Archive messages before and after each hit (default 2, max 5)."))
                     put("token_budget", intSchema("Atom recall tokens for this call, capped by the assistant recall budget."))
                     put("threshold", buildJsonObject { put("type", "number"); put("minimum", 0) })
@@ -98,10 +100,11 @@ fun buildActiveMemoryRecallTools(
                 val person = args.stringOrNull("person")
                 val topic = args.stringOrNull("topic")
                 val conversationFilter = args.stringOrNull("conversation_id")
+                val sourceRef = args.stringOrNull("source_ref")
                 val fromDate = args.dateOrNull("from_date")
                 val toDate = args.dateOrNull("to_date")
                 require(
-                    listOf(query, exactPhrase, person, topic, conversationFilter).any { !it.isNullOrBlank() } ||
+                    listOf(query, exactPhrase, person, topic, conversationFilter, sourceRef).any { !it.isNullOrBlank() } ||
                         fromDate != null || toDate != null
                 ) { "memory_recall needs at least one query or filter" }
                 require(fromDate == null || toDate == null || !fromDate.isAfter(toDate)) {
@@ -129,7 +132,8 @@ fun buildActiveMemoryRecallTools(
                         topic = topic,
                         occurredFrom = fromDate?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
                         occurredTo = toDate?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()?.minus(1),
-                        sourceRef = conversationFilter,
+                        sourceRef = sourceRef ?: conversationFilter,
+                        conversationRef = conversationFilter.takeIf { sourceRef != null },
                     ),
                 )
                 val selectedAtoms = atomResult.candidates.filter { it.injected }.take(limit)
@@ -146,6 +150,7 @@ fun buildActiveMemoryRecallTools(
                     fromDate = fromDate,
                     toDate = toDate,
                     conversationId = targetConversationId,
+                    sourceRef = sourceRef,
                     limit = limit,
                 ) else emptyList()
 
@@ -217,6 +222,7 @@ private suspend fun searchArchive(
     fromDate: LocalDate?,
     toDate: LocalDate?,
     conversationId: Uuid?,
+    sourceRef: String?,
     limit: Int,
 ): List<ArchiveHit> {
     val textQuery = exactPhrase ?: query
@@ -236,6 +242,7 @@ private suspend fun searchArchive(
             val index = messages.indexOfFirst { it.id.toString() == result.messageId }
             if (index < 0) continue
             val message = messages[index]
+            if (!message.matchesArchiveSource(sourceRef, conversation.id)) continue
             if (!message.matchesArchiveFilters(exactPhrase, person, topic, fromDate, toDate)) continue
             hits += ArchiveHit(conversation, messages, index)
         }
@@ -250,7 +257,7 @@ private suspend fun searchArchive(
         val messages = conversation.recallMessages()
         for ((index, message) in messages.withIndex()) {
             if (hits.size >= limit) break
-            if (message.matchesArchiveFilters(exactPhrase, person, topic, fromDate, toDate)) {
+            if (message.matchesArchiveSource(sourceRef, conversation.id) && message.matchesArchiveFilters(exactPhrase, person, topic, fromDate, toDate)) {
                 hits += ArchiveHit(conversation, messages, index)
             }
         }
@@ -261,6 +268,12 @@ private suspend fun searchArchive(
 private fun Conversation.recallMessages() = dialogueMessages()
     .filterNot { it.isPermanentlyDeleted || it.isHiddenFromTimeline }
     .map { it.forOrdinaryChat() }
+
+private fun UIMessage.matchesArchiveSource(ref: String?, window: Uuid): Boolean {
+    if (ref == null || ref == window.toString() || ref == "$window#$id") return true
+    val origin = archiveOrigin ?: return false
+    return ref in listOf(origin.source, origin.sourceConversationId, origin.sourceMessageId)
+}
 
 private fun UIMessage.matchesArchiveFilters(
     exactPhrase: String?,

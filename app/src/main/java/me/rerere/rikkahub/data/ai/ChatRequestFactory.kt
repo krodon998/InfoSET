@@ -827,7 +827,7 @@ class ChatRequestFactory(
             items = customSlotItems,
         )
 
-        val longTermText = if (assistant.enableMemory) buildLongTermMemorySummary(turn.memories, assistant.id.toString(), turn.conversationId.toString(), turn.projectContext?.projectId) else ""
+        val longTermText = if (assistant.enableMemory) buildLongTermMemorySummary(turn.memories.filter { assistant.recallPolicy.current.includeSegments || !it.isMemorySegment }, assistant.id.toString(), turn.conversationId.toString(), turn.projectContext?.projectId) else ""
         val longTermSummary = ContextLayer(
             kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
             source = "memory_listing",
@@ -940,7 +940,14 @@ class ChatRequestFactory(
             selectionReason = "mechanical recall → rank → budget; verbatim archive retained",
             enabled = retrievedItems.isNotEmpty(),
             tokenBudget = recallLimit,
-            items = retrievedItems,
+            items = retrievedItems.map { item ->
+                val preferred = when (assistant.recallPolicy.current.evidencePreference) {
+                    me.rerere.rikkahub.data.model.EvidencePreference.RAW -> item.contentKind == ContextContentKind.RAW
+                    me.rerere.rikkahub.data.model.EvidencePreference.SUMMARY -> item.contentKind == ContextContentKind.SUMMARY
+                    me.rerere.rikkahub.data.model.EvidencePreference.BALANCED -> false
+                }
+                if (preferred) item.copy(priority = item.priority + 120) else item
+            },
         ).configured("retrieved_memory").let { layer ->
             layer.copy(tokenBudget = minOf(layer.tokenBudget ?: recallLimit, recallLimit))
         }
@@ -1247,6 +1254,9 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "window_remove" && listOf("删除窗口", "删窗口", "删掉窗口", "删除旧窗口", "恢复窗口", "删除这些窗口").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_batch" && listOf("批量修改记忆","批量调整记忆","批量改记忆").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_exchange" && listOf("导出记忆","导入记忆原子","搬记忆原子").any(normalizedQuery::contains) -> 1f
         tool.name == "discover_history_sources" && listOf("导入", "搬进", "搬过来", "旧信", "未来信", "以前的聊天", "以前写的", "信息来源", "旧动态", "历史文件").any(normalizedQuery::contains) -> 1f
         tool.name == "github_project_files" && listOf("整理仓库", "重整仓库", "仓库重新整理", "仓库文件", "分支文件", "github 文件", "文件去重", "更新索引").any(normalizedQuery::contains) -> 1f
         tool.name == "webdav_historical_import" && listOf("webdav", "nas", "网盘", "远程目录").any(normalizedQuery::contains) -> 1f

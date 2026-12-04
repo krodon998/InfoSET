@@ -30,6 +30,9 @@ data class RecallWeights(
 }
 
 @Serializable
+enum class EvidencePreference { RAW, BALANCED, SUMMARY }
+
+@Serializable
 data class RecallPreferences(
     val topK: Int? = null,
     val threshold: Double = 0.0,
@@ -37,6 +40,8 @@ data class RecallPreferences(
     val includeArchive: Boolean = true,
     val includeAtoms: Boolean = true,
     val weights: RecallWeights = RecallWeights(),
+    val includeSegments: Boolean = true,
+    val evidencePreference: EvidencePreference = EvidencePreference.BALANCED,
 ) {
     init {
         require(topK == null || topK in 1..12)

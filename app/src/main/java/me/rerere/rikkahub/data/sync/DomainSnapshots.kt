@@ -25,6 +25,7 @@ internal data class DomainSnapshot(
 /** Only receipts enter chat. The payload stays in private storage and uses the UI backup format. */
 internal class DomainSnapshots(private val directory: File, private val manager: BackupManager) {
     private val restoreLock = Mutex()
+    private val receiveLock = Mutex()
     private fun root(actor: Uuid) = File(directory, actor.toString())
     private fun selection(appId: String) = BackupSelection(listOf(BackupCategory.APP_DATA), listOf(appId)).validated()
 
@@ -62,6 +63,35 @@ internal class DomainSnapshots(private val directory: File, private val manager:
         val payload = File(folder, "backup")
         check(payload.length() == receipt.bytes && digest(payload) == receipt.sha256) { "快照完整性校验失败" }
         receipt
+    }
+
+    suspend fun exportFile(actor: Uuid, id: String): File {
+        val receipt = inspect(actor, id)
+        return File(File(root(actor), receipt.id), "backup")
+    }
+
+    suspend fun receive(actor: Uuid, source: File, expectedHash: String?): DomainSnapshot = withContext(Dispatchers.IO) {
+        val root = root(actor)
+        require(root.isDirectory || root.mkdirs() || root.isDirectory)
+        val staging = Files.createTempDirectory(root.toPath(), ".receiving-").toFile()
+        try {
+            val file = source.copyTo(File(staging, "backup"))
+            val manifest = manager.inspectSingleApp(file)
+            val entry = DomainSnapshot(UUID.randomUUID().toString(), manifest.selection.appIds.single(), manifest.createdAt,
+                file.length(), digest(file))
+            if (expectedHash != null) {
+                require(expectedHash == entry.sha256) { "请重新检查附件" }
+                receiveLock.withLock {
+                    val existing = list(actor).firstOrNull { it.sha256 == entry.sha256 && it.appId == entry.appId }
+                    if (existing != null) return@withContext inspect(actor, existing.id)
+                    File(staging, "receipt.json").writeText(Json.encodeToString(DomainSnapshot.serializer(), entry))
+                    Files.move(staging.toPath(), File(root, entry.id).toPath(), ATOMIC_MOVE)
+                }
+            }
+            entry
+        } finally {
+            if (staging.exists()) staging.deleteRecursively()
+        }
     }
 
     suspend fun stageRestore(actor: Uuid, id: String): DomainSnapshot = restoreLock.withLock {

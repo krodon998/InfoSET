@@ -73,6 +73,7 @@ data class MemoryRecallFilters(
     val occurredFrom: Long? = null,
     val occurredTo: Long? = null,
     val sourceRef: String? = null,
+    val conversationRef: String? = null,
 )
 
 data class MemoryRecallCandidate(

@@ -478,7 +478,11 @@ class AtomicMemoryRepository(
             for (atom in getAtoms(memoryId)) {
                 if (!contentFilters.matches(atom)) continue
                 if (sourceFilter != null) {
-                    val sourceMatches = sourcesOf(memoryId, atom.id).any { (kind, ref) ->
+                    val evidence = sourcesOf(memoryId, atom.id)
+                    if (filters.conversationRef != null && evidence.none { (kind, ref) ->
+                        kind == CHAT_SOURCE && ref.substringBefore('#') == filters.conversationRef
+                    }) continue
+                    val sourceMatches = evidence.any { (kind, ref) ->
                         ref == sourceFilter ||
                             (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
                     }
