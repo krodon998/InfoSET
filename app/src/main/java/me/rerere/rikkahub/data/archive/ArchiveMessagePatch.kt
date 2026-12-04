@@ -21,6 +21,11 @@ internal data class ArchiveMessagePatch(
     val timePrecision: String? = null,
     val occurredAt: Long? = null,
     val sourceTime: String? = null,
+    val parentId: String? = null,
+    val clearParent: Boolean = false,
+    val childIds: List<String>? = null,
+    val branchIds: List<String>? = null,
+    val selectedBranch: Boolean? = null,
     val maintenanceGroup: String? = null,
 ) {
     fun apply(message: UIMessage): UIMessage {
@@ -33,12 +38,30 @@ internal data class ArchiveMessagePatch(
             require(precision == ArchiveTimePrecision.UNKNOWN || precision == ArchiveTimePrecision.EXACT || !sourceTime.isNullOrBlank())
         }
         require(maintenanceGroup == null || maintenanceGroup.isNotBlank())
+        require(parentId == null || parentId.isNotBlank())
+        require(!(clearParent && parentId != null)) { "Use clearParent or parentId, not both" }
+        require(parentId == null || parentId != origin.sourceNodeId) { "A source node cannot parent itself" }
+        childIds?.let { ids ->
+            require(ids.distinct() == ids && ids.all(String::isNotBlank)) { "Child ids must be distinct and non-blank" }
+            require(origin.sourceNodeId !in ids) { "A source node cannot contain itself as a child" }
+        }
+        branchIds?.let { ids ->
+            require(ids.distinct() == ids && ids.all(String::isNotBlank)) { "Branch ids must be distinct and non-blank" }
+        }
         val nextOrigin = origin.copy(
             source = source ?: origin.source,
             sourceOrder = sequence ?: origin.sourceOrder,
             sourceTimePrecision = precision ?: origin.sourceTimePrecision,
             sourceTimeEpochMillis = if (precision == null) origin.sourceTimeEpochMillis else occurredAt,
             sourceTime = if (precision == null) origin.sourceTime else sourceTime,
+            sourceParentNodeId = when {
+                clearParent -> null
+                parentId != null -> parentId
+                else -> origin.sourceParentNodeId
+            },
+            sourceChildNodeIds = childIds ?: origin.sourceChildNodeIds,
+            sourceBranchIds = branchIds ?: origin.sourceBranchIds,
+            selectedBranch = selectedBranch ?: origin.selectedBranch,
             metadata = if (metadata == null && maintenanceGroup == null) origin.metadata else buildJsonObject {
                 origin.metadata?.forEach { (key, value) -> put(key, value) }
                 maintenanceGroup?.let { put("maintenanceGroup", it) }
