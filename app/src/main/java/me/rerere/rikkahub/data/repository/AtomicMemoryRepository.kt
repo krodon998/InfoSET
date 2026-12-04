@@ -605,6 +605,9 @@ class AtomicMemoryRepository(
 
     suspend fun trace(traceId: String) = dao.getTrace(traceId)
 
+    suspend fun deleteTrace(memoryId: String, traceId: String): Boolean =
+        dao.deleteTrace(memoryId, traceId) == 1
+
     suspend fun recordFeedback(traceId: String, feedback: MemoryRecallFeedback) {
         dao.recordFeedback(traceId, feedback.name)
     }
