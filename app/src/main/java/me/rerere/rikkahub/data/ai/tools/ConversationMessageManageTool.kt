@@ -159,7 +159,7 @@ internal fun conversationMessageManageTool(
                 buildJsonObject {
                     put("changed", ids.size)
                     put("hidden", action == "hide")
-                    put("message_ids", buildJsonArray { ids.forEach { add(it.toString()) } })
+                    put("message_ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it.toString())) } })
                 }
             }
 
@@ -180,7 +180,7 @@ internal fun conversationMessageManageTool(
                 )
                 buildJsonObject {
                     put("changed", ids.size)
-                    put("message_ids", buildJsonArray { ids.forEach { add(it.toString()) } })
+                    put("message_ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it.toString())) } })
                 }
             }
 
