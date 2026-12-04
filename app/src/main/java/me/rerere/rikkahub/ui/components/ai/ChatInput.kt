@@ -954,10 +954,10 @@ private fun TextInputRow(
             FullScreenEditor(
                 textState = state.textContent,
                 placeholder = stringResource(R.string.chat_input_placeholder),
-                onStickersClick = if (LocalSoftwareSurface.current) null else {
+                onStickersClick = if (LocalSoftwareSurface.current) null else ({
                     isFullScreen = false
                     onStickersClick()
-                },
+                }),
                 onMoreClick = {
                     isFullScreen = false
                     onMoreClick()
