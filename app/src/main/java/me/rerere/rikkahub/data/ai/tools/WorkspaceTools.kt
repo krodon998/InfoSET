@@ -28,14 +28,16 @@ private const val SHELL_TIMEOUT_MAX_SECONDS = 600L
 private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
 
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
+    "workspace_list_files" to false,
     "workspace_read_file" to false,
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
+    "workspace_delete_file" to true,
     "workspace_shell" to true,
 )
 
 /** 直接写文件的工具, 只在支持 [WorkspaceCapabilities.fileWriteTools] 的工作区提供 */
-val WorkspaceFileWriteToolNames: Set<String> = setOf("workspace_write_file", "workspace_edit_file")
+val WorkspaceFileWriteToolNames: Set<String> = setOf("workspace_write_file", "workspace_edit_file", "workspace_delete_file")
 
 fun resolveWorkspaceToolApproval(name: String, overrides: Map<String, Boolean>): Boolean =
     overrides[name] ?: WorkspaceToolDefaultApprovals[name] ?: false
@@ -60,10 +62,12 @@ suspend fun createWorkspaceTools(
         ?.let { manager -> conversationId?.let { BackgroundShell(manager, it) } }
 
     return buildList {
+        add(createListFilesTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         if (workspace.capabilities().fileWriteTools) {
             add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
             add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+            add(createDeleteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         }
         add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd, background))
         if (background != null) {
@@ -72,6 +76,47 @@ suspend fun createWorkspaceTools(
         }
     }
 }
+
+private fun createListFilesTool(
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    needsApproval: (String) -> Boolean,
+    workspaceRepository: WorkspaceRepository,
+) = Tool(
+    name = "workspace_list_files",
+    description = """
+        List files and directories in the assistant's bound workspace files area.
+        Paths are absolute inside Rootfs and must stay under ${layout.workspaceDir}.
+        Use this to discover moved or renamed files before reading or editing them.
+    """.trimIndent().replace("\n", " "),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                putPathProperty(layout, required = false)
+            },
+        )
+    },
+    needsApproval = { needsApproval("workspace_list_files") },
+    execute = {
+        val path = it.jsonObject.string("path")?.ifBlank { layout.workspaceDir } ?: layout.workspaceDir
+        val relative = layout.workspaceRelativePath(path)
+        val entries = workspaceRepository.listFiles(
+            workspaceId,
+            me.rerere.workspace.WorkspaceStorageArea.FILES,
+            relative,
+        )
+        listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("path", path)
+                    put("entries", kotlinx.serialization.json.buildJsonArray {
+                        entries.forEach { entry -> add(entry.toJson()) }
+                    })
+                }.toString()
+            )
+        )
+    },
+)
 
 private val IMAGE_EXTENSIONS = setOf(
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "heif", "avif", "ico",
@@ -219,6 +264,53 @@ private fun createEditFileTool(
                 }.toString(),
                 // diff 存入 metadata 供 UI 渲染 diff view, 不会随工具结果发送给 API
                 metadata = diff?.let { d -> DiffMetadata(diff = d).toMetadata() },
+            )
+        )
+    },
+)
+
+private fun createDeleteFileTool(
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    needsApproval: (String) -> Boolean,
+    workspaceRepository: WorkspaceRepository,
+) = Tool(
+    name = "workspace_delete_file",
+    description = """
+        Delete a file or directory from the assistant's bound workspace files area.
+        Paths are absolute inside Rootfs and must stay under ${layout.workspaceDir}.
+        Set recursive=true only when deleting a directory tree.
+    """.trimIndent().replace("\n", " "),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                putPathProperty(layout, required = true)
+                put("recursive", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Delete directory contents recursively. Defaults to false.")
+                })
+            },
+            required = listOf("path"),
+        )
+    },
+    needsApproval = { needsApproval("workspace_delete_file") || it.pathOutsideWritableRoots(layout, "path") },
+    execute = {
+        val params = it.jsonObject
+        val path = params.absolutePath("path")
+        val relative = layout.workspaceRelativePath(path)
+        val recursive = params["recursive"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+        val deleted = workspaceRepository.deleteFile(
+            workspaceId,
+            me.rerere.workspace.WorkspaceStorageArea.FILES,
+            relative,
+            recursive,
+        )
+        listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("path", path)
+                    put("deleted", deleted)
+                }.toString()
             )
         )
     },
@@ -466,6 +558,15 @@ private fun JsonObjectBuilder.putPathProperty(layout: WorkspaceLayout, required:
             }
         )
     })
+}
+
+private fun WorkspaceLayout.workspaceRelativePath(path: String): String {
+    val normalized = path.replace('\\\\', '/').trimEnd('/')
+    val root = workspaceDir.trimEnd('/')
+    require(normalized == root || normalized.startsWith("$root/")) {
+        "path must stay inside workspace files area: $workspaceDir"
+    }
+    return normalized.removePrefix(root).trimStart('/')
 }
 
 private fun WorkspaceFileEntry.toJson() = buildJsonObject {
