@@ -85,6 +85,7 @@ class ChatToolFactory(
     private val segments = me.rerere.rikkahub.data.repository.MemorySegmentService(memoryRepository, atomicMemoryRepository,
         database, File(context.noBackupFilesDir, "segment-revisions"))
     private val atomMerges = me.rerere.rikkahub.data.repository.AtomMergeService(database, atomicMemoryRepository, File(context.noBackupFilesDir, "atom-merges"))
+    private val historicalImports = me.rerere.rikkahub.data.repository.HistoricalImportService(database, File(context.noBackupFilesDir, "historical-imports"))
     private val atomSnapshots = me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(context.noBackupFilesDir, "atom-revisions"))
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
 
@@ -160,7 +161,8 @@ class ChatToolFactory(
             add(archiveBatchVisibilityTool(assistant, daddyHome, lazyChatService))
             add(archiveImportReceiptTool(assistant, conversationRepository, daddyHome))
             add(archiveBulkInsertTool(assistant, settingsStore::awaitLoaded, conversationRepository, daddyHome))
-            add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome))
+            add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
+            add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             addAll(questionnaireTools)
             addAll(joinTools)

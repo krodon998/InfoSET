@@ -57,6 +57,7 @@ import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
+    single { me.rerere.rikkahub.data.repository.HistoricalImportService(get(), File(get<android.content.Context>().noBackupFilesDir, "historical-imports")) }
     single { me.rerere.rikkahub.data.repository.MomentTaskReferences(get(), get(), get()) }
     single { TaskRepository(get<AppDatabase>().taskDao()) }
     single {

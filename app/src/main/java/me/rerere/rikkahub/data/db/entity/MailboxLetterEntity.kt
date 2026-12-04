@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
  *
  * 未到期查询只能投影 [id] 与 [unlockAt]，正文不会跨过 DAO 边界。
  */
+@kotlinx.serialization.Serializable
 @Entity(
     tableName = "mailbox_letters",
     indices = [

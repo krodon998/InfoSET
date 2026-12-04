@@ -37,6 +37,26 @@ data class LetterReferenceAvailability(
 
 @Dao
 interface MailboxLetterDAO {
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id OR
+        (source = :source AND unlock_at = :unlockAt AND :hash IS NOT NULL AND
+         CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash))""")
+    suspend fun hasImported(id: String, source: String, unlockAt: Long, hash: String?): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND title = :title AND
+        body = :body AND written_at = :written AND unlock_at = :unlock AND signature IS :signature AND
+        salutation IS :salutation AND summary IS :summary AND source = 'historical_letter' AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.author') END = :author)""")
+    suspend fun matchesHistorical(id: String, title: String, body: String, written: Long, unlock: Long,
+        signature: String?, salutation: String?, summary: String?, author: String): Boolean
+
+    // Compare inside SQLite. An unopened letter's body never leaves this DAO.
+    @Query("""DELETE FROM mailbox_letters WHERE id = :id AND opened_at IS NULL AND
+        title = :title AND summary IS :summary AND salutation IS :salutation AND body = :body AND
+        signature IS :signature AND unlock_at = :unlockAt AND written_at = :writtenAt AND
+        source = :source AND source_ref IS :ref""")
+    suspend fun removeUnchangedImport(id: String, title: String, summary: String?, salutation: String?,
+        body: String, signature: String?, unlockAt: Long, writtenAt: Long, source: String, ref: String?): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(letter: MailboxLetterEntity)
 

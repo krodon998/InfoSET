@@ -50,6 +50,11 @@ data class MomentNotificationRow(
 
 @Dao
 interface DynamicPostDAO {
+    @Query("""DELETE FROM dynamic_post WHERE id = :id
+        AND NOT EXISTS (SELECT 1 FROM dynamic_post_interaction WHERE post_id = :id)
+        AND NOT EXISTS (SELECT 1 FROM dynamic_post_object WHERE post_id = :id)""")
+    suspend fun removeUnreferencedImport(id: String): Int
+
     @Transaction
     @Query("""
         SELECT p.*, (

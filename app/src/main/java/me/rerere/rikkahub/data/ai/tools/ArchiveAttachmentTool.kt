@@ -25,15 +25,18 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 internal fun archiveAttachmentTool(
     assistant: Assistant, conversationId: Uuid, uploads: File, store: SettingsStore,
     archive: ConversationRepository, home: DaddyHomeRepository,
+    history: HistoricalImportService, scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "archive_import_attachment",
-    description = "Find RikkaHub Markdown exports attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
+    description = "Find RikkaHub Markdown exports or historical mailbox ZIPs (domain=mailbox) or incoming letter JSON (domain=mailbox-json: {collection, letters:[{externalId,sourceRef,author,title,body,writtenAt,unlockAt,summary?,salutation?,signature?}]}, times in epoch milliseconds) attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
+    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("mailbox", "mailbox-json") &&
+        it.jsonObject["action"]?.jsonPrimitive?.content == "import" },
     parameters = { InputSchema.Obj(properties = buildJsonObject {
         put("action", buildJsonObject {
             put("type", "string")
             put("enum", JsonArray(listOf("list", "scan", "import").map(::JsonPrimitive)))
         })
-        for (key in listOf("attachmentId", "sha256", "locale", "timezone")) {
+        for (key in listOf("attachmentId", "sha256", "locale", "timezone", "domain")) {
             put(key, buildJsonObject { put("type", "string") })
         }
     }, required = listOf("action")) },
@@ -64,6 +67,37 @@ internal fun archiveAttachmentTool(
         require(uri.scheme == "file")
         val file = File(requireNotNull(uri.path)).canonicalFile
         require(file.parentFile == uploads.canonicalFile && file.isFile) { "附件已移动或不可读取" }
+        val mail = arg("domain") in setOf("mailbox", "mailbox-json")
+        if (mail) {
+            val importer = me.rerere.rikkahub.data.gifts.MailboxArchiveImporter(history)
+            require(file.length() in 1L..128L * 1024 * 1024)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val parsed = file.inputStream().use { stream ->
+                java.security.DigestInputStream(stream, digest).use { input ->
+                    if (arg("domain") == "mailbox-json") {
+                        require(file.length() <= 32L * 1024 * 1024)
+                        val source = Json.decodeFromString<me.rerere.rikkahub.data.gifts.HistoricalLetters>(input.readBytes().decodeToString(throwOnInvalidSequence = true))
+                        source.toLetters() to 0
+                    } else importer.parse(input)
+                }
+            }
+            val fingerprint = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+            val counts = buildJsonObject {
+                put("sha256", fingerprint)
+                put("letters", parsed.first.size)
+                put("ignored", parsed.second)
+                if (action == "import") {
+                    require(arg("sha256") == fingerprint && parsed.first.isNotEmpty())
+                    home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                    val result = history.apply(assistant.id.toString(), emptyList(), parsed.first)
+                    put("operationId", result.operationId)
+                    put("inserted", result.inserted)
+                    put("existing", result.duplicates)
+                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+                }
+            }
+            return@withContext listOf(UIMessagePart.Text(counts.toString()))
+        }
         require(file.length() in 1L..32L * 1024 * 1024) { "支持 32 MiB 以内的聊天 Markdown" }
         val bytes = file.readBytes()
         val hash = archiveSha256(bytes)

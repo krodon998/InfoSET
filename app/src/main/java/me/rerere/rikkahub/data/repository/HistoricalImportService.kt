@@ -1,0 +1,92 @@
+package me.rerere.rikkahub.data.repository
+
+import androidx.room.withTransaction
+import java.io.File
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.*
+import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
+
+@Serializable
+internal data class HistoricalAdditions(
+    val actor: String,
+    val posts: List<DynamicPostEntity>,
+    val letters: List<MailboxLetterEntity>,
+)
+
+internal data class HistoricalImportResult(val operationId: String, val inserted: Int, val duplicates: Int)
+
+internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
+    private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
+
+    suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>): HistoricalImportResult {
+        val operation = UUID.randomUUID()
+        return db.withTransaction {
+            val newPosts = mutableListOf<DynamicPostEntity>()
+            val newLetters = mutableListOf<MailboxLetterEntity>()
+            for (post in posts) {
+                require(post.status == DynamicPostStatuses.PUBLISHED && post.publishedAt != null && !post.body.isNullOrBlank())
+                val prior = db.dynamicPostDao().getPost(post.id)
+                if (prior == null) {
+                    db.dynamicPostDao().insertPost(post)
+                    newPosts += post
+                } else {
+                    check(prior.originalText == post.originalText && prior.originalCreatedAt == post.originalCreatedAt &&
+                        prior.publishedAt == post.publishedAt && prior.authorId == post.authorId) { "相同来源 ID 的动态内容有冲突" }
+                }
+            }
+            for (letter in letters) {
+                require(letter.openedAt == null && letter.source != "user_sent")
+                val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
+                if (!db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, hash)) {
+                    db.mailboxLetterDao().insert(letter)
+                    newLetters += letter
+                } else if (letter.source == "historical_letter") {
+                    val author = Json.parseToJsonElement(requireNotNull(letter.sourceRef)).jsonObject.getValue("author").jsonPrimitive.content
+                    check(db.mailboxLetterDao().matchesHistorical(letter.id, letter.title, letter.body, letter.writtenAt,
+                        letter.unlockAt, letter.signature, letter.salutation, letter.summary, author)) {
+                        "相同来源 ID 的信件有不同内容，已保留原件"
+                    }
+                }
+            }
+            val snapshot = HistoricalAdditions(actor, newPosts, newLetters)
+            snapshots.write(operation, snapshot)
+            check(snapshots.read(operation) == snapshot)
+            val count = newPosts.size + newLetters.size
+            val duplicates = posts.size + letters.size - count
+            record(operation.toString(), actor, "historical_import", null, "inserted=$count existing=$duplicates")
+            HistoricalImportResult(operation.toString(), count, duplicates)
+        }
+    }
+
+    suspend fun rollback(actor: String, operation: String): Int = db.withTransaction {
+        val id = UUID.fromString(operation)
+        check(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
+        val undo = "undo/$id"
+        db.daddyHomeDao().historicalReceipt(undo, actor)?.let { return@withTransaction 0 }
+        val snapshot = snapshots.read(id)
+        check(snapshot.actor == actor)
+        for (post in snapshot.posts) {
+            check(db.dynamicPostDao().getPost(post.id) == post &&
+                !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.NOW_APP, post.id) &&
+                db.dynamicPostDao().removeUnreferencedImport(post.id) == 1) { "动态已有修改或互动，已保留整批" }
+        }
+        for (letter in snapshot.letters) {
+            check(!db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, letter.id))
+            check(db.mailboxLetterDao().removeUnchangedImport(letter.id, letter.title, letter.summary,
+                letter.salutation, letter.body, letter.signature, letter.unlockAt, letter.writtenAt,
+                letter.source, letter.sourceRef) == 1) { "信件已打开或有修改，已保留整批" }
+        }
+        val removed = snapshot.posts.size + snapshot.letters.size
+        record(undo, actor, "historical_rollback", operation, "removed=$removed")
+        removed
+    }
+
+    private suspend fun record(id: String, actor: String, action: String, target: String?, counts: String) {
+        db.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(id = id, actorId = actor, action = action,
+            executionSource = if (actor == INFOSET_USER_ACTOR_ID) "UI" else "CHAT_TOOL",
+            targetRef = target, result = "SUCCEEDED", detail = counts, occurredAt = System.currentTimeMillis()))
+    }
+}

@@ -42,6 +42,13 @@ class MonthlyLifeLettersImporterTest {
     }
 
     @Test
+    fun followsTheManifestAfterTheDirectoryMoves() {
+        val prior = MonthlyLifeLettersArchiveParser.parse(ByteArrayInputStream(lifeArchive(repositoryPrefix)), 1L)
+        val moved = MonthlyLifeLettersArchiveParser.parse(ByteArrayInputStream(lifeArchive("renamed/new/place/")), 1L)
+        assertEquals(prior.letters, moved.letters)
+    }
+
+    @Test
     fun acceptsZipRootedAtLifeLettersDirectoryContents() {
         val parsed = MonthlyLifeLettersArchiveParser.parse(ByteArrayInputStream(lifeArchive(prefix = "")))
         val locator = Json.decodeFromString<MonthlyLifeLetterLocator>(parsed.letters.last().sourceRef!!)

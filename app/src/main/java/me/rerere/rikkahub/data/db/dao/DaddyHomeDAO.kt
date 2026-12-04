@@ -75,6 +75,10 @@ interface DaddyHomeDAO {
         "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo') ORDER BY rowid DESC LIMIT 1")
     suspend fun lastSegmentChange(library: String, actor: String, path: String): ActorAuditEventEntity?
 
+    @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor AND
+        action IN ('historical_import','historical_rollback') LIMIT 1""")
+    suspend fun historicalReceipt(id: String, actor: String): ActorAuditEventEntity?
+
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
 
