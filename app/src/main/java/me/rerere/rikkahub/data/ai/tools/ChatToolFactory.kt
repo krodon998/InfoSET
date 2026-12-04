@@ -241,7 +241,12 @@ class ChatToolFactory(
             }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) },
                 androidContext = context))
             addAll(buildBackupScopeTools(assistant))
-            add(activityJournalTool(assistant.id, settingsStore, daddyHome))
+            add(activityJournalTool(
+                assistant.id,
+                settingsStore,
+                daddyHome,
+                File(context.noBackupFilesDir, "activity-policy-revisions/" + assistant.id),
+            ))
             add(projectContextTool(assistant.id, conversationId, lazyChatService, daddyHome, File(context.noBackupFilesDir, "project-revisions")))
             add(modelRoutingTool(assistant.id, settingsStore, daddyHome, File(context.noBackupFilesDir, "routing-revisions")))
             add(domainTransferTool(assistant, conversationId, conversationRepository, File(context.filesDir, FileFolders.UPLOAD),
