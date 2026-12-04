@@ -41,8 +41,10 @@ internal fun workspaceTextBatchTool(
         returns one receipt. Rollback refuses to overwrite files changed after the batch.
     """.trimIndent().replace("\n", " "),
     needsApproval = { input ->
-        needsApproval("workspace_text_batch") ||
-            input.jsonObject["operations"]?.jsonArray?.any {
+        val obj = input.jsonObject
+        obj["action"]?.jsonPrimitive?.content == "rollback" ||
+            needsApproval("workspace_text_batch") ||
+            obj["operations"]?.jsonArray?.any {
                 it.jsonObject["action"]?.jsonPrimitive?.content in setOf("move", "delete")
             } == true
     },
