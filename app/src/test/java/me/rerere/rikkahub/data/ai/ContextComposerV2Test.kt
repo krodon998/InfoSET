@@ -21,6 +21,14 @@ class ContextComposerV2Test {
         assertEquals(0f, toolRelevance(screen, "使用问卷卡片", false), 0f)
     }
 
+    @Test
+    fun chineseTimelineRequestsSelectWindowVisibility() {
+        val visibility = Tool("window_timeline_visibility", "Find, hide or restore windows") { emptyList() }
+        for (prompt in listOf("把工作消息都隐藏了", "把那些工作窗口放回时间线", "恢复刚才隐藏的聊天")) {
+            assertTrue(toolRelevance(visibility, prompt, false) >= 1f)
+        }
+    }
+
     private fun claim(
         id: String, kind: ContextLayerKind, text: String, priority: Int = 100,
         time: Long? = null, key: String? = null, required: Boolean = false,

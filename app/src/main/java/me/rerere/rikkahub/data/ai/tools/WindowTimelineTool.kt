@@ -11,7 +11,7 @@ import me.rerere.rikkahub.data.repository.*
 
 internal fun windowTimelineTool(owner: Uuid, store: SettingsStore, repo: ConversationRepository, home: DaddyHomeRepository) = Tool(
     name = "window_timeline_visibility",
-    description = "Find this assistant's windows by title or message text, or page through all windows. Use search (optional query, after, hiddenOnly), then hide or restore explicit windowIds. Hidden messages disappear from the Narration timeline; every window remains readable in All Windows. Repeat searches with relevant terms when identifying work chats.",
+    description = "从叙说时间线隐藏或恢复指定窗口的全部消息，保留窗口原文。Find this assistant's windows by title or message text, or page through all windows. Use search (optional query, after, hiddenOnly), then hide or restore explicit windowIds. Hidden messages disappear from the Narration timeline; every window remains readable in All Windows. Repeat searches with relevant terms when identifying work chats.",
     parameters = { InputSchema.Obj(buildJsonObject {
         put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("search", "hide", "restore").map(::JsonPrimitive))) })
         for (key in listOf("query", "after")) put(key, buildJsonObject { put("type", "string") })

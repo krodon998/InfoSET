@@ -1218,6 +1218,10 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "window_timeline_visibility" && (
+            listOf("隐藏", "藏起来", "收起来", "恢复", "重新显示", "放回来", "放回", "显示回来").any(normalizedQuery::contains) &&
+                listOf("时间线", "窗口", "聊天", "消息", "记录").any(normalizedQuery::contains)
+            ) -> 1f
         tool.name == "memory_segment" && listOf("记忆段落", "成段记忆", "段落来源", "memory segment").any(normalizedQuery::contains) -> 1f
         tool.name == "memory_atom_split" && listOf("拆分原子", "拆分记忆", "撤销拆分", "split atom").any(normalizedQuery::contains) -> 1f
         tool.name == "memory_atom_merge" && listOf("合并原子", "合并记忆", "撤销合并", "merge atom").any(normalizedQuery::contains) -> 1f
