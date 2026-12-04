@@ -297,6 +297,43 @@ jobs:
         id: prepare_device_tests
         run: ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --no-daemon
 
+      - name: Prepare memory instrumentation emulator script
+        if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/run-memory-instrumentation.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -u
+          cd "$GITHUB_WORKSPACE"
+          preview=app/build/outputs/software-preview
+          connected=app/build/outputs/androidTest-results/connected
+          reports=app/build/reports/androidTests/connected
+          mkdir -p "$preview/memory-suite-xml" "$preview/memory-suite-report" \
+                   "$preview/runtime-routing-xml" "$preview/runtime-routing-report"
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 1800000
+
+          rm -rf "$connected" "$reports"
+          adb logcat -c
+          timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+          if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/memory-suite-xml"/; fi
+          if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/memory-suite-report"/; fi
+          timeout 15s adb logcat -d -s TestRunner:I > "$preview/suite-steps.txt" || true
+
+          rm -rf "$connected" "$reports"
+          adb logcat -c
+          timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest || touch "$RUNNER_TEMP/runtime-routing-failed"
+          if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/runtime-routing-xml"/; fi
+          if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/runtime-routing-report"/; fi
+          timeout 15s adb logcat -d -v time > "$preview/runtime-routing-logcat.txt" || true
+          grep -F "RUNTIME_ROUTING_EVIDENCE" "$preview/runtime-routing-logcat.txt" > "$preview/runtime-routing-evidence.txt" || true
+
+          test ! -e "$RUNNER_TEMP/memory-suite-failed"
+          test ! -e "$RUNNER_TEMP/runtime-routing-failed"
+          BASH
+          chmod +x "$RUNNER_TEMP/run-memory-instrumentation.sh"
+
       - name: Run memory migration, restore and runtime routing tests
         if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
         timeout-minutes: 20
@@ -312,34 +349,7 @@ jobs:
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none -feature -Vulkan
-          script: |
-            set -u
-            preview=app/build/outputs/software-preview
-            connected=app/build/outputs/androidTest-results/connected
-            reports=app/build/reports/androidTests/connected
-            mkdir -p "$preview/memory-suite-xml" "$preview/memory-suite-report" \
-                     "$preview/runtime-routing-xml" "$preview/runtime-routing-report"
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
-            adb shell settings put system screen_off_timeout 1800000
-
-            rm -rf "$connected" "$reports"
-            adb logcat -c
-            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
-            if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/memory-suite-xml"/; fi
-            if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/memory-suite-report"/; fi
-            timeout 15s adb logcat -d -s TestRunner:I > "$preview/suite-steps.txt" || true
-
-            rm -rf "$connected" "$reports"
-            adb logcat -c
-            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest || touch "$RUNNER_TEMP/runtime-routing-failed"
-            if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/runtime-routing-xml"/; fi
-            if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/runtime-routing-report"/; fi
-            timeout 15s adb logcat -d -v time > "$preview/runtime-routing-logcat.txt" || true
-            grep -F "RUNTIME_ROUTING_EVIDENCE" "$preview/runtime-routing-logcat.txt" > "$preview/runtime-routing-evidence.txt" || true
-
-            test ! -e "$RUNNER_TEMP/memory-suite-failed"
-            test ! -e "$RUNNER_TEMP/runtime-routing-failed"
+          script: bash "$RUNNER_TEMP/run-memory-instrumentation.sh"
 
       - name: Verify memory instrumentation result
         if: always()
