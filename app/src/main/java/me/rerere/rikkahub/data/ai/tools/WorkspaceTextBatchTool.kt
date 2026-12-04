@@ -96,9 +96,9 @@ internal fun workspaceTextBatchTool(
             val relative = relative(path)
             val parent = relative.substringBeforeLast('/', "")
             val name = relative.substringAfterLast('/')
-            val entry = runCatching {
-                repository.listFiles(workspaceId, WorkspaceStorageArea.FILES, parent)
-            }.getOrElse { emptyList() }
+            // Snapshot capture must be exact. Treating an unreadable directory as "file absent"
+            // could make rollback delete a file that existed before the batch.
+            val entry = repository.listFiles(workspaceId, WorkspaceStorageArea.FILES, parent)
                 .firstOrNull {
                     it.path.trimStart('/') == relative ||
                         (it.name == name && parent == it.path.trimStart('/').substringBeforeLast('/', ""))
