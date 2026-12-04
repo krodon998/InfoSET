@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.sync.importer
 
 import kotlin.uuid.Uuid
 import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.data.repository.GitHubTextFile
 import org.junit.Assert.*
@@ -45,6 +46,56 @@ class GitHubMemoryArchiveTest {
         val result = GitHubArchiveMarkdown.conversation(GitHubArchiveKind.DEEPSEEK, "01", files, assistant)
         assertEquals(listOf(1L, 95L), result.currentMessages.map { it.archiveOrigin!!.sourceOrder })
         assertEquals("2026-07-12T10:35:00Z", result.currentMessages.last().archiveOrigin!!.sourceTime)
+    }
+
+    @Test fun rikkaMarkdownToolDetailsBecomeStructuredGearParts() {
+        val body = """# 工具窗口
+
+*Exported on 2026-12-05*
+
+**Assistant** · *2025-01-02T08:02:00*:
+
+调用前
+
+**Tool**: `infoset_tool_directory`
+- Call ID: `call-1`
+Input:
+```json
+{
+  "action": "list"
+}
+```
+Output:
+```text
+{"items":["one"]}
+```
+> 内部说明
+[Document: report.md](file:///tmp/report.md)
+
+调用后
+
+---
+"""
+        val parsed = parseRikkaMarkdown(body, "tools.md", archiveSha256(body.toByteArray()),
+            java.time.ZoneId.of("Asia/Shanghai"), java.util.Locale.CHINA)
+        val row = parsed.rows.single()
+        assertEquals(listOf("调用前", "调用后"), row.parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
+        val tool = row.parts.filterIsInstance<UIMessagePart.Tool>().single()
+        assertEquals("infoset_tool_directory", tool.toolName)
+        assertEquals("call-1", tool.toolCallId)
+        assertTrue(tool.input.contains("\\\"action\\\": \\\"list\\\""))
+        assertEquals("{\\\"items\\\":[\\\"one\\\"]}", tool.output.filterIsInstance<UIMessagePart.Text>().single().text)
+        assertEquals("内部说明", tool.output.filterIsInstance<UIMessagePart.Reasoning>().single().reasoning)
+        assertEquals("report.md", tool.output.filterIsInstance<UIMessagePart.Document>().single().fileName)
+        assertEquals(listOf("call-1"), row.toolRefs)
+
+        val conversation = archiveInputWindow(
+            assistantId = assistant, source = "rikkahub", window = parsed.window, title = parsed.title,
+            rows = parsed.rows, operationId = "batch-1", importedAt = 1L,
+        )
+        val stored = conversation.currentMessages.single().parts.filterIsInstance<UIMessagePart.Tool>().single()
+        assertEquals("infoset_tool_directory", stored.toolName)
+        assertTrue(stored.partId != null)
     }
 
     @Test fun movingAndSplittingUntimedVolumesKeepsMessageIdentityAndOrder() {
