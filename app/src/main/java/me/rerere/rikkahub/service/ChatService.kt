@@ -978,7 +978,7 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            val turn = requestFactory.createContext(settings, conversation, runtimeTaskId)
             session.activeRequestModel.value = ActiveChatRequestModel(
                 modelId = turn.model.id.toString(),
                 modelDisplayName = turn.model.displayName,
@@ -1109,6 +1109,9 @@ class ChatService(
             }
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
+            if (e is UserStoppedGeneration) withContext(NonCancellable) {
+                activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it, cancelled = true) }
+            }
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
         } catch (e: ToolUnavailableException) {
@@ -1142,6 +1145,7 @@ class ChatService(
             }
             return TurnResult.Waiting(waiting)
         } catch (e: InvalidMcpServerNamesException) {
+            activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             session.inbox.pause()
             addError(
                 error = IllegalStateException(
@@ -1151,6 +1155,7 @@ class ChatService(
             )
             return TurnResult.Failed
         } catch (e: Exception) {
+            activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
@@ -1160,6 +1165,7 @@ class ChatService(
             Logging.log(TAG, e.stackTraceToString())
             return TurnResult.Failed
         } catch (e: OutOfMemoryError) {
+            activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             // 组装请求体时一次性分配上百 MB（多张大图的 base64）会 OOM。它不是 Exception，
             // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
             // 抛出后那块大分配已随栈展开释放，可以继续运行
@@ -2127,12 +2133,14 @@ class ChatService(
             }
     }
 
+    private class UserStoppedGeneration : CancellationException("Generation stopped by user")
+
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {
             session.inbox.pause()
-            session.cancelJobs()
+            session.cancelJobs(UserStoppedGeneration())
         }
         if (jobs.isEmpty()) return
         jobs.forEach { it.join() }

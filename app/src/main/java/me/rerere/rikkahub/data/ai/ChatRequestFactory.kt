@@ -65,6 +65,7 @@ import me.rerere.rikkahub.data.model.ProjectContext
 import me.rerere.rikkahub.data.model.ResolvedStyleProfile
 import me.rerere.rikkahub.data.model.StyleProfileResolver
 import me.rerere.rikkahub.data.model.asContextText
+import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.rikkahub.data.model.contextBudgetFor
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -142,7 +143,7 @@ class ChatRequestFactory(
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
-    suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
+    suspend fun createContext(settings: Settings, conversation: Conversation, runtimeTaskId: String? = null): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
         val model = settings.getChatModelOf(conversation)
@@ -227,6 +228,7 @@ class ChatRequestFactory(
                 assistant = assistant,
                 model = model,
                 conversationId = conversation.id,
+                runtimeTaskId = runtimeTaskId,
                 hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
                 workspaceCwd = conversation.workspaceCwd,
             ),
@@ -288,6 +290,7 @@ class ChatRequestFactory(
                     usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
                     preferredCandidate = ModelCandidateRef(turn.providerSetting.id, turn.model.id),
                     requiredAbilities = turn.toolRequirements(messages),
+                    initialProfile = TaskRequestProfile.suggested(turn.recallQuery),
                     requiredInputModalities = if (messages.any { message ->
                             message.parts.any { it is UIMessagePart.Image }
                         }
@@ -301,7 +304,7 @@ class ChatRequestFactory(
                 activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
-                val step = buildStep(activeTurn, messages, processingStatus)
+                val step = buildStep(activeTurn, messages, processingStatus, runtimeModelExecutor.effectiveRequestProfile(prepared.execution))
                 runtimeModelExecutor.annotateAttempt(
                     attemptId = prepared.attempt.id,
                     params = step.params,
@@ -460,9 +463,13 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
+        profile: TaskRequestProfile? = null,
     ): StepRequest {
         val assistant = turn.assistant
-        val totalBudget = assistant.contextBudgetFor(turn.model)
+        val replyLimit = profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
+            ?: assistant.maxTokens ?: turn.model.maxOutputTokens
+        val hardBudget = assistant.copy(maxTokens = replyLimit).contextBudgetFor(turn.model)
+        val totalBudget = minOf(hardBudget, profile?.contextTokens ?: hardBudget)
         val modelHistory = messages.map(UIMessage::asModelHistoryVersion).withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
@@ -906,7 +913,7 @@ class ChatRequestFactory(
                 }
             }
         }
-        val recallLimit = assistant.recallPolicy.current.budget(assistant.contextRecallTokenBudget)
+        val recallLimit = minOf(assistant.recallPolicy.current.budget(assistant.contextRecallTokenBudget), profile?.recallTokens ?: Int.MAX_VALUE)
         val retrievedEvidence = ContextLayer(
             kind = ContextLayerKind.RETRIEVED_EVIDENCE,
             source = "archive_and_memory_recall",
@@ -963,7 +970,9 @@ class ChatRequestFactory(
             enabled = toolItems.isNotEmpty(),
             tokenBudget = (totalBudget / 4).coerceIn(2_000, 16_000),
             items = toolItems,
-        ).configured("tool_contract")
+        ).configured("tool_contract").let { layer ->
+            if (profile?.toolTokens == null) layer else layer.copy(tokenBudget = minOf(profile.toolTokens, layer.tokenBudget ?: Int.MAX_VALUE))
+        }
 
         val timeReminder = if (assistant.enableTimeReminder) {
             applyTimeReminder(modelHistory, assistant.timeReminderIntervalMinutes)
@@ -1047,9 +1056,9 @@ class ChatRequestFactory(
             temperature = assistant.temperature,
             topP = assistant.topP,
             // 旧 Assistant maxTokens 先兼容；新设置从 Provider/Model 高级页覆盖
-            maxTokens = assistant.maxTokens ?: turn.model.maxOutputTokens,
+            maxTokens = replyLimit,
             tools = selectedTools,
-            reasoningLevel = turn.model.coerceReasoningLevel(assistant.reasoningLevel),
+            reasoningLevel = turn.model.coerceReasoningLevel(profile?.reasoning ?: assistant.reasoningLevel),
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
                 addAll(turn.model.customHeaders)
@@ -1218,6 +1227,8 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "task_runtime_profile" && listOf("工作模式", "工作配置", "日常模式", "最强的脑子", "别烧太多钱",
+            "上下文", "推理程度", "本次任务", "模型池", "工作预算", "省钱模式", "deep work").any(normalizedQuery::contains) -> 1f
         tool.name == "window_timeline_visibility" && (
             listOf("隐藏", "藏起来", "收起来", "恢复", "重新显示", "放回来", "放回", "显示回来").any(normalizedQuery::contains) &&
                 listOf("时间线", "窗口", "聊天", "消息", "记录").any(normalizedQuery::contains)

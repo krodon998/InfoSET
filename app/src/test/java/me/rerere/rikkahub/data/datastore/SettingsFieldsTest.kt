@@ -219,6 +219,7 @@ private val STORED_KEYS = setOf(
     "info_os_settings",
     "model_routing_policy",
     "memory_sync",
+    "timeline_hidden_windows",
     "habitat_setting",
     "favorite_models",
     "chat_model",

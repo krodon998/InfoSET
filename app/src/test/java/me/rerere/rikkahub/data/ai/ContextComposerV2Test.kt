@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.ai.core.Tool
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ProviderSetting
@@ -27,6 +28,21 @@ class ContextComposerV2Test {
         for (prompt in listOf("把工作消息都隐藏了", "把那些工作窗口放回时间线", "恢复刚才隐藏的聊天")) {
             assertTrue(toolRelevance(visibility, prompt, false) >= 1f)
         }
+    }
+
+    @Test
+    fun taskProfileUsesTaskIntentAndRespectsUserAndModelLimits() {
+        val tool = Tool("task_runtime_profile", "Adjust the current task") { emptyList() }
+        assertEquals(1f, toolRelevance(tool, "上下文拉长一点", false), 0f)
+        assertEquals("work", TaskRequestProfile.suggested("把整个 memory 仓库重新整理一遍")?.name)
+        assertEquals(null, TaskRequestProfile.suggested("整理整个仓库，这次别开工作模式"))
+        val cheap = requireNotNull(TaskRequestProfile.suggested("整理整个仓库，别烧太多钱"))
+        assertEquals("cheap", cheap.name)
+        assertEquals(128, cheap.outputLimit(128, 8192, 32768))
+        assertEquals(512, cheap.outputLimit(null, 512, 32768))
+        assertEquals(1023, cheap.outputLimit(null, 8192, 1024))
+        assertEquals(2048, cheap.outputLimit(null, null, 32768))
+        assertEquals(null, TaskRequestProfile.suggested("早上好"))
     }
 
     private fun claim(

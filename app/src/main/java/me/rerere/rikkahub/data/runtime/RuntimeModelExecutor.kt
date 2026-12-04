@@ -44,6 +44,11 @@ class RuntimeModelExecutor(
     suspend fun claimResume(taskId: String): RuntimeTaskExecution? =
         routingEngine.claimResume(taskId)
 
+    suspend fun changeRequestProfile(taskId: String, conversationId: kotlin.uuid.Uuid, profile: TaskRequestProfile?) =
+        routingEngine.changeRequestProfile(taskId, conversationId, profile)
+
+    suspend fun effectiveRequestProfile(task: RuntimeTaskExecution) = routingEngine.effectiveRequestProfile(task)
+
     suspend fun prepareStep(
         taskId: String,
         operation: ModelOperation,
@@ -53,6 +58,7 @@ class RuntimeModelExecutor(
         preferredCandidate: ModelCandidateRef? = null,
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
+        initialProfile: TaskRequestProfile? = null,
     ): RuntimePreparedModelStep {
         routingEngine.startTask(
             taskId = taskId,
@@ -63,6 +69,7 @@ class RuntimeModelExecutor(
             preferredCandidate = preferredCandidate,
             requiredAbilities = requiredAbilities,
             requiredInputModalities = requiredInputModalities,
+            initialProfile = initialProfile,
         )
         val selection = routingEngine.selectNext(taskId)
         val attempt = selection.attempt ?: throw RuntimeExecutionWaitingException(selection.task)
@@ -234,6 +241,13 @@ class RuntimeModelExecutor(
         autoRetryAllowed = autoRetryAllowed,
         toolName = toolName,
     )
+
+    suspend fun endChatTask(taskId: String, cancelled: Boolean = false) {
+        val task = state.value.tasks.firstOrNull { it.taskId == taskId } ?: return
+        if (task.operation == ModelOperation.CHAT && task.status == RuntimeExecutionStatus.RUNNING) {
+            routingEngine.failTask(taskId, if (cancelled) "user_stopped" else "chat_failed", cancelled)
+        }
+    }
 
     suspend fun completeTask(taskId: String) {
         routingEngine.finishTask(taskId)

@@ -96,6 +96,7 @@ class ChatToolFactory(
         conversationId: Uuid,
         hasRelatedBranches: Boolean,
         workspaceCwd: String? = null,
+        runtimeTaskId: String? = null,
     ): ChatToolRegistry {
         if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry()
         val workspaceTools =
@@ -167,6 +168,7 @@ class ChatToolFactory(
             add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
             add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
             add(githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository))
+            if (runtimeTaskId != null) add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
             add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             addAll(questionnaireTools)

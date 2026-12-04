@@ -1,0 +1,89 @@
+package me.rerere.rikkahub.data.ai.tools
+
+import kotlinx.serialization.json.*
+import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.TaskRequestProfile
+
+internal fun taskProfileTool(
+    currentId: String, conversationId: Uuid, runtime: RuntimeModelExecutor,
+    settingsStore: SettingsStore, home: DaddyHomeRepository,
+) = Tool(
+    name = "task_runtime_profile",
+    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set or restore this chat task's overrides. Limits are applied on the next provider step. Read returns the model pool, status and recorded profile changes. For completed tasks in this conversation supply taskId with read. Settings defaults are preserved.",
+    parameters = {
+        InputSchema.Obj(buildJsonObject {
+            for (key in listOf("action", "taskId", "profile", "reasoning", "model"))
+                put(key, buildJsonObject { put("type", "string") })
+            for (key in listOf("contextTokens", "outputTokens", "recallTokens", "toolTokens"))
+                put(key, buildJsonObject { put("type", "integer") })
+        }, listOf("action"))
+    },
+    execute = { raw ->
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        val args = raw.jsonObject
+        val action = args.getValue("action").jsonPrimitive.content
+        require(action in setOf("read", "set", "restore"))
+        val id = args["taskId"]?.jsonPrimitive?.content ?: currentId
+        require(action == "read" || id == currentId)
+        val task = runtime.state.value.tasks.first { it.taskId == id && it.conversationId == conversationId }
+        val updated = if (action == "read") task else {
+            val next = if (action == "restore") null else {
+                val base = args["profile"]?.let { TaskRequestProfile.preset(it.jsonPrimitive.content) }
+                    ?: task.profileChanges.lastOrNull()?.profile ?: TaskRequestProfile.preset("custom")
+                base.copy(
+                    contextTokens = args["contextTokens"]?.jsonPrimitive?.int ?: base.contextTokens,
+                    outputTokens = args["outputTokens"]?.jsonPrimitive?.int ?: base.outputTokens,
+                    recallTokens = args["recallTokens"]?.jsonPrimitive?.int ?: base.recallTokens,
+                    toolTokens = args["toolTokens"]?.jsonPrimitive?.int ?: base.toolTokens,
+                    reasoning = args["reasoning"]?.jsonPrimitive?.content?.uppercase()?.let { ReasoningLevel.valueOf(it) } ?: base.reasoning,
+                    model = args["model"]?.jsonPrimitive?.content?.let { key ->
+                        task.routingSnapshot.candidates.first { "${it.providerId}/${it.modelId}" == key }
+                    } ?: base.model,
+                )
+            }
+            runtime.changeRequestProfile(id, conversationId, next)
+        }
+        val providers = settingsStore.awaitLoaded().providers.associateBy { it.id }
+        val active = runtime.effectiveRequestProfile(updated)
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("taskId", id); put("status", updated.status.name)
+            put("activeProfile", active?.let { Json.encodeToJsonElement(TaskRequestProfile.serializer(), it) } ?: JsonNull)
+            put("modelPool", buildJsonArray {
+                for (ref in updated.routingSnapshot.candidates) {
+                    val provider = providers[ref.providerId]
+                    val model = provider?.models?.find { it.id == ref.modelId }
+                    add(buildJsonObject {
+                        put("key", "${ref.providerId}/${ref.modelId}")
+                        put("provider", provider?.name)
+                        put("model", model?.modelId)
+                        put("displayName", model?.displayName)
+                        put("contextLength", model?.contextLength)
+                        put("maxOutputTokens", model?.maxOutputTokens)
+                        put("abilities", buildJsonArray { model?.abilities?.forEach { add(it.name) } })
+                    })
+                }
+            })
+            put("attempts", buildJsonArray {
+                for (attempt in runtime.state.value.attempts.filter { it.taskId == id }) add(buildJsonObject {
+                    put("step", attempt.stepKey)
+                    put("model", attempt.modelName)
+                    put("status", attempt.status.name)
+                    put("fallback", attempt.fallbackReason)
+                })
+            })
+            put("profiles", buildJsonArray { listOf("daily","work","deep_work","creative","cheap","minimal","debug","custom").forEach { add(it) } })
+            put("history", buildJsonArray { updated.profileChanges.forEach { change -> add(buildJsonObject {
+                put("at", change.at)
+                put("profile", change.profile?.let { Json.encodeToJsonElement(TaskRequestProfile.serializer(), it) } ?: JsonNull)
+            }) } })
+        }.toString()))
+    },
+)

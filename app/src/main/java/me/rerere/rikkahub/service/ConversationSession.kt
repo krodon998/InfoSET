@@ -328,9 +328,9 @@ class ConversationSession(
     }
 
     @Synchronized
-    fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
+    fun cancelJobs(cause: CancellationException? = null): List<Job> = activeJobs.toList().also { jobs ->
         // Cancel waiters first so a predecessor finishing cannot start the next approval.
-        jobs.asReversed().forEach { it.cancel() }
+        jobs.asReversed().forEach { it.cancel(cause) }
     }
 
     private fun scheduleIdleCheck() {

@@ -72,6 +72,7 @@ data class RuntimeTaskExecution(
     val toolAutoRetryAllowed: Boolean = false,
     val activeToolKey: String? = null,
     val activeToolName: String? = null,
+    val profileChanges: List<TaskProfileChange> = emptyList(),
 )
 
 @Serializable
