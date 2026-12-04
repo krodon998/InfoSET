@@ -335,7 +335,7 @@ internal fun archiveBulkPatchTool(
     chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(
     name = "archive_bulk_patch",
-    description = "Correct imported messages in a closed window by sourceMessageId. Use the original import operationId and changes, or undo=true with the patch operationId. Time changes require timePrecision and epoch-millisecond occurredAt except UNKNOWN. Supply sourceTime for approximate dates. Metadata merges into source metadata. Assign maintenanceGroup to selected rows to split a batch or group records from several imports in this window. Undo with the patch receipt.",
+    description = "Correct imported messages in a closed window by sourceMessageId. Besides content/source/time/order metadata, repair source parent/children/branch ids and selected-branch state without changing the stable local message/node ids. clearParent removes a parent; empty childIds/branchIds clears those lists. Assign maintenanceGroup to regroup imported records. Undo restores the complete pre-patch source graph and content from the encrypted receipt.",
     parameters = {
         fun typed(type: String) = buildJsonObject { put("type", type) }
         InputSchema.Obj(properties = buildJsonObject {
@@ -346,8 +346,13 @@ internal fun archiveBulkPatchTool(
                 put("items", buildJsonObject {
                     put("type", "object")
                     put("properties", buildJsonObject {
-                        for (key in listOf("sourceMessageId", "source", "content", "timePrecision", "sourceTime", "maintenanceGroup")) put(key, typed("string"))
+                        for (key in listOf("sourceMessageId", "source", "content", "timePrecision", "sourceTime", "parentId", "maintenanceGroup")) put(key, typed("string"))
                         for (key in listOf("sequence", "occurredAt")) put(key, typed("integer"))
+                        for (key in listOf("clearParent", "selectedBranch")) put(key, typed("boolean"))
+                        for (key in listOf("childIds", "branchIds")) put(key, buildJsonObject {
+                            put("type", "array")
+                            put("items", typed("string"))
+                        })
                         put("metadata", typed("object"))
                     })
                     put("required", JsonArray(listOf(JsonPrimitive("sourceMessageId"))))
