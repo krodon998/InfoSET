@@ -6,7 +6,7 @@
 
 [#437 设备日志](https://github.com/krodon998/InfoSET/actions/runs/47179606322/job/144521527799)记录 93/93 通过，包括真实 Tool.execute 写入 1000 条合成消息、重试去重、读写授权、窗口时间锚点。该轮 model-picker、github-mcp 两组失败。当前 archive_batch_rollback 接入叙说，操作回执和 FTS 随 Room 事务提交。恢复使用本机加密批次快照，窗口布局变化时报告冲突。[#438 设备验证](https://github.com/krodon998/InfoSET/actions/runs/47194252608/job/144573149427)已通过批次回滚、重复执行、数据库重开、恢复和 FTS 断言。
 
-本批新增 archive_bulk_patch。按导入回执与来源消息 ID 批量纠正文本、来源、时间、顺序及来源元数据，写入前保存本机加密快照。可凭修改回执撤销；后续编辑或窗口顺序冲突时保留现状。[#439 设备日志](https://github.com/krodon998/InfoSET/actions/runs/47206901040/job/144618278238) 记录 93/93 通过，覆盖修订整批原子性和重开后撤销。该轮 archive-search 与 moment-chat 另两组失败。跨窗口重新映射、合并与拆分批次仍待补。
+本批新增 archive_bulk_patch。按导入回执与来源消息 ID 批量纠正文本、来源、时间、顺序及来源元数据，写入前保存本机加密快照。可凭修改回执撤销；后续编辑或窗口顺序冲突时保留现状。[#439 设备日志](https://github.com/krodon998/InfoSET/actions/runs/47206901040/job/144618278238) 记录 93/93 通过。跨窗口重组由 archive_relocate 完成：选择部分 sourceMessageId 即从源批次拆出并合入目标窗口，选择整批则整体合并；目标窗可再用 maintenanceGroup 重分组，relocation 整步可撤销。
 
 新增 archive_rebuild_search：凭原导入回执从该助手的窗口原文重建全文索引，复用 MessageFtsManager，审计与索引同事务。合成数据 Tool.execute 用例新增拒绝越权、索引恢复、原文不变、回执查询与 rowid 表一致性断言，[#440](https://github.com/krodon998/InfoSET/actions/runs/47216622222) 在下载 Gradle 依赖时遇到 Maven HTTP 429，设备用例未执行，随下一提交验证。
 
@@ -18,9 +18,9 @@ archive_batch_visibility 新增按本地消息 ID、整窗归档消息、窗口�
 
 archive_source_visibility 按当前助手及来源跨窗口隐藏或恢复。使用独立隐藏标记、已关闭窗口的有序锁、本机加密快照及 Room 事务。SQLite 合成数据已验证候选窗口查询隔离助手；设备断言新增目标集变化时整批拒绝、重开数据库后恢复及其他助手消息保留，待本批 CI。
 
-archive_purge 使用独立 ARCHIVE_PURGE 权限和叙说工具审批。可按本地消息 ID、导入批次或整窗归档原文清除；写入前验证本机加密快照，原文和全文索引同事务更新。回执可撤销；已收藏或被外部引用的消息触发冲突保护。跨窗口整来源清除及附件文件字节回收仍待补齐。设备用例覆盖重开、两种导入入口重放、保留邻近原文、三种范围及撤销；本机 SQLite 已验证撤销回执按助手、执行结果和引用隔离，Android 结果待 CI。
+archive_purge 使用独立 ARCHIVE_PURGE 权限和叙说工具审批。可按本地消息 ID、导入批次或整窗归档原文清除；写入前验证本机加密快照，原文和全文索引同事务更新。回执可撤销；已收藏或被外部引用的消息触发冲突保护。跨窗口整来源清除由 archive_source_purge 完成。新增 finalize：只有明确放弃恢复后才丢弃加密回滚快照，并回收全库已无引用、且位于 InfoSET managed UPLOAD 目录中的附件；外部 file:// 不会删除。
 
-archive_source_purge 现在可对一个助手的精确来源跨窗口清除并整体撤销。与单窗口清除共用删除、依赖检查及加密快照；回执绑定助手、来源及各窗口快照，重复撤销返回首次撤销回执。合成 SQLite 执行了 7 条回执查询断言。新增设备断言覆盖窗口集变化、其他助手隔离、重开、一个快照损坏时整批撤销失败，以及快照恢复后的双窗原文和搜索结果。附件字节回收仍待验。[#445](https://github.com/krodon998/InfoSET/actions/runs/47245933023) 首次构建和 21 组 SET 通过，记忆作业下载 NDK 的 ZIP 损坏，已单独重跑。新设备断言等待本次提交 CI。
+archive_source_purge 现在可对一个助手的精确来源跨窗口清除并整体撤销。与单窗口清除共用删除、依赖检查及加密快照；回执绑定助手、来源及各窗口快照，重复撤销返回首次撤销回执。新增 finalizeOperationId：验证跨窗 purge 仍是当前状态后丢弃全部回滚快照，并只回收全库无引用的 managed attachments。合成测试新增 finalize 后不可恢复断言。
 
 Atom 编辑现在保留本机加密的编辑前后版本和来源集合。memory_atom_revision 支持查询和撤销；若原文已失效或 Atom 已删除，拒绝读取历史正文。撤销前校验最新 Atom 及其来源，撤销后恢复原先来源，重复撤销复用回执。SQLite 已测试 7 条回执筛选条件。Android 双来源编辑、重开、撤销、删除后历史不可读用例随提交运行。
 
@@ -84,7 +84,7 @@ Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset
 
 现有 WindowPromptFixture 合成 Provider 链已扩为：Context Workbench read → Model Routing read → Project Context read → Task Runtime Profile read → 窗口搜索 → 分页原文读取 → 消息检查 → 时间线隐藏，用真实 Tool.execute 路径覆盖叙说工具注册与执行，不只检查函数名。
 
-Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\nPrivate Vault 远端函数已升级到 `aire-private-vault v11`：新增独立 native/delete resource 与 delete OAuth scope，只授权单条记录；删除事务先清该 entry 的 metadata revisions，再清 ciphertext entry。metadata organize 新增 rollback，按 expected revision 复制上一版已加密 title envelope 与 category 形成新 revision。Android 新增 PRIVATE_VAULT_DELETE、DeleteGrant 与 `infoset_vault_delete`，普通聊天只收到固定状态，不接触正文或私密 metadata。\n\n## 2026-12-04 附件核对
+Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\nPrivate Vault 远端函数已升级到 `aire-private-vault v11`：新增独立 native/delete resource 与 delete OAuth scope，只授权单条记录；删除事务先清该 entry 的 metadata revisions，再清 ciphertext entry。metadata organize 新增 rollback，按 expected revision 复制上一版已加密 title envelope 与 category 形成新 revision。Android 新增 PRIVATE_VAULT_DELETE、DeleteGrant 与 `infoset_vault_delete`，普通聊天只收到固定状态，不接触正文或私密 metadata。\n\nArchive / Window 删除现已区分“可恢复删除”和“最终清理”：普通 purge / window_remove 继续保留本机加密快照；`archive_purge(scope=finalize)`、`archive_source_purge(finalizeOperationId=...)`、`window_remove(action=finalize)` 才丢快照并回收无引用 managed attachments。Android 合成测试覆盖 finalize 后 snapshot 不可再恢复。\n\n## 2026-12-04 附件核对
 
 表中写明当前入口能操作的对象。「快照」指通过 domain_snapshot 生成、校验及恢复一份单应用数据快照。「待验」表示尚无对应场景的完整验收记录。单应用快照中的多条记录不能作为逐条可编辑的交换格式。
 
