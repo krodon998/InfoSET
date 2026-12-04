@@ -8,17 +8,18 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.sync.DomainSnapshot
+import me.rerere.rikkahub.data.sync.DomainSnapshotComparison
 import me.rerere.rikkahub.data.sync.DomainSnapshots
 import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 
 internal fun domainSnapshotTool(actor: Uuid, snapshots: DomainSnapshots, home: DaddyHomeRepository) = Tool(
     name = "domain_snapshot",
-    description = "给聊天、信箱、此刻、记忆、工作区等单个应用创建快照、检查或恢复。Use create with appId; inspect or restore with snapshotId returned by list. Use archive with id and sha256 to remove a saved snapshot from the list, archived to inspect removed items, and unarchive to recover one. Restore replaces the selected app's data at next app launch and first snapshots its current state. Receipts contain no business content.",
+    description = "给聊天、信箱、此刻、记忆、工作区等单个应用创建快照、检查、比较或恢复。Use create with appId; inspect/compare/restore with snapshotId. compare creates a temporary current single-app export and returns only hashes, byte counts and changed=true/false, never business content. Restore replaces the selected app's data at next app launch and first snapshots its current state.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("restore", "create", "archive", "unarchive") },
     parameters = { InputSchema.Obj(buildJsonObject {
         put("action", buildJsonObject {
             put("type", "string")
-            put("enum", JsonArray(listOf("list", "create", "inspect", "restore", "archived", "archive", "unarchive").map(::JsonPrimitive)))
+            put("enum", JsonArray(listOf("list", "create", "inspect", "compare", "restore", "archived", "archive", "unarchive").map(::JsonPrimitive)))
         })
         put("appId", buildJsonObject {
             put("type", "string")
@@ -42,6 +43,10 @@ internal fun domainSnapshotTool(actor: Uuid, snapshots: DomainSnapshots, home: D
                 Json.encodeToJsonElement(DomainSnapshot.serializer(), entry)
             }
             "inspect" -> Json.encodeToJsonElement(DomainSnapshot.serializer(), snapshots.inspect(actor, args.getValue("snapshotId").jsonPrimitive.content))
+            "compare" -> Json.encodeToJsonElement(
+                DomainSnapshotComparison.serializer(),
+                snapshots.compareCurrent(actor, args.getValue("snapshotId").jsonPrimitive.content),
+            )
             "create" -> {
                 val snapshot = snapshots.create(actor, args.getValue("appId").jsonPrimitive.content)
                 home.recordAudit("CREATE_DOMAIN_SNAPSHOT", DaddyCapability.DOMAIN_SNAPSHOT, actor.toString(), snapshot.id, "SUCCEEDED", snapshot.appId, "CHAT_TOOL")
