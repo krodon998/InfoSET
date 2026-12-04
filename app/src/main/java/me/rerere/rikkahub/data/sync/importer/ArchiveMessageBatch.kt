@@ -36,6 +36,7 @@ internal data class ArchiveInputMessage(
     val metadata: JsonObject? = null,
     val attachmentRefs: List<String> = emptyList(),
     val toolRefs: List<String> = emptyList(),
+    val parts: List<UIMessagePart> = emptyList(),
 )
 
 internal fun archiveInputWindow(
@@ -73,7 +74,9 @@ internal fun archiveInputWindow(
             },
         )
         val message = UIMessage(
-            id = archiveKey(id.toString(), "message", key), role = role, parts = listOf(UIMessagePart.Text(row.content)),
+            id = archiveKey(id.toString(), "message", key),
+            role = role,
+            parts = row.parts.ifEmpty { listOf(UIMessagePart.Text(row.content)) },
             createdAt = kotlin.time.Instant.fromEpochMilliseconds(row.occurredAt ?: 0L).toLocalDateTime(TimeZone.currentSystemDefault()),
             annotations = listOf(origin),
         ).withStablePartIds()
