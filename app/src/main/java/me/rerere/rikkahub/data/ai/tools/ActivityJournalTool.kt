@@ -30,12 +30,14 @@ internal fun activityJournalTool(
     description = "查看活动账本，记录已完成的活动，查询或调整自己已有的自主活动设置。Policy changes are scoped to the current assistant. update_policy returns a rollback receipt in the controlled runtime; rollback_policy restores it only when the current policy still matches that change's after-state.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("update_policy", "rollback_policy", "delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
-        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("list","record","delete","policy","update_policy","rollback_policy").map(::JsonPrimitive))) })
-        for (key in listOf("from","until","heartbeatIntervalMinutes","activeStartMinutes","activeEndMinutes","maxActivitiesPerDay"))
+        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("list","start","finish","record","delete","policy","update_policy","rollback_policy").map(::JsonPrimitive))) })
+        for (key in listOf("from","until","heartbeatIntervalMinutes","activeStartMinutes","activeEndMinutes","maxActivitiesPerDay","activeDurationMs","waitingDurationMs"))
             put(key, buildJsonObject { put("type","integer") })
         for (key in listOf("enabled", "paused")) put(key, buildJsonObject { put("type","boolean") })
         for (key in listOf("id", "title", "summary", "receipt")) put(key, buildJsonObject { put("type","string") })
         put("category", buildJsonObject { put("type","string"); put("enum", JsonArray(ActivityCategory.entries.map { JsonPrimitive(it.name) })) })
+        put("result", buildJsonObject { put("type","string"); put("enum", JsonArray(ActivityResult.entries.map { JsonPrimitive(it.name) })) })
+        put("failureReason", buildJsonObject { put("type","string") })
         put("allowedKinds", buildJsonObject { put("type","array"); put("items", buildJsonObject {
             put("type","string"); put("enum", JsonArray(AutonomousActivityKind.entries.map { JsonPrimitive(it.name) }))
         }) })
@@ -121,6 +123,59 @@ internal fun activityJournalTool(
                     ))
                     receipt?.let { put("receipt", it) }
                     put("action", action)
+                }
+            }
+            "start" -> {
+                val title = args.getValue("title").jsonPrimitive.content.trim()
+                require(title.isNotEmpty())
+                val row = home.startAssistantActivity(
+                    assistantId = actor.toString(),
+                    category = ActivityCategory.valueOf(args.getValue("category").jsonPrimitive.content),
+                    title = title,
+                    summary = args["summary"]?.jsonPrimitive?.contentOrNull,
+                )
+                home.recordAudit(
+                    "START_ACTIVITY",
+                    DaddyCapability.ACTIVITY_JOURNAL_WRITE,
+                    actor.toString(),
+                    row.id,
+                    "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
+                buildJsonObject {
+                    put("id", row.id)
+                    put("status", row.result)
+                    put("startedAt", row.startedAt)
+                }
+            }
+            "finish" -> {
+                val id = args.getValue("id").jsonPrimitive.content
+                val result = ActivityResult.valueOf(args.getValue("result").jsonPrimitive.content)
+                require(result != ActivityResult.RUNNING) { "finish result cannot be RUNNING" }
+                val row = home.finishAssistantActivity(
+                    assistantId = actor.toString(),
+                    id = id,
+                    result = result,
+                    activeDurationMs = args["activeDurationMs"]?.jsonPrimitive?.longOrNull,
+                    waitingDurationMs = args["waitingDurationMs"]?.jsonPrimitive?.longOrNull ?: 0,
+                    summary = args["summary"]?.jsonPrimitive?.contentOrNull,
+                    failureReason = args["failureReason"]?.jsonPrimitive?.contentOrNull,
+                )
+                home.recordAudit(
+                    "FINISH_ACTIVITY",
+                    DaddyCapability.ACTIVITY_JOURNAL_WRITE,
+                    actor.toString(),
+                    row.id,
+                    "SUCCEEDED",
+                    result.name,
+                    "CHAT_TOOL",
+                )
+                buildJsonObject {
+                    put("id", row.id)
+                    put("status", row.result)
+                    put("endedAt", row.endedAt)
+                    put("activeDurationMs", row.activeDurationMs)
+                    put("waitingDurationMs", row.waitingDurationMs)
                 }
             }
             "record" -> {
