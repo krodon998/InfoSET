@@ -355,6 +355,7 @@ class ChatTimelineJourneyTest {
                 DaddyCapability.ARCHIVE_READ,
                 DaddyCapability.SETTINGS_WRITE,
                 DaddyCapability.CONTEXT_TUNE,
+                DaddyCapability.BACKGROUND_WAKE,
             ).filterNot { homeForPrompt.hasCapability(it) }
         }
         fun window(title: String, lines: List<UIMessage>) =
