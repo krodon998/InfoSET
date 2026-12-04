@@ -1,6 +1,6 @@
 # Aire 自维护验收记录
 
-对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。设备套件直接调用 Repository；真实模型调用尚待验收。
+对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。Archive 1000 条批量写入由真实 Tool.execute 验证；另有 loopback Provider 让模型按工具协议连续选择并执行 Context、Routing、Project、Runtime、Activity、窗口与消息工具。外部付费 Provider 不用于这组验收。
 
 批次隐藏／恢复已通过 [#435 的设备测试](https://github.com/krodon998/InfoSET/actions/runs/47164675052/job/144467720255)。新批次将其新增节点的 SHA-256 指纹和条数与导入结果一起提交。回执里的 rollbackInputState 区分内容变化、零新增和旧批次缺少基线。
 
@@ -34,7 +34,7 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 |---|---|---|
 | 1 | Aire Tool 一次批量插入 1000 条历史消息 | Android Tool.execute 已通过，一次新增 1000 条。模型自动选工具待验。 |
 | 2 | 指定 2025 年时间，消息正确出现在历史位置 | Room 回读保留 2025 时间；待跨窗口时间线位置断言。 |
-| 3 | 无精确时间的窗口仍保持原顺序 | Room 回读保留未知时间与原顺序；日期范围和窗口锚点待测。 |
+| 3 | 无精确时间的窗口仍保持原顺序 | 1000 条 Room 回读验证 UNKNOWN 保留 sequence；Tool.execute 另覆盖 WINDOW_ANCHOR，以及 UNKNOWN + RANGE 混合窗口，未知时间不伪造 epoch、RANGE 保留 sourceTime 与锚点。 |
 | 4 | 同一批再次导入不会重复 | Android Tool.execute 第二次发送同样的 1000 条，新增 0、已存在 1000。 |
 | 5 | 可按 batch 回滚 | 已实现按新增节点指纹校验并移除整批的逆操作。Room 用例覆盖其他批次保留、编辑冲突、数据库重开及 FTS。叙说可执行回滚和恢复，已保存的引用触发冲突保护；回滚与恢复的 Repository 设备用例已通过。 |
 | 6 | Aire 可新增 / 编辑 / 合并 Atom | 叙说新增、编辑复用 AtomicMemoryRepository；新增授权、可选修订时间校验、休眠和激活值控制。合并与 lineage 已接入工具，合成设备用例等待 CI。 |
@@ -51,8 +51,8 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 17 | Aire 可调整 Graph relation | 待本轮逐项实测。 |
 | 18 | 批量高风险操作前有 snapshot | 待本轮逐项实测。 |
 | 19 | rollback 后数据一致 | 待校验批次撤销后的原文、索引、引用及重启一致性。 |
-| 20 | UI 与 Tool 调用最终进入同一套 Service | 已检查批次隐藏通过 ChatService 的会话写入路径；其余领域待验。 |
-| 21 | Tool 操作有 operationId / actor / audit | 导入回执已验证新增／重复计数和助手隔离；其他操作逐项待验。 |
+| 20 | UI 与 Tool 调用最终进入同一套 Service | 窗口删除 UI/Tool 共用 ChatService.deleteSelectedWindows；窗口隐藏共用 WindowTimelineVisibility；普通消息 UI/Tool 共用 ChatService；收藏 UI/Tool 共用 FavoriteRepository；Project 写入共用 ChatService.replaceProjectContext；Workspace Tool 统一走 WorkspaceRepository。 |
+| 21 | Tool 操作有 operationId / actor / audit | 导入、Archive 修订/迁移/清除、窗口、消息、Project、Workspace batch、GitHub binding、Activity policy、Favorites、Recall trace 等 mutation 均有 receipt / actor 或 audit；新增 infoset_operation_audit 可按 action/capability/source/target/result 查询高层审计。 |
 | 22 | 所有能力均能从「叙说」聊天工具调用链触发 | Archive 入口已注册；待走叙说请求与工具执行链实测。 |
 | 23 | Daily Profile 下使用较小 context | 待本轮逐项实测。 |
 | 24 | 用户发起全仓库大型任务后，Aire 可自动建立 Work Override | 待本轮逐项实测。 |
@@ -84,7 +84,7 @@ Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset
 
 现有 WindowPromptFixture 合成 Provider 链已扩为：Context Workbench read → Model Routing read → Project Context read → Task Runtime Profile read → 窗口搜索 → 分页原文读取 → 消息检查 → 时间线隐藏，用真实 Tool.execute 路径覆盖叙说工具注册与执行，不只检查函数名。
 
-Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\nPrivate Vault 远端函数已升级到 `aire-private-vault v11`：新增独立 native/delete resource 与 delete OAuth scope，只授权单条记录；删除事务先清该 entry 的 metadata revisions，再清 ciphertext entry。metadata organize 新增 rollback，按 expected revision 复制上一版已加密 title envelope 与 category 形成新 revision。Android 新增 PRIVATE_VAULT_DELETE、DeleteGrant 与 `infoset_vault_delete`，普通聊天只收到固定状态，不接触正文或私密 metadata。\n\nArchive / Window 删除现已区分“可恢复删除”和“最终清理”：普通 purge / window_remove 继续保留本机加密快照；`archive_purge(scope=finalize)`、`archive_source_purge(finalizeOperationId=...)`、`window_remove(action=finalize)` 才丢快照并回收无引用 managed attachments。Android 合成测试覆盖 finalize 后 snapshot 不可再恢复。\n\nGitHub 绑定映射新增 `github_repository_bindings`：当前登录账号可 list / inspect / export / bind / update / remove / import / rollback；导出不含 credential，mutation 保存加密 before/after 快照，rollback 检查映射未被后续修改。Activity Journal 的自主活动 policy 现有 update_policy / rollback_policy receipt，并在合成 Provider 旅程中真实执行修改与恢复。Recall policy 的整份迁移复用 configuration_transfer(RECALL)。\n\n## 2026-12-04 附件核对
+Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\nPrivate Vault 远端函数已升级到 `aire-private-vault v11`：新增独立 native/delete resource 与 delete OAuth scope，只授权单条记录；删除事务先清该 entry 的 metadata revisions，再清 ciphertext entry。metadata organize 新增 rollback，按 expected revision 复制上一版已加密 title envelope 与 category 形成新 revision。Android 新增 PRIVATE_VAULT_DELETE、DeleteGrant 与 `infoset_vault_delete`，普通聊天只收到固定状态，不接触正文或私密 metadata。\n\nArchive / Window 删除现已区分“可恢复删除”和“最终清理”：普通 purge / window_remove 继续保留本机加密快照；`archive_purge(scope=finalize)`、`archive_source_purge(finalizeOperationId=...)`、`window_remove(action=finalize)` 才丢快照并回收无引用 managed attachments。Android 合成测试覆盖 finalize 后 snapshot 不可再恢复。\n\nGitHub 绑定映射新增 `github_repository_bindings`：当前登录账号可 list / inspect / export / bind / update / remove / import / rollback；导出不含 credential，mutation 保存加密 before/after 快照，rollback 检查映射未被后续修改。Activity Journal 的自主活动 policy 现有 update_policy / rollback_policy receipt，并在合成 Provider 旅程中真实执行修改与恢复。Recall policy 的整份迁移复用 configuration_transfer(RECALL)。\n\n收藏现已通过 `infoset_favorites` 给 Aire 留手：list/search/add/remove/export/import/rollback 全部复用 FavoriteRepository；跨助手 ref 会拒绝，mutation 保存加密 before/after 快照。Android 合成测试覆盖跨助手拒绝、export→remove→import→rollback→remove rollback。另新增 `infoset_operation_audit` 供 Aire 查询无凭据/无 Vault 正文的高层审计。\n\n## 2026-12-04 附件核对
 
 表中写明当前入口能操作的对象。「快照」指通过 domain_snapshot 生成、校验及恢复一份单应用数据快照。「待验」表示尚无对应场景的完整验收记录。单应用快照中的多条记录不能作为逐条可编辑的交换格式。
 
@@ -103,7 +103,7 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 | Project | 当前或指定同助手窗口的项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除指定窗口映射 | 单窗与批量修订快照 | batch 可跨多个同助手窗口 patch / clear / import | 按窗口或批量导入映射 | 按窗口导出映射 | 单窗回执与整批回执恢复 | project_context | 叙说 |
 | Workspace Files | 结构化浏览、跨本地/SSH 路径与正文搜索、读取 | 写文件 | 编辑、结构化移动／改名、Shell 整理 | 结构化删除；Shell 操作 | 文件历史依赖工作区版本管理 | workspace_text_batch 支持文本 write/edit/move/delete 整批操作；目录/二进制仍单步 | Markdown、动态和信件 JSON | 工作区绑定快照；外部文件正文单独管理 | workspace_text_batch 写前加密 before/after 快照、失败自动恢复、receipt 整批 rollback | workspace_list_files、workspace_search_files、workspace_read_file、workspace_write_file、workspace_edit_file、workspace_move_file、workspace_delete_file、workspace_text_batch、workspace_shell、workspace_historical_import | 工作区 |
 | GitHub | 当前账号绑定、目录、固定提交、blob 与候选内容 | 建立仓库绑定；按授权提交文本文件 | 更新绑定路径/工作区/分支策略；按固定提交改写、移动、按 blob 查重 | 解除绑定；单一提交删除选定文件 | 固定 revision | 绑定映射整组 import；文件按集合变更 | 聊天索引、单文件、历史动态和信件 | github_repository_bindings 导出无凭据映射文档 | 绑定修改使用加密 before/after receipt；文件分支版本一致时按回执创建还原提交 | github_repository_bindings、github_project_files、memory_import_github_archive、historical_import_github | GitHub 绑定、叙说 |
-| Shared State | 当前与历史心情、此刻 | 写状态 | 更新、延长和结束 | 按 actor + id 删除自己的历史行 | 可查原始起止时间 | 单项 | 此刻快照 | 此刻快照 | 此刻快照 | infoset_shared_state | 此刻、共享状态 |
+| Favorites | 当前助手收藏列表与搜索 | 收藏可见消息节点 | 重新导入/恢复收藏快照 | 移除当前助手收藏 | ref 指向原聊天节点 | merge / replace 导入 | infoset-favorites-v1 JSON | infoset-favorites-v1 JSON | add/remove/import 使用加密 before/after receipt，可 rollback | infoset_favorites | 收藏页、聊天气泡 |\n| Shared State | 当前与历史心情、此刻 | 写状态 | 更新、延长和结束 | 按 actor + id 删除自己的历史行 | 可查原始起止时间 | 单项 | 此刻快照 | 此刻快照 | 此刻快照 | infoset_shared_state | 此刻、共享状态 |
 | Activity Journal | 指定日期范围 | 记录已完成活动 | 自主活动设置；update_policy 返回加密回执 | 删除当前助手自己写入的活动行 | 活动日期范围 | 应用快照 | 活动日志快照 | 活动日志快照 | rollback_policy 校验 after-state 后恢复修改前 policy | activity_journal | 活动账本、自主活动设置 |
 | Habitat | 房间对象、维护事件 | 添加对象 | 移动、显示隐藏、关联、诊断 | 移除对象及链接 | 维护事件 | 应用快照 | 栖所快照 | 栖所快照 | 应用快照 | infoset_habitat_room、infoset_habitat_maintenance | 栖所、房间 |
 | Private Vault | 独立授权私密会话 | 私密追加 | 私密标题、分类；上一版 metadata rollback | 独立单条 delete OAuth scope 后永久删除当前授权记录 | 单条授权 | 跨记录维护仍要求逐条授权 | 在单条授权内关联及解除聊天来源 | 普通导出隔离正文 | metadata revisions 保留历史并可回退上一版；正文删除为明确高风险操作 | infoset_vault_read、infoset_vault_append、infoset_vault_organize、infoset_vault_delete、infoset_vault_sources | 受保护阅读页 |
