@@ -248,8 +248,16 @@ class ChatToolFactory(
                 repository = crossAppOperationRepository,
                 home = daddyHome,
             ))
-            addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
-            addAll(buildRecoverySchedulerTools(assistant = assistant, repository = recoverySchedulerRepository))
+            addAll(buildNavigationOriginTools(
+                assistant = assistant,
+                repository = navigationOriginRepository,
+                home = daddyHome,
+            ))
+            addAll(buildRecoverySchedulerTools(
+                assistant = assistant,
+                repository = recoverySchedulerRepository,
+                home = daddyHome,
+            ))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
             val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, model, assistant.id, conversationId)
             add(vaultMetadataSearchTool(
