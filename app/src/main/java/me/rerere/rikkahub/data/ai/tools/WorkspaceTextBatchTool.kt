@@ -94,8 +94,13 @@ internal fun workspaceTextBatchTool(
             val relative = relative(path)
             val parent = relative.substringBeforeLast('/', "")
             val name = relative.substringAfterLast('/')
-            val entry = repository.listFiles(workspaceId, WorkspaceStorageArea.FILES, parent)
-                .firstOrNull { it.path.trimStart('/') == relative || (it.name == name && parent == it.path.substringBeforeLast('/', "")) }
+            val entry = runCatching {
+                repository.listFiles(workspaceId, WorkspaceStorageArea.FILES, parent)
+            }.getOrElse { emptyList() }
+                .firstOrNull {
+                    it.path.trimStart('/') == relative ||
+                        (it.name == name && parent == it.path.trimStart('/').substringBeforeLast('/', ""))
+                }
             if (entry == null) return WorkspaceTextSnapshot(path, null)
             require(!entry.isDirectory) { "Text batch does not support directories: $path" }
             val text = repository.readText(workspaceId, relative)
