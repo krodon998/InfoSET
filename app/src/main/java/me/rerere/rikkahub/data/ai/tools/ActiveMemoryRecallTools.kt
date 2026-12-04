@@ -120,7 +120,7 @@ fun buildActiveMemoryRecallTools(
                     memoryId = memoryId,
                     query = atomQuery,
                     tokenBudget = budget,
-                    topK = limit, threshold = threshold,
+                    topK = limit, threshold = threshold, weights = preferences.weights, includeAtoms = preferences.includeAtoms,
                     conversationId = currentConversationId.toString(),
                     destination = "ACTIVE_RECALL_TOOL",
                     filters = MemoryRecallFilters(
@@ -169,6 +169,7 @@ fun buildActiveMemoryRecallTools(
                                         put("atom_id", candidate.atom.id)
                                         put("rank", candidate.rank)
                                         put("score", candidate.totalScore)
+                                        put("token_cost", candidate.tokenCost)
                                         put("injected", candidate.injected)
                                         candidate.filteredReason?.let { put("filtered_reason", it.name) }
                                     })

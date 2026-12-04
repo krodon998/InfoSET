@@ -28,8 +28,8 @@ internal fun archiveAttachmentTool(
     history: HistoricalImportService, scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "archive_import_attachment",
-    description = "Find RikkaHub Markdown exports or historical mailbox ZIPs (domain=mailbox) or incoming letter JSON (domain=mailbox-json: {collection, letters:[{externalId,sourceRef,author,title,body,writtenAt,unlockAt,summary?,salutation?,signature?}]}, times in epoch milliseconds) attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
-    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("mailbox", "mailbox-json") &&
+    description = "Find RikkaHub Markdown exports or historical mailbox ZIPs (domain=mailbox) or historical post JSON (domain=posts-json: {collection, posts:[{externalId,sourceRef,author,body,publishedAt}]}), or incoming letter JSON (domain=mailbox-json: {collection, letters:[{externalId,sourceRef,author,title,body,writtenAt,unlockAt,summary?,salutation?,signature?}]}, times in epoch milliseconds) attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
+    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("mailbox", "mailbox-json", "posts-json") &&
         it.jsonObject["action"]?.jsonPrimitive?.content == "import" },
     parameters = { InputSchema.Obj(properties = buildJsonObject {
         put("action", buildJsonObject {
@@ -67,18 +67,32 @@ internal fun archiveAttachmentTool(
         require(uri.scheme == "file")
         val file = File(requireNotNull(uri.path)).canonicalFile
         require(file.parentFile == uploads.canonicalFile && file.isFile) { "附件已移动或不可读取" }
-        val mail = arg("domain") in setOf("mailbox", "mailbox-json")
+        if (arg("domain") in setOf("mailbox-json", "posts-json")) {
+            require(file.length() in 1L..32L * 1024 * 1024)
+            val bytes = file.readBytes()
+            val fingerprint = archiveSha256(bytes)
+            val batch = parseHistoricalJson(bytes.decodeToString(throwOnInvalidSequence = true), assistant)
+            require((arg("domain") == "posts-json") == batch.posts.isNotEmpty()) { "Wrong document domain" }
+            val result = buildJsonObject {
+                put("sha256", fingerprint)
+                batch.summary().forEach { (key, value) -> put(key, value) }
+                put("ignored", 0)
+                if (action == "import") {
+                    require(arg("sha256") == fingerprint) { "请重新扫描附件" }
+                    home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                    batch.apply(assistant, history, scheduler).forEach { (key, value) -> put(key, value) }
+                }
+            }
+            return@withContext listOf(UIMessagePart.Text(result.toString()))
+        }
+        val mail = arg("domain") == "mailbox"
         if (mail) {
             val importer = me.rerere.rikkahub.data.gifts.MailboxArchiveImporter(history)
             require(file.length() in 1L..128L * 1024 * 1024)
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             val parsed = file.inputStream().use { stream ->
                 java.security.DigestInputStream(stream, digest).use { input ->
-                    if (arg("domain") == "mailbox-json") {
-                        require(file.length() <= 32L * 1024 * 1024)
-                        val source = Json.decodeFromString<me.rerere.rikkahub.data.gifts.HistoricalLetters>(input.readBytes().decodeToString(throwOnInvalidSequence = true))
-                        source.toLetters() to 0
-                    } else importer.parse(input)
+                    importer.parse(input)
                 }
             }
             val fingerprint = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }

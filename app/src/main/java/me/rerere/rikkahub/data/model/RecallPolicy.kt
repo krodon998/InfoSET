@@ -4,11 +4,39 @@ import kotlinx.serialization.Serializable
 import java.util.UUID
 
 @Serializable
+data class RecallWeights(
+    val lexical: Double = 0.65,
+    val activation: Double = 0.12,
+    val importance: Double = 0.08,
+    val stability: Double = 0.05,
+    val confidence: Double = 0.05,
+    val feedback: Double = 0.05,
+    val relation: Double = 0.08,
+    val pinned: Double = 0.75,
+    val chronology: Double = 0.0,
+    val preferRecent: Double = 1.0,
+) {
+    init {
+        require(listOf(lexical, activation, importance, stability, confidence, feedback, relation,
+            pinned, chronology, preferRecent).all { it in 0.0..1.0 }) { "Weights must be between 0 and 1" }
+    }
+
+    fun dateScore(occurredAt: Long?, now: Long): Double {
+        if (chronology == 0.0 || occurredAt == null) return 0.0
+        val ageDays = ((now.toDouble() - occurredAt.toDouble()) / 86_400_000.0).coerceAtLeast(0.0)
+        val recent = 30.0 / (30.0 + ageDays)
+        return chronology * (recent * preferRecent + (1.0 - recent) * (1.0 - preferRecent))
+    }
+}
+
+@Serializable
 data class RecallPreferences(
     val topK: Int? = null,
     val threshold: Double = 0.0,
     val tokenBudget: Int? = null,
     val includeArchive: Boolean = true,
+    val includeAtoms: Boolean = true,
+    val weights: RecallWeights = RecallWeights(),
 ) {
     init {
         require(topK == null || topK in 1..12)

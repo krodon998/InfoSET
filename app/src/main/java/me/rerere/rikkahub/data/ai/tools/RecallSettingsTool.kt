@@ -6,6 +6,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.editRecallPolicy
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.RecallWeights
 import me.rerere.rikkahub.data.model.RecallPolicy
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
@@ -15,7 +16,7 @@ private val recallJson = Json { encodeDefaults = true }
 
 internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeRepository) = Tool(
     name = "memory_recall_settings",
-    description = "Read, update or undo this assistant's recall defaults. Read first and pass revision to update/undo. topK and tokenBudget accept null to restore automatic limits. threshold applies to atoms.",
+    description = "Read, update or undo this assistant's recall defaults. Read first and pass revision to update/undo. topK and tokenBudget accept null to restore automatic limits. threshold and weights apply to atoms. Patch individual weights (0 to 1). chronology weights the original event date; preferRecent ranges from older (0) to newer (1).",
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (name in listOf("action", "revision")) put(name, buildJsonObject { put("type", "string") })
@@ -23,7 +24,16 @@ internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeR
                 put("type", buildJsonArray { add("integer"); add("null") })
             })
             put("threshold", buildJsonObject { put("type", "number") })
-            put("includeArchive", buildJsonObject { put("type", "boolean") })
+            for (name in listOf("includeArchive", "includeAtoms")) put(name, buildJsonObject { put("type", "boolean") })
+            put("weights", buildJsonObject {
+                put("type", "object")
+                put("properties", buildJsonObject {
+                    recallJson.encodeToJsonElement(RecallWeights.serializer(), RecallWeights()).jsonObject.keys.forEach { key ->
+                        put(key, buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
+                    }
+                })
+                put("additionalProperties", false)
+            })
         }, listOf("action"))
     },
     execute = { raw ->
@@ -46,6 +56,11 @@ internal fun recallSettingsTool(id: Uuid, store: SettingsStore, home: DaddyHomeR
                         topK = nullableInt("topK", prefs.topK),
                         tokenBudget = nullableInt("tokenBudget", prefs.tokenBudget),
                         threshold = args["threshold"]?.jsonPrimitive?.double ?: prefs.threshold,
+                        includeAtoms = args["includeAtoms"]?.jsonPrimitive?.boolean ?: prefs.includeAtoms,
+                        weights = args["weights"]?.jsonObject?.let { patch ->
+                            val current = recallJson.encodeToJsonElement(RecallWeights.serializer(), prefs.weights).jsonObject
+                            recallJson.decodeFromJsonElement(RecallWeights.serializer(), JsonObject(current + patch))
+                        } ?: prefs.weights,
                         includeArchive = args["includeArchive"]?.jsonPrimitive?.boolean ?: prefs.includeArchive,
                     ))
                 }.also { assistant = it.assistants.first { updated -> updated.id == id } }

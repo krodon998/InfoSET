@@ -5,10 +5,26 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallFilterReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import me.rerere.rikkahub.data.model.RecallWeights
 import me.rerere.rikkahub.data.model.RecallPolicy
 import org.junit.Test
 
 class AtomicMemoryRecallEngineTest {
+    @Test
+    fun dateWeightRanksByOriginalEventDateAndLeavesUndatedImportsNeutral() {
+        val now = 90L * 86_400_000
+        val recent = atom("recent", "fixture").copy(occurredAt = now)
+        val old = atom("old", "fixture").copy(occurredAt = 0L, importedAt = now)
+        val undated = atom("undated", "fixture").copy(importedAt = now)
+        fun ranked(weights: RecallWeights) = AtomicMemoryRecallEngine.recall(
+            listOf(old, undated, recent), "fixture", 400, weights = weights, now = now,
+        ).candidates.map { it.atom.id }
+        assertEquals(listOf("old", "recent", "undated"), ranked(RecallWeights()))
+        assertEquals(listOf("recent", "old", "undated"), ranked(RecallWeights(chronology = 1.0)))
+        assertEquals("old", ranked(RecallWeights(chronology = 1.0, preferRecent = 0.0)).first())
+        assertTrue(runCatching { RecallWeights(importance = Double.NaN) }.isFailure)
+    }
+
     @Test
     fun recallPolicyRejectsStaleUpdatesAndKeepsTheUserBudgetAcrossUndo() {
         val initial = RecallPolicy()

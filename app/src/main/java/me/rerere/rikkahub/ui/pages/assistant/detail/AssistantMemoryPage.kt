@@ -510,6 +510,11 @@ private fun MemorySettingsTab(
                 },
             )
             switchItem(
+                checked = assistant.recallPolicy.current.includeAtoms,
+                onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeAtoms = enabled)) } },
+                headlineContent = { Text("召回原子记忆") },
+            )
+            switchItem(
                 checked = assistant.recallPolicy.current.includeArchive,
                 onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeArchive = enabled)) } },
                 headlineContent = { Text("召回聊天原文") },
@@ -525,6 +530,28 @@ private fun MemorySettingsTab(
                     } }) { Text(assistant.recallPolicy.current.topK?.toString() ?: "自动") }
                 },
             )
+            formItem(
+                headlineContent = { Text("事件时间对排序的影响") },
+                trailingContent = { CardGroupValue("%.0f%%".format(assistant.recallPolicy.current.weights.chronology * 100)) },
+            ) {
+                Slider(value = assistant.recallPolicy.current.weights.chronology.toFloat(),
+                    onValueChange = { value -> onRecallEdit { policy ->
+                        val updated = policy.current.weights.copy(chronology = (value * 10).roundToInt() / 10.0)
+                        policy.change(policy.revision, policy.current.copy(weights = updated))
+                    } }, steps = 9)
+            }
+            if (assistant.recallPolicy.current.weights.chronology > 0.0) {
+                formItem(
+                    headlineContent = { Text("更早的往事　/　近期的事") },
+                    trailingContent = { CardGroupValue("近期 %.0f%%".format(assistant.recallPolicy.current.weights.preferRecent * 100)) },
+                ) {
+                    Slider(value = assistant.recallPolicy.current.weights.preferRecent.toFloat(),
+                        onValueChange = { value -> onRecallEdit { policy ->
+                            val updated = policy.current.weights.copy(preferRecent = (value * 10).roundToInt() / 10.0)
+                            policy.change(policy.revision, policy.current.copy(weights = updated))
+                        } }, steps = 9)
+                }
+            }
             formItem(
                 headlineContent = { Text("原子记忆最低匹配分") },
                 trailingContent = { CardGroupValue("%.2f".format(assistant.recallPolicy.current.threshold)) },

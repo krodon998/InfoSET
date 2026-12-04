@@ -71,19 +71,14 @@ internal fun historicalPostTool(
                     scheduler.reconcile(RecoveryReconcileReason.APP_START)
                 }
                 "scan", "import" -> {
-                    val collection = obj.getValue("collection").jsonPrimitive.content
-                    val rows = Json.decodeFromJsonElement<List<HistoricalPostInput>>(obj.getValue("posts"))
-                    require(rows.isNotEmpty())
-                    val posts = rows.map { it.toPost(collection, assistant) }
+                    val batch = parseHistoricalJson(JsonObject(obj.filterKeys { it in setOf("collection", "posts") }).toString(), assistant)
+                    val posts = batch.posts
                     put("posts", posts.size)
                     put("firstPublishedAt", posts.minOf { requireNotNull(it.publishedAt) })
                     put("lastPublishedAt", posts.maxOf { requireNotNull(it.publishedAt) })
                     if (action == "import") {
                         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-                        val result = history.apply(actor, posts, emptyList())
-                        put("operationId", result.operationId)
-                        put("inserted", result.inserted)
-                        put("existing", result.duplicates)
+                        batch.apply(assistant, history, scheduler).forEach { (key, value) -> put(key, value) }
                     }
                 }
                 else -> error("Unknown historical import action")

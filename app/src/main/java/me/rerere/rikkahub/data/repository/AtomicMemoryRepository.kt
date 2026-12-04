@@ -15,6 +15,7 @@ import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.model.RecallWeights
 import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.MemoryRecallFeedback
@@ -390,6 +391,7 @@ class AtomicMemoryRepository(
         traceKey: String? = null,
         topK: Int = Int.MAX_VALUE,
         threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
@@ -398,6 +400,7 @@ class AtomicMemoryRepository(
         destination = "PASSIVE_SURFACE",
         traceKey = traceKey,
         mode = MemoryAccessMode.PASSIVE_SURFACE,
+        weights = weights,
         topK = topK, threshold = threshold,
     )
 
@@ -410,13 +413,17 @@ class AtomicMemoryRepository(
         filters: MemoryRecallFilters = MemoryRecallFilters(),
         topK: Int = Int.MAX_VALUE,
         threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        includeAtoms: Boolean = true,
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
         tokenBudget = tokenBudget,
         conversationId = conversationId,
         destination = destination,
+        includeAtoms = includeAtoms,
         mode = MemoryAccessMode.ACTIVE_RECALL,
+        weights = weights,
         filters = filters,
         topK = topK,
         threshold = threshold,
@@ -451,14 +458,16 @@ class AtomicMemoryRepository(
         filters: MemoryRecallFilters = MemoryRecallFilters(),
         topK: Int = Int.MAX_VALUE,
         threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        includeAtoms: Boolean = true,
     ): MemoryRecallResult {
         val now = clock()
-        refreshDormancy(memoryId, now)
+        if (includeAtoms) refreshDormancy(memoryId, now)
         val traceId = traceKey?.let { stableTraceId(memoryId, mode, it) } ?: Uuid.random().toString()
         dao.getTrace(traceId)?.let { return it.toRecallResult() }
         val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
         val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
-        val atoms = buildList {
+        val atoms = if (!includeAtoms) emptyList() else buildList {
             for (atom in getAtoms(memoryId)) {
                 if (!contentFilters.matches(atom)) continue
                 if (sourceFilter != null) {
@@ -476,7 +485,7 @@ class AtomicMemoryRepository(
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
-            topK = topK, threshold = threshold,
+            topK = topK, threshold = threshold, weights = weights, now = now,
         )
         val (stored, retainedIds) = dao.recordAndReadAccess(
             trace = MemoryRecallTraceEntity(

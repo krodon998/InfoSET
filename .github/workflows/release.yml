@@ -7,6 +7,10 @@ on:
         description: Release tag
         required: true
         default: v0.1.0
+      upgrade_from:
+        description: Published release tag for in-place upgrade verification
+        required: false
+        type: string
       notes:
         description: Release notes
         required: false
@@ -74,6 +78,33 @@ jobs:
             "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" \
               verify --verbose --print-certs "$apk"
           done
+
+      - name: Prepare previous signed APKs and emulator
+        if: inputs.upgrade_from != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/infoset-upgrade-base"
+          gh release download "$UPGRADE_FROM" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'app-github-arm64-v8a-release.apk' --pattern 'app-github-x86_64-release.apk' \
+            --dir "$RUNNER_TEMP/infoset-upgrade-base"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install previous release and upgrade in place
+        if: inputs.upgrade_from != ''
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/verify-release-upgrade.sh
 
       - name: Publish GitHub release
         env:

@@ -50,12 +50,17 @@ class DynamicPostDAOTest {
         val assistant = Assistant(name = "合成作者")
         val actor = assistant.id.toString()
         val input = HistoricalPostInput("id-1", "old/location", "合成作者", "动态原文", 12500, 12000)
+        fun scannedAt(location: String) = me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(
+            """{"collection":"fixture","posts":[{"externalId":"id-1","sourceRef":"$location","author":"合成作者","body":"动态原文","publishedAt":12500,"originalCreatedAt":12000}]}""",
+            assistant,
+        ).posts.single()
+        assertEquals(input.toPost("fixture", assistant), scannedAt("old/location"))
         val post = input.toPost("fixture", assistant)
         val letter = MailboxLetterEntity("letter-1", "未拆信", null, null, "合成信件正文", null,
             13000, 12000, null, "monthly_life_letters", """{"contentHash":"fixture","path":"old/mail.md"}""")
         try {
             val batch = service.apply(actor, listOf(post), listOf(letter))
-            val moved = input.copy(sourceRef = "moved/location").toPost("fixture", assistant)
+            val moved = scannedAt("moved/location")
             val renamed = letter.copy(id = "renamed", sourceRef = """{"contentHash":"fixture","path":"new/mail.md"}""")
             val replay = service.apply(actor, listOf(moved), listOf(renamed))
             assertEquals(2, batch.inserted)

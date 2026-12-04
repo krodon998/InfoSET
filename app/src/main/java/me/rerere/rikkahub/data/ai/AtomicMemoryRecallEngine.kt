@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.model.RecallWeights
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallCandidate
@@ -17,6 +18,8 @@ object AtomicMemoryRecallEngine {
         allowNonLexicalMatch: Boolean = false,
         topK: Int = Int.MAX_VALUE,
         threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        now: Long = System.currentTimeMillis(),
     ): RecallSelection {
         require(topK >= 0 && threshold.isFinite() && threshold >= 0.0)
         val queryTerms = termsOf(query)
@@ -35,8 +38,9 @@ object AtomicMemoryRecallEngine {
             val confidence = atom.confidence?.coerceIn(0.0, 1.0) ?: 0.5
             val feedbackTotal = atom.positiveFeedbackCount + atom.negativeFeedbackCount
             val feedback = if (feedbackTotal == 0) 0.5 else atom.positiveFeedbackCount.toDouble() / feedbackTotal
-            val total = lexical * 0.65 + activation * 0.12 + importance * 0.08 +
-                stability * 0.05 + confidence * 0.05 + feedback * 0.05 + if (atom.pinned) 0.75 else 0.0
+            val total = lexical * weights.lexical + activation * weights.activation + importance * weights.importance +
+                stability * weights.stability + confidence * weights.confidence + feedback * weights.feedback +
+                weights.dateScore(atom.occurredAt, now) + (if (atom.pinned) weights.pinned else 0.0)
             Scored(atom, total, lexical, activation, importance, relation = 0.0)
         }
         val anchorIds = base.asSequence()
@@ -51,7 +55,7 @@ object AtomicMemoryRecallEngine {
             .toSet()
         val ranked = base.map { scored ->
             val related = scored.atom.id in anchorRelations || scored.atom.relations.any { it in anchorIds }
-            val relation = if (related) 0.08 else 0.0
+            val relation = if (related) weights.relation else 0.0
             scored.copy(total = scored.total + relation, relation = relation)
         }.sortedWith(compareByDescending<Scored> { it.total }.thenBy { it.atom.id })
 

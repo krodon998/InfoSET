@@ -185,7 +185,7 @@ class ChatRequestFactory(
             atomicMemoryRepository.importMarkdownFiles(memoryId, legacyMemories)
             atoms = atomicMemoryRepository.getAtoms(memoryId)
         }
-        val passiveSurface = recallQuery?.takeIf { atoms.isNotEmpty() && it.toText().isNotBlank() }?.let { cue ->
+        val passiveSurface = recallQuery?.takeIf { recallPrefs.includeAtoms && atoms.isNotEmpty() && it.toText().isNotBlank() }?.let { cue ->
             val atomicBudget = (
                 recallPrefs.budget(assistant.contextRecallTokenBudget) / 2 -
                     ContextComposer.estimateTextTokens(buildAtomicMemoryPrompt(""))
@@ -197,7 +197,7 @@ class ChatRequestFactory(
                 conversationId = conversation.id.toString(),
                 traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}" +
                     if (assistant.recallPolicy.revision == "initial") "" else ":${assistant.recallPolicy.revision}:$atomicBudget",
-                topK = recallPrefs.topK ?: Int.MAX_VALUE, threshold = recallPrefs.threshold,
+                topK = recallPrefs.topK ?: Int.MAX_VALUE, threshold = recallPrefs.threshold, weights = recallPrefs.weights,
             )
         }
         val configuredSharedState = conversation.config?.currentSharedState

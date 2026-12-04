@@ -106,7 +106,7 @@ internal fun githubArchiveTool(
         } else emptyMap()
         output(buildJsonObject {
             put("revision", revision)
-            put("index", indexFile.path)
+            put("index", index)
             put("windows", parsed.size)
             put("messages", parsed.sumOf { it.third.messageNodes.size })
             if (action == "import") {
