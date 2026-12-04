@@ -189,3 +189,18 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 - 普通聊天、Tool detail 与普通导出继续复用未来信封存边界：直接 `mailbox_draft` 和 Directory 包裹调用都投影为“未来信 · 请前往信箱查看”，不持久化/展示 Draft 正文参数与结果正文。
 - UI 在“寄信”内部新增“待寄出 / 已寄出”；写信页可保存草稿或立即寄出，Draft 编辑页可保存、立即寄出、设置未来开启时间、可恢复删除（归档）。
 - 针对性测试源码新增：`MailboxDraftServiceTest`、`MailboxDraftToolIntegrationTest`、`MailboxDraftSourceParserTest`、`MailboxDraftSourceDiscoveryTest`，并扩展 Vault boundary、Message FTS、Tool Directory、Mailbox selective backup 测试；既有 `MonthlyLifeLettersImporterTest` / `DelayedBoxImporterTest` 保持原 importer 与既有日期语义。本轮按任务约束未启动整套 CI，设备执行交给后续 Work 窗。
+
+
+## 2026-12-05｜此刻首页 / 状态 / 全屏发布 UI 收口
+
+本批按《待改.docx》第 1、2、5～7 页反馈继续施工，仍在 PR #106 / `feature/memory-sync-and-bubble-editor`。源码提交为 `7da95685`、`c7cface4`、`e80394d0`、`95344272`、`db499c73`；均使用 `[skip ci]`，未启动整套 CI、模拟器、release 构建、签名或真实数据搬家。
+
+- 设置首页主序列现为：通用 → Aire → App 与服务 → 显示与亮度 → 通知 → 主屏幕与 Dock → 壁纸 → 密码与指纹；账号块继续独立保留。
+- 「万象」标题旁增加脚本体英文 `Cosmos`；「此刻」标题旁增加脚本体 `Moment`。此刻标题区上移，写动态入口使用 Pen glyph。
+- 此刻首页不再放独立“此刻通知”按钮；通知继续由设置中的统一通知体系负责。
+- 此刻顶部共享状态改成「你 / 我」双栏，并以中线、底线分隔。点击整个状态区打开同一“状态与历史”弹层：本人可编辑 Mood / Moment 与持续时间，并在同一弹层并排查看双方状态历史、起止时间段；Aire 历史仍按 `visibleToPartner` 过滤，actor guard 未改变。
+- 状态编辑重新读取 `SharedStateRepository.snapshot(...).defaultDurationMs`，沿用上次持续时间；保存继续走同一 Repository，不建立第二份状态数据。
+- “写一条”不再在时间线内撑开小输入框，而是进入覆盖式全屏编辑面：统一返回键、正文大编辑区、可选附件区、右上“记下此刻”、底部固定“定时发布”。原照片、视频、待办、草稿箱与排程管理继续复用 `SoftwareHomeVM` / `DynamicPostRepository`。
+- 新增通用跨 App 动态附件槽 `OBJECT_REF`。当前选择器会直接纳入已打开的信箱信件，以及已有 ObjectReference 源；发布前通过 `ObjectReferenceRepository.resolve` 校验可用性，动态只保存 stable ref，不复制来源正文。来源后续删除、未恢复或受限时详情只显示“附件暂不可用”，不回显缓存标题/摘要。未来共读书、抽奖物件等只需接入同一 ObjectRef resolver / reference source，无需再改 DynamicPost schema。
+- Draft / Scheduled 编辑载入、取消排程转草稿、SavedState 恢复均携带 `OBJECT_REF` 列表；发布、存草稿、排程时与照片/视频/任务一起进入同一 objects membership。Room 仍为 v52，无 schema migration。
+- 针对性测试源码：`SoftwareMomentJourneyTest` 增加全屏 composer 路径与“记下此刻”发布检查；新增 `MomentObjectReferenceTest` 锁定 stable cross-app key 解析与畸形 ref 拒绝。本批仅完成源码与静态结构核对，设备级行为留给最终 Work 验收。
