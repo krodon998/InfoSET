@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import androidx.room.withTransaction
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -28,18 +29,49 @@ internal class MemorySegmentService(
 
     private suspend fun archiveRefs(library: String, ids: List<String>): List<String> {
         require(ids.isNotEmpty() && ids.distinct() == ids) { "Provide distinct source atoms" }
-        return ids.flatMap { id ->
-            val atom = requireNotNull(atoms.getAtom(library, id)) { "Source atom is missing" }
-            require(atom.state != MemoryAtomState.TOMBSTONED)
+        return requireNotNull(liveArchiveRefs(library, ids)) { "Source atom is missing" }
+    }
+
+    private suspend fun liveArchiveRefs(library: String, ids: List<String>): List<String>? =
+        ids.flatMap { id ->
+            val atom = atoms.getAtom(library, id) ?: return null
+            if (atom.state == MemoryAtomState.TOMBSTONED) return null
             atoms.sourcesOf(library, id).filter { it.first == AtomicMemoryRepository.CHAT_SOURCE }.map { it.second }
         }.distinct().sorted()
-    }
 
     suspend fun read(library: String, path: String): MemoryFile? {
         val file = files.getFile(library, segmentPath(path)) ?: return null
         check(file.isMemorySegment) { "This file has no segment metadata" }
         validateSources(library, file.content)
         return file
+    }
+
+    /** Return only live source-linked segments. The cursor is the last returned path. */
+    suspend fun search(library: String, query: String, after: String?, limit: Int): List<MemoryFile> {
+        require(limit in 1..50)
+        var cursor = after?.let(::segmentPath).orEmpty()
+        return database.withTransaction {
+            val matches = mutableListOf<MemoryFile>()
+            while (true) {
+                val batch = files.segmentPage(library, cursor, 32)
+                if (batch.isEmpty()) break
+                for (file in batch) {
+                    if (!file.isMemorySegment) continue
+                    if (!file.title.contains(query, ignoreCase = true) &&
+                        !file.body.contains(query, ignoreCase = true) &&
+                        !file.path.contains(query, ignoreCase = true)) continue
+                    val meta = SkillFrontmatterParser.parse(file.content)
+                    val ids = meta.getList("sourceAtomIds")
+                    if (ids.isEmpty() || ids.distinct() != ids) continue
+                    val refs = liveArchiveRefs(library, ids) ?: continue
+                    if (!refs.containsAll(meta.getList("sourceArchiveRefs"))) continue
+                    matches.add(file)
+                    if (matches.size == limit + 1) return@withTransaction matches
+                }
+                cursor = batch.last().path
+            }
+            matches
+        }
     }
 
     suspend fun inspect(library: String, reference: String) = audit.segmentReceipt(library, DADDY_ACTOR_ID, reference)

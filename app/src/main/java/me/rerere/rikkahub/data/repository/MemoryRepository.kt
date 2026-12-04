@@ -45,6 +45,9 @@ class MemoryRepository(
     suspend fun getFiles(assistantId: String): List<MemoryFile> =
         memoryDAO.getFilesOfAssistant(assistantId).map { it.toMemoryFile() }
 
+    internal suspend fun segmentPage(library: String, after: String, limit: Int) =
+        memoryDAO.segmentPage(library, after, limit).map { it.toMemoryFile() }
+
     suspend fun getFile(assistantId: String, path: String): MemoryFile? {
         val normalized = MemoryFile.normalizePath(path) ?: return null
         return memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()

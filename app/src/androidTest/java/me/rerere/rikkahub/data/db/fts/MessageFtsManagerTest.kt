@@ -588,6 +588,20 @@ class MessageFtsManagerTest {
             assertTrue(runCatching { invoke(read) }.isFailure)
             DaddyHomeRepository(database.daddyHomeDao()).grant(DaddyCapability.MEMORY_READ)
             assertEquals(atom.id, invoke(read).getValue("sourceAtomIds").jsonArray.single().jsonPrimitive.content)
+            suspend fun search(query: String, after: String? = null) = invoke(buildJsonObject {
+                put("action", "search")
+                put("query", query)
+                put("limit", 1)
+                after?.let { put("after", it) }
+            })
+            val secondPath = "/segments/z.md"
+            invoke(JsonObject(write("new", "fixture three") + ("path" to JsonPrimitive(secondPath))))
+            val page = search("FIXTURE")
+            assertEquals(path, page.getValue("next").jsonPrimitive.content)
+            val lastPage = search("fixture", path)
+            assertFalse(lastPage.containsKey("next"))
+            assertEquals(secondPath, lastPage.getValue("segments").jsonArray.single().jsonObject.getValue("path").jsonPrimitive.content)
+            assertTrue(search("unmatched").getValue("segments").jsonArray.isEmpty())
             val removed = invoke(buildJsonObject { put("action", "delete"); put("path", path); put("ifVersion", version) })
             assertEquals(null, ledger().getFile(library, path))
             invoke(buildJsonObject { put("action", "undo"); put("operationId", removed.getValue("operationId")) })

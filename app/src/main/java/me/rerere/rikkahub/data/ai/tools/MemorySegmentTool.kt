@@ -12,12 +12,13 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 
 internal fun memorySegmentTool(library: String, service: MemorySegmentService, home: DaddyHomeRepository) = Tool(
     name = "memory_segment",
-    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Undo and receipt take operationId.",
+    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Undo and receipt take operationId.",
     parameters = {
         InputSchema.Obj(buildJsonObject {
-            for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId"))
+            for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId", "query", "after"))
                 put(key, buildJsonObject { put("type", "string") })
             put("sourceAtomIds", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+            put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 50) })
             put("eligible", buildJsonObject { put("type", "boolean") })
             put("importance", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
         }, listOf("action"))
@@ -27,8 +28,26 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
         fun string(key: String) = args.getValue(key).jsonPrimitive.content
         val action = string("action")
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-        home.requireCapability(if (action in setOf("read", "receipt")) DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
+        home.requireCapability(if (action in setOf("read", "receipt", "search")) DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
         val response = when (action) {
+            "search" -> {
+                val limit = args["limit"]?.jsonPrimitive?.int ?: 20
+                val matches = service.search(library, args["query"]?.jsonPrimitive?.content.orEmpty(),
+                    args["after"]?.jsonPrimitive?.content, limit)
+                val page = matches.take(limit)
+                buildJsonObject {
+                    put("operationId", service.recordRead(library, "/segments/", matches.isNotEmpty()))
+                    put("segments", buildJsonArray {
+                        for (file in page) add(buildJsonObject {
+                            put("path", file.path)
+                            put("title", file.title)
+                            put("version", file.version)
+                            put("eligible", file.segmentEligible)
+                        })
+                    })
+                    if (matches.size > limit) put("next", page.last().path)
+                }
+            }
             "read" -> {
                 val path = string("path")
                 val file = service.read(library, path)

@@ -38,7 +38,7 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 8 | Aire 可创建 / 编辑 / 重生成 Segment | memory_segment 已支持人工创建、编辑、删除、读回、回执与撤销。与 UI 共享记忆 Markdown 正文和版本；模型重生成、段落拆并仍待补。 |
 | 9 | Segment 可追溯 Atom / Archive source | 从真实库内 Atom 推导原文引用，读回校验来源；新增合成设备用例，验证重开后仍可追溯。历史账本段落尚待映射。 |
 | 10 | Aire 可直接主动 recall | memory_recall 复用 activeRecall；纯 Atom 和含 Archive 分开授权，回执关联原召回 trace，新设备用例待跑。 |
-| 11 | Aire 可调整召回参数 | 当前调用可指定 topK、阈值及受用户预算限制的 token_budget。实际选择和过滤原因进入 trace。持续策略、权重及 Segment 搜索待补。 |
+| 11 | Aire 可调整召回参数 | 当前调用可指定 topK、阈值及受用户预算限制的 token_budget。实际选择和过滤原因进入 trace。持续策略与权重待补。memory_segment 的 search 已支持当前库内按正文、标题及路径检索、游标翻页和来源校验。SQLite 合成数据通过助手隔离与 Unicode 路径翻页断言；新增聊天工具设备断言等待 CI。 |
 | 12 | Aire 可修改 Context slot 顺序 | 待本轮逐项实测。 |
 | 13 | reload 后下一请求立即生效 | 待本轮逐项实测。 |
 | 14 | Aire 可修改模型 routing / fallback | 待本轮逐项实测。 |
