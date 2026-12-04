@@ -47,6 +47,8 @@ class RuntimeModelExecutor(
     suspend fun changeRequestProfile(taskId: String, conversationId: kotlin.uuid.Uuid, profile: TaskRequestProfile?) =
         routingEngine.changeRequestProfile(taskId, conversationId, profile)
 
+    suspend fun taskDetail(taskId: String) = runtimeFacts.taskDetail(taskId)
+
     suspend fun effectiveRequestProfile(task: RuntimeTaskExecution) = routingEngine.effectiveRequestProfile(task)
 
     suspend fun prepareStep(

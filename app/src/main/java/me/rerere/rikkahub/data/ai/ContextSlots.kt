@@ -391,3 +391,12 @@ fun ContextSlotSourceType.defaultLayerKind(): ContextLayerKind = when (this) {
     ContextSlotSourceType.RUNTIME_STATE -> ContextLayerKind.RUNTIME_STATE
     ContextSlotSourceType.CURRENT_USER_MESSAGE -> ContextLayerKind.CURRENT_USER_MESSAGE
 }
+
+internal fun ContextConfiguration.removeEditableSlot(id: String): ContextConfiguration {
+    val selected = slots.first { it.id == id }
+    require(!selected.locked && selected.managedBy != ContextSlotManager.SYSTEM) { "不能删除受保护的系统插槽" }
+    return copy(
+        slots = slots.filterNot { it.id == id },
+        presets = presets.map { preset -> preset.copy(slots = preset.slots.filterNot { it.slotId == id }) },
+    )
+}

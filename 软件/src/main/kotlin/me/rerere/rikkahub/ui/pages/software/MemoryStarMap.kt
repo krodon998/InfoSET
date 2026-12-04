@@ -101,6 +101,8 @@ internal fun MemoryStarMap(
         ObservationSurface {
         val p = Infoset.palette
         val t = Infoset.type
+        val graphSettings by koinInject<me.rerere.rikkahub.data.datastore.SettingsStore>().settingsFlow.collectAsStateWithLifecycle()
+        val edgeStyles = graphSettings.graphEdgeStyles[memoryId].orEmpty()
         val galaxyRepository = koinInject<MemoryGalaxyRepository>()
         val libraryGalaxies by remember(galaxyRepository, memoryId) {
             galaxyRepository.observe(memoryId)
@@ -384,11 +386,14 @@ internal fun MemoryStarMap(
                                 } else {
                                     galaxyColor(star.colorKey, star.galaxyId)
                                 }
+                                val style = edgeStyles[me.rerere.rikkahub.data.datastore.graphEdgeKey(star.atom.id, target.atom.id)]
+                                val weight = style?.weight ?: .5f
+                                val lineColor = if (style?.pinned == true) p.gold else relationColor
                                 drawLine(
-                                    color = relationColor.copy(alpha = .20f),
+                                    color = lineColor.copy(alpha = if (style?.pinned == true) .8f else .08f + .24f * weight),
                                     start = star.center,
                                     end = target.center,
-                                    strokeWidth = 1.dp.toPx(),
+                                    strokeWidth = (.5f + weight + if (style?.pinned == true) 1f else 0f).dp.toPx(),
                                 )
                             }
                         }

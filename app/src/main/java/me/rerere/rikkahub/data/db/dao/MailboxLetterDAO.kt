@@ -98,6 +98,15 @@ interface MailboxLetterDAO {
     )
     suspend fun getOpened(id: String, now: Long, recipientId: String = "user:self"): MailboxLetterEntity?
 
+    @Query("""SELECT id, unlock_at FROM mailbox_letters WHERE id > :after AND (
+        (:box = 'sent' AND source = 'assistant_sent' AND
+            CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.senderId') END = :actor)
+        OR (source = 'user_sent' AND source_ref = :actor AND (:box = 'inbox'
+            OR (:box = 'ready' AND unlock_at <= :now AND opened_at IS NULL)
+            OR (:box = 'opened' AND opened_at >= unlock_at AND opened_at <= :now)))
+        ) ORDER BY id LIMIT :limit""")
+    suspend fun queryActorMailbox(actor: String, box: String, now: Long, after: String, limit: Int): List<UpcomingLetterProjection>
+
     /** Safe resolver projection: locked letter text never crosses the DAO boundary. */
     @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id AND source != 'user_sent' LIMIT 1")
     suspend fun getReferenceAvailability(id: String): LetterReferenceAvailability?

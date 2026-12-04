@@ -79,6 +79,10 @@ interface DaddyHomeDAO {
         action IN ('historical_import','historical_rollback') LIMIT 1""")
     suspend fun historicalReceipt(id: String, actor: String): ActorAuditEventEntity?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE id = :id AND actor_id = :actor " +
+        "AND source_ref = :library AND action = :action AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED')")
+    suspend fun hasGalaxyReceipt(id: String, actor: String, library: String, action: String): Boolean
+
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
 

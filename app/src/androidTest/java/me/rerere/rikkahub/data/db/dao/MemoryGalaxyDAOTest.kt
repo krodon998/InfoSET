@@ -48,6 +48,23 @@ class MemoryGalaxyDAOTest {
             actorId = "user:self",
         )
 
+        val dir = java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "galaxy-test-" + java.util.UUID.randomUUID())
+        try {
+            val transfers = me.rerere.rikkahub.data.repository.GalaxyTransferService(database, dir)
+            val receipt = transfers.transfer("memory-a", "actor", first.id, second.id, null, null).first
+            assertTrue(database.memoryGalaxyDao().getGalaxy(first.id) == null)
+            assertTrue(runCatching { transfers.undo("memory-a", "another", receipt) }.isFailure)
+            transfers.undo("memory-a", "actor", receipt)
+            transfers.undo("memory-a", "actor", receipt)
+            val other = atoms.create("memory-a", "second member")
+            galaxies.addAtomToGalaxy(other.id, first.id, "actor")
+            val (undo, split) = transfers.transfer("memory-a", "actor", first.id, null, "New cluster", setOf(other.id))
+            assertEquals(listOf(other.id), database.memoryGalaxyDao().getMembershipsForGalaxy(split).map { it.atomId })
+            transfers.undo("memory-a", "actor", undo)
+            galaxies.removeAtomFromGalaxy(other.id, first.id)
+        } finally {
+            dir.deleteRecursively()
+        }
         var rows = galaxies.observe("memory-a").first().associateBy { it.id }
         assertEquals(setOf(atom.id), rows.getValue(first.id).atomIds)
         assertEquals(setOf(atom.id), rows.getValue(second.id).atomIds)

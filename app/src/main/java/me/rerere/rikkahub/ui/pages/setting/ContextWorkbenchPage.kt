@@ -51,6 +51,7 @@ import me.rerere.rikkahub.data.ai.ContextInsertionPoint
 import me.rerere.rikkahub.data.ai.ContextPreset
 import me.rerere.rikkahub.data.ai.ContextPresetSlotState
 import me.rerere.rikkahub.data.ai.ContextSlot
+import me.rerere.rikkahub.data.ai.removeEditableSlot
 import me.rerere.rikkahub.data.ai.ContextSlotManager
 import me.rerere.rikkahub.data.ai.ContextSlotRole
 import me.rerere.rikkahub.data.ai.ContextSlotScope
@@ -248,7 +249,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                     selectedSlotId = null
                 },
                 onDelete = if (slot.managedBy == ContextSlotManager.SYSTEM || slot.locked) null else {
-                    { draft = draft.copy(slots = draft.slots.filterNot { it.id == id }); selectedSlotId = null }
+                    { draft = draft.removeEditableSlot(id); selectedSlotId = null }
                 },
             )
         }

@@ -6,6 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContextSlotsTest {
+    @Test fun deletingCustomSlotRemovesPresetReferencesAndSupportsRollback() {
+        val slot = ContextSlot(id = "fixture", name = "fixture")
+        val state = ContextPresetSlotState(slot.id, true, 3)
+        val config = ContextConfiguration(slots = listOf(slot), presets = listOf(ContextPreset(name = "p", slots = listOf(state))))
+        val removed = config.changed(actor = "test", reason = "delete", source = "test") { it.removeEditableSlot(slot.id) }
+        assertTrue(removed.slots.none { it.id == slot.id })
+        assertTrue(removed.presets.single().slots.isEmpty())
+        val restored = removed.rollbackLast("test")
+        assertTrue(restored.slots.any { it.id == slot.id })
+        assertEquals(listOf(state), restored.presets.single().slots)
+        assertTrue(runCatching { config.copy(slots = listOf(slot.copy(locked = true))).removeEditableSlot(slot.id) }.isFailure)
+    }
+
     private val environment = ContextSlotEnvironment(
         assistantId = "assistant-a",
         conversationId = "conversation-a",

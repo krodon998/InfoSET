@@ -45,6 +45,16 @@ class ContextComposerV2Test {
         assertEquals(null, TaskRequestProfile.suggested("早上好"))
     }
 
+    @Test fun taskCostBudgetAccountsForInputReasoningAndLongContext() {
+        val rates = me.rerere.ai.provider.ModelPricing(inputPerMillion = 2.0, outputPerMillion = 3.0,
+            reasoningPerMillion = 4.0, longContextThreshold = 100,
+            longContextInputMultiplier = 2.0, longContextOutputMultiplier = 2.0)
+        assertEquals(20, me.rerere.rikkahub.data.runtime.affordableOutput(rates, 100, 10, 1000))
+        assertEquals(5, me.rerere.rikkahub.data.runtime.affordableOutput(rates, 444, 101, 1000))
+        assertTrue(runCatching { me.rerere.rikkahub.data.runtime.affordableOutput(rates, 2, 3, 1) }.isFailure)
+        assertTrue(runCatching { me.rerere.rikkahub.data.runtime.affordableOutput(rates.copy(inputPerMillion = null), 100, 1, 1) }.isFailure)
+    }
+
     private fun claim(
         id: String, kind: ContextLayerKind, text: String, priority: Int = 100,
         time: Long? = null, key: String? = null, required: Boolean = false,

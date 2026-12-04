@@ -17,12 +17,12 @@ internal fun taskProfileTool(
     settingsStore: SettingsStore, home: DaddyHomeRepository,
 ) = Tool(
     name = "task_runtime_profile",
-    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set or restore this chat task's overrides. Limits are applied on the next provider step. Read returns the model pool, status and recorded profile changes. For completed tasks in this conversation supply taskId with read. Settings defaults are preserved.",
+    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set or restore this chat task's overrides. costBudgetMicros is a task-wide estimate in millionths of USD using configured model prices. The next provider step is capped or stopped if unaffordable or unpriced. Limits are applied on the next provider step. Read returns the model pool, status and recorded profile changes. For completed tasks in this conversation supply taskId with read. Settings defaults are preserved.",
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (key in listOf("action", "taskId", "profile", "reasoning", "model"))
                 put(key, buildJsonObject { put("type", "string") })
-            for (key in listOf("contextTokens", "outputTokens", "recallTokens", "toolTokens"))
+            for (key in listOf("contextTokens", "outputTokens", "recallTokens", "toolTokens", "costBudgetMicros"))
                 put(key, buildJsonObject { put("type", "integer") })
         }, listOf("action"))
     },
@@ -43,6 +43,7 @@ internal fun taskProfileTool(
                     outputTokens = args["outputTokens"]?.jsonPrimitive?.int ?: base.outputTokens,
                     recallTokens = args["recallTokens"]?.jsonPrimitive?.int ?: base.recallTokens,
                     toolTokens = args["toolTokens"]?.jsonPrimitive?.int ?: base.toolTokens,
+                    costBudgetMicros = args["costBudgetMicros"]?.jsonPrimitive?.long ?: base.costBudgetMicros,
                     reasoning = args["reasoning"]?.jsonPrimitive?.content?.uppercase()?.let { ReasoningLevel.valueOf(it) } ?: base.reasoning,
                     model = args["model"]?.jsonPrimitive?.content?.let { key ->
                         task.routingSnapshot.candidates.first { "${it.providerId}/${it.modelId}" == key }
@@ -53,7 +54,16 @@ internal fun taskProfileTool(
         }
         val providers = settingsStore.awaitLoaded().providers.associateBy { it.id }
         val active = runtime.effectiveRequestProfile(updated)
+        val detail = runtime.taskDetail(id)
         listOf(UIMessagePart.Text(buildJsonObject {
+            put("estimatedCostMicros", detail?.estimatedCostMicros)
+            put("currency", "USD")
+            put("actualSteps", buildJsonArray { detail?.attempts?.forEach { attempt -> add(buildJsonObject {
+                put("model", attempt.actualModel ?: attempt.modelName)
+                put("reasoning", attempt.reasoningLevel)
+                put("costMicros", attempt.estimatedCostMicros)
+                put("contextTokens", attempt.contextBlocks.sumOf { it.estimatedTokens.toLong() })
+            }) } })
             put("taskId", id); put("status", updated.status.name)
             put("activeProfile", active?.let { Json.encodeToJsonElement(TaskRequestProfile.serializer(), it) } ?: JsonNull)
             put("modelPool", buildJsonArray {

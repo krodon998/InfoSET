@@ -99,6 +99,7 @@ data class Settings(
     val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,
+    val graphEdgeStyles: Map<String, Map<String, GraphEdgeStyle>> = emptyMap(),
     val timelineHiddenWindows: Map<String, Set<String>> = emptyMap(),
 ) {
     companion object {

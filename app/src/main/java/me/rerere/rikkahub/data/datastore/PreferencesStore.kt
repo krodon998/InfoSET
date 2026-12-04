@@ -190,6 +190,7 @@ class SettingsStore internal constructor(
         val HABITAT_SETTING = stringPreferencesKey("habitat_setting")
         val INFO_OS_SETTINGS = stringPreferencesKey("info_os_settings")
         val STYLE_PROFILE = stringPreferencesKey("style_profile")
+        val GRAPH_EDGE_STYLES = stringPreferencesKey("graph_edge_styles")
         val TIMELINE_HIDDEN_WINDOWS = stringPreferencesKey("timeline_hidden_windows")
         val MEMORY_SYNC = stringPreferencesKey("memory_sync")
         val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")

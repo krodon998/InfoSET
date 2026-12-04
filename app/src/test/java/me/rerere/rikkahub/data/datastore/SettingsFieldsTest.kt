@@ -135,6 +135,7 @@ private fun id(n: Int) = Uuid.parse("00000000-0000-0000-0000-%012d".format(n))
 
 // 每个字段都取了和默认值不同的值
 private val SAMPLE = Settings(
+    graphEdgeStyles = mapOf("fixture" to mapOf(graphEdgeKey("A", "B") to GraphEdgeStyle(0.75f, true))),
     timelineHiddenWindows = mapOf("fixture-assistant" to setOf("window-a", "window-b")),
     dynamicColor = false,
     themeId = "custom",
@@ -220,6 +221,7 @@ private val STORED_KEYS = setOf(
     "model_routing_policy",
     "memory_sync",
     "timeline_hidden_windows",
+    "graph_edge_styles",
     "habitat_setting",
     "favorite_models",
     "chat_model",

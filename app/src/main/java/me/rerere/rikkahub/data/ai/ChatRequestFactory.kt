@@ -65,6 +65,8 @@ import me.rerere.rikkahub.data.model.ProjectContext
 import me.rerere.rikkahub.data.model.ResolvedStyleProfile
 import me.rerere.rikkahub.data.model.StyleProfileResolver
 import me.rerere.rikkahub.data.model.asContextText
+import me.rerere.ai.provider.effectivePricing
+import me.rerere.rikkahub.data.runtime.affordableOutput
 import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.rikkahub.data.model.contextBudgetFor
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
@@ -305,7 +307,24 @@ class ChatRequestFactory(
                     conversationRepository.projectContext(turn.conversationId, turn.assistant.id))
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
-                val step = buildStep(activeTurn, messages, processingStatus, runtimeModelExecutor.effectiveRequestProfile(prepared.execution))
+                val profile = runtimeModelExecutor.effectiveRequestProfile(prepared.execution)
+                val assembled = buildStep(activeTurn, messages, processingStatus, profile)
+                val budget = profile?.costBudgetMicros
+                val step = if (budget == null) assembled else {
+                    val facts = runtimeModelExecutor.taskDetail(runtimeTaskId)
+                    check(facts?.attempts.orEmpty().none { it.id != prepared.attempt.id && it.estimatedCostMicros == null }) {
+                        "本任务已有未计价请求，无法核定剩余预算"
+                    }
+                    val remaining = budget - (facts?.estimatedCostMicros ?: 0L)
+                    val params = assembled.params
+                    check(params.customBody.none { it.key.lowercase() in setOf("model", "max_tokens", "max_completion_tokens", "max_output_tokens") }) {
+                        "自定义请求参数覆盖模型或输出上限，无法执行费用预算"
+                    }
+                    val output = affordableOutput(prepared.model.effectivePricing(), remaining,
+                        params.contextBlocks.sumOf { it.estimatedTokens.toLong() },
+                        params.maxTokens ?: prepared.model.maxOutputTokens ?: prepared.model.contextLength)
+                    assembled.copy(params = params.copy(maxTokens = output))
+                }
                 runtimeModelExecutor.annotateAttempt(
                     attemptId = prepared.attempt.id,
                     params = step.params,
@@ -1228,6 +1247,12 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "workspace_historical_import" && "工作区" in normalizedQuery &&
+            listOf("导入", "搬", "找", "旧", "历史").any(normalizedQuery::contains) -> 1f
+        tool.name == "mailbox_query" && listOf("收件箱", "已寄", "以前寄", "可拆", "到期的信", "我寄的信").any(normalizedQuery::contains) -> 1f
+        tool.name == "activity_journal" && listOf("活动账本", "活动日志", "自主活动", "心跳间隔", "活动额度").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_graph_edge" && listOf("星系关系", "星图关系", "图谱关系", "连线", "关系权重", "置顶关系", "节点证据").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_galaxy_transfer" && listOf("合并星系", "拆分星系", "星系拆分", "星系合并", "重新分组").any(normalizedQuery::contains) -> 1f
         tool.name == "project_context" && listOf("项目映射", "项目文件", "项目指令", "项目状态", "项目范围", "项目任务").any(normalizedQuery::contains) -> 1f
         tool.name == "model_routing" && listOf("模型路由", "备用模型", "主模型", "模型池", "压缩模型", "翻译模型", "后台模型", "fallback").any(normalizedQuery::contains) -> 1f
         tool.name == "domain_snapshot" && listOf("快照", "备份信箱", "恢复备份", "备份聊天", "备份记忆").any(normalizedQuery::contains) -> 1f

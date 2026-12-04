@@ -20,15 +20,15 @@ internal fun githubArchiveTool(
     github: GitHubHomeGateway, home: DaddyHomeRepository,
 ) = Tool(
     name = "memory_import_github_archive",
-    description = "List bound repositories (bindings), discover archive indexes in a binding (discover), scan the chosen index and inspect titles, then import with the same revision and index. Paths are relative to the authorized prefix. Optional window selects one source window. collectionId identifies the original collection across moves. Each imported window returns a rollback operationId.",
+    description = "List bound repositories (bindings), discover archive indexes in a binding (discover), scan the chosen index and inspect titles, then import with the same revision and index. For standalone chat Markdown use files (optional query/after/blob), scan_file then import_file with returned revision and sha256. Paths are relative to the authorized prefix. Optional window selects one source window. collectionId identifies the original collection across moves. Each imported window returns a rollback operationId.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
             put("type", "string")
             put("enum", JsonArray(values.map(::JsonPrimitive)))
         }
         put("source", choices("DEEPSEEK", "RIKKAHUB"))
-        put("action", choices("bindings", "discover", "scan", "import"))
-        for (key in listOf("bindingId", "index", "revision", "window", "collectionId")) {
+        put("action", choices("bindings", "discover", "scan", "import", "files", "scan_file", "import_file"))
+        for (key in listOf("bindingId", "index", "revision", "window", "collectionId", "path", "query", "after", "sha256", "blob", "timezone", "locale")) {
             put(key, buildJsonObject { put("type", "string") })
         }
     }, required = listOf("action")) },
@@ -47,10 +47,35 @@ internal fun githubArchiveTool(
                 }) }
             })
         }
-        require(action in setOf("scan", "discover", "import"))
+        require(action in setOf("scan", "discover", "import", "files", "scan_file", "import_file"))
         val binding = parameter("bindingId")?.let { requireNotNull(home.getRepositoryBinding(it)) } ?: github.memoryBinding()
         val repository = "${binding.owner}/${binding.repository}"
         val revision = github.resolveRevision(binding.id, parameter("revision") ?: binding.defaultBranch ?: "main")
+        if (action == "files") {
+            val query = parameter("query").orEmpty()
+            val after = parameter("after").orEmpty()
+            val blob = parameter("blob")
+            val matches = github.listSyncFiles(binding.id, "", revision).entries
+                .filter { (blob?.let { hash -> it.value == hash } ?: it.key.endsWith(".md", true)) &&
+                    it.key > after && it.key.contains(query, true) }.sortedBy { it.key }.take(51)
+            return@withContext output(buildJsonObject {
+                put("revision", revision)
+                put("files", buildJsonArray { matches.take(50).forEach { (path, hash) ->
+                    add(buildJsonObject { put("path", path); put("blob", hash) })
+                } })
+                if (matches.size > 50) put("next", matches[49].key)
+            })
+        }
+        if (action == "scan_file" || action == "import_file") {
+            home.requireCapability(DaddyCapability.ARCHIVE_READ)
+            val path = requireNotNull(parameter("path"))
+            val file = github.readTextFile(binding.id, path, revision)
+            if (action == "import_file") require(parameter("revision") == revision) { "请先扫描该版本的文件" }
+            val result = importRikkaSource(file.text.toByteArray(Charsets.UTF_8), path.substringAfterLast('/'),
+                "$repository@$revision/$path", parameter("timezone"), parameter("locale"),
+                action == "import_file", parameter("sha256"), assistant, store, conversations, home)
+            return@withContext output(JsonObject(result + ("revision" to JsonPrimitive(revision)) + ("blob" to JsonPrimitive(file.sha))))
+        }
         if (action == "discover") {
             val paths = github.listSyncFiles(binding.id, "", revision)
             return@withContext output(buildJsonObject {

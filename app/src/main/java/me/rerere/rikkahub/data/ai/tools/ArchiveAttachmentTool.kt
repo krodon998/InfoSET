@@ -114,31 +114,43 @@ internal fun archiveAttachmentTool(
         }
         require(file.length() in 1L..32L * 1024 * 1024) { "支持 32 MiB 以内的聊天 Markdown" }
         val bytes = file.readBytes()
-        val hash = archiveSha256(bytes)
-        val zone = arg("timezone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
-        val locale = arg("locale")?.let(Locale::forLanguageTag) ?: Locale.getDefault()
-        val parsed = parseRikkaMarkdown(bytes.decodeToString(throwOnInvalidSequence = true), doc.fileName, hash, zone, locale)
-        val output = buildJsonObject {
-            put("title", parsed.title)
-            put("window", parsed.window)
-            put("messages", parsed.rows.size)
-            put("sha256", hash)
-            put("timezone", zone.id)
-            put("firstTime", parsed.rows.first().sourceTime)
-            put("lastTime", parsed.rows.last().sourceTime)
-            if (action == "import") {
-                require(arg("sha256") == hash) { "请重新扫描附件" }
-                val op = UUID.randomUUID().toString()
-                val now = System.currentTimeMillis()
-                val window = archiveInputWindow(assistant.id, "RikkaHub", parsed.window, parsed.title, parsed.rows, op, now)
-                    .bindConfig(store.awaitLoaded())
-                home.requireCapability(DaddyCapability.ARCHIVE_APPEND)
-                val result = archive.appendArchiveToolBatch(window, op, now)
-                put("operationId", op)
-                put("inserted", result.newMessages)
-                put("existing", result.existingMessages)
-            }
-        }
+        val output = importRikkaSource(bytes, doc.fileName, "attachment:${doc.fileName}", arg("timezone"), arg("locale"),
+            action == "import", arg("sha256"), assistant, store, archive, home)
         listOf(UIMessagePart.Text(output.toString()))
     } },
 )
+
+internal suspend fun importRikkaSource(
+    bytes: ByteArray, filename: String, location: String, timezone: String?, language: String?,
+    write: Boolean, expectedSha: String?, assistant: Assistant, store: SettingsStore,
+    archive: ConversationRepository, home: DaddyHomeRepository,
+): JsonObject {
+    val hash = archiveSha256(bytes)
+    val zone = timezone?.let(ZoneId::of) ?: ZoneId.systemDefault()
+    val locale = language?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+    val parsed = parseRikkaMarkdown(bytes.decodeToString(throwOnInvalidSequence = true), filename, hash, zone, locale)
+    return buildJsonObject {
+        put("title", parsed.title)
+        put("window", parsed.window)
+        put("messages", parsed.rows.size)
+        put("sha256", hash)
+        put("timezone", zone.id)
+        put("firstTime", parsed.rows.first().sourceTime)
+        put("lastTime", parsed.rows.last().sourceTime)
+        if (write) {
+            require(expectedSha == hash) { "请重新扫描附件" }
+            val op = UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val rows = parsed.rows.map { row ->
+                row.copy(metadata = JsonObject(row.metadata.orEmpty() + ("observedLocation" to JsonPrimitive(location))))
+            }
+            val window = archiveInputWindow(assistant.id, "RikkaHub", parsed.window, parsed.title, rows, op, now)
+                .bindConfig(store.awaitLoaded())
+            home.requireCapability(DaddyCapability.ARCHIVE_APPEND)
+            val result = archive.appendArchiveToolBatch(window, op, now)
+            put("operationId", op)
+            put("inserted", result.newMessages)
+            put("existing", result.existingMessages)
+        }
+    }
+}

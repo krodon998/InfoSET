@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -23,6 +25,7 @@ private val MAILBOX_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 internal fun buildMailboxWriteTool(
     mailboxLetterDAO: MailboxLetterDAO,
     nowMillis: () -> Long = System::currentTimeMillis,
+    senderId: String? = null,
     onScheduled: suspend () -> Unit = {},
 ): Tool = Tool(
     name = "mailbox_write_letter",
@@ -105,8 +108,10 @@ internal fun buildMailboxWriteTool(
                 unlockAt = unlockAt,
                 writtenAt = writtenAt,
                 openedAt = null,
-                source = "ai",
-                sourceRef = sourceRef,
+                source = if (senderId == null) "ai" else "assistant_sent",
+                sourceRef = if (senderId == null) sourceRef else buildJsonObject {
+                    put("senderId", senderId); put("location", sourceRef)
+                }.toString(),
             )
         )
         onScheduled()
@@ -233,4 +238,30 @@ private fun mailboxToolResult(error: String, message: String): List<UIMessagePar
             put("message", message)
         }.toString()
     )
+)
+
+internal fun buildMailboxQueryTool(dao: MailboxLetterDAO, actor: String) = Tool(
+    name = "mailbox_query",
+    description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。从收件箱取得的 ID 可以交给 mailbox_open_letter。Query returns only ids and delivery times. Use next to page.",
+    parameters = { InputSchema.Obj(buildJsonObject {
+        put("box", buildJsonObject { put("type", "string"); put("enum", buildJsonArray {
+            listOf("sent", "inbox", "ready", "opened").forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+        }) })
+        put("after", buildJsonObject { put("type", "string") })
+        put("limit", buildJsonObject { put("type", "integer") })
+    }, listOf("box")) },
+    execute = { raw ->
+        val args = raw.jsonObject
+        val box = args.getValue("box").jsonPrimitive.content
+        val limit = args["limit"]?.jsonPrimitive?.int ?: 30
+        require(limit in 1..100 && box in setOf("sent", "inbox", "ready", "opened"))
+        val rows = dao.queryActorMailbox(actor, box, System.currentTimeMillis(), args["after"]?.jsonPrimitive?.content.orEmpty(), limit + 1)
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("letters", buildJsonArray { for (row in rows.take(limit)) add(buildJsonObject {
+                put("id", row.id)
+                put("unlockAt", row.unlockAt)
+            }) })
+            if (rows.size > limit) put("next", rows[limit - 1].id)
+        }.toString()))
+    },
 )

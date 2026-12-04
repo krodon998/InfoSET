@@ -41,11 +41,10 @@ class LocalTools(
 
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
-    val mailboxWriteTool by lazy {
-        buildMailboxWriteTool(mailboxLetterDAO) {
+    private fun mailboxWriteTool(sender: String?) =
+        buildMailboxWriteTool(mailboxLetterDAO, senderId = sender) {
             recoverySchedulerRepository?.reconcile(RecoveryReconcileReason.APP_START)
         }
-    }
 
     val phoneUseTool by lazy {
         buildPhoneUseTool(
@@ -94,9 +93,10 @@ class LocalTools(
             tools.add(chartDisplayTool)
         }
         if (options.contains(LocalToolOption.Mailbox)) {
-            tools.add(mailboxWriteTool)
+            tools.add(mailboxWriteTool(mailboxRecipientId))
             mailboxRecipientId?.takeIf { it.isNotBlank() }?.let {
                 tools.add(buildMailboxOpenTool(mailboxLetterDAO, it))
+                tools.add(buildMailboxQueryTool(mailboxLetterDAO, it))
             }
         }
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供
