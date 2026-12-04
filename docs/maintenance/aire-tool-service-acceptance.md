@@ -24,6 +24,8 @@ archive_source_purge 现在可对一个助手的精确来源跨窗口清除并�
 
 Atom 编辑现在保留本机加密的编辑前后版本和来源集合。memory_atom_revision 支持查询和撤销；若原文已失效或 Atom 已删除，拒绝读取历史正文。撤销前校验最新 Atom 及其来源，撤销后恢复原先来源，重复撤销复用回执。SQLite 已测试 7 条回执筛选条件。Android 双来源编辑、重开、撤销、删除后历史不可读用例随提交运行。
 
+memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固定状态、Atom 关系和星系归属；保留输入 ID 血缘和加密快照。撤销核对整个写集，恢复原始关系及手动归属的操作人、时间。新增独立设备用例覆盖拒绝越权、双来源继承、关联重定向、重开、重复撤销及 Archive 原文不变。拆分待补。
+
 | 项 | 验收目标 | 证据与缺口 |
 |---|---|---|
 | 1 | Aire Tool 一次批量插入 1000 条历史消息 | Android Tool.execute 已通过，一次新增 1000 条。模型自动选工具待验。 |
@@ -31,7 +33,7 @@ Atom 编辑现在保留本机加密的编辑前后版本和来源集合。memory
 | 3 | 无精确时间的窗口仍保持原顺序 | Room 回读保留未知时间与原顺序；日期范围和窗口锚点待测。 |
 | 4 | 同一批再次导入不会重复 | Android Tool.execute 第二次发送同样的 1000 条，新增 0、已存在 1000。 |
 | 5 | 可按 batch 回滚 | 已实现按新增节点指纹校验并移除整批的逆操作。Room 用例覆盖其他批次保留、编辑冲突、数据库重开及 FTS。叙说可执行回滚和恢复，已保存的引用触发冲突保护；回滚与恢复的 Repository 设备用例已通过。 |
-| 6 | Aire 可新增 / 编辑 / 合并 Atom | 叙说新增、编辑复用 AtomicMemoryRepository；新增授权、可选修订时间校验、休眠和激活值控制。设备用例已提交，合并及 lineage 待补。 |
+| 6 | Aire 可新增 / 编辑 / 合并 Atom | 叙说新增、编辑复用 AtomicMemoryRepository；新增授权、可选修订时间校验、休眠和激活值控制。合并与 lineage 已接入工具，合成设备用例等待 CI。 |
 | 7 | Atom 修改不影响 Archive 原文 | 新增 chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart，执行聊天工具新增、编辑、休眠与删除，核对合成原文和全文索引，等待设备结果。 |
 | 8 | Aire 可创建 / 编辑 / 重生成 Segment | 待本轮逐项实测。 |
 | 9 | Segment 可追溯 Atom / Archive source | 待本轮逐项实测。 |

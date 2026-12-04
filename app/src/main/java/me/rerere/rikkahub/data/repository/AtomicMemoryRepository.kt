@@ -67,8 +67,18 @@ class AtomicMemoryRepository(
         require(atom.id == current.atom.id && atom.memoryId == current.atom.memoryId)
         check(current.sources.containsAll(saved.sources)) { "An original source no longer exists" }
         validateRelations(atom.memoryId, atom.id, atom.relations)
+        return replaceRevision(saved, current)
+    }
+
+    /** Callers validate source availability and relations for the entire change set first. */
+    internal suspend fun replaceRevision(saved: AtomRevision, current: AtomRevision): MemoryAtom {
+        val atom = saved.atom
+        require(atom.id == current.atom.id && atom.memoryId == current.atom.memoryId)
         val restored = atom.copy(updatedAt = maxOf(clock(), current.atom.updatedAt + 1))
         upsert(restored)
+        for ((kind, ref) in saved.sources - current.sources) {
+            upsertSourceEdge(atom.memoryId, atom.id, kind, ref, restored.updatedAt)
+        }
         for ((kind, ref) in current.sources - saved.sources) {
             val edge = requireNotNull(encodeSource(kind, ref))
             objectReferenceDao.deleteOwnerSourceEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id,

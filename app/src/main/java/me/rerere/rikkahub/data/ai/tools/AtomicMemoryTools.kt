@@ -2,7 +2,8 @@ package me.rerere.rikkahub.data.ai.tools
 
 import java.util.UUID
 import androidx.room.withTransaction
-import me.rerere.rikkahub.data.repository.AtomSnapshotStore
+import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rere.rikkahub.data.repository.AtomSnapshotStore
 import me.rerere.rikkahub.data.repository.AtomEditSnapshot
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
@@ -52,6 +53,8 @@ internal fun buildAtomicMemoryTools(
                     put("source", it.executionSource)
                     put("occurredAt", it.occurredAt)
                     put("result", it.result)
+                    if (it.action == "memory_atom_merge") put("mergedAtomIds", Json.parseToJsonElement(requireNotNull(it.detail)))
+                    if (it.action == "memory_atom_undo_merge") put("reversedOperationId", it.detail)
                     it.targetRef?.let { target -> put("atom_id", target) }
                 }
             }
@@ -129,6 +132,37 @@ internal fun buildAtomicMemoryTools(
         })
     }
 }
+
+internal fun atomMergeTool(memoryId: String, merge: AtomMergeService, home: DaddyHomeRepository) = Tool(
+    name = "memory_atom_merge",
+    description = "Merge editable atoms into targetAtomId using the given statement. Preserves provenance, redirects incoming atom relations and combines galaxy memberships. Supply undoOperationId alone to restore the whole change set.",
+    parameters = {
+        InputSchema.Obj(buildJsonObject {
+            put("targetAtomId", stringSchema("Stable surviving atom ID."))
+            put("donorAtomIds", stringArraySchema("Other editable atom IDs in the same library."))
+            put("statement", stringSchema("The merged statement."))
+            put("undoOperationId", stringSchema("Merge receipt to reverse."))
+        })
+    },
+    execute = { args ->
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.MEMORY_WRITE)
+        val obj = args.jsonObject
+        val undo = obj.optionalString("undoOperationId")
+        val operation = if (undo != null) {
+            require(obj.keys == setOf("undoOperationId"))
+            merge.undo(memoryId, undo)
+        } else {
+            val statement = obj.requiredString("statement")
+            guardAtomContent(obj, statement)
+            val donors = obj.getValue("donorAtomIds") as JsonArray
+            merge.merge(memoryId, obj.requiredString("targetAtomId"), donors.map {
+                requireNotNull((it as? JsonPrimitive)?.contentOrNull).also { id -> require(id.isNotBlank()) }
+            }, statement)
+        }
+        atomToolOutput { put("operationId", operation) }
+    },
+)
 
 private fun atomReadWriteTools(
     repository: AtomicMemoryRepository,

@@ -15,6 +15,9 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.ai.tools.atomMergeTool
 import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
 import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
 import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
@@ -536,6 +539,60 @@ class MessageFtsManagerTest {
         assertEquals(source.id.toString(), repository.searchMessages("quartzkeep").single().conversationId)
         assertEquals(destination.id.toString(), repository.searchMessages("original").single().conversationId)
         assertRowidTableMatches()
+    }
+
+    @Test
+    fun chatMergeRestoresAtomProvenanceRelationsAndManualMemberships() = runBlocking {
+        val library = assistantId.toString()
+        val archive = archiveInputWindow(assistantId, "fixture", "merge", "Merge fixture",
+            listOf(ArchiveInputMessage(1, "user", "quartzalpha"), ArchiveInputMessage(2, "user", "quartzbeta")),
+            "merge-origin", 1)
+        repository.appendArchiveToolBatch(archive, "merge-origin", 1)
+        val original = requireNotNull(repository.getConversationById(archive.id)).messageNodes
+        val refs = original.map { AtomicMemoryRepository.chatSourceRef(archive.id.toString(), it.currentMessage.id.toString()) }
+        fun atoms() = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        fun galaxies() = MemoryGalaxyRepository(database.memoryGalaxyDao(), database.memoryAtomDao())
+        val target = atoms().create(library, "alpha fixture", sourceKind = "CHAT", sourceRef = refs.first())
+        val donor = atoms().create(library, "beta fixture", sourceKind = "CHAT", sourceRef = refs.last(), pinned = true)
+        val related = atoms().create(library, "third fixture", relations = listOf(donor.id))
+        val group = galaxies().create(library, "fixture group", "tester")
+        galaxies().addAtomToGalaxy(donor.id, group.id, "tester")
+        val membership = database.memoryGalaxyDao().getMembershipsForAtom(donor.id)
+        suspend fun invoke(args: JsonObject, memory: String = library): String {
+            val tool = atomMergeTool(memory, AtomMergeService(database, atoms(), File(directory, "atom-merges")),
+                DaddyHomeRepository(database.daddyHomeDao()))
+            val response = tool.execute(args).single() as UIMessagePart.Text
+            return Json.parseToJsonElement(response.text).jsonObject.getValue("operationId").jsonPrimitive.content
+        }
+        val request = buildJsonObject {
+            put("targetAtomId", target.id); put("donorAtomIds", buildJsonArray { add(JsonPrimitive(donor.id)) })
+            put("statement", "combined fixture")
+        }
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        assertTrue(runCatching { invoke(request) }.isFailure)
+        home.grant(DaddyCapability.MEMORY_WRITE)
+        val op = invoke(request)
+        assertEquals("combined fixture", atoms().getAtom(library, target.id)?.statement)
+        assertEquals("TOMBSTONED", atoms().getAtom(library, donor.id)?.state?.name)
+        assertEquals(refs.toSet(), atoms().sourcesOf(library, target.id).map { it.second }.toSet())
+        assertEquals(listOf(target.id), atoms().getAtom(library, related.id)?.relations)
+        assertEquals(setOf(group.id), galaxies().galaxyIdsForAtom(target.id))
+        val undo = buildJsonObject { put("undoOperationId", op) }
+        assertTrue(runCatching { invoke(undo, "other") }.isFailure)
+        database.close()
+        open()
+        val restored = invoke(undo)
+        assertEquals(restored, invoke(undo))
+        assertEquals(target.statement, atoms().getAtom(library, target.id)?.statement)
+        assertEquals(donor.statement, atoms().getAtom(library, donor.id)?.statement)
+        assertEquals(listOf(donor.id), atoms().getAtom(library, related.id)?.relations)
+        assertEquals(listOf("CHAT" to refs.first()), atoms().sourcesOf(library, target.id))
+        assertEquals(listOf("CHAT" to refs.last()), atoms().sourcesOf(library, donor.id))
+        assertEquals(membership, database.memoryGalaxyDao().getMembershipsForAtom(donor.id))
+        assertTrue(galaxies().galaxyIdsForAtom(target.id).isEmpty())
+        assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
+        assertEquals(archive.id.toString(), repository.searchMessages("quartzbeta").single().conversationId)
     }
 
     @Test
