@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import androidx.room.withTransaction
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +24,62 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 
 fun buildAtomicMemoryTools(
+    repository: AtomicMemoryRepository,
+    memoryId: String,
+    chatSourceRef: String,
+    database: AppDatabase,
+    home: DaddyHomeRepository,
+): List<Tool> {
+    val receipt = Tool(
+        name = "memory_atom_receipt",
+        description = "Read an atom operation receipt by operationId in this memory library.",
+        parameters = {
+            InputSchema.Obj(buildJsonObject { put("operationId", stringSchema("Atom operation ID.")) }, listOf("operationId"))
+        },
+        execute = { args ->
+            val id = args.jsonObject.requiredString("operationId")
+            val event = database.daddyHomeDao().atomOperationReceipt(memoryId, DADDY_ACTOR_ID, id)
+            atomToolOutput {
+                put("status", if (event == null) "not_found" else "ok")
+                event?.let {
+                    put("receiptId", it.id)
+                    put("action", it.action)
+                    put("actor", it.actorId)
+                    put("source", it.executionSource)
+                    put("occurredAt", it.occurredAt)
+                    put("result", it.result)
+                    it.targetRef?.let { target -> put("atom_id", target) }
+                }
+            }
+        },
+    )
+    return (atomReadWriteTools(repository, memoryId, chatSourceRef) + receipt).map { tool ->
+        val capability = if (tool.name == "memory_atom_write") DaddyCapability.MEMORY_WRITE else DaddyCapability.MEMORY_READ
+        tool.copy(execute = { args ->
+            database.withTransaction {
+                home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                home.requireCapability(capability)
+                val response = tool.execute(args).single() as UIMessagePart.Text
+                val result = Json.parseToJsonElement(response.text).jsonObject
+                val operationId = java.util.UUID.randomUUID().toString()
+                val action = if (tool.name == "memory_atom_write")
+                    "memory_atom_" + args.jsonObject.requiredString("action").lowercase() else tool.name
+                database.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(
+                    id = operationId, actorId = DADDY_ACTOR_ID, action = action, capability = capability.name,
+                    executionSource = "CHAT_TOOL", sourceRef = memoryId, targetRef = result.optionalString("atom_id"),
+                    result = if (result.optionalString("status") == "not_found") "NOT_FOUND" else "SUCCEEDED",
+                    occurredAt = System.currentTimeMillis(),
+                ))
+                atomToolOutput {
+                    result.forEach { (key, value) -> put(key, value) }
+                    put("operationId", operationId)
+                }
+            }
+        })
+    }
+}
+
+private fun atomReadWriteTools(
     repository: AtomicMemoryRepository,
     memoryId: String,
     chatSourceRef: String,
@@ -42,7 +104,8 @@ fun buildAtomicMemoryTools(
                     put("atom_id", id)
                 }
             } else {
-                atomOutput(atom)
+                val sources = repository.sourcesOf(memoryId, id)
+                atomOutput(atom, sources)
             }
         },
     ),
@@ -81,6 +144,14 @@ fun buildAtomicMemoryTools(
                         put("minimum", 0)
                         put("maximum", 1)
                     })
+                    put("activation", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
+                    put("state", stringSchema("ACTIVE, COOLING, or DORMANT. Use delete for a tombstone."))
+                    put("event", stringSchema("Optional event description."))
+                    put("reflection", stringSchema("Optional reflection or feeling."))
+                    put("expected_updated_at", buildJsonObject {
+                        put("type", "integer")
+                        put("description", "For update/delete, reject if this atom changed since it was read.")
+                    })
                     put("pinned", buildJsonObject { put("type", "boolean") })
                     put("clear_fields", stringArraySchema("For update: metadata fields to clear: topic, occurred_at_ms, people, place, tags, relations, importance."))
                 },
@@ -109,13 +180,16 @@ fun buildAtomicMemoryTools(
                         relations = repository.validateRelations(memoryId, "", obj.stringList("relations")),
                         pinned = obj.optionalBoolean("pinned") ?: false,
                     )
-                    atomOutput(atom)
+                    val configured = obj.withAtomAttributes(atom)
+                    if (configured != atom) repository.upsert(configured)
+                    atomOutput(configured)
                 }
 
                 "update" -> {
                     val atomId = obj.requiredString("atom_id")
                     val current = repository.getAtom(memoryId, atomId)
                         ?: error("memory atom not found")
+                    obj.checkExpectedRevision(current)
                     check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
                         "Markdown-projected atoms must be edited through their source file"
                     }
@@ -170,8 +244,8 @@ fun buildAtomicMemoryTools(
                         sourceExcerpt = null,
                         importance = importance,
                         pinned = obj.optionalBoolean("pinned") ?: current.pinned,
-                        updatedAt = System.currentTimeMillis(),
-                    )
+                        updatedAt = maxOf(System.currentTimeMillis(), current.updatedAt + 1),
+                    ).let(obj::withAtomAttributes)
                     repository.upsert(next)
                     atomOutput(next)
                 }
@@ -180,6 +254,7 @@ fun buildAtomicMemoryTools(
                     val atomId = obj.requiredString("atom_id")
                     val current = repository.getAtom(memoryId, atomId)
                         ?: error("memory atom not found")
+                    obj.checkExpectedRevision(current)
                     check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
                         "Markdown-projected atoms must be deleted through their source file"
                     }
@@ -338,7 +413,40 @@ fun UIMessagePart.Tool.memoryAtomWriteId(): String? {
     return (result["atom_id"] as? JsonPrimitive)?.contentOrNull
 }
 
-private fun atomOutput(atom: MemoryAtom): List<UIMessagePart> = atomToolOutput {
+private fun JsonObject.checkExpectedRevision(atom: MemoryAtom) {
+    if ("expected_updated_at" in this) {
+        check(optionalLong("expected_updated_at") == atom.updatedAt) { "Memory atom changed; read its current revision" }
+    }
+}
+
+private fun JsonObject.withAtomAttributes(atom: MemoryAtom): MemoryAtom {
+    val activation = if ("activation" in this) {
+        requireNotNull(optionalDouble("activation")).also { require(it in 0.0..1.0) }
+    } else atom.activation
+    val state = if ("state" in this) {
+        MemoryAtomState.valueOf(requiredString("state").uppercase()).also {
+            require(it != MemoryAtomState.TOMBSTONED) { "Use the delete action to remove atom content" }
+        }
+    } else atom.state
+    val event = if ("event" in this) optionalString("event") else atom.event
+    val reflection = if ("reflection" in this) optionalString("reflection") else atom.reflection
+    findForbiddenMemoryContent(listOfNotNull(event, reflection).joinToString("\n"))?.let {
+        error("Refused: the memory atom looks like it contains $it")
+    }
+    return atom.copy(activation = activation, state = state, event = event, reflection = reflection)
+}
+
+private fun atomOutput(atom: MemoryAtom, sources: List<Pair<String, String>>? = null): List<UIMessagePart> = atomToolOutput {
+    sources?.let { refs ->
+        put("sources", buildJsonArray {
+            refs.forEach { (kind, ref) -> add(buildJsonObject { put("kind", kind); put("ref", ref) }) }
+        })
+    }
+    atom.event?.let { put("event", it) }
+    atom.reflection?.let { put("reflection", it) }
+    put("state", atom.state.name)
+    put("activation", atom.activation)
+
     put("status", "ok")
     put("atom_id", atom.id)
     put("statement", atom.statement)

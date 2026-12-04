@@ -14,6 +14,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
 import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
 import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
 import me.rerere.rikkahub.data.datastore.Settings
@@ -534,6 +536,51 @@ class MessageFtsManagerTest {
         assertEquals(source.id.toString(), repository.searchMessages("quartzkeep").single().conversationId)
         assertEquals(destination.id.toString(), repository.searchMessages("original").single().conversationId)
         assertRowidTableMatches()
+    }
+
+    @Test
+    fun chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart() = runBlocking {
+        val archive = archiveInputWindow(assistantId, "fixture", "atom", "Atom fixture",
+            listOf(ArchiveInputMessage(1, "user", "quartzhistory")), "atom-origin", 1)
+        repository.appendArchiveToolBatch(archive, "atom-origin", 1)
+        val original = requireNotNull(repository.getConversationById(archive.id)).messageNodes
+        val source = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), original.first().currentMessage.id.toString())
+        val library = assistantId.toString()
+        suspend fun call(name: String, args: JsonObject, memory: String = library): JsonObject {
+            val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+            val tool = buildAtomicMemoryTools(atoms, memory, source, database, DaddyHomeRepository(database.daddyHomeDao()))
+                .single { it.name == name }
+            return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        }
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        val create = buildJsonObject { put("action", "create"); put("statement", "fictional fixture") }
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        assertTrue(runCatching { call("memory_atom_write", create) }.isFailure)
+        home.grant(DaddyCapability.MEMORY_WRITE)
+        val first = call("memory_atom_write", create)
+        val atomId = first.getValue("atom_id")
+        val lookup = buildJsonObject { put("atom_id", atomId) }
+        assertTrue(runCatching { call("memory_atom_read", lookup) }.isFailure)
+        home.grant(DaddyCapability.MEMORY_READ)
+        val edit = buildJsonObject {
+            put("action", "update"); put("atom_id", atomId); put("expected_updated_at", first.getValue("updated_at"))
+            put("statement", "revised fixture"); put("state", "DORMANT"); put("activation", 0.25)
+        }
+        val updated = call("memory_atom_write", edit)
+        assertTrue(runCatching { call("memory_atom_write", edit) }.isFailure)
+        database.close()
+        open()
+        val read = call("memory_atom_read", lookup)
+        assertEquals("DORMANT", read.getValue("state").jsonPrimitive.content)
+        assertEquals(0.25, read.getValue("activation").jsonPrimitive.double, 0.0)
+        assertEquals(source, read.getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content)
+        val receiptArgs = buildJsonObject { put("operationId", updated.getValue("operationId")) }
+        val receipt = call("memory_atom_receipt", receiptArgs)
+        assertEquals("memory_atom_update", receipt.getValue("action").jsonPrimitive.content)
+        assertEquals("not_found", call("memory_atom_receipt", receiptArgs, "other").getValue("status").jsonPrimitive.content)
+        call("memory_atom_write", buildJsonObject { put("action", "delete"); put("atom_id", atomId) })
+        assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
+        assertEquals(archive.id.toString(), repository.searchMessages("quartzhistory").single().conversationId)
     }
 
     @Test(timeout = 120_000)

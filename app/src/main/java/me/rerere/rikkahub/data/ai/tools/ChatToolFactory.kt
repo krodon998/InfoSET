@@ -58,6 +58,7 @@ data class ChatToolRegistry(
 /** Creates the complete tool set for one generation run, including approval resumption. */
 class ChatToolFactory(
     private val context: Context,
+    private val database: me.rerere.rikkahub.data.db.AppDatabase,
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
@@ -122,6 +123,8 @@ class ChatToolFactory(
                         repository = atomicMemoryRepository,
                         memoryId = assistant.memoryId,
                         chatSourceRef = memoryChatSourceRef,
+                        database = database,
+                        home = daddyHome,
                     )
                 )
                 addAll(buildMemoryGalaxyTools(assistant, memoryGalaxyRepository, atomicMemoryRepository))

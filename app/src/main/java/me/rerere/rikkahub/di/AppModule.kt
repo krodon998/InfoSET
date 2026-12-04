@@ -115,6 +115,7 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            database = get(),
             lazyChatService = lazy { get() },
             runtimeModels = get(),
             github = get(),
