@@ -16,6 +16,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.entity.MailboxSourceDescriptor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.repository.*
