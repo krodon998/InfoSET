@@ -110,7 +110,7 @@ internal fun archivePurgeTool(
     assistant: Assistant, home: DaddyHomeRepository, chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(
     name = "archive_purge",
-    description = "Remove archived message content from a closed window and search. An encrypted rollback snapshot remains on this device. Supply an import operationId and scope (message, batch, window), or the purge operationId and scope undo. Use a local messageId for message scope.",
+    description = "Remove archived message content from a closed window and search. An encrypted rollback snapshot remains on this device. Supply an import operationId and scope (message, batch, window), or the purge operationId with scope undo. Use scope finalize with the purge operationId only after restoration is no longer wanted; finalize discards the rollback snapshot and reclaims unreferenced managed attachments.",
     needsApproval = { true },
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
@@ -124,8 +124,17 @@ internal fun archivePurgeTool(
         val reference = obj.getValue("operationId").jsonPrimitive.content
         val scope = obj.getValue("scope").jsonPrimitive.content
         val id = obj["messageId"]?.jsonPrimitive?.content?.let { kotlin.uuid.Uuid.parse(it) }
-        val result = chat.value.purgeArchive(assistant.id, reference, scope, id)
-        listOf(UIMessagePart.Text(buildJsonObject { put("operationId", result) }.toString()))
+        if (scope == "finalize") {
+            require(id == null)
+            val reclaimed = chat.value.finalizeArchivePurge(assistant.id, reference)
+            listOf(UIMessagePart.Text(buildJsonObject {
+                put("finalized", reference)
+                put("reclaimedAttachments", reclaimed)
+            }.toString()))
+        } else {
+            val result = chat.value.purgeArchive(assistant.id, reference, scope, id)
+            listOf(UIMessagePart.Text(buildJsonObject { put("operationId", result) }.toString()))
+        }
     } },
 )
 
@@ -133,20 +142,33 @@ internal fun archiveSourcePurgeTool(
     assistant: Assistant, home: DaddyHomeRepository, chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(
     name = "archive_source_purge",
-    description = "Clear archive content and search results for one exact source across this assistant's closed windows. Supply source to purge, or undoOperationId to restore the entire operation from local encrypted snapshots.",
+    description = "Clear archive content and search results for one exact source across this assistant's closed windows. Supply source to purge, undoOperationId to restore, or finalizeOperationId after restoration is no longer wanted. Finalize discards local rollback snapshots and reclaims managed attachments that have no remaining chat references.",
     needsApproval = { true },
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
-            for (key in listOf("source", "undoOperationId")) put(key, buildJsonObject { put("type", "string") })
+            for (key in listOf("source", "undoOperationId", "finalizeOperationId")) put(key, buildJsonObject { put("type", "string") })
         })
     },
     execute = { args -> withContext(Dispatchers.IO) {
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         home.requireCapability(DaddyCapability.ARCHIVE_PURGE)
         val obj = args.jsonObject
-        val result = chat.value.purgeArchiveSource(assistant.id, obj["source"]?.jsonPrimitive?.content,
-            obj["undoOperationId"]?.jsonPrimitive?.content)
-        listOf(UIMessagePart.Text(buildJsonObject { put("operationId", result) }.toString()))
+        val source = obj["source"]?.jsonPrimitive?.content
+        val undo = obj["undoOperationId"]?.jsonPrimitive?.content
+        val finalize = obj["finalizeOperationId"]?.jsonPrimitive?.content
+        require(listOfNotNull(source, undo, finalize).size == 1) {
+            "Specify exactly one of source, undoOperationId or finalizeOperationId"
+        }
+        if (finalize != null) {
+            val reclaimed = chat.value.finalizeArchiveSourcePurge(assistant.id, finalize)
+            listOf(UIMessagePart.Text(buildJsonObject {
+                put("finalized", finalize)
+                put("reclaimedAttachments", reclaimed)
+            }.toString()))
+        } else {
+            val result = chat.value.purgeArchiveSource(assistant.id, source, undo)
+            listOf(UIMessagePart.Text(buildJsonObject { put("operationId", result) }.toString()))
+        }
     } },
 )
 
