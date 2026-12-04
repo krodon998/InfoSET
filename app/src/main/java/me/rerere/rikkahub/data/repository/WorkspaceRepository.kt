@@ -364,6 +364,17 @@ class WorkspaceRepository(
         backendOf(workspace).deleteFile(area, path, recursive)
     }
 
+    suspend fun moveFile(
+        id: String,
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+    ): WorkspaceFileEntry = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        backendOf(workspace).moveFile(area, source, target, overwrite)
+    }
+
     suspend fun executeCommand(
         id: String,
         command: String,
