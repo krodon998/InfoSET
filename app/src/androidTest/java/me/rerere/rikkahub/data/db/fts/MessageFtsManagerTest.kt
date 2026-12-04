@@ -479,6 +479,30 @@ class MessageFtsManagerTest {
         assertEquals(before, repository.getConversationById(source.id)?.messageNodes)
         assertEquals(destinationBefore, repository.getConversationById(destination.id)?.messageNodes)
         assertEquals(source.id.toString(), repository.searchMessages("quartzmove").single().conversationId)
+        val targetId = before.first().currentMessage.id
+        assertTrue(runCatching {
+            repository.purgeArchive(Uuid.random(), source.id, "first", "message", targetId, store)
+        }.isFailure)
+        val purge = repository.purgeArchive(owner, source.id, "first", "message", targetId, store)
+        assertTrue(repository.searchMessages("quartzmove").isEmpty())
+        assertEquals(1, repository.searchMessages("quartzkeep").size)
+        assertEquals(0, repository.appendArchiveToolBatch(retry, "retryAfterPurge", 3).newMessages)
+        val replayed = repository.mergeArchiveImport(listOf(source))
+        assertEquals(0, replayed.newMessages)
+        database.close()
+        open()
+        assertTrue(repository.searchMessages("quartzmove").isEmpty())
+        val restored = repository.purgeArchive(owner, source.id, purge, "undo", null, store)
+        assertEquals(restored, repository.purgeArchive(owner, source.id, purge, "undo", null, store))
+        assertEquals(before, repository.getConversationById(source.id)?.messageNodes)
+        assertEquals(1, repository.searchMessages("quartzmove").size)
+        for (scope in listOf("batch", "window")) {
+            val opId = repository.purgeArchive(owner, source.id, "first", scope, null, store)
+            assertTrue(repository.searchMessages("quartzkeep").isEmpty())
+            assertTrue(repository.searchMessages("quartzmove").isEmpty())
+            repository.purgeArchive(owner, source.id, opId, "undo", null, store)
+            assertEquals(before, repository.getConversationById(source.id)?.messageNodes)
+        }
         assertRowidTableMatches()
     }
 

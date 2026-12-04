@@ -20,6 +20,7 @@ internal data class ArchiveRollbackSnapshot(
     val patchedLayout: List<Uuid>? = null,
     val patchedBaseline: ArchiveBatchBaseline? = null,
     val destinationId: Uuid? = null,
+    val priorSuggestions: List<String>? = null,
 ) {
     fun restore(current: Conversation): Conversation {
         check(current.assistantId == owner && current.id == conversationId)
@@ -29,7 +30,8 @@ internal data class ArchiveRollbackSnapshot(
             val patched = current.messageNodes.filter { it.id in originals }
             check(ArchiveBatchBaseline.capture(patched) == patchedBaseline) { "Patched messages changed again" }
             val live = current.messageNodes.associateBy { it.id }
-            return current.copy(messageNodes = layout.map { id ->
+            check(priorSuggestions == null || current.chatSuggestions.isEmpty()) { "Suggestions changed after purge" }
+            return current.copy(chatSuggestions = priorSuggestions ?: current.chatSuggestions, messageNodes = layout.map { id ->
                 originals[id]?.copy(isFavorite = live.getValue(id).isFavorite) ?: live.getValue(id)
             })
         }

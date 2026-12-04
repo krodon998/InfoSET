@@ -1212,6 +1212,7 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "archive_purge" && listOf("永久删除", "永久清除", "撤销清除", "purge archive").any(normalizedQuery::contains) -> 1f
         tool.name == "archive_source_visibility" && listOf("按来源隐藏", "隐藏来源", "恢复来源", "hide archive source", "restore archive source").any(normalizedQuery::contains) -> 1f
         tool.name == "archive_relocate" && listOf("跨窗口", "迁移窗口", "移动原文", "move archive").any(normalizedQuery::contains) -> 1f
         tool.name == "archive_rebuild_search" && listOf("重建搜索索引", "重建全文索引", "rebuild search index").any(normalizedQuery::contains) -> 1f

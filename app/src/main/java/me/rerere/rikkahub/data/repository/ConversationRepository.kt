@@ -37,6 +37,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.rikkahub.data.model.BranchJoin
+import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.joinCandidates
@@ -559,6 +560,56 @@ class ConversationRepository(
             detail = "reference=$batch", occurredAt = System.currentTimeMillis(),
         ))
         operation
+    }
+
+    internal suspend fun purgeArchive(
+        owner: Uuid, windowId: Uuid, reference: String, scope: String, messageId: Uuid?, snapshots: ArchiveSnapshotStore,
+    ): String = database.withTransaction {
+        val receipt = requireNotNull(archiveImportReceipt(owner, reference))
+        val undo = scope == "undo"
+        require(receipt.targetRef == windowId.toString() && receipt.action == (if (undo) "archive_purge" else "archive_bulk_insert"))
+        require((scope == "message") == (messageId != null))
+        val current = requireNotNull(getConversationById(windowId))
+        require(current.assistantId == owner)
+        val operation = java.util.UUID.randomUUID()
+        val updated = if (undo) {
+            database.daddyHomeDao().purgeUndo(owner.toString(), DADDY_ACTOR_ID, "scope=undo reference=$reference messageId=null")
+                ?.let { return@withTransaction it }
+            val snapshot = snapshots.read(java.util.UUID.fromString(reference))
+            require(snapshot.priorSuggestions != null)
+            snapshot.restore(current)
+        } else {
+            require(scope in setOf("window", "batch", "message"))
+            val messages = current.messageNodes.flatMap { it.messages }.filter { message ->
+                val origin = message.archiveOrigin ?: return@filter false
+                when (scope) {
+                    "batch" -> (origin.metadata?.get("batch") as? JsonPrimitive)?.content == reference
+                    "message" -> message.id == messageId
+                    else -> true
+                }
+            }
+            require(messages.isNotEmpty()) { "No matching archive messages" }
+            val patched = requireNotNull(current.deleteMessages(messages.map { it.id }))
+            val changed = current.messageNodes.filterIndexed { i, node -> patched.messageNodes[i] != node }
+            require(changed.none { it.isFavorite }) { "Archive messages have saved favorites" }
+            requireRollbackReferencesClear(current, changed)
+            val touched = changed.mapTo(hashSetOf()) { it.id }
+            val layout = current.messageNodes.map { it.id }
+            val snapshot = ArchiveRollbackSnapshot(owner, windowId, reference, layout, changed, layout,
+                ArchiveBatchBaseline.capture(patched.messageNodes.filter { it.id in touched }),
+                priorSuggestions = current.chatSuggestions)
+            snapshots.write(operation, snapshot)
+            check(snapshots.read(operation) == snapshot)
+            patched
+        }
+        updateConversation(updated)
+        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+            id = operation.toString(), actorId = DADDY_ACTOR_ID, action = if (undo) "archive_undo_purge" else "archive_purge",
+            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL",
+            sourceRef = owner.toString(), targetRef = windowId.toString(), result = "SUCCEEDED",
+            detail = "scope=$scope reference=$reference messageId=$messageId", occurredAt = System.currentTimeMillis(),
+        ))
+        operation.toString()
     }
 
     internal suspend fun changeArchivePatch(
@@ -1212,22 +1263,24 @@ internal fun mergeArchiveConversation(
             added += incomingNode.messages.size
             incomingNode
         } else {
+            val deletedById = currentNode.messages.filter { it.isPermanentlyDeleted }.associateBy { it.id }
             val currentBySource = currentNode.messages.associateBy(UIMessage::archiveIdentity)
             val mergedMessages = currentNode.messages.toMutableList()
             incomingNode.messages.forEach { incomingMessage ->
                 val identity = incomingMessage.archiveIdentity()
-                val current = currentBySource[identity]
+                val current = deletedById[incomingMessage.id] ?: currentBySource[identity]
                 if (current == null) {
                     mergedMessages += incomingMessage
                     added++
                 } else {
                     val index = mergedMessages.indexOfFirst { it.id == current.id }
-                    mergedMessages[index] = mergeArchiveMessage(current, incomingMessage)
+                    if (!current.isPermanentlyDeleted) mergedMessages[index] = mergeArchiveMessage(current, incomingMessage)
                     alreadyPresent++
                 }
             }
-            val selectedIdentity = incomingNode.messages.getOrNull(incomingNode.selectIndex)?.archiveIdentity()
-            val selectedIndex = mergedMessages.indexOfFirst { it.archiveIdentity() == selectedIdentity }
+            val selection = incomingNode.messages.getOrNull(incomingNode.selectIndex)
+            val selectedIdentity = selection?.archiveIdentity()
+            val selectedIndex = mergedMessages.indexOfFirst { it.id == selection?.id || it.archiveIdentity() == selectedIdentity }
                 .takeIf { it >= 0 }
                 ?: currentNode.selectIndex.coerceIn(mergedMessages.indices)
             currentNode.copy(messages = mergedMessages, selectIndex = selectedIndex)

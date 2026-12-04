@@ -136,48 +136,39 @@ internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
  * Permanently clear one message's user content while preserving its stable messageId and branch position.
  * Reply snapshots in the same Conversation are invalidated immediately so cached excerpts cannot reveal deleted text.
  */
-internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
-    val targetNodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
-    if (targetNodeIndex == -1) return null
+internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? = deleteMessages(listOf(messageId))
 
-    val nodes = messageNodes.mapIndexed { nodeIndex, node ->
-        node.copy(
-            messages = node.messages.map { message ->
-                when {
-                    message.id == messageId -> message.asPermanentDeleteTombstone()
-                    nodeIndex > targetNodeIndex && message.isContextCheckpoint ->
-                        message.asPermanentDeleteTombstone()
-                    else -> message.invalidateReplySnapshot(messageId)
-                }
-            },
-            reactions = node.reactions.filterNot { it.messageId == messageId },
-        )
-    }
-    return copy(
-        messageNodes = nodes,
-        chatSuggestions = emptyList(),
-    )
-}
-
-/** Apply the single-message tombstone lifecycle to a selected set in one conversation mutation. */
 internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversation? {
-    var updated = this
-    var changed = false
-    messageIds.distinct().forEach { messageId ->
-        updated.deleteMessage(messageId)?.let { next ->
-            updated = next
-            changed = true
+    val requested = messageIds.toHashSet()
+    if (requested.isEmpty()) return null
+    val targets = mutableSetOf<Uuid>()
+    var first = Int.MAX_VALUE
+    messageNodes.forEachIndexed { index, node ->
+        node.messages.forEach { message ->
+            if (message.id in requested) {
+                targets.add(message.id)
+                first = minOf(first, index)
+            }
         }
     }
-    return updated.takeIf { changed }
+    if (targets.isEmpty()) return null
+    val nodes = messageNodes.mapIndexed { index, node ->
+        node.copy(messages = node.messages.map { message ->
+            if (message.id in targets || (index > first && message.isContextCheckpoint))
+                message.asPermanentDeleteTombstone()
+            else message.invalidateReplySnapshots(targets)
+        }, reactions = node.reactions.filterNot { it.messageId in targets })
+    }
+    return copy(messageNodes = nodes, chatSuggestions = emptyList())
 }
 
 /** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
 internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
+    val targets = setOf(targetMessageId)
     var changed = false
     val nodes = messageNodes.map { node ->
         val messages = node.messages.map { message ->
-            val updated = message.invalidateReplySnapshot(targetMessageId)
+            val updated = message.invalidateReplySnapshots(targets)
             if (updated !== message) changed = true
             updated
         }
@@ -186,10 +177,10 @@ internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conve
     return if (changed) copy(messageNodes = nodes) else this
 }
 
-private fun UIMessage.invalidateReplySnapshot(targetMessageId: Uuid): UIMessage {
+private fun UIMessage.invalidateReplySnapshots(targets: Set<Uuid>): UIMessage {
     var changed = false
     val next = annotations.map { annotation ->
-        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId == targetMessageId) {
+        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId in targets) {
             if (annotation.previewSnapshot == DELETED_REPLY_PREVIEW) {
                 annotation
             } else {

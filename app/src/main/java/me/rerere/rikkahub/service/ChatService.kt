@@ -1967,6 +1967,14 @@ class ChatService(
         }
     }
 
+    internal suspend fun purgeArchive(owner: Uuid, reference: String, scope: String, messageId: Uuid?): String {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, reference))
+        val id = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withClosedArchiveWindows(setOf(id)) {
+            conversationRepo.purgeArchive(owner, id, reference, scope, messageId, archiveSnapshots)
+        }
+    }
+
     internal suspend fun changeArchivePatch(
         owner: Uuid, reference: String, changes: List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>?,
     ): String {
