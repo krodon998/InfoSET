@@ -126,6 +126,8 @@ fun buildActiveMemoryRecallTools(
                     topK = limit, threshold = threshold, weights = preferences.weights, includeAtoms = preferences.includeAtoms,
                     conversationId = currentConversationId.toString(),
                     destination = "ACTIVE_RECALL_TOOL",
+                    scopeKeys = setOfNotNull("assistant:$assistantId", conversationRepository.getConversationById(currentConversationId)
+                        ?.config?.projectContext?.projectId?.let { "project:$it" }),
                     filters = MemoryRecallFilters(
                         exactPhrase = exactPhrase,
                         person = person,

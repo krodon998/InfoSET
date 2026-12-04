@@ -92,7 +92,7 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
     private data class Key(val library: String, val provider: String, val model: String, val atom: String, val text: String)
     private val vectors = android.util.LruCache<Key, List<Float>>(1024)
 
-    fun tool(assistant: Assistant) = Tool(
+    fun tool(assistant: Assistant, scopeKeys: suspend () -> Set<String>) = Tool(
         name = "memory_vector_recall",
         description = "Find semantically related memory atoms in the current library with the authorized embedding model. Returns matching atom IDs and sources.",
         parameters = { InputSchema.Obj(properties = buildJsonObject {
@@ -102,7 +102,11 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
             val query = args.jsonObject.getValue("query").jsonPrimitive.content.trim()
             require(query.isNotEmpty() && query.length <= 4096)
             val library = assistant.memoryId
-            val records = atoms.observeAtoms(library).first().filter { it.state != MemoryAtomState.TOMBSTONED }
+            val scopes = atoms.recallScopes(library)
+            val active = scopeKeys()
+            val records = atoms.observeAtoms(library).first().filter {
+                it.state != MemoryAtomState.TOMBSTONED && scopes[it.id]?.let { scope -> scope !in active } != true
+            }
             val task = "memory-vector:${Uuid.random()}"
             val result = if (records.isEmpty()) emptyList() else runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EMBED, checkpointRef = task,
@@ -129,8 +133,10 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
                 },
             )
             listOf(UIMessagePart.Text(buildJsonArray {
+                val latestScopes = atoms.recallScopes(library)
+                val latestKeys = scopeKeys()
                 result.forEach { (atom, score) ->
-                    if (atoms.getAtom(library, atom.id) == atom) add(buildJsonObject {
+                    if (atoms.getAtom(library, atom.id) == atom && latestScopes[atom.id]?.let { it !in latestKeys } != true) add(buildJsonObject {
                         put("id", atom.id); put("statement", atom.statement); put("score", score); put("source", atom.sourceRef)
                     })
                 }

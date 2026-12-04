@@ -59,7 +59,9 @@ class AtomicMemoryRepository(
 
     internal suspend fun revision(memoryId: String, id: String): AtomRevision {
         val atom = requireNotNull(getAtom(memoryId, id))
-        return AtomRevision(atom, sourcesOf(memoryId, id).toSet())
+        val scope = objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, id)
+            .firstOrNull { it.slotKey == "recall_scope" }?.sourceObjectId ?: "library"
+        return AtomRevision(atom, sourcesOf(memoryId, id).toSet(), scope)
     }
 
     /** Called inside the maintenance transaction, after validating the complete post-edit state. */
@@ -85,6 +87,7 @@ class AtomicMemoryRepository(
             objectReferenceDao.deleteOwnerSourceEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id,
                 edge.appId, edge.objectType, listOf(edge.objectId))
         }
+        if (saved.scope != current.scope) setScope(atom, saved.scope)
         return restored
     }
 
@@ -92,8 +95,27 @@ class AtomicMemoryRepository(
         val atom = revision.atom
         require(dao.getAtom(atom.id) == null)
         upsert(atom)
+        if (revision.scope != "library") setScope(atom, revision.scope)
         for ((kind, ref) in revision.sources) upsertSourceEdge(atom.memoryId, atom.id, kind, ref, atom.createdAt)
     }
+
+    private suspend fun setScope(atom: MemoryAtom, scope: String) {
+        if (scope == "library") {
+            objectReferenceDao.deleteOwnerSlot(atom.memoryId, MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id, "recall_scope")
+            return
+        }
+        require(':' in scope && scope.substringBefore(':') in setOf("assistant", "conversation", "project") &&
+            scope.substringAfter(':').isNotBlank())
+        objectReferenceDao.replaceOwnerSlot(ObjectReferenceEdgeEntity(
+            id = "atom_scope_" + digest(atom.id), ownerActorId = atom.memoryId, ownerAppId = MEMORY_APP_ID,
+            ownerObjectType = MEMORY_ATOM_OBJECT_TYPE, ownerObjectId = atom.id, slotKey = "recall_scope",
+            sourceAppId = MEMORY_APP_ID, sourceObjectType = "atom_recall_scope", sourceObjectId = scope,
+            createdByActorId = atom.memoryId, createdAt = clock(),
+        ))
+    }
+
+    internal suspend fun recallScopes(library: String) =
+        objectReferenceDao.atomRecallScopes(library).associate { it.ownerObjectId to it.sourceObjectId }
 
     private suspend fun sourceEdgesOf(atomId: String): List<Pair<String, String>> =
         objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
@@ -399,6 +421,7 @@ class AtomicMemoryRepository(
         topK: Int = Int.MAX_VALUE,
         threshold: Double = 0.0,
         weights: RecallWeights = RecallWeights(),
+        scopeKeys: Set<String> = emptySet(),
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
@@ -406,7 +429,7 @@ class AtomicMemoryRepository(
         conversationId = conversationId,
         destination = "PASSIVE_SURFACE",
         traceKey = traceKey,
-        mode = MemoryAccessMode.PASSIVE_SURFACE,
+        mode = MemoryAccessMode.PASSIVE_SURFACE, scopeKeys = scopeKeys,
         weights = weights,
         topK = topK, threshold = threshold,
     )
@@ -422,13 +445,14 @@ class AtomicMemoryRepository(
         threshold: Double = 0.0,
         weights: RecallWeights = RecallWeights(),
         includeAtoms: Boolean = true,
+        scopeKeys: Set<String> = emptySet(),
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
         tokenBudget = tokenBudget,
         conversationId = conversationId,
         destination = destination,
-        includeAtoms = includeAtoms,
+        includeAtoms = includeAtoms, scopeKeys = scopeKeys,
         mode = MemoryAccessMode.ACTIVE_RECALL,
         weights = weights,
         filters = filters,
@@ -467,16 +491,20 @@ class AtomicMemoryRepository(
         threshold: Double = 0.0,
         weights: RecallWeights = RecallWeights(),
         includeAtoms: Boolean = true,
+        scopeKeys: Set<String> = emptySet(),
     ): MemoryRecallResult {
         val now = clock()
         if (includeAtoms) refreshDormancy(memoryId, now)
-        val traceId = traceKey?.let { stableTraceId(memoryId, mode, it) } ?: Uuid.random().toString()
+        val scopes = recallScopes(memoryId)
+        val effectiveKeys = scopeKeys + listOfNotNull(conversationId?.let { "conversation:$it" })
+        val scopeStamp = if (scopes.isEmpty()) "" else digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
+        val traceId = traceKey?.let { stableTraceId(memoryId, mode, it + scopeStamp) } ?: Uuid.random().toString()
         dao.getTrace(traceId)?.let { return it.toRecallResult() }
         val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
         val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
         val atoms = if (!includeAtoms) emptyList() else buildList {
             for (atom in getAtoms(memoryId)) {
-                if (!contentFilters.matches(atom)) continue
+                if (scopes[atom.id]?.let { it !in effectiveKeys } == true || !contentFilters.matches(atom)) continue
                 if (sourceFilter != null) {
                     val evidence = sourcesOf(memoryId, atom.id)
                     if (filters.conversationRef != null && evidence.none { (kind, ref) ->

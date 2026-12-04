@@ -147,6 +147,24 @@ class VaultActorSessionTest {
         assertEquals("已整理", (tool.execute(input).single() as UIMessagePart.Text).text)
         assertEquals("私密操作暂不可用", (tool.execute(JsonObject(input + ("title" to JsonPrimitive("fixture")))).single() as UIMessagePart.Text).text)
         assertEquals(1, calls)
+        val cache = ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir
+        val relations = VaultSourceRelations(java.io.File(cache, "vault-fixture-${Uuid.random()}"))
+        val source = "${Uuid.random()}#${Uuid.random()}"
+        val links = me.rerere.rikkahub.data.ai.tools.vaultSourcesTool(home, brain { "MATCH" }, relations,
+            { "find the journal" }, { it == source })
+        fun action(name: String, id: String? = null) = buildJsonObject {
+            put("action", name)
+            if (id != null) put("source", id)
+        }
+        assertEquals("已匹配获准的记录", links.receiptInChat(action("match")))
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        assertEquals("私密操作暂不可用", links.receiptInChat(action("link", "unknown")))
+        assertEquals("已关联来源", links.receiptInChat(action("link", source)))
+        assertEquals("已关联来源", links.receiptInChat(action("check", source)))
+        assertEquals("已解除关联", links.receiptInChat(action("unlink", source)))
+        assertEquals("未关联来源", links.receiptInChat(action("sources")))
+        home.revoke(organizeCap)
+        assertEquals("私密操作暂不可用", links.receiptInChat(action("match")))
     }
 
     @Test fun organizationNeedsSeparateBodyGrantAndChecksRevocationBeforeCommit() = runBlocking {

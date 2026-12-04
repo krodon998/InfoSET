@@ -273,10 +273,11 @@ internal fun atomReadWriteTools(
     ),
     Tool(
         name = "memory_atom_write",
+        needsApproval = { it.jsonObject.optionalString("action") in setOf("purge", "delete") },
         description = """
             Create or update one concise stable long-term memory atom.
             Use create for a durable fact, preference, relationship detail, decision, or project state worth recalling later.
-            Use update only when you know the stable atom_id. Do not copy whole chat passages.
+            Use update only when you know the stable atom_id. Delete or purge permanently erases the statement and clears provenance while retaining only a tombstone ID for history. Do not copy whole chat passages.
             Chat-created atoms keep a stable source reference to the current source message. Markdown-projected atoms are read-only here.
         """.trimIndent().replace("\n", " "),
         parameters = {
@@ -288,6 +289,7 @@ internal fun atomReadWriteTools(
                             add(JsonPrimitive("create"))
                             add(JsonPrimitive("update"))
                             add(JsonPrimitive("delete"))
+                            add(JsonPrimitive("purge"))
                         })
                     })
                     put("atom_id", stringSchema("Required for update/delete; omitted for create."))
@@ -412,7 +414,7 @@ internal fun atomReadWriteTools(
                     atomOutput(next)
                 }
 
-                "delete" -> {
+                "delete", "purge" -> {
                     val atomId = obj.requiredString("atom_id")
                     val current = repository.getAtom(memoryId, atomId)
                         ?: error("memory atom not found")
@@ -420,7 +422,7 @@ internal fun atomReadWriteTools(
                     check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
                         "Markdown-projected atoms must be deleted through their source file"
                     }
-                    repository.delete(atomId)
+                    check(repository.delete(atomId))
                     atomToolOutput {
                         put("status", "tombstoned")
                         put("atom_id", atomId)

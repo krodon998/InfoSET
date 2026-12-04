@@ -896,6 +896,20 @@ class MessageFtsManagerTest {
         assertTrue(service.exportSelection(library, before.map { it.atom.id }).all { it.atom.pinned })
         batch.execute(buildJsonObject { put("undoOperationId", changed.getValue("operationId")) })
         assertFalse(service.exportSelection(library, before.map { it.atom.id }).any { it.atom.pinned })
+        val ids = before.map { it.atom.id }
+        val revisions = service.exportSelection(library, ids)
+        val op = service.changeProvenance(library, revisions.associate { it.atom.id to it.atom.updatedAt },
+            "project:fixture", "CHAT" to secondSource, setOf("CHAT" to source)) { kind, ref ->
+            assertEquals("CHAT", kind)
+            assertEquals(secondSource, ref)
+        }
+        assertTrue(service.exportSelection(library, ids).all { it.scope == "project:fixture" && it.sources == setOf("CHAT" to secondSource) })
+        assertTrue(atoms.activeRecall(library, "fictional fixture", 250, scopeKeys = setOf("project:other")).injectedContent.isEmpty())
+        service.undo(library, op, "memory_atom_provenance") { kind, ref ->
+            assertEquals("CHAT", kind)
+            assertEquals(source, ref)
+        }
+        assertTrue(service.exportSelection(library, ids).all { it.scope == "library" && it.sources == setOf("CHAT" to source) })
         val copied = before.map { it.copy(atom = it.atom.copy(id = Uuid.random().toString())) }
         val (imported, count) = service.importSelection(library, copied) { kind, ref ->
             assertEquals("CHAT", kind); assertEquals(source, ref)
@@ -909,7 +923,7 @@ class MessageFtsManagerTest {
         assertTrue(runCatching { call("memory_atom_revision", receiptArgs) }.isFailure)
         assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
         assertEquals(archive.id.toString(), repository.searchMessages("quartzhistory").single().conversationId)
-        val bin = me.rere.rikkahub.data.archive.WindowRemovalStore(File(directory, "removed-fixture"))
+        val bin = me.rerere.rikkahub.data.archive.WindowRemovalStore(File(directory, "removed-fixture"))
         val batchId = java.util.UUID.randomUUID()
         repository.prepareWindowRemoval(assistantId, listOf(archive.id), batchId, "UI")
         assertTrue(runCatching { repository.prepareWindowRemoval(assistantId, listOf(Uuid.random()), batchId, "UI") }.isFailure)

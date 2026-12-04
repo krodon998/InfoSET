@@ -15,7 +15,11 @@ private val successStatuses = mapOf(
     "infoset_vault_append" to "已写入",
     "infoset_vault_organize" to "已整理",
 )
-private val protectedTools = successStatuses.keys + setOf(
+private const val VAULT_SOURCES = "infoset_vault_sources"
+private val sourceActions = setOf("match", "sources", "check", "link", "unlink")
+private val safeSourceStatuses = setOf("已匹配获准的记录", "获准的记录未匹配", "已关联来源", "未关联来源", "已解除关联", "私密操作暂不可用")
+private val chatSourcePattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+private val protectedTools = successStatuses.keys + setOf(VAULT_SOURCES,
     "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
     "list_vault_categories", "revise_entry_metadata",
 )
@@ -24,6 +28,10 @@ internal const val VAULT_UNAVAILABLE = "私密操作暂不可用"
 fun isPrivateVaultTool(name: String) = name.substringAfterLast("__") in protectedTools
 
 fun safeVaultStatus(part: UIMessagePart): String {
+    if (part is UIMessagePart.Tool && part.toolName == VAULT_SOURCES) {
+        val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
+        return result?.takeIf { it in safeSourceStatuses } ?: "受保护的私密操作"
+    }
     if (part is UIMessagePart.Tool && part.toolName in successStatuses) {
         val text = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
         if (text == VAULT_UNAVAILABLE || text != null && text == successStatuses[part.toolName]) return text
@@ -36,6 +44,17 @@ fun safeVaultStatus(part: UIMessagePart): String {
 private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
     val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject ?: return null
     return when (toolName) {
+        VAULT_SOURCES -> {
+            val action = (obj["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val source = (obj["source"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            obj.takeIf {
+                action in sourceActions && if (action in setOf("link", "unlink", "check")) {
+                    obj.keys == setOf("action", "source") && source?.split('#')?.let { parts ->
+                        parts.size == 2 && parts.all(chatSourcePattern::matches)
+                    } == true
+                } else obj.keys == setOf("action")
+            }
+        }
         "infoset_vault_read" -> obj.takeIf { it.isEmpty() }
         "infoset_vault_append" -> obj.controls("kind", setOf("journal", "handoff", "intent"), "use_authorized_record")
         "infoset_vault_organize" -> obj.controls("change", setOf("title", "category", "both", "clear_title"), "use_authorized_body")

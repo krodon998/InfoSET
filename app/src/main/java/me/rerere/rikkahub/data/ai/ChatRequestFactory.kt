@@ -200,6 +200,7 @@ class ChatRequestFactory(
                 conversationId = conversation.id.toString(),
                 traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}" +
                     if (assistant.recallPolicy.revision == "initial") "" else ":${assistant.recallPolicy.revision}:$atomicBudget",
+                scopeKeys = setOfNotNull("assistant:" + assistant.id, projectContext?.projectId?.let { "project:$it" }),
                 topK = recallPrefs.topK ?: Int.MAX_VALUE, threshold = recallPrefs.threshold, weights = recallPrefs.weights,
             )
         }

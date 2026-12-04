@@ -135,12 +135,16 @@ class ChatToolFactory(
                 add(graphEdgeTool(assistant, atomicMemoryRepository, settingsStore, daddyHome, File(context.noBackupFilesDir, "graph-edge-revisions")))
                 add(galaxyTransferTool(assistant, galaxyTransfers, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
+                add(atomProvenanceTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome))
                 add(atomExchangeTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome, conversationId,
                     File(context.filesDir, FileFolders.UPLOAD), filesManager))
                 add(atomBatchTool(assistant.memoryId, memoryChatSourceRef, atomicMemoryRepository, atomMerges, daddyHome))
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
-                if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant))
+                if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant) {
+                    val project = conversationRepository.getConversationById(conversationId)?.config?.projectContext?.projectId
+                    setOfNotNull("assistant:" + assistant.id, "conversation:$conversationId", project?.let { "project:$it" })
+                })
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
                 addAll(
                     buildAtomicMemoryTools(
@@ -212,6 +216,18 @@ class ChatToolFactory(
             addAll(buildRecoverySchedulerTools(assistant = assistant, repository = recoverySchedulerRepository))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
             val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, model, assistant.id, conversationId)
+            add(vaultSourcesTool(daddyHome, vaultBrain, me.rerere.rikkahub.data.vault.VaultSourceRelations(
+                File(context.noBackupFilesDir, "vault-source-links")), userRequest = {
+                conversationRepository.getConversationById(conversationId)?.takeIf { it.assistantId == assistant.id }
+                    ?.currentMessages?.lastOrNull { it.role == me.rerere.ai.core.MessageRole.USER && !it.isPermanentlyDeleted }
+                    ?.parts?.filterIsInstance<UIMessagePart.Text>()?.joinToString("\n") { it.text }.orEmpty()
+            }) { source ->
+                val chat = conversationRepository.getConversationById(Uuid.parse(source.substringBefore('#')))
+                val message = Uuid.parse(source.substringAfter('#'))
+                chat != null && chat.assistantId == assistant.id && chat.getMessageNodeByMessageId(message)?.messages?.any {
+                    it.id == message && !it.isPermanentlyDeleted
+                } == true
+            })
             addAll(vaultActorTools(daddyHome, vaultBrain, context = {
                 val conversation = checkNotNull(conversationRepository.getConversationById(conversationId))
                 check(conversation.assistantId == assistant.id)

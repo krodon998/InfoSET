@@ -62,22 +62,7 @@ internal fun atomExchangeTool(
                         a.change, a.sourceExcerpt) + a.tags + a.people).joinToString("\n")) != null
                 })
                 val (op, count) = service.importSelection(library, doc.rows) { kind, ref ->
-                    require(ref.isNotBlank() && kind.isNotBlank() && kind == kind.uppercase())
-                    when (kind) {
-                        AtomicMemoryRepository.CHAT_SOURCE -> {
-                            home.requireCapability(DaddyCapability.ARCHIVE_READ)
-                            val chat = requireNotNull(archive.getConversationById(Uuid.parse(ref.substringBefore('#'))))
-                            require(chat.assistantId == assistant.id)
-                            if ('#' in ref) require(chat.messageNodes.any { node -> node.messages.any {
-                                it.id.toString() == ref.substringAfter('#') && !it.isPermanentlyDeleted
-                            } })
-                        }
-                        AtomicMemoryRepository.MARKDOWN_SOURCE -> {
-                            home.requireCapability(DaddyCapability.MEMORY_READ)
-                            requireNotNull(files.getFile(library, ref))
-                        }
-                        else -> Unit
-                    }
+                    validateAtomSource(assistant, archive, files, home, kind, ref)
                 }
                 buildJsonObject { put("inserted", count); put("existing", doc.rows.size - count); put("operationId", op) }
             }
@@ -91,3 +76,23 @@ internal fun atomExchangeTool(
         listOf(UIMessagePart.Text(result.toString()))
     },
 )
+
+internal suspend fun validateAtomSource(assistant: Assistant, archive: ConversationRepository, files: MemoryRepository,
+    home: DaddyHomeRepository, kind: String, ref: String) {
+    require(ref.isNotBlank() && kind.isNotBlank() && kind == kind.uppercase())
+    when (kind) {
+        AtomicMemoryRepository.CHAT_SOURCE -> {
+            home.requireCapability(DaddyCapability.ARCHIVE_READ)
+            val chat = requireNotNull(archive.getConversationById(Uuid.parse(ref.substringBefore('#'))))
+            require(chat.assistantId == assistant.id)
+            if ('#' in ref) require(chat.messageNodes.any { node -> node.messages.any {
+                it.id.toString() == ref.substringAfter('#') && !it.isPermanentlyDeleted
+            } })
+        }
+        AtomicMemoryRepository.MARKDOWN_SOURCE -> {
+            home.requireCapability(DaddyCapability.MEMORY_READ)
+            requireNotNull(files.getFile(assistant.memoryId, ref))
+        }
+        else -> Unit
+    }
+}
