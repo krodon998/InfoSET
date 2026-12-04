@@ -146,9 +146,10 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                         enabled = !changing,
                         onClick = {
                             val id = selected.single()
-                            val target = windows.firstOrNull { it.id.toString() == id } ?: return@TextButton
-                            renameId = id
-                            renameTitle = target.title.ifBlank { "未命名窗口" }
+                            windows.firstOrNull { it.id.toString() == id }?.let { target ->
+                                renameId = id
+                                renameTitle = target.title.ifBlank { "未命名窗口" }
+                            }
                         },
                     ) { Text("重命名") }
                 }
