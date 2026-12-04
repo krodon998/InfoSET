@@ -37,6 +37,55 @@ private fun WorkspaceFileDigest.toInventoryEntry() = WorkspaceInventoryEntry(
     sha256 = sha256,
 )
 
+internal data class WorkspaceInventoryMove(
+    val from: String,
+    val to: String,
+    val sha256: String,
+)
+
+internal data class WorkspaceInventoryDelta(
+    val added: List<WorkspaceInventoryEntry>,
+    val removed: List<WorkspaceInventoryEntry>,
+    val changed: List<WorkspaceInventoryEntry>,
+    val movedOrRenamed: List<WorkspaceInventoryMove>,
+    val unchanged: Int,
+)
+
+internal fun compareWorkspaceInventories(
+    before: WorkspaceInventory,
+    after: WorkspaceInventory,
+): WorkspaceInventoryDelta {
+    require(before.workspaceId == after.workspaceId && before.root == after.root) {
+        "Inventory scope differs"
+    }
+    val oldByPath = before.entries.associateBy { it.path }
+    val newByPath = after.entries.associateBy { it.path }
+    val removed = before.entries.filter { it.path !in newByPath }
+    val added = after.entries.filter { it.path !in oldByPath }
+    val changed = after.entries.filter { entry ->
+        oldByPath[entry.path]?.let {
+            it.sha256 != entry.sha256 || it.sizeBytes != entry.sizeBytes
+        } == true
+    }
+    val unchanged = after.entries.count { entry ->
+        oldByPath[entry.path]?.let {
+            it.sha256 == entry.sha256 && it.sizeBytes == entry.sizeBytes
+        } == true
+    }
+    val removedByHash = removed.groupBy { it.sha256 to it.sizeBytes }
+    val addedByHash = added.groupBy { it.sha256 to it.sizeBytes }
+    val moved = buildList {
+        for ((key, olds) in removedByHash) {
+            val news = addedByHash[key].orEmpty()
+            if (olds.size == 1 && news.size == 1) {
+                add(WorkspaceInventoryMove(olds.single().path, news.single().path, key.first))
+            }
+        }
+    }
+    return WorkspaceInventoryDelta(added, removed, changed, moved, unchanged)
+}
+
+
 internal fun workspaceInventoryTool(
     workspaceId: String,
     layout: WorkspaceLayout,
@@ -137,35 +186,21 @@ internal fun workspaceInventoryTool(
         }
 
         fun changes(before: WorkspaceInventory, after: WorkspaceInventory): JsonObject {
-            val oldByPath = before.entries.associateBy { it.path }
-            val newByPath = after.entries.associateBy { it.path }
-            val removed = before.entries.filter { it.path !in newByPath }
-            val added = after.entries.filter { it.path !in oldByPath }
-            val changed = after.entries.filter { entry ->
-                oldByPath[entry.path]?.let { it.sha256 != entry.sha256 || it.sizeBytes != entry.sizeBytes } == true
-            }
-            val unchanged = after.entries.count { entry ->
-                oldByPath[entry.path]?.let { it.sha256 == entry.sha256 && it.sizeBytes == entry.sizeBytes } == true
-            }
-
-            val removedByHash = removed.groupBy { it.sha256 to it.sizeBytes }
-            val addedByHash = added.groupBy { it.sha256 to it.sizeBytes }
-            val moved = buildJsonArray {
-                for ((key, olds) in removedByHash) {
-                    val news = addedByHash[key].orEmpty()
-                    if (olds.size == 1 && news.size == 1) add(buildJsonObject {
-                        put("from", absolute(olds.single().path))
-                        put("to", absolute(news.single().path))
-                        put("sha256", key.first)
-                    })
-                }
-            }
+            val delta = compareWorkspaceInventories(before, after)
             return buildJsonObject {
-                put("added", buildJsonArray { added.forEach { add(entryJson(it)) } })
-                put("removed", buildJsonArray { removed.forEach { add(entryJson(it)) } })
-                put("changed", buildJsonArray { changed.forEach { add(entryJson(it)) } })
-                put("movedOrRenamed", moved)
-                put("unchanged", unchanged)
+                put("added", buildJsonArray { delta.added.forEach { add(entryJson(it)) } })
+                put("removed", buildJsonArray { delta.removed.forEach { add(entryJson(it)) } })
+                put("changed", buildJsonArray { delta.changed.forEach { add(entryJson(it)) } })
+                put("movedOrRenamed", buildJsonArray {
+                    delta.movedOrRenamed.forEach { move ->
+                        add(buildJsonObject {
+                            put("from", absolute(move.from))
+                            put("to", absolute(move.to))
+                            put("sha256", move.sha256)
+                        })
+                    }
+                })
+                put("unchanged", delta.unchanged)
             }
         }
 
