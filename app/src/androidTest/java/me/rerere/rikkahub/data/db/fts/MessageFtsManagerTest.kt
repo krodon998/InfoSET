@@ -543,6 +543,22 @@ class MessageFtsManagerTest {
         assertEquals(destinationBefore, repository.getConversationById(destination.id)?.messageNodes)
         assertEquals(source.id.toString(), repository.searchMessages("quartzkeep").single().conversationId)
         assertEquals(destination.id.toString(), repository.searchMessages("original").single().conversationId)
+
+        val finalizedMessagePurge = repository.purgeArchive(owner, source.id, "first", "message", targetId, store)
+        assertEquals(0, repository.finalizeArchivePurge(owner, finalizedMessagePurge, store))
+        assertTrue(repository.searchMessages("quartzmove").isEmpty())
+        assertTrue(runCatching {
+            repository.purgeArchive(owner, source.id, finalizedMessagePurge, "undo", null, store)
+        }.isFailure)
+
+        val finalWindows = repository.sourcePurgeWindows(owner, "fixture", null)
+        val finalizedSourcePurge = repository.purgeArchiveSource(owner, "fixture", null, finalWindows, store)
+        assertEquals(0, repository.finalizeArchiveSourcePurge(owner, finalizedSourcePurge, store))
+        assertTrue(repository.searchMessages("quartzkeep").isEmpty())
+        assertTrue(repository.searchMessages("original").isEmpty())
+        assertTrue(runCatching {
+            repository.purgeArchiveSource(owner, null, finalizedSourcePurge, finalWindows, store)
+        }.isFailure)
         assertRowidTableMatches()
     }
 
@@ -936,6 +952,15 @@ class MessageFtsManagerTest {
         assertEquals(0, repository.restoreSelectedWindows(assistantId, batchId, bin))
         assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
         assertEquals(archive.id.toString(), repository.searchMessages("quartzhistory").single().conversationId)
+
+        val finalBatch = java.util.UUID.randomUUID()
+        repository.prepareWindowRemoval(assistantId, listOf(archive.id), finalBatch, "UI")
+        repository.removeSelectedWindow(assistantId, archive.id, finalBatch, bin, "UI")
+        val finalized = repository.finalizeRemovedWindows(assistantId, finalBatch, bin)
+        assertEquals(1, finalized.first)
+        assertEquals(0, finalized.second)
+        assertTrue(repository.searchMessages("quartzhistory").isEmpty())
+        assertTrue(runCatching { repository.restoreSelectedWindows(assistantId, finalBatch, bin) }.isFailure)
     }
 
     @Test(timeout = 120_000)
