@@ -97,6 +97,16 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
                     put("provider", p.name)
                     put("enabled", p.enabled)
                     put("model", m.modelId)
+                    put("type", m.type.name)
+                    put("abilities", buildJsonArray {
+                        m.abilities.forEach { add(it.name) }
+                    })
+                    put("inputModalities", buildJsonArray {
+                        m.inputModalities.forEach { add(it.name) }
+                    })
+                    put("builtInTools", buildJsonArray {
+                        m.tools.forEach { add(it.name) }
+                    })
                     put("contextLength", m.contextLength)
                     put("maxOutputTokens", m.maxOutputTokens)
                 })
