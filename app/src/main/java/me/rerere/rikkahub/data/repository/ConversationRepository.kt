@@ -736,8 +736,7 @@ class ConversationRepository(
         for (url in urls.distinct()) {
             if (!hasFileReference(url)) orphaned += url
         }
-        filesManager.deleteChatFiles(orphaned.map(android.net.Uri::parse))
-        return orphaned.size
+        return filesManager.deleteChatFiles(orphaned.map(android.net.Uri::parse))
     }
 
     internal suspend fun finalizeArchivePurge(

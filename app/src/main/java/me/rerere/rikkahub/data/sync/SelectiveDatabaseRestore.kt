@@ -7,17 +7,19 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.db.fts.MESSAGE_FTS_PENDING_TABLE
 import java.io.File
 import me.rerere.rikkahub.data.db.migrations.migrateMessagesElement
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.repository.decodeMessageNodePayload
+import me.rerere.rikkahub.data.repository.encodeMessageNodePayload
 import me.rerere.rikkahub.data.vault.forOrdinaryExport
 import me.rerere.rikkahub.utils.JsonInstant
 
@@ -36,8 +38,13 @@ internal object SelectiveDatabaseRestore {
         open(context, working).use { db ->
             if (InfoSetBackupApp.CHAT.appId in selectedAppIds) {
                 rewriteExportColumn(db, "message_node", "messages") { raw ->
-                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(raw)
-                    JsonInstant.encodeToString(messages.map { it.forOrdinaryExport() })
+                    val payload = decodeMessageNodePayload(raw)
+                    val messages = payload.messages.map { it.forOrdinaryExport() }
+                    if (JsonInstant.parseToJsonElement(raw) is JsonArray) {
+                        JsonInstant.encodeToString(messages)
+                    } else {
+                        encodeMessageNodePayload(messages, payload.reactions)
+                    }
                 }
                 rewriteExportColumn(db, "ConversationEntity", "nodes", "nodes <> '[]'") { raw ->
                     val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->

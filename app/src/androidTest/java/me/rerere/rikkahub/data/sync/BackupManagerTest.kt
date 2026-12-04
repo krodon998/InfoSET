@@ -47,6 +47,9 @@ import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.MessageReaction
+import me.rerere.rikkahub.data.repository.decodeMessageNodePayload
+import me.rerere.rikkahub.data.repository.encodeMessageNodePayload
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
@@ -63,6 +66,7 @@ import me.rerere.rikkahub.web.dto.toDto
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -443,7 +447,10 @@ class BackupManagerTest {
             UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
         ), translation = secret)
         val legacy = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
-        val node = MessageNode(messages = listOf(mixed, legacy), selectIndex = 1)
+        val reaction = MessageReaction(
+            messageId = mixed.id, actorId = "fixture", actorLabel = "Fixture", emoji = "👍",
+        )
+        val node = MessageNode(messages = listOf(mixed, legacy), selectIndex = 1, reactions = listOf(reaction))
         val conversation = Conversation(assistantId = Uuid.random(), title = "Fixture", messageNodes = listOf(node))
         val markdown = writeMarkdownExport(context, conversation, node.messages, ExportOptions(includeReasoning = true))
         assertTrue(markdown.readText().contains(publicWord))
@@ -454,7 +461,7 @@ class BackupManagerTest {
         assertFalse(dto.contains(secret))
         assertFalse(dto.contains(mailSecret))
 
-        val messages = JsonInstant.encodeToString(node.messages)
+        val messages = encodeMessageNodePayload(node.messages, node.reactions)
         val conversationId = conversation.id.toString()
         liveDatabase.conversationDao().insert(ConversationEntity(
             id = conversationId, assistantId = conversation.assistantId.toString(), title = "Fixture",
@@ -480,8 +487,9 @@ class BackupManagerTest {
                 val restored = exported.messageNodeDao().getNodesOfConversation(conversationId).single()
                 assertEquals(node.id.toString(), restored.id)
                 assertEquals(1, restored.selectIndex)
-                val exportedMessages = JsonInstant.decodeFromString<List<UIMessage>>(restored.messages)
-                assertEquals(node.messages.map { it.id }, exportedMessages.map { it.id })
+                val exportedPayload = decodeMessageNodePayload(restored.messages)
+                assertEquals(node.messages.map { it.id }, exportedPayload.messages.map { it.id })
+                assertEquals(node.reactions, exportedPayload.reactions)
                 assertTrue(restored.messages.contains(publicWord))
                 assertTrue(exported.conversationDao().getConversationById(conversationId)!!.nodes.contains(publicWord))
             }
