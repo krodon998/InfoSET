@@ -448,9 +448,12 @@ class ConversationRepository(
 
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
 
-    fun readerPages(window: String, offset: Int) = Pager(
+    fun readerPages(window: String, offset: Int, includeSearchTarget: Boolean = false) = Pager(
         PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false), initialKey = offset,
-    ) { messageNodeDAO.readerPages(window) }.flow.map { page ->
+    ) {
+        if (includeSearchTarget) messageNodeDAO.readerPages(window)
+        else messageNodeDAO.importedReaderPages(androidx.sqlite.db.SimpleSQLiteQuery(VISIBLE_WINDOW_SQL, arrayOf(window)))
+    }.flow.map { page ->
         page.map { row -> row.toMessageNode(false) }
     }
 
@@ -1494,6 +1497,21 @@ private fun UIMessagePart.archiveRestorationState(): String? =
     metadata?.get("archive_restoration_state")?.let { it as? JsonPrimitive }?.contentOrNull
 
 // Old rows are arrays, newer rows wrap the same array with node-level reactions.
+// Apply visibility before LIMIT/OFFSET so a window can begin with any number of hidden nodes.
+internal const val VISIBLE_WINDOW_SQL = """
+    WITH selected AS (
+        SELECT n.id, json_extract(n.messages,
+            CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
+        FROM message_node n WHERE n.conversation_id = ? AND n.select_index >= 0
+    )
+    SELECT n.* FROM selected s JOIN message_node n ON n.id = s.id
+    WHERE json_extract(s.msg, '$.role') <> 'tool'
+      AND NOT EXISTS (SELECT 1 FROM json_each(s.msg, '$.annotations') a
+          WHERE json_extract(a.value, '$.type') = 'message_lifecycle'
+            AND json_extract(a.value, '$.state') IN ('hidden', 'deleted'))
+    ORDER BY n.node_index, n.id
+"""
+
 internal const val IMPORTED_HISTORY_SQL = """
     WITH selected AS (
         SELECT n.id, json_extract(n.messages,

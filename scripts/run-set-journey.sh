@@ -16,6 +16,7 @@ case "$1" in
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
   context-recall) class=ChatTimelineJourneyTest; method=switchProviderRecallArchiveAndOpenOriginal ;;
+  history-management) class=ChatTimelineJourneyTest; method=readPagedWindowAndDeleteSelectedWindows ;;
   archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
   assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;

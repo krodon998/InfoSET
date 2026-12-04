@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
@@ -39,6 +40,8 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.MessageLifecycleState
+import me.rerere.ai.ui.withLifecycleState
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.ai.ui.UIMessageAnnotation
@@ -326,6 +329,96 @@ class ChatTimelineJourneyTest {
             }
         } finally {
             runBlocking { store.update { previous } }
+        }
+    }
+
+    @Test
+    fun readPagedWindowAndDeleteSelectedWindows() {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val repository = koin.get<ConversationRepository>()
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val prior = runBlocking { store.awaitLoaded() }
+        val assistant = Assistant(name = "窗口验收")
+        fun window(title: String, lines: List<UIMessage>) =
+            Conversation.ofId(Uuid.random(), assistantId = assistant.id).copy(title = title).updateCurrentMessages(lines)
+        val primary = window("保留窗口", listOf(UIMessage.assistant("保留记录")))
+        val hidden = (1..34).map { UIMessage.user("隐藏记录 $it").withLifecycleState(MessageLifecycleState.HIDDEN) }
+        val longText = "跨页长文本。" + "同一条消息里的正文会自然换行。".repeat(18)
+        val visible = (0..49).map { index -> when {
+            index == 40 -> UIMessage.user(longText)
+            index % 2 == 0 -> UIMessage.user("用户第 ${index} 条")
+            else -> UIMessage.assistant("助手第 ${index} 条")
+        } }
+        val old = window("测试旧窗口", hidden + visible)
+        val extra = window("另一个测试窗口", listOf(UIMessage.user("待删除")))
+        val back = hasContentDescription(ctx.getString(R.string.back))
+        val listButton = hasContentDescription("所有窗口")
+        fun click(matcher: SemanticsMatcher) {
+            awaitNode(matcher)
+            compose.onNode(matcher).performClick()
+        }
+        try {
+            runBlocking {
+                store.update { it.copy(assistants = it.assistants + assistant, assistantId = assistant.id) }
+                repository.insertConversation(old)
+                repository.insertConversation(extra)
+            }
+            withPrimaryChat(primary) {
+                click(listButton)
+                click(hasText(old.title))
+                fun bubble(message: UIMessage) = hasTestTag("chat.bubble") and
+                    hasAnyAncestor(hasTestTag("history.message.${message.id}"))
+                fun checkSides(user: UIMessage, reply: UIMessage) {
+                    awaitNode(bubble(reply))
+                    val right = compose.onNode(bubble(user)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    val left = compose.onNode(bubble(reply)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertTrue("用户气泡靠右，助手气泡靠左", right.right > left.right && right.left > left.left)
+                }
+                checkSides(visible[0], visible[1])
+                compose.captureJourneyFrame("history-first-page.png")
+                val reader = compose.onNode(hasTestTag("history.reader"))
+                reader.performScrollToNode(bubble(visible[40]))
+                compose.onNode(hasText(longText)).assertIsDisplayed()
+                compose.captureJourneyFrame("history-long-message.png")
+                reader.performScrollToNode(bubble(visible[44]))
+                reader.performScrollToNode(bubble(visible[45]))
+                checkSides(visible[44], visible[45])
+                compose.captureJourneyFrame("history-next-page.png")
+                click(back)
+                awaitNode(hasText(old.title))
+                compose.onNode(hasText(old.title)).performTouchInput { longClick() }
+                click(hasText(extra.title))
+                awaitNode(hasText("已选 2"))
+                click(hasText("全选"))
+                awaitNode(hasText("已选 3"))
+                click(hasText(primary.title))
+                val remove = hasText(ctx.getString(R.string.history_page_delete_window))
+                click(remove)
+                click(hasText("取消"))
+                awaitNode(hasText("已选 2"))
+                click(remove)
+                click(hasText("删除"))
+                compose.waitUntil(20_000) { compose.onAllNodes(hasText(old.title)).fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodes(hasText(extra.title)).fetchSemanticsNodes().isEmpty() }
+                click(back)
+                click(listButton)
+                awaitNode(hasText(primary.title))
+                compose.onNode(hasText(old.title)).assertDoesNotExist()
+                compose.onNode(hasText(extra.title)).assertDoesNotExist()
+                compose.captureJourneyFrame("history-after-delete.png")
+                click(hasText(primary.title))
+                awaitNode(hasText("保留记录"))
+                runBlocking {
+                    assertEquals(null, repository.getConversationById(old.id))
+                    assertEquals(null, repository.getConversationById(extra.id))
+                }
+            }
+        } finally {
+            runBlocking {
+                listOf(old.id, extra.id).forEach { koin.get<ChatService>().deleteConversation(it) }
+                store.update { prior }
+            }
         }
     }
 

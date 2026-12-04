@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.filter
+import kotlinx.coroutines.flow.map
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
@@ -80,9 +82,10 @@ private fun ReaderBar(title: String, actions: @Composable () -> Unit = {}) {
 fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     val repository = koinInject<ConversationRepository>()
     val nav = LocalNavController.current
-    val windows by remember(assistantId) {
+    val loadedWindows by remember(assistantId) {
         repository.getConversationsOfAssistant(Uuid.parse(assistantId))
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val windows = loadedWindows.orEmpty()
     var selected by rememberSaveable(assistantId) { mutableStateOf(arrayListOf<String>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val selecting = selected.isNotEmpty()
@@ -111,7 +114,9 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
             Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (windows.isEmpty()) item { Text("暂无聊天窗口") }
+            if (loadedWindows == null) item {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (windows.isEmpty()) item { Text("暂无聊天窗口", modifier = Modifier.padding(12.dp)) }
             items(windows, key = { it.id.toString() }) { window ->
                 val id = window.id.toString()
                 val title = window.title.ifBlank { "未命名窗口" }
@@ -157,7 +162,16 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Scaffold
         }
-        val rows = remember(route, start) { repository.readerPages(route.conversationId, start) }.collectAsLazyPagingItems()
+        val rows = remember(route, start) {
+            repository.readerPages(route.conversationId, start, includeSearchTarget = route.nodeId != null).map { page ->
+                page.filter { node ->
+                    val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
+                    val message = target ?: node.messages.getOrNull(node.selectIndex)
+                    message != null && !message.isPermanentlyDeleted && message.role != MessageRole.TOOL &&
+                        (target != null || !message.isHiddenFromTimeline)
+                }
+            }
+        }.collectAsLazyPagingItems()
         val state = rememberLazyListState()
         var anchored by rememberSaveable(route.conversationId, route.nodeId) { mutableStateOf(false) }
         LaunchedEffect(rows.itemSnapshotList, route.nodeId) {
@@ -169,18 +183,24 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = state) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).testTag("history.reader"),
+            state = state, contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
             if (rows.loadState.refresh is LoadState.Loading && rows.itemCount == 0) item {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
             if (rows.loadState.refresh is LoadState.Error) item { TextButton(onClick = rows::retry) { Text("重新加载") } }
-            if (rows.loadState.refresh is LoadState.NotLoading && rows.itemCount == 0) item { Text("暂无消息") }
+            if (rows.loadState.refresh is LoadState.NotLoading && rows.loadState.append.endOfPaginationReached && rows.itemCount == 0) item { Text("暂无消息") }
             items(rows.itemCount, key = rows.itemKey { it.id.toString() }) { index ->
                 val node = rows[index]
                 if (node != null) {
                     val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
                     HistoryMessage(target ?: node.currentMessage, focused = target != null, partId = route.partId)
                 }
+            }
+            if (rows.loadState.append is LoadState.Error) item {
+                TextButton(onClick = rows::retry) { Text("重新加载后续消息") }
             }
         }
     }
@@ -204,7 +224,7 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
             color = fill.copy(alpha = settings.displaySetting.bubbleOpacity),
             modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * .84f).dp),
         ) {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 message.parts.forEachIndexed { index, part ->
                     val content = when (part) {
                         is UIMessagePart.Text -> part.text
@@ -220,7 +240,8 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                     if (part is UIMessagePart.Text) MarkdownBlock(content, style = MaterialTheme.typography.bodyMedium.copy(color = color))
                     else Text(content, color = color)
                 }
-                Text(raw.archiveProvenance("").displayTime(), style = MaterialTheme.typography.labelSmall,
+                Text(raw.archiveProvenance("").displayTime(), modifier = Modifier.align(Alignment.End),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f))
             }
         }

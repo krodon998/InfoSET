@@ -304,7 +304,7 @@ internal fun ConversationItem(
 ) {
     val software = LocalSoftwareSurface.current
     val palette = Infoset.palette
-    val shape = if (software) MaterialTheme.shapes.small else RoundedCornerShape(25)
+    val shape = if (software) RoundedCornerShape(16.dp) else RoundedCornerShape(25)
     val branch = conversation.config?.forkOrigin != null
     val displayTitle = if (branch && (
             conversation.title.isBlank() || conversation.title.matches(Regex("""^\(\d+\)$"""))
@@ -352,7 +352,7 @@ internal fun ConversationItem(
                             .trim(),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = if (software) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     )
                 }
             },
@@ -362,7 +362,10 @@ internal fun ConversationItem(
                         if (branch) R.string.history_page_branch_window
                         else R.string.history_page_independent_window,
                         conversation.createAt.toLocalDateTime(),
-                    )
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             },
             trailingContent = {
