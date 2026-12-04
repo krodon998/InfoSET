@@ -15,6 +15,8 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.model.Conversation
@@ -186,7 +188,9 @@ private fun conversationReadTool(
                     messages.drop(offset).take(limit).forEachIndexed { index, message ->
                         add(buildJsonObject {
                             put("position", offset + index)
+                            put("message_id", message.id.toString())
                             put("role", message.role.name)
+                            put("hidden", message.isHiddenFromTimeline)
                             put("message_time", message.sourceClock().evidence())
                             message.sourceClock().day()?.let { put("date", it.toString()) }
                             put("text", message.toText().take(READ_MESSAGE_LENGTH))
@@ -200,7 +204,9 @@ private fun conversationReadTool(
 
 /** 当前分支上用户和助手的消息，位置编号以这个列表为准 */
 internal fun Conversation.dialogueMessages(): List<UIMessage> =
-    currentMessages.filter { it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT }
+    currentMessages.filter {
+        (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT) && !it.isPermanentlyDeleted
+    }
 
 internal fun branchJoinTool(repo: ConversationRepository, assistantId: Uuid, current: Uuid) = Tool(
     name = "infoset_join_branch",
