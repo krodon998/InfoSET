@@ -1,8 +1,5 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
@@ -309,8 +306,6 @@ private fun ChatListNormal(
             }
         }
 
-        val river = LocalSoftwareSurface.current
-        val riverColor = MaterialTheme.colorScheme.outlineVariant
         val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
@@ -324,17 +319,45 @@ private fun ChatListNormal(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("chat.timeline")
-                    .then(if (river) Modifier.drawBehind {
-                        val x = 8.dp.toPx()
-                        drawLine(riverColor, Offset(x, 0f), Offset(x, size.height), .75.dp.toPx())
-                    } else Modifier)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
             if (archive != null) {
                 val count = archive.itemCount
                 items(count, key = { index -> "archive-" + archive.peek(count - index - 1)?.id }) { index ->
-                    archive[count - index - 1]?.let { HistoryMessage(it.currentMessage) }
+                    val archiveIndex = count - index - 1
+                    archive[archiveIndex]?.let { node ->
+                        val current = node.currentMessage
+                        val previousTime = if (index == 0) null
+                            else archive.peek(archiveIndex + 1)?.currentMessage?.createdAt
+                        if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                            Text(
+                                text = formatChatTimelineTime(current),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                            )
+                        }
+                        ChatMessage(
+                            node = node,
+                            model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                            assistant = assistant,
+                            loading = false,
+                            lastMessage = false,
+                            readOnly = true,
+                            onFork = {},
+                            onRegenerate = {},
+                            onEdit = {},
+                            onShare = {},
+                            onDelete = {},
+                            onReply = { _, _ -> },
+                            onOpenReplyReference = {},
+                            onUpdate = {},
+                        )
+                    }
                 }
             }
             itemsIndexed(
@@ -356,6 +379,11 @@ private fun ChatListNormal(
                         .asReversed()
                         .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
                         ?.currentMessage?.createdAt
+                        ?: if (index == 0 && archive != null && archive.itemCount > 0) {
+                            archive.peek(0)?.currentMessage?.createdAt
+                        } else {
+                            null
+                        }
                     if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                         Text(
                             text = formatChatTimelineTime(current),
