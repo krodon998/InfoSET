@@ -175,6 +175,9 @@ fun MomentDetailPage(
                         MomentTaskCard(postId, member.ref, onOpenTask)
                     }
                 }
+                if (open != null) {
+                    MomentObjectReferenceMembers(open.objects)
+                }
                 val files = LocalMomentFiles.current
                 if (open != null && files != null) {
                     open.objects.filter { it.kind == "VIDEO" }.forEach { member ->

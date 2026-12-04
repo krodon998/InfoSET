@@ -99,6 +99,7 @@ fun SoftwareHomePage(
     }
     val files = LocalMomentFiles.current
     val taskId by vm.taskId.collectAsStateWithLifecycle()
+    val objectRefs by vm.objectRefs.collectAsStateWithLifecycle()
     val photo by vm.photo.collectAsStateWithLifecycle()
     val video by vm.video.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
@@ -180,20 +181,25 @@ fun SoftwareHomePage(
                 publishing = vm.publishing || vm.importingVideo,
                 failed = vm.publishFailed,
                 onPublish = { vm.publish(authorLabel, files) },
-                hasPhoto = photo != null || video != null || taskId != null,
+                hasPhoto = photo != null || video != null || taskId != null || objectRefs.isNotEmpty(),
                 archive = {
                     if (momentsOnly) MomentArchive(vm)
                 },
                 sharedState = { if (momentsOnly) MomentSharedStateSummary(authorLabel) },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
+                    MomentObjectReferencePicker(
+                        selected = objectRefs,
+                        enabled = !vm.publishing && !vm.importingVideo,
+                        toggle = vm::toggleObjectRef,
+                    )
                     if (files != null) {
                         MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
                         if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)
                     }
                 },
                 editorTools = {
-                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
+                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
                     MomentDraftBox(
                         vm = vm,
                         authorLabel = authorLabel,
@@ -211,7 +217,7 @@ fun SoftwareHomePage(
                     )
                 },
                 scheduleAction = {
-                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
+                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
                     MomentScheduleCurrentAction(
                         vm = vm,
                         authorLabel = authorLabel,
