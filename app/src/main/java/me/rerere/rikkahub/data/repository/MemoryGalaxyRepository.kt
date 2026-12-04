@@ -6,6 +6,8 @@ import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import java.util.UUID
 
 @kotlinx.serialization.Serializable
@@ -20,6 +22,28 @@ data class MemoryGalaxy(
     val updatedAt: Long,
     val atomIds: Set<String>,
 )
+
+data class MemoryStarGroups(
+    val galaxies: List<MemoryGalaxy>,
+    val members: Map<String, List<MemoryAtom>>,
+    val unassigned: List<MemoryAtom>,
+)
+
+/** Canonical membership and visual order for both the star map and its tool. */
+fun projectMemoryStars(
+    atoms: List<MemoryAtom>, galaxies: List<MemoryGalaxy>, focus: String? = null,
+): MemoryStarGroups {
+    val visible = atoms.filter { it.state != MemoryAtomState.TOMBSTONED }
+        .sortedWith(compareBy({ it.occurredAt ?: it.importedAt ?: it.createdAt }, { it.id }))
+    val byId = visible.associateBy { it.id }
+    val sorted = galaxies.filter { focus == null || it.id == focus }.sortedWith(compareBy({ it.createdAt }, { it.id }))
+    val indexed = visible.mapIndexed { index, atom -> atom.id to index }.toMap()
+    val members = sorted.associate { galaxy ->
+        galaxy.id to galaxy.atomIds.mapNotNull(byId::get).sortedBy { indexed.getValue(it.id) }
+    }
+    val assigned = sorted.flatMapTo(hashSetOf()) { it.atomIds }
+    return MemoryStarGroups(sorted, members, if (focus == null) visible.filter { it.id !in assigned } else emptyList())
+}
 
 class MemoryGalaxyRepository(
     private val dao: MemoryGalaxyDAO,

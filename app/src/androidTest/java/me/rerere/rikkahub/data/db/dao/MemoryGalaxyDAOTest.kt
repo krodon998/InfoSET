@@ -66,6 +66,10 @@ class MemoryGalaxyDAOTest {
             dir.deleteRecursively()
         }
         var rows = galaxies.observe("memory-a").first().associateBy { it.id }
+        val projection = me.rerere.rikkahub.data.repository.projectMemoryStars(atoms.getAtoms("memory-a"), rows.values.toList())
+        assertEquals(listOf(atom.id), projection.members[first.id]?.map { it.id })
+        assertEquals(listOf(atom.id), projection.members[second.id]?.map { it.id })
+        assertTrue(projection.unassigned.none { it.id == atom.id })
         assertEquals(setOf(atom.id), rows.getValue(first.id).atomIds)
         assertEquals(setOf(atom.id), rows.getValue(second.id).atomIds)
 

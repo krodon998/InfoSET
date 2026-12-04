@@ -133,6 +133,7 @@ class ChatToolFactory(
                 add(recallSettingsTool(assistant.id, settingsStore, daddyHome))
                 add(memorySegmentTool(assistant.memoryId, segments, daddyHome))
                 add(graphEdgeTool(assistant, atomicMemoryRepository, settingsStore, daddyHome, File(context.noBackupFilesDir, "graph-edge-revisions")))
+                add(graphProjectionTool(assistant.memoryId, atomicMemoryRepository, memoryGalaxyRepository, daddyHome))
                 add(galaxyTransferTool(assistant, galaxyTransfers, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomProvenanceTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome))
@@ -243,6 +244,8 @@ class ChatToolFactory(
             add(modelRoutingTool(assistant.id, settingsStore, daddyHome, File(context.noBackupFilesDir, "routing-revisions")))
             add(domainTransferTool(assistant, conversationId, conversationRepository, File(context.filesDir, FileFolders.UPLOAD),
                 domainSnapshots, filesManager, daddyHome))
+            add(configurationTransferTool(assistant, conversationId, conversationRepository, File(context.filesDir, FileFolders.UPLOAD),
+                filesManager, daddyHome, toList()))
             add(domainSnapshotTool(assistant.id, domainSnapshots, daddyHome))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))

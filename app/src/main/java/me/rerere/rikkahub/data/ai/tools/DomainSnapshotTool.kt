@@ -13,17 +13,18 @@ import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 
 internal fun domainSnapshotTool(actor: Uuid, snapshots: DomainSnapshots, home: DaddyHomeRepository) = Tool(
     name = "domain_snapshot",
-    description = "给聊天、信箱、此刻、记忆、工作区等单个应用创建快照、检查或恢复。Use create with appId; inspect or restore with snapshotId returned by list. Restore replaces the selected app's data at next app launch and first snapshots its current state. Receipts contain no business content.",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("restore", "create") },
+    description = "给聊天、信箱、此刻、记忆、工作区等单个应用创建快照、检查或恢复。Use create with appId; inspect or restore with snapshotId returned by list. Use archive with id and sha256 to remove a saved snapshot from the list, archived to inspect removed items, and unarchive to recover one. Restore replaces the selected app's data at next app launch and first snapshots its current state. Receipts contain no business content.",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("restore", "create", "archive", "unarchive") },
     parameters = { InputSchema.Obj(buildJsonObject {
         put("action", buildJsonObject {
             put("type", "string")
-            put("enum", JsonArray(listOf("list", "create", "inspect", "restore").map(::JsonPrimitive)))
+            put("enum", JsonArray(listOf("list", "create", "inspect", "restore", "archived", "archive", "unarchive").map(::JsonPrimitive)))
         })
         put("appId", buildJsonObject {
             put("type", "string")
             put("enum", JsonArray(InfoSetBackupApp.allIds.map(::JsonPrimitive)))
         })
+        put("sha256", buildJsonObject { put("type", "string") })
         put("snapshotId", buildJsonObject { put("type", "string") })
     }, listOf("action")) },
     execute = { raw ->
@@ -33,6 +34,13 @@ internal fun domainSnapshotTool(actor: Uuid, snapshots: DomainSnapshots, home: D
         home.requireCapability(DaddyCapability.DOMAIN_SNAPSHOT)
         val result = when (action) {
             "list" -> JsonArray(snapshots.list(actor).map { Json.encodeToJsonElement(DomainSnapshot.serializer(), it) })
+            "archived" -> JsonArray(snapshots.archived(actor).map { Json.encodeToJsonElement(DomainSnapshot.serializer(), it) })
+            "archive", "unarchive" -> {
+                val entry = snapshots.moveToArchive(actor, args.getValue("snapshotId").jsonPrimitive.content,
+                    args.getValue("sha256").jsonPrimitive.content, restore = action == "unarchive")
+                home.recordAudit(action, DaddyCapability.DOMAIN_SNAPSHOT, actor.toString(), entry.id, "SUCCEEDED", executionSource = "CHAT_TOOL")
+                Json.encodeToJsonElement(DomainSnapshot.serializer(), entry)
+            }
             "inspect" -> Json.encodeToJsonElement(DomainSnapshot.serializer(), snapshots.inspect(actor, args.getValue("snapshotId").jsonPrimitive.content))
             "create" -> {
                 val snapshot = snapshots.create(actor, args.getValue("appId").jsonPrimitive.content)

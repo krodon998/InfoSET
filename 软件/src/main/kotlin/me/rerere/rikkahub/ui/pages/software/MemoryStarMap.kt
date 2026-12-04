@@ -108,11 +108,11 @@ internal fun MemoryStarMap(
             galaxyRepository.observe(memoryId)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
         var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
-        val orderedGalaxies = remember(libraryGalaxies) {
-            libraryGalaxies.sortedWith(compareBy({ it.createdAt }, { it.id }))
+        val focused = libraryGalaxies.firstOrNull { it.id == focusedId }
+        val groups = remember(atoms, libraryGalaxies, focused) {
+            me.rerere.rikkahub.data.repository.projectMemoryStars(atoms, libraryGalaxies, focused?.id)
         }
-        val focused = orderedGalaxies.firstOrNull { it.id == focusedId }
-        val galaxies = focused?.let { listOf(it) } ?: orderedGalaxies
+        val galaxies = groups.galaxies
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -127,18 +127,14 @@ internal fun MemoryStarMap(
         val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
 
-        val projected = remember(atoms, galaxies, focused, widthPx, heightPx, yaw, pitch, zoom) {
+        val projected = remember(groups, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
             } else {
-                val atomsById = atoms.associateBy { it.id }
-                val assignedIds = galaxies.flatMapTo(hashSetOf()) { it.atomIds }
-                val freeAtoms = if (focused == null) atoms.filter { it.id !in assignedIds } else emptyList()
+                val freeAtoms = groups.unassigned
                 buildList {
                     galaxies.forEachIndexed { galaxyIndex, galaxy ->
-                        val members = galaxy.atomIds
-                            .mapNotNull(atomsById::get)
-                            .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
+                        val members = groups.members.getValue(galaxy.id)
                         if (members.isEmpty()) return@forEachIndexed
 
                         val firstTime = memoryVisualTime(members.first())
@@ -168,9 +164,7 @@ internal fun MemoryStarMap(
                         }
                     }
 
-                    freeAtoms
-                        .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
-                        .forEachIndexed { index, atom ->
+                    freeAtoms.forEachIndexed { index, atom ->
                             add(
                                 projectUnassignedAtom(
                                     atom = atom,

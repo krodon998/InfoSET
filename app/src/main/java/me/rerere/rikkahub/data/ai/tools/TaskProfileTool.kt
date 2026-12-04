@@ -17,25 +17,33 @@ internal fun taskProfileTool(
     settingsStore: SettingsStore, home: DaddyHomeRepository,
 ) = Tool(
     name = "task_runtime_profile",
-    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set or restore this chat task's overrides. costBudgetMicros is a task-wide estimate in millionths of USD using configured model prices. The next provider step is capped or stopped if unaffordable or unpriced. Limits are applied on the next provider step. Read returns the model pool, status and recorded profile changes. For completed tasks in this conversation supply taskId with read. Settings defaults are preserved.",
+    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set, export, import or restore this chat task's overrides. costBudgetMicros is a task-wide estimate in millionths of USD using configured model prices. The next provider step is capped or stopped if unaffordable or unpriced. Limits are applied on the next provider step. Read returns the model pool, status and recorded profile changes. For completed tasks in this conversation supply taskId with read. Settings defaults are preserved.",
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (key in listOf("action", "taskId", "profile", "reasoning", "model"))
                 put(key, buildJsonObject { put("type", "string") })
             for (key in listOf("contextTokens", "outputTokens", "recallTokens", "toolTokens", "costBudgetMicros"))
                 put(key, buildJsonObject { put("type", "integer") })
+            put("document", buildJsonObject { put("type", buildJsonArray { add("object"); add("null") }) })
         }, listOf("action"))
     },
     execute = { raw ->
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         val args = raw.jsonObject
         val action = args.getValue("action").jsonPrimitive.content
-        require(action in setOf("read", "set", "restore"))
+        val reading = action in setOf("read", "export")
+        require(reading || action in setOf("set", "restore", "import"))
         val id = args["taskId"]?.jsonPrimitive?.content ?: currentId
-        require(action == "read" || id == currentId)
+        require(reading || id == currentId)
         val task = runtime.state.value.tasks.first { it.taskId == id && it.conversationId == conversationId }
-        val updated = if (action == "read") task else {
-            val next = if (action == "restore") null else {
+        val updated = if (reading) task else {
+            val next = if (action == "restore") null else if (action == "import") {
+                args.getValue("document").takeUnless { it == JsonNull }?.let {
+                    Json.decodeFromJsonElement(TaskRequestProfile.serializer(), it).also { profile ->
+                        TaskRequestProfile.preset(profile.name)
+                    }
+                }
+            } else {
                 val base = args["profile"]?.let { TaskRequestProfile.preset(it.jsonPrimitive.content) }
                     ?: task.profileChanges.lastOrNull()?.profile ?: TaskRequestProfile.preset("custom")
                 base.copy(
@@ -56,6 +64,10 @@ internal fun taskProfileTool(
         val active = runtime.effectiveRequestProfile(updated)
         val detail = runtime.taskDetail(id)
         listOf(UIMessagePart.Text(buildJsonObject {
+            if (action == "export") {
+                val recorded = task.profileChanges.lastOrNull()?.profile
+                put("document", recorded?.let { Json.encodeToJsonElement(TaskRequestProfile.serializer(), it) } ?: JsonNull)
+            }
             put("estimatedCostMicros", detail?.estimatedCostMicros)
             put("currency", "USD")
             put("actualSteps", buildJsonArray { detail?.attempts?.forEach { attempt -> add(buildJsonObject {

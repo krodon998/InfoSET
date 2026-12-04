@@ -23,6 +23,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
+import me.rerere.rikkahub.data.datastore.withOrderedPool
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -343,7 +345,14 @@ class ChatTimelineJourneyTest {
         val repository = koin.get<ConversationRepository>()
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val prior = runBlocking { store.awaitLoaded() }
-        val assistant = Assistant(name = "窗口验收")
+        val model = WindowPromptFixture()
+        val assistant = Assistant(name = "窗口验收", chatModelId = model.model.id, streamOutput = false)
+        val modelRef = me.rerere.rikkahub.data.datastore.ModelCandidateRef(model.provider.id, model.model.id)
+        val homeForPrompt = koin.get<DaddyHomeRepository>()
+        val temporaryGrants = runBlocking {
+            listOf(DaddyCapability.TOOL_EXECUTE, DaddyCapability.ARCHIVE_READ, DaddyCapability.SETTINGS_WRITE)
+                .filterNot { homeForPrompt.hasCapability(it) }
+        }
         fun window(title: String, lines: List<UIMessage>) =
             Conversation.ofId(Uuid.random(), assistantId = assistant.id).copy(title = title).updateCurrentMessages(lines)
         val primary = window("保留窗口", listOf(UIMessage.assistant("保留记录")))
@@ -374,12 +383,27 @@ class ChatTimelineJourneyTest {
         }
         try {
             runBlocking {
-                store.update { it.copy(assistants = it.assistants + assistant, assistantId = assistant.id) }
+                temporaryGrants.forEach { homeForPrompt.grant(it) }
+                store.update { it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
+                    chatModelId = model.model.id, providers = listOf(model.provider)).withOrderedPool(
+                        me.rerere.rikkahub.data.datastore.ModelOperation.CHAT, listOf(modelRef), listOf(modelRef)) }
                 repository.insertConversation(old)
                 repository.insertConversation(extra)
             }
             withPrimaryChat(primary) {
+                val input = hasTestTag("chat_input")
+                awaitNode(input)
+                compose.onNode(input).performTextInput(model.prompt)
+                compose.onNode(hasTestTag("chat_send_button")).performTouchInput { click() }
+                compose.waitUntil(60_000) {
+                    model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
+                    compose.onAllNodes(hasText(model.finalText)).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(0, projectedWork())
                 click(listButton)
+                compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
+                click(hasText("恢复到时间线"))
+                compose.waitUntil(10_000) { projectedWork() == 1 }
                 click(hasText(old.title))
                 fun bubble(message: UIMessage) = hasTestTag("chat.bubble") and
                     hasAnyAncestor(hasTestTag("history.message.${message.id}"))
@@ -471,6 +495,8 @@ class ChatTimelineJourneyTest {
             }
         } finally {
             runBlocking {
+                model.close()
+                temporaryGrants.forEach { homeForPrompt.revoke(it) }
                 listOf(old.id, extra.id).forEach { koin.get<ChatService>().deleteConversation(it) }
                 store.update { prior }
             }

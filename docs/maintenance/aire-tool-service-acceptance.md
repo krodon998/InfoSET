@@ -85,9 +85,9 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | MemoryAtom | 搜索、来源、历史修订 | 写入、拆分 | 标签、发生时间、休眠、来源、原文解绑、项目与窗口召回范围 | 删除；永久清除待验 | 发生时间与原文来源 | 拆分、合并、按版本批量修订 | 选择性 JSON、重复导入核对来源与版本 | 选择性 JSON 附件或应用快照 | 修订、拆分、合并、批量编辑和导入 | memory_atom_find、memory_atom_read、memory_atom_write、memory_atom_revision、memory_atom_split、memory_atom_merge、memory_atom_batch、memory_atom_exchange、memory_atom_provenance | 管理记忆 |
 | MemorySegment | 搜索、原子来源、原文引用 | 新建、模型生成 | 编辑、指定模型重生成、改来源、拆并 | 段落删除 | 来源与修订可追溯 | 拆并 | 记忆快照（memory_file） | 记忆快照（memory_file） | 操作回执 | memory_segment、memory_regenerate_segment | 管理记忆 |
 | Recall | 主动召回、候选及分数 | 执行召回 | 策略、权重、阈值、预算 | 独立轨迹删除待验 | 部分时间筛选 | 批量策略迁移待验 | 召回参数 JSON | 轨迹随记忆快照 | 按当前修订撤销 | memory_recall、memory_recall_settings、memory_vector_recall | 忆脉、管理记忆 |
-| Graph | 星系、原子关系与归属 | 创建星系与关系 | 名称、原子关系、成员归属、连线权重及置顶 | 删除星系或关联 | 原子来源证据 | 已有成员可拆分、合并并按回执撤销；可预览按主题重聚类并撤销 | 记忆快照 | 记忆快照 | 应用快照 | memory_galaxy_manage、memory_galaxy_assign、memory_graph_edge、memory_galaxy_transfer、memory_atom_write | 首页星图 |
-| Context Slot | 插槽配置、已记录请求的选择与丢弃原因 | 新建、预设 | 开关、顺序、范围、激活、预算 | 自定义插槽 | 配置版本 | 切换预设、选择多条自定义插槽 | 选中插槽配置 | 选中插槽配置 | 配置历史 | infoset_context_workbench | 上下文设置 |
-| Runtime Profile | 本任务配置、候选池、尝试记录 | 任务覆盖 | 上下文、输出、召回、工具预算、模型、推理及按配置单价估算的任务费用上限 | 恢复继承 | 按任务回看 | 单任务 | 配置交换待验 | 配置交换待验 | 恢复原配置 | task_runtime_profile | 叙说；默认值在设置 |
+| Graph | 星系、原子关系与归属 | 创建星系与关系 | 名称、原子关系、成员归属、连线权重及置顶 | 删除星系或关联 | 与首页共用同一计算函数重建节点、成员、关联与时间顺序，可按节点查看来源 | 已有成员可拆分、合并并按回执撤销；可预览按主题重聚类并撤销 | 记忆快照 | 记忆快照 | 应用快照 | memory_galaxy_manage、memory_galaxy_assign、memory_graph_edge、memory_galaxy_transfer、memory_graph_projection、memory_atom_write | 首页星图 |
+| Context Slot | 插槽配置、已记录请求的选择与丢弃原因 | 新建、预设 | 开关、顺序、范围、激活、预算 | 自定义插槽 | 配置版本 | 切换预设、选择多条自定义插槽 | 选中插槽配置 | 选中插槽配置 | 配置历史 | infoset_context_workbench、configuration_transfer | 上下文设置 |
+| Runtime Profile | 本任务配置、候选池、尝试记录 | 任务覆盖 | 上下文、输出、召回、工具预算、模型、推理及按配置单价估算的任务费用上限 | 恢复继承 | 按任务回看 | 单任务 | 任务配置 JSON 附件 | 任务配置 JSON 附件 | 恢复原配置 | task_runtime_profile、configuration_transfer | 叙说；默认值在设置 |
 | Model Routing | 候选模型、能力与优先级 | 建池 | 修改主模型和回退顺序 | 恢复继承 | 配置修订 | 整池排序 | 按任务类型导入候选池 | 导出候选池 | 按回执恢复 | model_routing、memory_stage_models | 模型路由设置 |
 | Project | 本窗口项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除本窗口映射 | 修订快照 | 多项目维护待验 | 按窗口导入映射 | 按窗口导出映射 | 按回执恢复 | project_context | 叙说 |
 | Workspace Files | 浏览、读取、搜索 | 写文件 | 编辑、Shell 整理 | 有权限的 Shell 操作 | 文件历史依赖工作区版本管理 | Shell 操作；整批快照待验 | Markdown、动态和信件 JSON | 工作区绑定快照；外部文件正文单独管理 | 跨文件回滚待验 | workspace_read_file、workspace_write_file、workspace_edit_file、workspace_shell、workspace_historical_import | 工作区 |
@@ -96,7 +96,7 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | Activity Journal | 指定日期范围 | 记录已完成活动 | 自主活动设置 | 历史账本删除待验 | 活动日期范围 | 应用快照 | 活动日志快照 | 活动日志快照 | 应用快照；设置修订待验 | activity_journal | 活动账本、自主活动设置 |
 | Habitat | 房间对象、维护事件 | 添加对象 | 移动、显示隐藏、关联、诊断 | 移除对象及链接 | 维护事件 | 应用快照 | 栖所快照 | 栖所快照 | 应用快照 | infoset_habitat_room、infoset_habitat_maintenance | 栖所、房间 |
 | Private Vault | 独立授权私密会话 | 私密追加 | 私密标题、分类 | 记录删除待验 | 单条授权 | 跨记录维护待验 | 在单条授权内关联及解除聊天来源 | 普通导出隔离正文 | 私域修订待验 | infoset_vault_read、infoset_vault_append、infoset_vault_organize、infoset_vault_sources | 受保护阅读页 |
-| Backup / Restore | 范围、清单、校验摘要 | 创建单应用快照 | 暂存待恢复数据 | 历史快照清理待验 | 创建时间和摘要 | 单应用整批 | 按快照恢复 | 单应用加密附件与本机快照 | 恢复前另存当前应用数据 | domain_snapshot、domain_transfer、infoset_backup_scope | 备份与恢复 |
+| Backup / Restore | 范围、清单、校验摘要 | 创建单应用快照 | 暂存待恢复数据 | 按摘要移入回收区，支持恢复 | 创建时间和摘要 | 单应用整批 | 按快照恢复 | 单应用加密附件与本机快照 | 恢复前另存当前应用数据 | domain_snapshot、domain_transfer、infoset_backup_scope | 备份与恢复 |
 
 打开的信件只可按收件人授权选择导出。旧信缺少可核实的寄件人映射时无法列在某个助手名下。B 包括将仍由界面单独处理的选择性导出接入共享服务。C 包括跨来源关系与供应商费用核对。E 包括跨项目批量变更集、部分领域的对象级导入导出与撤销。D、F、G 须按实际底层数据和适配器逐条验证。
 

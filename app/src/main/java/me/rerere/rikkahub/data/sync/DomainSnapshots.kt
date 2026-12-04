@@ -65,6 +65,35 @@ internal class DomainSnapshots(private val directory: File, private val manager:
         receipt
     }
 
+    suspend fun archived(actor: Uuid): List<DomainSnapshot> = withContext(Dispatchers.IO) {
+        File(root(actor), ".removed").listFiles().orEmpty().filter { it.isDirectory }
+            .map(::readReceipt).sortedByDescending { it.createdAt }
+    }
+
+    suspend fun moveToArchive(actor: Uuid, id: String, hash: String, restore: Boolean): DomainSnapshot =
+        withContext(Dispatchers.IO) {
+            restoreLock.withLock {
+                receiveLock.withLock {
+                    val key = UUID.fromString(id).toString()
+                    val root = root(actor)
+                    val removed = File(root, ".removed")
+                    val active = File(root, key)
+                    val trash = File(removed, key)
+                    val from = if (restore) trash else active
+                    val to = if (restore) active else trash
+                    val folder = if (from.exists()) from else to
+                    val receipt = readReceipt(folder)
+                    require(receipt.sha256 == hash && digest(File(folder, "backup")) == hash)
+                    if (from.exists()) {
+                        check(!to.exists())
+                        check(removed.isDirectory || removed.mkdirs())
+                        Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                    }
+                    receipt
+                }
+            }
+        }
+
     suspend fun exportFile(actor: Uuid, id: String): File {
         val receipt = inspect(actor, id)
         return File(File(root(actor), receipt.id), "backup")

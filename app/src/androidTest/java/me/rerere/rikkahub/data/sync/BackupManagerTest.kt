@@ -356,6 +356,12 @@ class BackupManagerTest {
         val received = snapshots.receive(target, exported, receipt.sha256)
         assertEquals(received, snapshots.receive(target, exported, receipt.sha256))
         assertEquals(listOf(received), snapshots.list(target))
+        assertTrue(runCatching { snapshots.moveToArchive(target, received.id, "stale", false) }.isFailure)
+        snapshots.moveToArchive(target, received.id, received.sha256, false)
+        assertTrue(snapshots.list(target).isEmpty())
+        assertEquals(listOf(received), snapshots.archived(target))
+        snapshots.moveToArchive(target, received.id, received.sha256, true)
+        assertEquals(received, snapshots.inspect(target, received.id))
         File(File(File(directory, "domain-receipts"), actor.toString()), "${receipt.id}/backup").appendBytes(byteArrayOf(1))
         assertTrue(runCatching { snapshots.inspect(actor, receipt.id) }.isFailure)
         val archive = manager.createBackup(
