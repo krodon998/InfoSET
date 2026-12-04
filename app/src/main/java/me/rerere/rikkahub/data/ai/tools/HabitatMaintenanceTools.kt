@@ -39,8 +39,10 @@ fun buildHabitatMaintenanceTools(
             )
         },
         execute = { args ->
+            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
-            when (obj["action"]?.jsonPrimitive?.contentOrNull) {
+            val action = obj["action"]?.jsonPrimitive?.contentOrNull
+            val output = when (action) {
                 "list" -> {
                     val rows = repository.observeIncidents().first()
                     listOf(UIMessagePart.Text(buildJsonObject {
@@ -62,7 +64,6 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "diagnose_pending" -> {
-                    check(home.hasCapability(DaddyCapability.TOOL_EXECUTE)) { "Tool execution capability is not granted" }
                     val result = repository.reconcileRestoredIncidents()
                     if (home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
                         runCatching {
@@ -82,7 +83,6 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "verify_resolved" -> {
-                    check(home.hasCapability(DaddyCapability.TOOL_EXECUTE)) { "Tool execution capability is not granted" }
                     val id = obj["incident_id"]?.jsonPrimitive?.contentOrNull?.trim()
                         ?.takeIf { it.isNotEmpty() } ?: error("incident_id is required")
                     val resolved = repository.verifyIncidentResolved(id)
@@ -110,6 +110,15 @@ fun buildHabitatMaintenanceTools(
                 }
                 else -> error("Unsupported maintenance action")
             }
+            if (action != "list") {
+                home.recordAudit(
+                    action = "HABITAT_MAINTENANCE_" + action.orEmpty().uppercase(),
+                    capability = DaddyCapability.TOOL_EXECUTE,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
+            }
+            output
         },
     )
 )
