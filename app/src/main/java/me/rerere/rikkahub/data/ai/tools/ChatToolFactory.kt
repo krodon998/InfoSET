@@ -239,6 +239,20 @@ class ChatToolFactory(
             addAll(buildRecoverySchedulerTools(assistant = assistant, repository = recoverySchedulerRepository))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
             val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, model, assistant.id, conversationId)
+            add(vaultMetadataSearchTool(
+                daddyHome,
+                vaultBrain,
+                context = {
+                    val conversation = checkNotNull(conversationRepository.getConversationById(conversationId))
+                    check(conversation.assistantId == assistant.id)
+                    conversation.currentMessages.takeLast(6).flatMap { message ->
+                        message.parts.filterIsInstance<UIMessagePart.Text>().map { part ->
+                            message.role.name + ": " + part.text.take(1500)
+                        }
+                    }.joinToString("\n").takeLast(6000).also { check(it.isNotBlank()) }
+                },
+                androidContext = context,
+            ))
             add(vaultSourcesTool(daddyHome, vaultBrain, me.rerere.rikkahub.data.vault.VaultSourceRelations(
                 File(context.noBackupFilesDir, "vault-source-links")), userRequest = {
                 conversationRepository.getConversationById(conversationId)?.takeIf { it.assistantId == assistant.id }
