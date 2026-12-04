@@ -211,6 +211,83 @@ fun buildActiveMemoryRecallTools(
                 )
             }
         }
+    ),
+    Tool(
+        name = "memory_recall_trace",
+        description = "Inspect or delete one recall trace belonging to this memory library. Inspect returns the stored trace and ranked candidates. Delete removes the trace and its candidates only; memory atoms and Conversation Archive stay unchanged.",
+        needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.contentOrNull == "delete" },
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("action", buildJsonObject {
+                        put("type", "string")
+                        put("enum", buildJsonArray {
+                            add(JsonPrimitive("inspect"))
+                            add(JsonPrimitive("delete"))
+                        })
+                    })
+                    put("trace_id", stringSchema("Stable trace_id returned by memory_recall."))
+                },
+                required = listOf("action", "trace_id"),
+            )
+        },
+        execute = { raw ->
+            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            home.requireCapability(DaddyCapability.MEMORY_READ)
+            val args = raw.jsonObject
+            val action = args.getValue("action").jsonPrimitive.content
+            val traceId = args.getValue("trace_id").jsonPrimitive.content
+            val trace = repository.trace(traceId)
+            require(trace == null || trace.memoryId == memoryId) { "Recall trace belongs to another memory library" }
+            val result = when (action) {
+                "inspect" -> buildJsonObject {
+                    put("found", trace != null)
+                    if (trace != null) {
+                        put("trace_id", trace.id)
+                        put("query", trace.query)
+                        put("created_at", trace.createdAt)
+                        put("conversation_id", trace.conversationId)
+                        put("destination", trace.destination)
+                        put("mode", trace.mode)
+                        put("token_budget", trace.tokenBudget)
+                        put("injected_tokens", trace.injectedTokens)
+                        put("feedback", trace.feedback)
+                        put("candidates", buildJsonArray {
+                            repository.candidates(traceId).forEach { candidate ->
+                                add(buildJsonObject {
+                                    put("atom_id", candidate.atomId)
+                                    put("rank", candidate.rank)
+                                    put("score", candidate.totalScore)
+                                    put("injected", candidate.injected)
+                                    candidate.filteredReason?.let { put("filtered_reason", it) }
+                                    put("token_cost", candidate.tokenCost)
+                                })
+                            }
+                        })
+                    }
+                }
+                "delete" -> {
+                    requireNotNull(trace) { "Recall trace not found" }
+                    val deleted = repository.deleteTrace(memoryId, traceId)
+                    if (deleted) {
+                        home.recordAudit(
+                            action = "memory_recall_trace_delete",
+                            capability = DaddyCapability.MEMORY_READ,
+                            sourceRef = memoryId,
+                            targetRef = traceId,
+                            result = "SUCCEEDED",
+                            executionSource = "CHAT_TOOL",
+                        )
+                    }
+                    buildJsonObject {
+                        put("trace_id", traceId)
+                        put("deleted", deleted)
+                    }
+                }
+                else -> error("Unsupported recall trace action")
+            }
+            listOf(UIMessagePart.Text(result.toString()))
+        },
     )
 )
 
