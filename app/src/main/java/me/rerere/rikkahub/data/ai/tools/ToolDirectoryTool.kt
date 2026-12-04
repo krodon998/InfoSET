@@ -57,11 +57,11 @@ internal fun rankToolDirectory(
     limit: Int = 8,
 ): List<Pair<ToolDirectoryEntry, Int>> {
     require(limit in 1..20)
-    val cleanCategory = category?.trim()?.takeIf(String::isNotEmpty)
+    val cleanCategory = category?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val full = query.trim().lowercase()
     val tokens = normalizedSearchTokens(query)
     return entries.asSequence()
-        .filter { cleanCategory == null || it.category == cleanCategory }
+        .filter { cleanCategory == null || it.category.lowercase() == cleanCategory }
         .map { entry ->
             val name = entry.name.lowercase()
             val description = entry.description.lowercase()
