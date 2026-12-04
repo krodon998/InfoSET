@@ -1,8 +1,11 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolUnavailableException
+import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
 
@@ -228,7 +231,19 @@ internal fun toolDirectoryTool(
 
                 "execute" -> {
                     val (target, arguments) = selected(raw)
-                    target.execute(arguments)
+                    try {
+                        target.execute(arguments)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (unavailable: ToolUnavailableException) {
+                        throw unavailable
+                    } catch (failure: Throwable) {
+                        if (isPrivateVaultTool(target.name)) {
+                            listOf(UIMessagePart.Text("私密操作暂不可用"))
+                        } else {
+                            throw failure
+                        }
+                    }
                 }
 
                 else -> error("Unsupported tool-directory action")
