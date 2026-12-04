@@ -137,6 +137,7 @@ fun ChatMessage(
     model: Model? = null,
     assistant: Assistant? = null,
     lastMessage: Boolean = false,
+    readOnly: Boolean = false,
     onFork: (partId: kotlin.uuid.Uuid?) -> Unit,
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
@@ -212,9 +213,9 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onBubbleLongPress = { actionTarget = it },
-                onBubbleDoubleClick = { previewTarget = it },
-                onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
+                onBubbleLongPress = if (readOnly) null else { { actionTarget = it } },
+                onBubbleDoubleClick = if (readOnly) null else { { previewTarget = it } },
+                onBubbleSwipeReply = if (readOnly) null else { { target -> onReply(target.partIndex, target.segmentIndex) } },
             )
 
             message.translation?.let { translation ->
@@ -444,9 +445,9 @@ private fun MessagePartsBlock(
     loading: Boolean,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
-    onBubbleLongPress: (MessageBubbleTarget) -> Unit,
-    onBubbleDoubleClick: (MessageBubbleTarget) -> Unit,
-    onBubbleSwipeReply: (MessageBubbleTarget) -> Unit,
+    onBubbleLongPress: ((MessageBubbleTarget) -> Unit)?,
+    onBubbleDoubleClick: ((MessageBubbleTarget) -> Unit)?,
+    onBubbleSwipeReply: ((MessageBubbleTarget) -> Unit)?,
 ) {
     val role = message.role
     val parts = message.parts
@@ -551,7 +552,7 @@ private fun MessagePartsBlock(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
                                         onQuestionnaireLongPress = {
-                                            onBubbleLongPress(MessageBubbleTarget(parts.indexOf(step.tool).takeIf { it >= 0 }))
+                                            onBubbleLongPress?.invoke(MessageBubbleTarget(parts.indexOf(step.tool).takeIf { it >= 0 }))
                                         },
                                         loading = loading && !step.tool.isExecuted,
                                         assistant = assistant,
@@ -591,9 +592,9 @@ private fun MessagePartsBlock(
                                     role = role,
                                     forkAnchor = block.index == forkPart,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                    onLongClick = { onBubbleLongPress(bubbleTarget) },
-                                    onDoubleClick = { onBubbleDoubleClick(bubbleTarget) },
-                                    onSwipeReply = { onBubbleSwipeReply(bubbleTarget) },
+                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
+                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
+                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
                                     // 用户气泡不占满整行，和助手的回复错开
                                     modifier = Modifier
                                         .padding(start = 24.dp)
@@ -631,9 +632,9 @@ private fun MessagePartsBlock(
                                                     role = role,
                                                     forkAnchor = block.index == forkPart && segment == segments.last(),
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    onLongClick = { onBubbleLongPress(segmentTarget) },
-                                                    onDoubleClick = { onBubbleDoubleClick(segmentTarget) },
-                                                    onSwipeReply = { onBubbleSwipeReply(segmentTarget) },
+                                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(segmentTarget) } },
+                                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(segmentTarget) } },
+                                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(segmentTarget) } },
                                                     modifier = Modifier
                                                         .animateContentSize()
                                                         .semantics {
