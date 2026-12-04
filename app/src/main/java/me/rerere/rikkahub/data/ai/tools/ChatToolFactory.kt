@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -69,6 +70,7 @@ class ChatToolFactory(
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
+    private val favoriteRepository: FavoriteRepository,
     private val habitatRoomRepository: HabitatRoomRepository,
     private val objectReferenceRepository: ObjectReferenceRepository,
     private val crossAppOperationRepository: CrossAppOperationRepository,
@@ -211,6 +213,13 @@ class ChatToolFactory(
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository, home = daddyHome))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
+            add(favoriteTool(
+                assistant.id,
+                favoriteRepository,
+                conversationRepository,
+                daddyHome,
+                File(context.noBackupFilesDir, "favorite-revisions/" + assistant.id),
+            ))
             addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
             addAll(buildHabitatMaintenanceTools(crossAppOperationRepository, daddyHome))
             addAll(buildContextWorkbenchTools(assistant, settingsStore, daddyHome) {
