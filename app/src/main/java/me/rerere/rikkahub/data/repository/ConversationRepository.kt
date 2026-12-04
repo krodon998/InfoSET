@@ -714,6 +714,150 @@ class ConversationRepository(
         }
     }
 
+    private fun archiveSnapshotFileUrls(snapshot: ArchiveRollbackSnapshot): Set<String> =
+        snapshot.removed.asSequence()
+            .flatMap { it.messages.asSequence() }
+            .flatMap { it.parts.asSequence() }
+            .mapNotNull { part ->
+                when (part) {
+                    is UIMessagePart.Image -> part.url
+                    is UIMessagePart.Document -> part.url
+                    is UIMessagePart.Video -> part.url
+                    is UIMessagePart.Audio -> part.url
+                    else -> null
+                }
+            }
+            .filter(String::isNotBlank)
+            .toSet()
+
+    private suspend fun reclaimUnreferencedChatFiles(urls: Collection<String>): Int {
+        val orphaned = mutableListOf<String>()
+        for (url in urls.distinct()) {
+            if (!hasFileReference(url)) orphaned += url
+        }
+        filesManager.deleteChatFiles(orphaned.map(android.net.Uri::parse))
+        return orphaned.size
+    }
+
+    internal suspend fun finalizeArchivePurge(
+        owner: Uuid,
+        operationId: String,
+        snapshots: ArchiveSnapshotStore,
+    ): Int {
+        val receipt = requireNotNull(archiveImportReceipt(owner, operationId))
+        require(receipt.action == "archive_purge" && receipt.result == "SUCCEEDED")
+        require(database.daddyHomeDao().purgeUndo(
+            owner.toString(), DADDY_ACTOR_ID, operationId, "archive_undo_purge",
+        ) == null) { "Purge has already been restored" }
+
+        val snapshotId = java.util.UUID.fromString(operationId)
+        val snapshot = snapshots.read(snapshotId)
+        require(snapshot.owner == owner && snapshot.conversationId.toString() == receipt.targetRef)
+        val current = requireNotNull(getConversationById(snapshot.conversationId))
+        snapshot.restore(current) // validation only: proves the purge is still the current state.
+        val urls = archiveSnapshotFileUrls(snapshot)
+        snapshots.discard(snapshotId)
+        val reclaimed = reclaimUnreferencedChatFiles(urls)
+        database.daddyHomeDao().upsertAuditEvent(
+            me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = java.util.UUID.randomUUID().toString(),
+                actorId = DADDY_ACTOR_ID,
+                action = "archive_purge_finalize",
+                capability = DaddyCapability.ARCHIVE_PURGE.name,
+                executionSource = "CHAT_TOOL",
+                sourceRef = owner.toString(),
+                targetRef = operationId,
+                result = "SUCCEEDED",
+                detail = "reclaimed=$reclaimed",
+                occurredAt = System.currentTimeMillis(),
+            )
+        )
+        return reclaimed
+    }
+
+    internal suspend fun finalizeArchiveSourcePurge(
+        owner: Uuid,
+        operationId: String,
+        snapshots: ArchiveSnapshotStore,
+    ): Int {
+        val receipt = requireNotNull(archiveImportReceipt(owner, operationId))
+        require(receipt.action == "archive_source_purge" && receipt.result == "SUCCEEDED")
+        require(database.daddyHomeDao().purgeUndo(
+            owner.toString(), DADDY_ACTOR_ID, operationId, "archive_source_undo_purge",
+        ) == null) { "Source purge has already been restored" }
+
+        val manifest = sourcePurgeManifest(owner, operationId)
+        val loaded = mutableListOf<Pair<java.util.UUID, ArchiveRollbackSnapshot>>()
+        val urls = linkedSetOf<String>()
+        for ((window, rawSnapshot) in manifest) {
+            val snapshotId = java.util.UUID.fromString(rawSnapshot)
+            val snapshot = snapshots.read(snapshotId)
+            require(snapshot.owner == owner && snapshot.conversationId.toString() == window)
+            val current = requireNotNull(getConversationById(snapshot.conversationId))
+            snapshot.restore(current) // validation only.
+            loaded += snapshotId to snapshot
+            urls += archiveSnapshotFileUrls(snapshot)
+        }
+        loaded.forEach { (id, _) -> snapshots.discard(id) }
+        val reclaimed = reclaimUnreferencedChatFiles(urls)
+        database.daddyHomeDao().upsertAuditEvent(
+            me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = java.util.UUID.randomUUID().toString(),
+                actorId = DADDY_ACTOR_ID,
+                action = "archive_source_purge_finalize",
+                capability = DaddyCapability.ARCHIVE_PURGE.name,
+                executionSource = "CHAT_TOOL",
+                sourceRef = owner.toString(),
+                targetRef = operationId,
+                result = "SUCCEEDED",
+                detail = "windows=${manifest.size} reclaimed=$reclaimed",
+                occurredAt = System.currentTimeMillis(),
+            )
+        )
+        return reclaimed
+    }
+
+    internal suspend fun finalizeRemovedWindows(
+        owner: Uuid,
+        batch: java.util.UUID,
+        store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
+    ): Pair<Int, Int> {
+        val records = removedWindows(owner, batch)
+        require(records.isNotEmpty()) { "Window removal batch not found" }
+        require(database.daddyHomeDao().purgeUndo(
+            owner.toString(), DADDY_ACTOR_ID, batch.toString(), "window_restore",
+        ) == null) { "Window removal batch has already been restored" }
+
+        val snapshots = mutableListOf<Pair<java.util.UUID, me.rerere.rikkahub.data.archive.RemovedWindow>>()
+        val urls = linkedSetOf<String>()
+        for (record in records) {
+            val windowId = requireNotNull(record.targetRef)
+            require(!existsConversationById(Uuid.parse(windowId))) { "Window has been restored: $windowId" }
+            val snapshotId = store.member(owner.toString(), batch, windowId)
+            val snapshot = store.read(snapshotId)
+            require(snapshot.conversation.assistantId == owner && snapshot.conversation.id.toString() == windowId)
+            snapshots += snapshotId to snapshot
+            urls += snapshot.conversation.files.map { it.toString() }
+        }
+        snapshots.forEach { (id, _) -> store.discard(id) }
+        val reclaimed = reclaimUnreferencedChatFiles(urls)
+        database.daddyHomeDao().upsertAuditEvent(
+            me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = java.util.UUID.randomUUID().toString(),
+                actorId = DADDY_ACTOR_ID,
+                action = "window_finalize",
+                capability = DaddyCapability.ARCHIVE_PURGE.name,
+                executionSource = "CHAT_TOOL",
+                sourceRef = owner.toString(),
+                targetRef = batch.toString(),
+                result = "SUCCEEDED",
+                detail = "windows=${records.size} reclaimed=$reclaimed",
+                occurredAt = System.currentTimeMillis(),
+            )
+        )
+        return records.size to reclaimed
+    }
+
     internal suspend fun changeArchivePatch(
         owner: Uuid, windowId: Uuid, reference: String, changes: List<ArchiveMessagePatch>?,
         snapshots: ArchiveSnapshotStore,
