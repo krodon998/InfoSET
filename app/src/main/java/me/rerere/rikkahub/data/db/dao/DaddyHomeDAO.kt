@@ -160,6 +160,13 @@ interface DaddyHomeDAO {
     fun observeActivity(id: String): Flow<ActivityJournalEntity?>
 
     @Query(
+        "DELETE FROM activity_journal WHERE id = :id AND actor_id = :actorId " +
+            "AND related_kind = 'assistant' AND related_ref = :assistantId"
+    )
+    suspend fun deleteAssistantActivity(id: String, actorId: String, assistantId: String): Int
+
+
+    @Query(
         "SELECT * FROM activity_journal WHERE actor_id = :actorId AND started_at >= :fromInclusive " +
             "AND started_at < :toExclusive ORDER BY started_at DESC"
     )
