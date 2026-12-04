@@ -246,6 +246,7 @@ internal fun HistorySelectionBar(
     selectedCount: Int,
     onExit: () -> Unit,
     onDelete: () -> Unit,
+    deleteLabel: String? = null,
     windowActions: @Composable () -> Unit = {},
     timelineActions: @Composable () -> Unit = {},
 ) {
@@ -290,7 +291,7 @@ internal fun HistorySelectionBar(
             ) {
                 Icon(HugeIcons.Delete01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(stringResource(R.string.history_page_delete_window))
+                Text(deleteLabel ?: stringResource(R.string.history_page_delete_window))
             }
         }
     }
