@@ -275,9 +275,9 @@ internal class AgentLoop(
         for (tool in tools) {
             val definition = findTool(tool.toolName)
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
-            val toolKey = definition?.runtimeKey ?: tool.toolName
-            val autoRetryAllowed = definition?.safeToRetryAfterUnavailable == true &&
-                runCatching { definition.needsApproval(tool.inputAsJson()) }.getOrDefault(true).not()
+            val policy = definition?.executionPolicyFor(tool.inputAsJson())
+            val toolKey = policy?.runtimeKey ?: tool.toolName
+            val autoRetryAllowed = policy?.autoRetryAllowed == true
             if (runs) {
                 hooks.onToolExecutionStarted(tool.toolName, toolKey, autoRetryAllowed)
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
@@ -339,12 +339,11 @@ internal class AgentLoop(
         throw e
     } catch (e: ToolUnavailableException) {
         val definition = findTool(tool.toolName)
-        val requiresFreshApproval = definition?.needsApproval?.invoke(tool.inputAsJson()) == true ||
-            definition?.safeToRetryAfterUnavailable != true
+        val policy = definition?.executionPolicyFor(tool.inputAsJson())
         throw ToolUnavailableException(
-            toolKey = e.toolKey.ifBlank { tool.toolName },
+            toolKey = e.toolKey.ifBlank { policy?.runtimeKey ?: tool.toolName },
             safeReason = e.safeReason,
-            autoRetryAllowed = !requiresFreshApproval,
+            autoRetryAllowed = policy?.autoRetryAllowed == true,
         )
     } catch (e: Throwable) {
         if (isPrivateVaultTool(tool.toolName)) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))

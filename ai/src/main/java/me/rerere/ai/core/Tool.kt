@@ -17,7 +17,22 @@ data class Tool(
     val needsApproval: (JsonElement) -> Boolean = { false },
     val safeToRetryAfterUnavailable: Boolean = false,
     val runtimeKey: String? = null,
+    @kotlinx.serialization.Transient
+    val executionPolicy: ((JsonElement) -> ToolExecutionPolicy)? = null,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
+) {
+    /** Resolve the actual target's recovery policy without executing it. */
+    fun executionPolicyFor(input: JsonElement): ToolExecutionPolicy = runCatching {
+        executionPolicy?.invoke(input) ?: ToolExecutionPolicy(
+            runtimeKey ?: name,
+            safeToRetryAfterUnavailable && !needsApproval(input),
+        )
+    }.getOrDefault(ToolExecutionPolicy(runtimeKey ?: name, false))
+}
+
+data class ToolExecutionPolicy(
+    val runtimeKey: String,
+    val autoRetryAllowed: Boolean,
 )
 
 class ToolUnavailableException(

@@ -108,11 +108,38 @@ class ToolDirectoryToolTest {
     }
 
     @Test
+    fun recoveryUsesTheRealTargetAndNeverRetriesUnsafeOrApprovalBoundWrites() = runBlocking {
+        var calls = 0
+        val read = Tool("mcp__fixture__read", "read",
+            safeToRetryAfterUnavailable = true, runtimeKey = "mcp:fixture:read",
+            execute = { calls++; throw me.rerere.ai.core.ToolUnavailableException("mcp:fixture:read", "offline") })
+        val unsafe = Tool("workspace_write", "write", execute = { calls++; emptyList() })
+        val approved = Tool("archive_purge", "purge", needsApproval = { true },
+            safeToRetryAfterUnavailable = true, execute = { calls++; emptyList() })
+        val directory = toolDirectoryTool(listOf(read, unsafe, approved), model)
+        fun execute(name: String) = buildJsonObject {
+            put("action", "execute")
+            put("tool_name", name)
+            put("arguments", JsonObject(emptyMap()))
+        }
+        assertEquals("mcp:fixture:read", directory.executionPolicyFor(execute(read.name)).runtimeKey)
+        assertTrue(directory.executionPolicyFor(execute(read.name)).autoRetryAllowed)
+        assertFalse(directory.executionPolicyFor(execute(unsafe.name)).autoRetryAllowed)
+        assertFalse(directory.executionPolicyFor(execute(approved.name)).autoRetryAllowed)
+        assertFalse(directory.executionPolicyFor(execute("unknown")).autoRetryAllowed)
+        assertTrue(directory.needsApproval(execute("unknown")))
+        assertEquals(0, calls)
+        val failure = runCatching { directory.execute(execute(read.name)) }.exceptionOrNull()
+        assertTrue(failure is me.rerere.ai.core.ToolUnavailableException)
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun categoryCatalogDoesNotExposeSchemas() = runBlocking {
         val tools = listOf(
-            Tool("workspace_search_files", "Search workspace files."),
-            Tool("workspace_move_file", "Move workspace files."),
-            Tool("github_project_files", "Manage GitHub files."),
+            Tool("workspace_search_files", "Search workspace files.", execute = { emptyList() }),
+            Tool("workspace_move_file", "Move workspace files.", execute = { emptyList() }),
+            Tool("github_project_files", "Manage GitHub files.", execute = { emptyList() }),
         )
         val directory = toolDirectoryTool(tools, model)
         val catalog = (directory.execute(buildJsonObject { put("action", "catalog") }).single() as UIMessagePart.Text).text

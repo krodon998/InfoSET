@@ -5,6 +5,7 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.core.ToolUnavailableException
+import me.rerere.ai.core.ToolExecutionPolicy
 import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
@@ -113,7 +114,9 @@ internal fun toolDirectoryTool(
             ?: error("tool_name is required for execute")
         require(targetName !in ambiguousNames) { "Ambiguous hidden tool name: $targetName" }
         val target = byName[targetName] ?: error("Unknown hidden tool: $targetName")
-        val arguments = obj["arguments"]?.jsonObject ?: JsonObject(emptyMap())
+        val arguments = if ("arguments" in obj) {
+            obj.getValue("arguments") as? JsonObject ?: error("arguments must be an object")
+        } else JsonObject(emptyMap())
         return target to arguments
     }
 
@@ -168,14 +171,27 @@ internal fun toolDirectoryTool(
             )
         },
         needsApproval = { raw ->
-            val obj = raw.jsonObject
-            if (obj["action"]?.jsonPrimitive?.contentOrNull != "execute") false
-            else runCatching {
-                val (target, arguments) = selected(raw)
-                target.needsApproval(arguments)
+            runCatching {
+                when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
+                    "catalog", "search", "describe" -> false
+                    "execute" -> {
+                        val (target, arguments) = selected(raw)
+                        target.needsApproval(arguments)
+                    }
+                    else -> true
+                }
             }.getOrDefault(true)
         },
-        safeToRetryAfterUnavailable = true,
+        executionPolicy = { raw ->
+            when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
+                "catalog", "search", "describe" -> ToolExecutionPolicy("infoset_tool_directory", true)
+                "execute" -> {
+                    val (target, arguments) = selected(raw)
+                    target.executionPolicyFor(arguments)
+                }
+                else -> ToolExecutionPolicy("infoset_tool_directory", false)
+            }
+        },
         execute = { raw ->
             val obj = raw.jsonObject
             when (obj.getValue("action").jsonPrimitive.content) {
