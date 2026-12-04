@@ -94,6 +94,32 @@ class DaddyHomeDAOTest {
     }
 
     @Test
+    fun assistantCanDeleteOnlyItsOwnJournalRows() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+
+        val mine = home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Aire fixture",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:aire",
+        )
+        val other = home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Other fixture",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:other",
+        )
+
+        assertEquals(false, home.deleteAssistantActivity("assistant:aire", other.id))
+        assertEquals(true, home.deleteAssistantActivity("assistant:aire", mine.id))
+        assertNull(dao.getActivity(mine.id))
+        assertEquals(other.id, dao.getActivity(other.id)?.id)
+    }
+
+    @Test
     fun protectedEntrancesResolveSingleReferenceAndAuditOnlyActions() = runBlocking {
         val home = DaddyHomeRepository(dao)
         home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
