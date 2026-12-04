@@ -232,7 +232,7 @@ class ChatToolFactory(
                 File(context.noBackupFilesDir, "favorite-revisions/" + assistant.id),
             ))
             addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
-            addAll(buildHabitatMaintenanceTools(crossAppOperationRepository, daddyHome))
+            addAll(buildHabitatMaintenanceTools(assistant.id.toString(), crossAppOperationRepository, daddyHome))
             addAll(buildContextWorkbenchTools(assistant, settingsStore, daddyHome) {
                 lazyChatService.value.getConversation(conversationId)?.takeIf { it.assistantId == assistant.id }
                     ?.currentMessages?.asReversed()?.firstOrNull { it.contextBlocks.isNotEmpty() && !it.isPermanentlyDeleted && !it.isHiddenFromTimeline }

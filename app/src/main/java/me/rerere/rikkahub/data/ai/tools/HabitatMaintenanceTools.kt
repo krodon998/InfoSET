@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.ai.tools
 
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -18,6 +17,7 @@ import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.MaintenanceIncidentStatuses
 
 fun buildHabitatMaintenanceTools(
+    actorId: String,
     repository: CrossAppOperationRepository,
     home: DaddyHomeRepository,
 ): List<Tool> = listOf(
@@ -44,7 +44,7 @@ fun buildHabitatMaintenanceTools(
             val action = obj["action"]?.jsonPrimitive?.contentOrNull
             val output = when (action) {
                 "list" -> {
-                    val rows = repository.observeIncidents().first()
+                    val rows = repository.listActorIncidents(actorId)
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("status", "ok")
                         put("incidents", buildJsonArray {
@@ -64,7 +64,7 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "diagnose_pending" -> {
-                    val result = repository.reconcileRestoredIncidents()
+                    val result = repository.reconcileRestoredIncidents(actorId = actorId)
                     if (home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
                         runCatching {
                             home.recordInstantActivity(
@@ -85,7 +85,7 @@ fun buildHabitatMaintenanceTools(
                 "verify_resolved" -> {
                     val id = obj["incident_id"]?.jsonPrimitive?.contentOrNull?.trim()
                         ?.takeIf { it.isNotEmpty() } ?: error("incident_id is required")
-                    val resolved = repository.verifyIncidentResolved(id)
+                    val resolved = repository.verifyIncidentResolved(id, requestingActorId = actorId)
                     if (home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
                         runCatching {
                             home.recordInstantActivity(
