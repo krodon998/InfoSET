@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -169,7 +170,7 @@ private fun createSearchFilesTool(
         val query = params.string("query") ?: error("query is required")
         val absolute = params.string("path")?.takeIf(String::isNotBlank) ?: layout.workspaceDir
         val relative = layout.workspaceRelativePath(absolute)
-        val limit = params.string("limit")?.toIntOrNull()?.coerceIn(1, 100) ?: 50
+        val limit = params["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100) ?: 50
         val matches = workspaceRepository.searchFiles(workspaceId, query, relative, limit)
         listOf(
             UIMessagePart.Text(
