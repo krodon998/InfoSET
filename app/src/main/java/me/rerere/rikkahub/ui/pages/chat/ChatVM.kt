@@ -89,6 +89,10 @@ class ChatVM(
         if (ready) current else page?.display ?: current
     }.stateIn(viewModelScope, SharingStarted.Eagerly, live.value)
 
+    val reachedStart = combine(sessionReady, window) { ready, page ->
+        ready || (page != null && page.oldestNodeId == null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     fun showsLiveConversation(value: Conversation): Boolean = sessionReady.value && value == live.value
 
     suspend fun fullConversation(): Conversation {

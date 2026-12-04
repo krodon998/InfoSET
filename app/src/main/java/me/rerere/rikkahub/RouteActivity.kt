@@ -899,6 +899,12 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.WindowPreview> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId)
+                            }
+                            entry<Screen.HistoryReader> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.HistoryReaderPage(key)
+                            }
                             entry<Screen.ChatSettings> { key ->
                                 ChatSettingsPage(assistantId = key.assistantId)
                             }
@@ -1409,6 +1415,13 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ChatSettings(val assistantId: String) : Screen
+
+    @Serializable
+    data class WindowPreview(val assistantId: String) : Screen
+
+    @Serializable
+    data class HistoryReader(val conversationId: String, val title: String,
+        val nodeId: String? = null, val messageId: String? = null, val partId: String? = null) : Screen
 
     @Serializable
     data class ShareHandler(val text: String, val streamUri: String? = null) : Screen

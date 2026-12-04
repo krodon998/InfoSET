@@ -5,6 +5,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.archive.archiveProvenance
+import me.rerere.rikkahub.data.archive.displayTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -27,12 +29,13 @@ data class MessageSearchResult(
     val branchCount: Int = 1,
     val selectedBranch: Boolean = true,
     val assistantId: String? = null,
+    val displayTime: String = "原文未标时间",
 )
 
 enum class MessageSearchSort(val orderBy: String) {
-    RELEVANCE("message_fts.rank, conversation.update_at DESC"),
-    NEWEST_FIRST("conversation.update_at DESC, message_fts.rank"),
-    OLDEST_FIRST("conversation.update_at ASC, message_fts.rank"),
+    RELEVANCE("message_fts.rank, message_time DESC, window_key, source_order, message_fts.rowid"),
+    NEWEST_FIRST("message_time DESC, window_key DESC, source_order DESC, message_fts.rowid DESC"),
+    OLDEST_FIRST("undated, message_time, window_key, source_order, message_fts.rowid"),
 }
 
 internal const val MESSAGE_FTS_PENDING_TABLE = "message_fts_pending_vault_v1"
@@ -188,10 +191,19 @@ class MessageFtsManager(private val database: AppDatabase) {
             SELECT message_fts.node_id, message_fts.message_id, message_fts.conversation_id,
                    conversation.title, conversation.update_at,
                    simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet,
-                   node.messages, node.select_index, conversation.assistant_id
+                   node.messages, node.select_index, conversation.assistant_id,
+                   CASE WHEN origin.value IS NULL THEN
+                       ROUND((julianday(json_extract(m.value, '$.createdAt'), 'utc') - 2440587.5) * 86400000)
+                       ELSE json_extract(origin.value, '$.sourceTimeEpochMillis') END AS message_time,
+                   (origin.value IS NOT NULL AND json_extract(origin.value, '$.sourceTimeEpochMillis') IS NULL) AS undated,
+                   COALESCE(json_extract(origin.value, '$.sourceConversationId'), conversation.id) AS window_key,
+                   COALESCE(json_extract(origin.value, '$.sourceOrder'), node.node_index) AS source_order
             FROM message_fts
             JOIN conversationentity AS conversation ON conversation.id = message_fts.conversation_id
             LEFT JOIN message_node AS node ON node.id = message_fts.node_id
+            LEFT JOIN json_each(CASE json_type(node.messages) WHEN 'array' THEN node.messages
+                ELSE json_extract(node.messages, '$.messages') END) m ON json_extract(m.value, '$.id') = message_fts.message_id
+            LEFT JOIN json_each(m.value, '$.annotations') origin ON json_extract(origin.value, '$.type') = 'archive_origin'
             WHERE message_fts.text MATCH ?
             $assistantFilter
             ORDER BY ${sort.orderBy}
@@ -216,6 +228,8 @@ class MessageFtsManager(private val database: AppDatabase) {
                         assistantId = it.getString(8),
                         updateAt = Instant.ofEpochMilli(it.getLong(4)),
                         snippet = it.getString(5),
+                        displayTime = nodeMessages.getOrNull(rawBranchIndex)?.archiveProvenance(it.getString(2))
+                            ?.displayTime() ?: "原文未标时间",
                         branchIndex = branchIndex,
                         branchCount = nodeMessages.size.coerceAtLeast(1),
                         selectedBranch = !hasCanonicalNode || rawBranchIndex == selectedIndex,

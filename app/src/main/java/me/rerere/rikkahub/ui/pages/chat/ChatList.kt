@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.paging.compose.LazyPagingItems
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -87,6 +88,7 @@ private const val ScrollBottomKey = "ScrollBottomKey"
 
 @Composable
 fun ChatList(
+    archive: LazyPagingItems<MessageNode>? = null,
     innerPadding: PaddingValues,
     conversation: Conversation,
     assistant: Assistant,
@@ -124,6 +126,7 @@ fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
     ChatListNormal(
+        archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
         conversation = conversation,
@@ -183,6 +186,7 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
 
 @Composable
 private fun ChatListNormal(
+    archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
     conversation: Conversation,
@@ -222,7 +226,6 @@ private fun ChatListNormal(
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
     var isRecentScroll by remember { mutableStateOf(false) }
-    val conversationUpdated by rememberUpdatedState(conversation)
     val density = LocalDensity.current
     val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
 
@@ -286,7 +289,7 @@ private fun ChatListNormal(
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
                     if (!state.isScrollInProgress && loadingState) {
                         if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
+                            state.requestScrollToItem(state.layoutInfo.totalItemsCount - 1)
                             // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
                         }
                     }
@@ -328,6 +331,12 @@ private fun ChatListNormal(
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
+            if (archive != null) {
+                val count = archive.itemCount
+                items(count, key = { index -> "archive-" + archive.peek(count - index - 1)?.id }) { index ->
+                    archive[count - index - 1]?.let { HistoryMessage(it.currentMessage) }
+                }
+            }
             itemsIndexed(
                 items = conversation.messageNodes,
                 key = { _, item -> item.id },
@@ -553,7 +562,9 @@ private fun ChatListNormal(
             // 完成选择
             ChatSelectionToolbar(
                 state = selectionState,
-                allIds = conversation.messageNodes.map { it.id },
+                allIds = conversation.messageNodes.filter { node ->
+                    !node.currentMessage.isHiddenFromTimeline && !node.currentMessage.isPermanentlyDeleted
+                }.map { it.id },
                 onConfirm = {
                     selectionState.selecting = false
                     if (conversation.messageNodes.any { it.id in selectedItems }) {

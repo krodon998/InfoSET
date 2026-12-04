@@ -81,9 +81,9 @@ class SearchVM(
     var sortOrder by mutableStateOf(
         runCatching {
             MessageSearchSort.valueOf(
-                context.readStringPreference(SORT_ORDER_PREF_KEY, MessageSearchSort.RELEVANCE.name)!!
+                context.readStringPreference(SORT_ORDER_PREF_KEY, MessageSearchSort.NEWEST_FIRST.name)!!
             )
-        }.getOrDefault(MessageSearchSort.RELEVANCE)
+        }.getOrDefault(MessageSearchSort.NEWEST_FIRST)
     )
         private set
     var results by mutableStateOf<List<MessageSearchResult>>(emptyList())

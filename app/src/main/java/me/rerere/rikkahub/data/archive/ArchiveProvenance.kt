@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.archive
 
+import me.rerere.rikkahub.utils.toLocalDateTime
+import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
@@ -80,3 +82,10 @@ fun UIMessage.archiveProvenance(localConversationId: String): ArchiveProvenance 
         )
     }
 }
+
+fun ArchiveProvenance.displayTime(): String = when (timePrecision) {
+    ArchiveTimePrecision.EXACT -> messageTimeEpochMillis?.let { Instant.ofEpochMilli(it).toLocalDateTime() }
+    ArchiveTimePrecision.DATE, ArchiveTimePrecision.RANGE -> sourceTime
+    ArchiveTimePrecision.WINDOW_ANCHOR -> sourceTime?.let { "窗口起点 · $it" }
+    ArchiveTimePrecision.UNKNOWN -> null
+} ?: "原文未标时间"

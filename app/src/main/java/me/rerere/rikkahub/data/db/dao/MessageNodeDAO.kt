@@ -52,6 +52,17 @@ interface MessageNodeDAO {
     @Query("SELECT id FROM message_node WHERE id IN (:ids) AND conversation_id != :windowId")
     suspend fun nodesOutsideWindow(ids: List<String>, windowId: String): List<String>
 
+    @Query("""SELECT * FROM message_node WHERE conversation_id = :id ORDER BY node_index, id""")
+    fun readerPages(id: String): androidx.paging.PagingSource<Int, MessageNodeEntity>
+
+    @Query("""SELECT COUNT(*) FROM message_node n JOIN message_node anchor
+        ON anchor.id = :node AND anchor.conversation_id = :window AND n.conversation_id = anchor.conversation_id
+        WHERE n.node_index < anchor.node_index OR (n.node_index = anchor.node_index AND n.id < anchor.id)""")
+    suspend fun readerOffset(window: String, node: String): Int
+
+    @androidx.room.RawQuery(observedEntities = [MessageNodeEntity::class, me.rerere.rikkahub.data.db.entity.ConversationEntity::class])
+    fun importedReaderPages(query: androidx.sqlite.db.SupportSQLiteQuery): androidx.paging.PagingSource<Int, MessageNodeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(nodes: List<MessageNodeEntity>)
 

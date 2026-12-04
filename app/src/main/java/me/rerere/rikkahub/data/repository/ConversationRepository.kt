@@ -434,6 +434,22 @@ class ConversationRepository(
         ChatTimelineWindow(conversationEntityToConversation(metadata, page.nodes), page.oldestNodeId)
     }
 
+    suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
+
+    fun readerPages(window: String, offset: Int) = Pager(
+        PagingConfig(pageSize = 32), initialKey = offset,
+    ) { messageNodeDAO.readerPages(window) }.flow.map { page ->
+        page.map { row -> row.toMessageNode(false) }
+    }
+
+    fun importedHistory(assistantId: Uuid, current: Uuid) = Pager(
+        PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false),
+    ) {
+        messageNodeDAO.importedReaderPages(androidx.sqlite.db.SimpleSQLiteQuery(
+            IMPORTED_HISTORY_SQL, arrayOf(assistantId.toString(), current.toString())
+        ))
+    }.flow.map { page -> page.map { row -> row.toMessageNode(false) } }
+
     suspend fun countConversations(): Int {
         return conversationDAO.countAll()
     }
@@ -1458,3 +1474,27 @@ private fun UIMessagePart.archiveAttachmentKey(): String? =
 
 private fun UIMessagePart.archiveRestorationState(): String? =
     metadata?.get("archive_restoration_state")?.let { it as? JsonPrimitive }?.contentOrNull
+
+// Old rows are arrays, newer rows wrap the same array with node-level reactions.
+internal const val IMPORTED_HISTORY_SQL = """
+    WITH selected AS (
+        SELECT n.id, json_extract(n.messages,
+            CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
+        FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
+        WHERE c.assistant_id = ? AND c.id <> ? AND instr(n.messages, '"archive_origin"') > 0
+    ), ranked AS (
+        SELECT s.id, a.value AS origin,
+            ROW_NUMBER() OVER (PARTITION BY json_extract(a.value,'$.source'),
+                json_extract(a.value,'$.sourceConversationId'), json_extract(a.value,'$.sourceMessageId')
+                ORDER BY s.id) AS copyNumber
+        FROM selected s JOIN json_each(s.msg, '$.annotations') a
+        WHERE json_extract(a.value,'$.type') = 'archive_origin'
+          AND json_extract(s.msg,'$.role') IN ('user','assistant')
+          AND NOT EXISTS (SELECT 1 FROM json_each(s.msg, '$.annotations') life
+                             WHERE json_extract(life.value,'$.type') = 'message_lifecycle')
+    )
+    SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
+    ORDER BY json_extract(origin,'$.sourceTimeEpochMillis') DESC,
+             json_extract(origin,'$.source') DESC, json_extract(origin,'$.sourceConversationId') DESC,
+             json_extract(origin,'$.sourceOrder') DESC, r.id DESC
+"""

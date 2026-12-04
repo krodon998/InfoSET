@@ -8,7 +8,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
-import me.rerere.ai.ui.ArchiveTimePrecision
+import me.rerere.rikkahub.data.archive.displayTime
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.data.archive.ArchiveMessageTarget
 import me.rerere.rikkahub.data.archive.ArchiveProvenance
 import me.rerere.rikkahub.data.archive.archiveProvenance
@@ -51,7 +52,8 @@ fun Conversation.projectArchive(
         node.messages.forEachIndexed messageLoop@ { branchIndex, raw ->
             if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL) return@messageLoop
             val message = raw.forOrdinaryChat()
-            if (date != null && message.createdAt.date != date) return@messageLoop
+            if (date != null && (message.createdAt.date != date ||
+                    (message.archiveOrigin != null && message.archiveOrigin?.sourceTimeEpochMillis == null))) return@messageLoop
             when (kind) {
                 ArchiveBrowseKind.MESSAGE -> add(
                     message.result(
@@ -211,13 +213,7 @@ private fun UIMessage.result(
         localConversationId = conversation.id.toString(),
         localMessageId = id.toString(),
     ),
-    displayTime = when (provenance.timePrecision) {
-        ArchiveTimePrecision.EXACT -> createdAt.toString().replace('T', ' ')
-        ArchiveTimePrecision.DATE -> provenance.sourceTime ?: createdAt.date.toString()
-        ArchiveTimePrecision.RANGE -> provenance.sourceTime ?: "日期范围"
-        ArchiveTimePrecision.WINDOW_ANCHOR -> "窗口起点 · " + provenance.sourceTime.orEmpty()
-        ArchiveTimePrecision.UNKNOWN -> "time unknown"
-    },
+    displayTime = provenance.displayTime(),
     )
 }
 

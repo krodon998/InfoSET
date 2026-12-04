@@ -78,7 +78,7 @@ class ChatGptExportImporterTest {
         val projected = first.projectArchive(ArchiveBrowseKind.MESSAGE)
         assertEquals("2026-12-01", projected.first { it.messageId == allMessages.first { m -> m.archiveOrigin?.sourceNodeId == "n3" }.id.toString() }.displayTime)
         val unknownResult = projected.first { it.messageId == unknown.id.toString() }
-        assertEquals("time unknown", unknownResult.displayTime)
+        assertEquals("原文未标时间", unknownResult.displayTime)
         assertEquals("c-a", unknownResult.target.provenance.conversation)
         assertEquals("n4", unknownResult.target.provenance.sourceNodeId)
     }
