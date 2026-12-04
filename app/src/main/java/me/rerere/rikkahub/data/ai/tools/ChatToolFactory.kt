@@ -342,6 +342,13 @@ class ChatToolFactory(
             )
             return emptyList()
         }
-        return createWorkspaceTools(workspaceId, workspaceRepository, cwd, conversationId, backgroundShellManager)
+        return createWorkspaceTools(
+            workspaceId,
+            workspaceRepository,
+            cwd,
+            conversationId,
+            backgroundShellManager,
+            File(context.noBackupFilesDir, "workspace-text-batches/$workspaceId"),
+        )
     }
 }
