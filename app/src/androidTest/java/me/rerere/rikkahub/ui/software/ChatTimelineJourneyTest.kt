@@ -337,17 +337,22 @@ class ChatTimelineJourneyTest {
         val target = MessageNode(messages = listOf(UIMessage.user("默认版本"), UIMessage.user(original)))
         val nodes = (0 until 140).map { if (it == 4) target else MessageNode.of(UIMessage.user("历史消息 $it")) }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner).copy(title = "跨页搜索验收", messageNodes = nodes)
-        withPrimaryChat(chat) {
+        withPrimaryChat(chat) { activity ->
             val timeline = compose.onNode(hasTestTag("chat.timeline"))
             awaitNode(hasTestTag("chat.node.${nodes.last().id}"))
             val indexForKey = timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
             assertEquals(63, indexForKey(nodes.last().id))
             assertEquals(-1, indexForKey(target.id))
 
-            for (entry in listOf(hasContentDescription("聊天设置"), hasText("所有窗口"), hasContentDescription("搜索消息"))) {
-                awaitNode(entry)
-                compose.onNode(entry).performClick()
-            }
+            compose.onNode(hasContentDescription("所有窗口")).performClick()
+            awaitNode(hasText(chat.title))
+            compose.onNode(hasText(chat.title)).performClick()
+            val firstBubble = hasText("历史消息 0") and hasAnyAncestor(hasTestTag("chat.bubble"))
+            awaitNode(firstBubble)
+            compose.onNode(firstBubble).assertIsDisplayed()
+            activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitNode(hasContentDescription("搜索消息"))
+            compose.onNode(hasContentDescription("搜索消息")).performClick()
             val search = hasSetTextAction()
             awaitNode(search)
             compose.onNode(search).performTextReplacement(keyword)

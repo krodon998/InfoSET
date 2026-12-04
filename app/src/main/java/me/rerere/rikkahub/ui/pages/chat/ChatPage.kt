@@ -88,6 +88,7 @@ import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
@@ -568,6 +569,7 @@ private fun ChatPageContent(
                         aireMood = aireMood,
                         aireMoment = aireMoment,
                         onOpenMoment = { navController.navigate(Screen.SetMoments) },
+                        onOpenWindows = { navController.navigate(Screen.WindowPreview(assistant.id.toString())) },
                         onOpenSettings = {
                             navController.navigate(Screen.ChatSettings(assistant.id.toString()))
                         },
@@ -914,6 +916,7 @@ private fun TopBar(
     aireMood: String?,
     aireMoment: String?,
     onOpenMoment: () -> Unit,
+    onOpenWindows: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
@@ -987,6 +990,9 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
+                if (LocalSoftwareSurface.current) IconButton(onClick = onOpenWindows) {
+                    Icon(HugeIcons.Folder01, contentDescription = "所有窗口")
+                }
                 IconButton(
                     onClick = onOpenSettings,
                 ) {

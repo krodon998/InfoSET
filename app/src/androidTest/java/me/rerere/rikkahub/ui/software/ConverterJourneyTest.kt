@@ -270,11 +270,7 @@ class ConverterJourneyTest {
         }
         fun openFile(title: String) {
             val overview = hasTestTag("memory.galaxy.overview")
-            val overviewTab = hasText(ctx.getString(R.string.memory_universe_overview))
-            awaitNode(overview or overviewTab)
-            if (compose.onAllNodes(overview).fetchSemanticsNodes().isEmpty()) {
-                compose.onNode(overviewTab).performClick()
-            }
+            awaitNode(overview)
             val settings = hasTestTag("memory.galaxy.settings")
             awaitNode(settings)
             compose.onNode(settings).performClick()
@@ -637,6 +633,7 @@ class ConverterJourneyTest {
                 compose.onNode(settingsGear).performClick()
                 awaitNode(managementBack)
                 compose.onNode(map).assertDoesNotExist()
+                compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).assertDoesNotExist()
                 compose.onNode(axis("home")).assertDoesNotExist()
                 action()
                 compose.waitUntil(10_000) {
@@ -646,7 +643,6 @@ class ConverterJourneyTest {
             }
             checkMapReturn { compose.onNode(managementBack).performClick() }
             checkMapReturn { back() }
-            checkMapReturn { compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).performClick() }
             compose.onNode(settingsGear).assertExists()
             compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
             compose.onNode(axis("home")).performClick()

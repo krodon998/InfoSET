@@ -4,13 +4,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
+import me.rerere.rikkahub.ui.pages.history.ConversationItem
+import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,7 +63,6 @@ import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.toLocalDate
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
@@ -96,38 +94,37 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
         ReaderBar(if (selecting) "已选 ${selected.size}" else "所有窗口") {
             if (selecting) {
                 TextButton(onClick = { selected = ArrayList(windows.map { it.id.toString() }) }) { Text("全选") }
-                TextButton(onClick = { confirmDelete = true }) { Text("删除") }
             } else {
                 IconButton(onClick = { nav.navigate(Screen.MessageSearch) }) {
                     Icon(HugeIcons.Search01, contentDescription = "搜索消息")
                 }
             }
         }
+    }, bottomBar = {
+        if (selecting) HistorySelectionBar(
+            selectedCount = selected.size,
+            onExit = { selected = arrayListOf() },
+            onDelete = { confirmDelete = true },
+        )
     }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             if (windows.isEmpty()) item { Text("暂无聊天窗口") }
             items(windows, key = { it.id.toString() }) { window ->
                 val id = window.id.toString()
                 val title = window.title.ifBlank { "未命名窗口" }
-                Row(
-                    Modifier.fillMaxWidth().combinedClickable(
-                        onLongClick = { toggle(id) },
-                        onClick = {
-                            if (selecting) toggle(id) else nav.navigate(Screen.HistoryReader(id, title))
-                        },
-                    ).padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (selecting) Checkbox(checked = id in selected, onCheckedChange = null)
-                    Column {
-                        Text(title, style = MaterialTheme.typography.titleMedium)
-                        if (window.createAt != java.time.Instant.EPOCH) {
-                            Text(window.createAt.toLocalDate(), style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                ConversationItem(
+                    conversation = window,
+                    selected = if (selecting) id in selected else null,
+                    onClick = {
+                        if (selecting) toggle(id) else nav.navigate(Screen.HistoryReader(id, title))
+                    },
+                    onLongClick = { toggle(id) },
+                    onTogglePin = { vm.togglePinStatus(window.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

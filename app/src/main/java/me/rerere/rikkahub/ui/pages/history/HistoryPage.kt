@@ -240,7 +240,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
 
 /** 多选时的底部操作栏：退出多选，删除选中的对话。 */
 @Composable
-private fun HistorySelectionBar(
+internal fun HistorySelectionBar(
     selectedCount: Int,
     onExit: () -> Unit,
     onDelete: () -> Unit,
@@ -294,7 +294,7 @@ private fun HistorySelectionBar(
  * [selected] 为 null 表示不在多选状态，此时右侧是置顶按钮；多选时换成勾选框，点整行切换选中。
  */
 @Composable
-private fun ConversationItem(
+internal fun ConversationItem(
     conversation: Conversation,
     selected: Boolean?,
     modifier: Modifier = Modifier,
@@ -357,7 +357,7 @@ private fun ConversationItem(
                 }
             },
             supportingContent = {
-                Text(
+                if (conversation.createAt != java.time.Instant.EPOCH) Text(
                     stringResource(
                         if (branch) R.string.history_page_branch_window
                         else R.string.history_page_independent_window,

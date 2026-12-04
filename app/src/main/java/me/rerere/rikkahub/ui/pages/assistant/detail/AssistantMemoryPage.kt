@@ -13,7 +13,6 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Brain02
-import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Settings03
 import androidx.compose.foundation.layout.Arrangement
@@ -98,12 +97,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-// 总览先把原文档案、工作记忆和请求上下文分开；文件页继续负责直接编辑工作记忆。
 private enum class MemoryTab(
     override val icon: ImageVector,
     @param:StringRes private val labelRes: Int,
 ) : PagerTab {
-    OVERVIEW(HugeIcons.Database02, R.string.memory_universe_overview),
     FILES(HugeIcons.Brain02, R.string.assistant_page_manage_memory_title),
     SETTINGS(HugeIcons.Settings03, R.string.settings);
 
@@ -135,7 +132,7 @@ fun AssistantMemoryPage(
     val context = LocalContext.current
     val conversationRepository = koinInject<ConversationRepository>()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val managementTabs = listOf(MemoryTab.FILES, MemoryTab.SETTINGS)
+    val managementTabs = MemoryTab.entries
     val pagerState = rememberPagerState(initialPage = managementTabs.indexOf(MemoryTab.SETTINGS)) { managementTabs.size }
     val scope = rememberCoroutineScope()
     val returnToMap = navController::popBackStack
@@ -239,14 +236,11 @@ fun AssistantMemoryPage(
                     }
                 }
             } else {
-                PrimaryTabRow(selectedTabIndex = managementTabs[pagerState.currentPage].ordinal) {
-                    MemoryTab.entries.forEach { tab ->
+                PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+                    managementTabs.forEachIndexed { index, tab ->
                         Tab(
-                            selected = managementTabs[pagerState.currentPage] == tab,
-                            onClick = {
-                                if (tab == MemoryTab.OVERVIEW) returnToMap()
-                                else scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(tab)) }
-                            },
+                            selected = pagerState.currentPage == index,
+                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                             text = { Text(tab.label) },
                         )
                     }
