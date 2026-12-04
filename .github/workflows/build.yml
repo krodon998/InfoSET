@@ -297,9 +297,9 @@ jobs:
         id: prepare_device_tests
         run: ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --no-daemon
 
-      - name: Run memory migration and restore tests
+      - name: Run memory migration, restore and runtime routing tests
         if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -313,13 +313,33 @@ jobs:
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none -feature -Vulkan
           script: |
-            mkdir -p app/build/outputs/software-preview
+            set -u
+            preview=app/build/outputs/software-preview
+            connected=app/build/outputs/androidTest-results/connected
+            reports=app/build/reports/androidTests/connected
+            mkdir -p "$preview/memory-suite-xml" "$preview/memory-suite-report" \
+                     "$preview/runtime-routing-xml" "$preview/runtime-routing-report"
             adb shell input keyevent KEYCODE_WAKEUP
             adb shell wm dismiss-keyguard
             adb shell settings put system screen_off_timeout 1800000
+
+            rm -rf "$connected" "$reports"
+            adb logcat -c
             timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
-            timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
+            if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/memory-suite-xml"/; fi
+            if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/memory-suite-report"/; fi
+            timeout 15s adb logcat -d -s TestRunner:I > "$preview/suite-steps.txt" || true
+
+            rm -rf "$connected" "$reports"
+            adb logcat -c
+            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest || touch "$RUNNER_TEMP/runtime-routing-failed"
+            if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/runtime-routing-xml"/; fi
+            if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/runtime-routing-report"/; fi
+            timeout 15s adb logcat -d -v time > "$preview/runtime-routing-logcat.txt" || true
+            grep -F "RUNTIME_ROUTING_EVIDENCE" "$preview/runtime-routing-logcat.txt" > "$preview/runtime-routing-evidence.txt" || true
+
             test ! -e "$RUNNER_TEMP/memory-suite-failed"
+            test ! -e "$RUNNER_TEMP/runtime-routing-failed"
 
       - name: Verify memory instrumentation result
         if: always()
@@ -328,7 +348,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
-          reports = list(Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"))
+          reports = list(Path("app/build/outputs/software-preview/memory-suite-xml").rglob("TEST-*.xml"))
           if not reports:
               raise SystemExit("memory instrumentation produced no XML report")
 
@@ -371,6 +391,52 @@ jobs:
           if totals != {"tests": 109, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
+
+      - name: Verify runtime routing acceptance result
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = list(Path("app/build/outputs/software-preview/runtime-routing-xml").rglob("TEST-*.xml"))
+          if not reports:
+              raise SystemExit("runtime routing acceptance produced no XML report")
+
+          cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
+          class_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".ModelRoutingEngineAcceptanceTest")
+          }
+          expected_cases = {
+              "allTwelveOperationsRouteThroughActualEngineAndPersistEvidence",
+              "capabilityModalityProviderAvailabilityAndFailureFallbackUseLiveFacts",
+              "requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded",
+              "toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork",
+          }
+          if class_cases != expected_cases:
+              raise SystemExit(f"runtime routing acceptance cases mismatch: {sorted(class_cases)}")
+
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in reports:
+              root = ElementTree.parse(report).getroot()
+              for key in totals:
+                  totals[key] += int(root.attrib.get(key, 0))
+
+          print("runtime routing acceptance:", ", ".join(f"{key}={value}" for key, value in totals.items()))
+          if totals != {"tests": 4, "failures": 0, "errors": 0, "skipped": 0}:
+              raise SystemExit("runtime routing acceptance did not execute the complete green suite")
+          PY
+
+          evidence=app/build/outputs/software-preview/runtime-routing-evidence.txt
+          test -s "$evidence"
+          for operation in CHAT MEMORY MEMORY_EXTRACT MEMORY_ORGANIZE MEMORY_EMBED TOOL_REASONING BACKGROUND TRANSLATION COMPRESSION OCR TITLE SUGGESTION; do
+            grep -F "RUNTIME_ROUTING_EVIDENCE operation=$operation " "$evidence" >/dev/null
+          done
+          grep -F "provider_disabled" "$evidence" >/dev/null
+          grep -F "capability_mismatch" "$evidence" >/dev/null
+          grep -F "already_failed_this_step" "$evidence" >/dev/null
 
       - name: Upload instrumentation reports
         if: always()
