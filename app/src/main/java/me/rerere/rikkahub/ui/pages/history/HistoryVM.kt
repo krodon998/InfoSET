@@ -57,6 +57,14 @@ class HistoryVM(
         }
     }
 
+    fun renameConversation(conversationId: Uuid, title: String) {
+        val normalized = title.trim()
+        if (normalized.isEmpty()) return
+        viewModelScope.launch {
+            chatService.updateTitle(conversationId, normalized)
+        }
+    }
+
     fun getPinnedConversations(): Flow<List<Conversation>> =
         conversationRepo.getPinnedConversations()
 }
