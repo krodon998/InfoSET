@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.vaultActorTools
@@ -89,6 +90,26 @@ class VaultActorSessionTest {
             assertTrue("私密日记" in read.description)
             assertEquals("私密操作暂不可用", read.receiptInChat(JsonObject(emptyMap())))
         }
+    }
+
+    @Test fun executedOpaqueRefRecallIsSanitizedFromPersistedToolState() {
+        val privateRef = java.util.UUID.randomUUID().toString()
+        val raw = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "vault-recall",
+                    toolName = "infoset_vault_recall",
+                    input = buildJsonObject { put("ref", privateRef) }.toString(),
+                    output = listOf(UIMessagePart.Text("已阅读")),
+                )
+            ),
+        )
+        val protected = raw.protectVaultToolProtocol()
+        val tool = protected.parts.single() as UIMessagePart.Tool
+        assertEquals("{}", tool.input)
+        assertEquals("已阅读", (tool.output.single() as UIMessagePart.Text).text)
+        assertFalse(tool.toString().contains(privateRef))
     }
 
     @Test fun privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord() = runBlocking {
