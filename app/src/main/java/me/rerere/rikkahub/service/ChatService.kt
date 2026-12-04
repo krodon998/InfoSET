@@ -1767,6 +1767,9 @@ class ChatService(
         }
     }
 
+    internal suspend fun finalizeSelectedWindows(owner: Uuid, batch: java.util.UUID): Pair<Int, Int> =
+        conversationRepo.finalizeRemovedWindows(owner, batch, removedWindowStore)
+
     suspend fun deleteConversation(conversationId: Uuid) =
         deleteConversationInternal(conversationId, null, null, "UI")
 
@@ -2033,6 +2036,22 @@ class ChatService(
         val windows = conversationRepo.sourcePurgeWindows(owner, source, undo)
         return sessionManager.withClosedArchiveWindows(windows) {
             conversationRepo.purgeArchiveSource(owner, source, undo, windows, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun finalizeArchiveSourcePurge(owner: Uuid, operationId: String): Int {
+        val windows = conversationRepo.sourcePurgeWindows(owner, null, operationId)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.finalizeArchiveSourcePurge(owner, operationId, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun finalizeArchivePurge(owner: Uuid, operationId: String): Int {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, operationId))
+        require(receipt.action == "archive_purge")
+        val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withClosedArchiveWindows(setOf(windowId)) {
+            conversationRepo.finalizeArchivePurge(owner, operationId, archiveSnapshots)
         }
     }
 
