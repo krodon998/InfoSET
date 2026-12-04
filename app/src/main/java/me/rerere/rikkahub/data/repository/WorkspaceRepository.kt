@@ -52,6 +52,13 @@ data class WorkspaceTextSearchMatch(
     val pathMatch: Boolean,
 )
 
+data class WorkspaceFileDigest(
+    val path: String,
+    val sizeBytes: Long,
+    val updatedAt: Long,
+    val sha256: String,
+)
+
 class WorkspaceRepository(
     private val dao: WorkspaceDAO,
     private val manager: WorkspaceManager,
@@ -326,6 +333,70 @@ class WorkspaceRepository(
         text: String,
         overwrite: Boolean,
     ): WorkspaceFileEntry = withBackend(id) { it.writeText(path, text, overwrite) }
+
+    suspend fun inventoryFiles(
+        id: String,
+        path: String = "",
+        limit: Int = 2_000,
+    ): List<WorkspaceFileEntry> = withContext(Dispatchers.IO) {
+        require(limit in 1..5_000) { "limit must be between 1 and 5000" }
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val pending = ArrayDeque<String>()
+        pending.addLast(path.trim('/'))
+        val visited = hashSetOf<String>()
+        val files = mutableListOf<WorkspaceFileEntry>()
+        var directories = 0
+        while (pending.isNotEmpty() && files.size < limit && directories < limit * 2) {
+            val directory = pending.removeFirst()
+            if (!visited.add(directory)) continue
+            directories++
+            val entries = runCatching {
+                backend.listFiles(WorkspaceStorageArea.FILES, directory)
+            }.getOrElse { emptyList() }
+            for (entry in entries) {
+                if (entry.isDirectory) {
+                    pending.addLast(entry.path.trimStart('/'))
+                } else {
+                    files += entry
+                    if (files.size >= limit) break
+                }
+            }
+        }
+        files.sortedBy { it.path }
+    }
+
+    suspend fun digestFile(
+        id: String,
+        path: String,
+    ): WorkspaceFileDigest = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val relative = path.replace('\\', '/').trim().trimStart('/')
+        require(relative.isNotBlank()) { "File path is required" }
+        val parent = relative.substringBeforeLast('/', "")
+        val name = relative.substringAfterLast('/')
+        val entry = backend.listFiles(WorkspaceStorageArea.FILES, parent)
+            .firstOrNull { it.name == name && !it.isDirectory }
+            ?: error("File not found: $path")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val sink = object : java.io.OutputStream() {
+            override fun write(value: Int) {
+                digest.update(value.toByte())
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                digest.update(buffer, offset, length)
+            }
+        }
+        backend.exportFile(WorkspaceStorageArea.FILES, relative, sink)
+        WorkspaceFileDigest(
+            path = relative,
+            sizeBytes = entry.sizeBytes,
+            updatedAt = entry.updatedAt,
+            sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+        )
+    }
+
 
     /**
      * 读取文本用于应用内预览/编辑, 支持两个存储区.
