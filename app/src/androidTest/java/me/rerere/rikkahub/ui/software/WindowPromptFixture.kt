@@ -22,6 +22,7 @@ internal class WindowPromptFixture : Closeable {
         private set
     @Volatile private var targetWindowId: String? = null
     @Volatile private var targetMessageId: String? = null
+    @Volatile private var phase = 0
 
     private val worker = thread(isDaemon = true, name = "window-prompt-fixture") {
         try {
@@ -66,53 +67,96 @@ internal class WindowPromptFixture : Closeable {
         val offered = body["tools"]?.jsonArray.orEmpty().mapNotNull {
             it.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
         }.toSet()
-        if (request && result == null) {
-            require(setOf("window_timeline_visibility", "conversation_search", "conversation_read", "conversation_message_manage").all { it in offered }) {
-                "Narration did not offer complete window/message read tools: $offered"
+        if (request && phase == 0) {
+            require(
+                setOf(
+                    "infoset_context_workbench",
+                    "model_routing",
+                    "project_context",
+                    "task_runtime_profile",
+                    "window_timeline_visibility",
+                    "conversation_search",
+                    "conversation_read",
+                    "conversation_message_manage",
+                ).all { it in offered }
+            ) {
+                "Narration did not offer the complete maintenance tool set: $offered"
             }
         }
 
         val call: Pair<String, JsonObject>? = when {
             !request -> null
-            result == null -> "window_timeline_visibility" to buildJsonObject {
-                put("action", "search")
-                put("query", "fixtureworklog")
+            phase == 0 -> {
+                phase = 1
+                "infoset_context_workbench" to buildJsonObject { put("action", "list") }
             }
-            "windows" in result -> {
-                val candidates = result.getValue("windows").jsonArray.map { it.jsonObject }
-                // The current chat also mentions the query, so select the imported work window by its verified title.
+            phase == 1 -> {
+                check(result?.get("status") == JsonPrimitive("listed"))
+                check("version" in requireNotNull(result))
+                phase = 2
+                "model_routing" to buildJsonObject {
+                    put("operation", "CHAT")
+                    put("action", "read")
+                }
+            }
+            phase == 2 -> {
+                check("policyVersion" in requireNotNull(result))
+                check(result["operation"] == JsonPrimitive("CHAT"))
+                phase = 3
+                "project_context" to buildJsonObject { put("action", "read") }
+            }
+            phase == 3 -> {
+                check("project" in requireNotNull(result))
+                phase = 4
+                "task_runtime_profile" to buildJsonObject { put("action", "read") }
+            }
+            phase == 4 -> {
+                check("taskId" in requireNotNull(result))
+                check("modelPool" in result)
+                phase = 5
+                "window_timeline_visibility" to buildJsonObject {
+                    put("action", "search")
+                    put("query", "fixtureworklog")
+                }
+            }
+            phase == 5 -> {
+                val candidates = requireNotNull(result).getValue("windows").jsonArray.map { it.jsonObject }
                 val match = candidates.single { it["title"] == JsonPrimitive("另一个测试窗口") }
                 val id = match.getValue("id").jsonPrimitive.content
                 targetWindowId = id
+                phase = 6
                 "conversation_read" to buildJsonObject {
                     put("conversation_id", id)
                     put("offset", 0)
                     put("limit", 20)
                 }
             }
-            "title" in result && "messages" in result -> {
-                val message = result.getValue("messages").jsonArray
+            phase == 6 -> {
+                val message = requireNotNull(result).getValue("messages").jsonArray
                     .map { it.jsonObject }
                     .single { "fixtureworklog" in it.toString() }
                 val id = message.getValue("message_id").jsonPrimitive.content
                 targetMessageId = id
+                phase = 7
                 "conversation_message_manage" to buildJsonObject {
                     put("action", "inspect")
                     put("conversation_id", requireNotNull(targetWindowId))
                     put("message_id", id)
                 }
             }
-            "conversation_id" in result && "messages" in result -> {
-                check(result.getValue("messages").jsonArray.single().jsonObject["message_id"] ==
-                    JsonPrimitive(requireNotNull(targetMessageId)))
-                check("fixtureworklog" in result.toString())
+            phase == 7 -> {
+                val inspected = requireNotNull(result).getValue("messages").jsonArray.single().jsonObject
+                check(inspected["message_id"] == JsonPrimitive(requireNotNull(targetMessageId)))
+                check("fixtureworklog" in inspected.toString())
+                phase = 8
                 "window_timeline_visibility" to buildJsonObject {
                     put("action", "hide")
                     put("windowIds", JsonArray(listOf(JsonPrimitive(requireNotNull(targetWindowId)))))
                 }
             }
             else -> {
-                check(result["changed"] == JsonPrimitive(1) && result["timelineHidden"] == JsonPrimitive(true))
+                check(requireNotNull(result)["changed"] == JsonPrimitive(1) && result["timelineHidden"] == JsonPrimitive(true))
+                phase = 9
                 null
             }
         }
@@ -125,11 +169,15 @@ internal class WindowPromptFixture : Closeable {
                 put("content", if (request) finalText else "测试窗口")
             } else {
                 put("tool_calls", buildJsonArray { add(buildJsonObject {
-                    val callId = when (call.first) {
-                        "conversation_read" -> "fixture-read"
-                        "conversation_message_manage" -> "fixture-inspect"
-                        "window_timeline_visibility" -> if (result == null) "fixture-search" else "fixture-hide"
-                        else -> "fixture-tool"
+                    val callId = "fixture-" + when (call.first) {
+                        "infoset_context_workbench" -> "context"
+                        "model_routing" -> "routing"
+                        "project_context" -> "project"
+                        "task_runtime_profile" -> "runtime"
+                        "conversation_read" -> "read"
+                        "conversation_message_manage" -> "inspect"
+                        "window_timeline_visibility" -> if (phase <= 6) "search" else "hide"
+                        else -> "tool"
                     }
                     put("id", callId)
                     put("type", "function")
