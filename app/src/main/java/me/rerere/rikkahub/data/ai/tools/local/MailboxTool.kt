@@ -12,6 +12,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -26,6 +28,7 @@ internal fun buildMailboxWriteTool(
     mailboxLetterDAO: MailboxLetterDAO,
     nowMillis: () -> Long = System::currentTimeMillis,
     senderId: String? = null,
+    home: DaddyHomeRepository? = null,
     onScheduled: suspend () -> Unit = {},
 ): Tool = Tool(
     name = "mailbox_write_letter",
@@ -63,6 +66,7 @@ internal fun buildMailboxWriteTool(
         )
     },
     execute = { args ->
+        home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
         val params = args.jsonObject
         val body = params.string("body")
         val unlockRaw = params.string("unlock_at")?.trim()
@@ -115,6 +119,15 @@ internal fun buildMailboxWriteTool(
             )
         )
         onScheduled()
+        home?.recordAudit(
+            action = "MAILBOX_WRITE",
+            capability = DaddyCapability.TOOL_EXECUTE,
+            sourceRef = senderId,
+            targetRef = id,
+            result = "SUCCEEDED",
+            detail = "unlockAt=$unlockAt",
+            executionSource = "CHAT_TOOL",
+        )
 
         listOf(
             UIMessagePart.Text(
@@ -132,6 +145,7 @@ internal fun buildMailboxWriteTool(
 internal fun buildMailboxOpenTool(
     mailboxLetterDAO: MailboxLetterDAO,
     recipientId: String,
+    home: DaddyHomeRepository? = null,
     nowMillis: () -> Long = System::currentTimeMillis,
 ): Tool {
     require(recipientId.isNotBlank()) { "recipientId must not be blank" }
@@ -155,6 +169,7 @@ internal fun buildMailboxOpenTool(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val id = args.jsonObject.string("letter_id")?.trim().orEmpty()
             if (id.isEmpty()) {
                 return@Tool mailboxToolResult("MISSING_REQUIRED", "letter_id is required.")
@@ -193,6 +208,14 @@ internal fun buildMailboxOpenTool(
                     )
                 )
 
+            home?.recordAudit(
+                action = "MAILBOX_OPEN",
+                capability = DaddyCapability.TOOL_EXECUTE,
+                sourceRef = recipientId,
+                targetRef = opened.id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
             listOf(
                 UIMessagePart.Text(
                     buildJsonObject {
@@ -240,7 +263,11 @@ private fun mailboxToolResult(error: String, message: String): List<UIMessagePar
     )
 )
 
-internal fun buildMailboxQueryTool(dao: MailboxLetterDAO, actor: String) = Tool(
+internal fun buildMailboxQueryTool(
+    dao: MailboxLetterDAO,
+    actor: String,
+    home: DaddyHomeRepository? = null,
+) = Tool(
     name = "mailbox_query",
     description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。从收件箱取得的 ID 可以交给 mailbox_open_letter。Query returns only ids and delivery times. Use next to page.",
     parameters = { InputSchema.Obj(buildJsonObject {
@@ -251,6 +278,7 @@ internal fun buildMailboxQueryTool(dao: MailboxLetterDAO, actor: String) = Tool(
         put("limit", buildJsonObject { put("type", "integer") })
     }, listOf("box")) },
     execute = { raw ->
+        home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
         val args = raw.jsonObject
         val box = args.getValue("box").jsonPrimitive.content
         val limit = args["limit"]?.jsonPrimitive?.int ?: 30
