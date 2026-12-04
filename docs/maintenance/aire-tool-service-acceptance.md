@@ -79,6 +79,11 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 
 Workspace 文件能力新增结构化 `workspace_list_files`、`workspace_move_file`、`workspace_delete_file`。移动／改名已从 `WorkspaceBackend` 统一到底层本机与 SSH 实现，再经 `WorkspaceRepository` 暴露；删除沿既有 Repository 路径，不再要求 Aire 通过 shell 模拟。GitHub 文件整理继续使用既有 `github_project_files` 的 list/read/blob 查重、批量 put/delete/move 与 revision rollback。
 
+
+Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset_shared_state(delete_history)` 调用并写审计；跨 actor 删除会被 Repository 拒绝。Activity Journal 新增 `delete`，只允许删除当前助手通过活动工具写入、且 `related_kind=assistant / related_ref=<assistantId>` 的记录。两项均新增 Android Room 所有权隔离测试。
+
+现有 WindowPromptFixture 合成 Provider 链已扩为：Context Workbench read → Model Routing read → Project Context read → Task Runtime Profile read → 窗口搜索 → 分页原文读取 → 消息检查 → 时间线隐藏，用真实 Tool.execute 路径覆盖叙说工具注册与执行，不只检查函数名。
+
 ## 2026-12-04 附件核对
 
 表中写明当前入口能操作的对象。「快照」指通过 domain_snapshot 生成、校验及恢复一份单应用数据快照。「待验」表示尚无对应场景的完整验收记录。单应用快照中的多条记录不能作为逐条可编辑的交换格式。
@@ -98,8 +103,8 @@ Workspace 文件能力新增结构化 `workspace_list_files`、`workspace_move_f
 | Project | 本窗口项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除本窗口映射 | 修订快照 | 多项目维护待验 | 按窗口导入映射 | 按窗口导出映射 | 按回执恢复 | project_context | 叙说 |
 | Workspace Files | 结构化浏览、读取；Shell 搜索 | 写文件 | 编辑、结构化移动／改名、Shell 整理 | 结构化删除；Shell 操作 | 文件历史依赖工作区版本管理 | Shell 操作；整批快照待验 | Markdown、动态和信件 JSON | 工作区绑定快照；外部文件正文单独管理 | 跨文件回滚待验 | workspace_list_files、workspace_read_file、workspace_write_file、workspace_edit_file、workspace_move_file、workspace_delete_file、workspace_shell、workspace_historical_import | 工作区 |
 | GitHub | 绑定、目录、固定提交、blob 与候选内容 | 按授权提交文本文件 | 按固定提交改写、移动、按 blob 查重 | 单一提交删除选定文件 | 固定 revision | 按集合导入 | 聊天索引、单文件、历史动态和信件 | 仓库映射待验 | 导入回执；分支版本一致时按回执创建还原提交 | github_project_files、memory_import_github_archive、historical_import_github | GitHub 绑定、叙说 |
-| Shared State | 当前与历史心情、此刻 | 写状态 | 更新、延长和结束 | 按历史行删除待验 | 可查原始起止时间 | 单项 | 此刻快照 | 此刻快照 | 此刻快照 | infoset_shared_state | 此刻、共享状态 |
-| Activity Journal | 指定日期范围 | 记录已完成活动 | 自主活动设置 | 历史账本删除待验 | 活动日期范围 | 应用快照 | 活动日志快照 | 活动日志快照 | 应用快照；设置修订待验 | activity_journal | 活动账本、自主活动设置 |
+| Shared State | 当前与历史心情、此刻 | 写状态 | 更新、延长和结束 | 按 actor + id 删除自己的历史行 | 可查原始起止时间 | 单项 | 此刻快照 | 此刻快照 | 此刻快照 | infoset_shared_state | 此刻、共享状态 |
+| Activity Journal | 指定日期范围 | 记录已完成活动 | 自主活动设置 | 删除当前助手自己写入的活动行 | 活动日期范围 | 应用快照 | 活动日志快照 | 活动日志快照 | 应用快照；设置修订待验 | activity_journal | 活动账本、自主活动设置 |
 | Habitat | 房间对象、维护事件 | 添加对象 | 移动、显示隐藏、关联、诊断 | 移除对象及链接 | 维护事件 | 应用快照 | 栖所快照 | 栖所快照 | 应用快照 | infoset_habitat_room、infoset_habitat_maintenance | 栖所、房间 |
 | Private Vault | 独立授权私密会话 | 私密追加 | 私密标题、分类 | 记录删除待验 | 单条授权 | 跨记录维护待验 | 在单条授权内关联及解除聊天来源 | 普通导出隔离正文 | 私域修订待验 | infoset_vault_read、infoset_vault_append、infoset_vault_organize、infoset_vault_sources | 受保护阅读页 |
 | Backup / Restore | 范围、清单、校验摘要 | 创建单应用快照 | 暂存待恢复数据 | 按摘要移入回收区，支持恢复 | 创建时间和摘要 | 单应用整批 | 按快照恢复 | 单应用加密附件与本机快照 | 恢复前另存当前应用数据 | domain_snapshot、domain_transfer、infoset_backup_scope | 备份与恢复 |
