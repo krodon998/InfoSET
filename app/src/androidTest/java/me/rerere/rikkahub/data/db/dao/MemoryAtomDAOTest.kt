@@ -125,5 +125,11 @@ class MemoryAtomDAOTest {
         assertEquals("", dao.getCandidates(mixed.id).single { it.atomId == live.id }.statement)
         me.rerere.rikkahub.data.db.installMemoryRecallPrivacy(db)
         assertEquals(0, dao.getTrace(mixed.id)!!.injectedTokens)
+
+        assertEquals(0, dao.deleteTrace("other-memory", passiveTrace.id))
+        assertEquals(1, dao.deleteTrace("memory", passiveTrace.id))
+        assertNull(dao.getTrace(passiveTrace.id))
+        assertEquals(0, dao.getCandidates(passiveTrace.id).size)
+        assertEquals(activeTrace.id, dao.getTrace(activeTrace.id)?.id)
     }
 }
