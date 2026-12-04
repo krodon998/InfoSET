@@ -238,7 +238,8 @@ class ChatToolFactory(
                         message.role.name + ": " + part.text.take(1500)
                     }
                 }.joinToString("\n").takeLast(6000).also { check(it.isNotBlank()) }
-            }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) }))
+            }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) },
+                androidContext = context))
             addAll(buildBackupScopeTools(assistant))
             add(activityJournalTool(assistant.id, settingsStore, daddyHome))
             add(projectContextTool(assistant.id, conversationId, lazyChatService, daddyHome, File(context.noBackupFilesDir, "project-revisions")))
