@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.rikkahub.data.ai.tools.memoryStages
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.ui.pages.setting.ModelPoolSheet
@@ -66,7 +69,14 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { syncExpanded = !syncExpanded }.heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IText("GitHub 多端同步", t.title, Modifier.weight(1f))
-            IText(if (syncExpanded) "收起" else if (sync.enabled) "已开启 ›" else "未开启 ›", t.label)
+            IText(if (sync.enabled) "已开启" else "未开启", t.label)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = if (syncExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                contentDescription = if (syncExpanded) "收起同步设置" else "展开同步设置",
+                modifier = Modifier.size(16.dp),
+                tint = p.ink2,
+            )
         }
         if (syncExpanded) {
             val home = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.DaddyHomeRepository>()
