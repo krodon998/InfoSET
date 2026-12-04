@@ -199,11 +199,14 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
             title = { Text("删除选中的 ${selected.size} 个窗口？") },
             text = { Text("这些窗口及其中的聊天记录会一起删除。") },
             confirmButton = {
-                TextButton(onClick = {
-                    vm.deleteConversations(selected.map { Uuid.parse(it) })
-                    confirmDelete = false
-                    selected = arrayListOf()
-                }) { Text("删除") }
+                TextButton(
+                    modifier = Modifier.testTag("window.delete.confirm"),
+                    onClick = {
+                        vm.deleteConversations(selected.map { Uuid.parse(it) })
+                        confirmDelete = false
+                        selected = arrayListOf()
+                    },
+                ) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
