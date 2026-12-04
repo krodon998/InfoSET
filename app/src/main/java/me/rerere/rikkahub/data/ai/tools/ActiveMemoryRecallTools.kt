@@ -1,5 +1,17 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import androidx.room.withTransaction
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -36,6 +48,9 @@ fun buildActiveMemoryRecallTools(
     memoryId: String,
     assistantId: Uuid,
     currentConversationId: Uuid,
+    database: AppDatabase,
+    home: DaddyHomeRepository,
+    recallBudget: suspend () -> Int,
 ): List<Tool> = listOf(
     Tool(
         name = "memory_recall",
@@ -57,99 +72,132 @@ fun buildActiveMemoryRecallTools(
                     put("topic", stringSchema("Topic filter."))
                     put("conversation_id", stringSchema("Restrict archive/source results to one conversation id."))
                     put("context_radius", intSchema("Archive messages before and after each hit (default 2, max 5)."))
+                    put("token_budget", intSchema("Atom recall tokens for this call, capped by the assistant recall budget."))
+                    put("threshold", buildJsonObject { put("type", "number"); put("minimum", 0) })
+                    put("include_archive", buildJsonObject { put("type", "boolean") })
                     put("limit", intSchema("Maximum atom and archive results each (default 6, max 12)."))
                 }
             )
         },
         execute = { raw ->
-            val args = raw.jsonObject
-            val query = args.stringOrNull("query")
-            val exactPhrase = args.stringOrNull("exact_phrase")
-            val person = args.stringOrNull("person")
-            val topic = args.stringOrNull("topic")
-            val conversationFilter = args.stringOrNull("conversation_id")
-            val fromDate = args.dateOrNull("from_date")
-            val toDate = args.dateOrNull("to_date")
-            require(
-                listOf(query, exactPhrase, person, topic, conversationFilter).any { !it.isNullOrBlank() } ||
-                    fromDate != null || toDate != null
-            ) { "memory_recall needs at least one query or filter" }
-            require(fromDate == null || toDate == null || !fromDate.isAfter(toDate)) {
-                "from_date must be on or before to_date"
-            }
+            val userBudget = recallBudget().coerceAtLeast(0)
+            database.withTransaction {
+                home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                home.requireCapability(DaddyCapability.MEMORY_READ)
+                val args = raw.jsonObject
+                val includeArchive = args["include_archive"]?.jsonPrimitive?.boolean ?: true
+                if (includeArchive) home.requireCapability(DaddyCapability.ARCHIVE_READ)
+                val budget = (args["token_budget"]?.jsonPrimitive?.int ?: ACTIVE_RECALL_ATOM_BUDGET).coerceIn(0, userBudget)
+                val threshold = args["threshold"]?.jsonPrimitive?.double ?: 0.0
+                val query = args.stringOrNull("query")
+                val exactPhrase = args.stringOrNull("exact_phrase")
+                val person = args.stringOrNull("person")
+                val topic = args.stringOrNull("topic")
+                val conversationFilter = args.stringOrNull("conversation_id")
+                val fromDate = args.dateOrNull("from_date")
+                val toDate = args.dateOrNull("to_date")
+                require(
+                    listOf(query, exactPhrase, person, topic, conversationFilter).any { !it.isNullOrBlank() } ||
+                        fromDate != null || toDate != null
+                ) { "memory_recall needs at least one query or filter" }
+                require(fromDate == null || toDate == null || !fromDate.isAfter(toDate)) {
+                    "from_date must be on or before to_date"
+                }
 
-            val targetConversationId = conversationFilter?.let {
-                runCatching { Uuid.parse(it) }.getOrElse { error("invalid conversation_id") }
-            }
-            val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: ACTIVE_RECALL_DEFAULT_LIMIT)
-                .coerceIn(1, ACTIVE_RECALL_MAX_LIMIT)
-            val radius = (args["context_radius"]?.jsonPrimitive?.intOrNull ?: 2).coerceIn(0, 5)
-            val zone = ZoneId.systemDefault()
-            val atomQuery = exactPhrase ?: query ?: person ?: topic ?: ""
-            val atomResult = repository.activeRecall(
-                memoryId = memoryId,
-                query = atomQuery,
-                tokenBudget = ACTIVE_RECALL_ATOM_BUDGET,
-                conversationId = currentConversationId.toString(),
-                destination = "ACTIVE_RECALL_TOOL",
-                filters = MemoryRecallFilters(
+                val targetConversationId = conversationFilter?.let {
+                    runCatching { Uuid.parse(it) }.getOrElse { error("invalid conversation_id") }
+                }
+                val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: ACTIVE_RECALL_DEFAULT_LIMIT)
+                    .coerceIn(1, ACTIVE_RECALL_MAX_LIMIT)
+                val radius = (args["context_radius"]?.jsonPrimitive?.intOrNull ?: 2).coerceIn(0, 5)
+                val zone = ZoneId.systemDefault()
+                val atomQuery = exactPhrase ?: query ?: person ?: topic ?: ""
+                val atomResult = repository.activeRecall(
+                    memoryId = memoryId,
+                    query = atomQuery,
+                    tokenBudget = budget,
+                    topK = limit, threshold = threshold,
+                    conversationId = currentConversationId.toString(),
+                    destination = "ACTIVE_RECALL_TOOL",
+                    filters = MemoryRecallFilters(
+                        exactPhrase = exactPhrase,
+                        person = person,
+                        topic = topic,
+                        occurredFrom = fromDate?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
+                        occurredTo = toDate?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()?.minus(1),
+                        sourceRef = conversationFilter,
+                    ),
+                )
+                val selectedAtoms = atomResult.candidates.filter { it.injected }.take(limit)
+                val sourcesByAtom = selectedAtoms.associate { candidate ->
+                    candidate.atom.id to repository.sourcesOf(memoryId, candidate.atom.id)
+                }
+                val archive = if (includeArchive) searchArchive(
+                    conversationRepository = conversationRepository,
+                    assistantId = assistantId,
+                    query = query,
                     exactPhrase = exactPhrase,
                     person = person,
                     topic = topic,
-                    occurredFrom = fromDate?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
-                    occurredTo = toDate?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()?.minus(1),
-                    sourceRef = conversationFilter,
-                ),
-            )
-            val selectedAtoms = atomResult.candidates.filter { it.injected }.take(limit)
-            val sourcesByAtom = selectedAtoms.associate { candidate ->
-                candidate.atom.id to repository.sourcesOf(memoryId, candidate.atom.id)
-            }
-            val archive = searchArchive(
-                conversationRepository = conversationRepository,
-                assistantId = assistantId,
-                query = query,
-                exactPhrase = exactPhrase,
-                person = person,
-                topic = topic,
-                fromDate = fromDate,
-                toDate = toDate,
-                conversationId = targetConversationId,
-                limit = limit,
-            )
+                    fromDate = fromDate,
+                    toDate = toDate,
+                    conversationId = targetConversationId,
+                    limit = limit,
+                ) else emptyList()
 
-            listOf(
-                UIMessagePart.Text(
-                    buildJsonObject {
-                        put("mode", "ACTIVE_RECALL")
-                        put("trace_id", atomResult.traceId)
-                        put("atoms", buildJsonArray {
-                            selectedAtoms.forEach { candidate ->
-                                val atom = candidate.atom
-                                add(buildJsonObject {
-                                    put("atom_id", atom.id)
-                                    put("statement", atom.statement)
-                                    atom.occurredAt?.let {
-                                        put("occurred_at", Instant.ofEpochMilli(it).toString())
-                                    }
-                                    put("sources", buildJsonArray {
-                                        sourcesByAtom[atom.id].orEmpty().forEach { (kind, ref) ->
-                                            add(buildJsonObject {
-                                                put("kind", kind)
-                                                put("ref", ref)
-                                            })
-                                        }
+                database.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(
+                    id = atomResult.traceId, actorId = DADDY_ACTOR_ID, action = "memory_recall",
+                    capability = DaddyCapability.MEMORY_READ.name, executionSource = "CHAT_TOOL", sourceRef = memoryId,
+                    targetRef = currentConversationId.toString(), result = "SUCCEEDED", occurredAt = atomResult.createdAt,
+                ))
+                listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("mode", "ACTIVE_RECALL")
+                            put("trace_id", atomResult.traceId)
+                            put("operationId", atomResult.traceId)
+                            put("token_budget", atomResult.tokenBudget)
+                            put("injected_tokens", atomResult.injectedTokens)
+                            put("total_candidates", atomResult.candidates.size)
+                            put("ranking", buildJsonArray {
+                                atomResult.candidates.take(24).forEach { candidate ->
+                                    add(buildJsonObject {
+                                        put("atom_id", candidate.atom.id)
+                                        put("rank", candidate.rank)
+                                        put("score", candidate.totalScore)
+                                        put("injected", candidate.injected)
+                                        candidate.filteredReason?.let { put("filtered_reason", it.name) }
                                     })
-                                    atom.sourceExcerpt?.let { put("source_excerpt", it) }
-                                })
-                            }
-                        })
-                        put("archive", buildJsonArray {
-                            archive.forEach { hit -> add(hit.toJson(radius)) }
-                        })
-                    }.toString()
+                                }
+                            })
+                            put("atoms", buildJsonArray {
+                                selectedAtoms.forEach { candidate ->
+                                    val atom = candidate.atom
+                                    add(buildJsonObject {
+                                        put("atom_id", atom.id)
+                                        put("statement", atom.statement)
+                                        atom.occurredAt?.let {
+                                            put("occurred_at", Instant.ofEpochMilli(it).toString())
+                                        }
+                                        put("sources", buildJsonArray {
+                                            sourcesByAtom[atom.id].orEmpty().forEach { (kind, ref) ->
+                                                add(buildJsonObject {
+                                                    put("kind", kind)
+                                                    put("ref", ref)
+                                                })
+                                            }
+                                        })
+                                        atom.sourceExcerpt?.let { put("source_excerpt", it) }
+                                    })
+                                }
+                            })
+                            put("archive", buildJsonArray {
+                                archive.forEach { hit -> add(hit.toJson(radius)) }
+                            })
+                        }.toString()
+                    )
                 )
-            )
+            }
         }
     )
 )
@@ -179,7 +227,7 @@ private suspend fun searchArchive(
             val id = runCatching { Uuid.parse(result.conversationId) }.getOrNull() ?: continue
             if (conversationId != null && id != conversationId) continue
             val conversation = load(id) ?: continue
-            val messages = conversation.dialogueMessages()
+            val messages = conversation.recallMessages()
             val index = messages.indexOfFirst { it.id.toString() == result.messageId }
             if (index < 0) continue
             val message = messages[index]
@@ -194,7 +242,7 @@ private suspend fun searchArchive(
         if (hits.size >= limit) break
         if (conversationId != null && summary.id != conversationId) continue
         val conversation = load(summary.id) ?: continue
-        val messages = conversation.dialogueMessages()
+        val messages = conversation.recallMessages()
         for ((index, message) in messages.withIndex()) {
             if (hits.size >= limit) break
             if (message.matchesArchiveFilters(exactPhrase, person, topic, fromDate, toDate)) {
@@ -204,6 +252,10 @@ private suspend fun searchArchive(
     }
     return hits
 }
+
+private fun Conversation.recallMessages() = dialogueMessages()
+    .filterNot { it.isPermanentlyDeleted || it.isHiddenFromTimeline }
+    .map { it.forOrdinaryChat() }
 
 private fun UIMessage.matchesArchiveFilters(
     exactPhrase: String?,

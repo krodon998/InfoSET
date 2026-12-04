@@ -405,6 +405,8 @@ class AtomicMemoryRepository(
         conversationId: String? = null,
         destination: String = "ACTIVE_RECALL",
         filters: MemoryRecallFilters = MemoryRecallFilters(),
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
@@ -413,6 +415,8 @@ class AtomicMemoryRepository(
         destination = destination,
         mode = MemoryAccessMode.ACTIVE_RECALL,
         filters = filters,
+        topK = topK,
+        threshold = threshold,
     )
 
     /** Compatibility entry point for callers compiled against recall v1. New code should choose a mode explicitly. */
@@ -442,6 +446,8 @@ class AtomicMemoryRepository(
         mode: MemoryAccessMode,
         traceKey: String? = null,
         filters: MemoryRecallFilters = MemoryRecallFilters(),
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
     ): MemoryRecallResult {
         val now = clock()
         refreshDormancy(memoryId, now)
@@ -467,6 +473,7 @@ class AtomicMemoryRepository(
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
+            topK = topK, threshold = threshold,
         )
         val (stored, retainedIds) = dao.recordAndReadAccess(
             trace = MemoryRecallTraceEntity(

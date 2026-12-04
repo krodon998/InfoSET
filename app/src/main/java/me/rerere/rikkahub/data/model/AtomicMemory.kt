@@ -51,6 +51,8 @@ enum class MemoryRecallFilterReason {
     DORMANT_WEAK_CUE,
     DIVERSITY_LIMIT,
     BUDGET_EXCEEDED,
+    TOP_K_LIMIT,
+    BELOW_THRESHOLD,
 }
 
 enum class MemoryAccessMode {

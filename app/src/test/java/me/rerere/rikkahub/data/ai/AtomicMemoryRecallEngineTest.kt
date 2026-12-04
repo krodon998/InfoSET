@@ -71,6 +71,18 @@ class AtomicMemoryRecallEngineTest {
         assertEquals(null, candidate.filteredReason)
     }
 
+    @Test
+    fun rankedLimitsApplyBeforeInjectionAndPreserveRejectionReasons() {
+        val rows = listOf(atom("first", "quartz"), atom("second", "quartz"), atom("other", "sand"))
+        val selection = AtomicMemoryRecallEngine.recall(rows, "quartz", 200, topK = 1)
+        assertEquals(listOf("first"), selection.candidates.filter { it.injected }.map { it.atom.id })
+        assertEquals(MemoryRecallFilterReason.TOP_K_LIMIT, selection.candidates[1].filteredReason)
+        assertEquals(MemoryRecallFilterReason.NO_LEXICAL_MATCH, selection.candidates.last().filteredReason)
+        val strict = AtomicMemoryRecallEngine.recall(rows, "quartz", 200, threshold = 2.0)
+        assertTrue(strict.content.isEmpty())
+        assertEquals(MemoryRecallFilterReason.BELOW_THRESHOLD, strict.candidates.first().filteredReason)
+    }
+
     private fun atom(id: String, statement: String, state: MemoryAtomState = MemoryAtomState.ACTIVE) = MemoryAtom(
         id = id,
         memoryId = "memory",

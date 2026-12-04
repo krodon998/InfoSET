@@ -15,7 +15,10 @@ object AtomicMemoryRecallEngine {
         query: String,
         tokenBudget: Int,
         allowNonLexicalMatch: Boolean = false,
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
     ): RecallSelection {
+        require(topK >= 0 && threshold.isFinite() && threshold >= 0.0)
         val queryTerms = termsOf(query)
         val base = atoms.map { atom ->
             val atomTerms = termsOf(atom.searchableText())
@@ -54,6 +57,7 @@ object AtomicMemoryRecallEngine {
 
         val wrapperTokens = ContextComposer.estimateTextTokens("<atomic_memory>\n</atomic_memory>")
         var remaining = (tokenBudget - wrapperTokens).coerceAtLeast(0)
+        var selectedCount = 0
         val topics = mutableMapOf<String, Int>()
         val candidates = ranked.mapIndexed { index, scored ->
             val topic = scored.atom.topic?.trim()?.lowercase().orEmpty()
@@ -69,11 +73,14 @@ object AtomicMemoryRecallEngine {
                     MemoryRecallFilterReason.DORMANT_WEAK_CUE
                 topic.isNotEmpty() && topics.getOrDefault(topic, 0) >= MAX_PER_TOPIC ->
                     MemoryRecallFilterReason.DIVERSITY_LIMIT
+                scored.total < threshold -> MemoryRecallFilterReason.BELOW_THRESHOLD
+                selectedCount >= topK -> MemoryRecallFilterReason.TOP_K_LIMIT
                 tokens > remaining -> MemoryRecallFilterReason.BUDGET_EXCEEDED
                 else -> null
             }
             val injected = reason == null
             if (injected) {
+                selectedCount++
                 remaining -= tokens
                 if (topic.isNotEmpty()) topics[topic] = topics.getOrDefault(topic, 0) + 1
             }

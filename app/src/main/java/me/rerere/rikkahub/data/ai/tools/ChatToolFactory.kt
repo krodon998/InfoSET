@@ -140,6 +140,10 @@ class ChatToolFactory(
                         memoryId = assistant.memoryId,
                         assistantId = assistant.id,
                         currentConversationId = conversationId,
+                        database = database, home = daddyHome,
+                        recallBudget = {
+                            settingsStore.awaitLoaded().assistants.firstOrNull { it.id == assistant.id }?.contextRecallTokenBudget ?: 0
+                        },
                     )
                 )
             }

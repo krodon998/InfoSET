@@ -17,6 +17,7 @@ import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.ai.tools.buildActiveMemoryRecallTools
 import me.rerere.rikkahub.data.ai.tools.atomSplitTool
 import me.rerere.rikkahub.data.ai.tools.atomMergeTool
 import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
@@ -540,6 +541,45 @@ class MessageFtsManagerTest {
         assertEquals(source.id.toString(), repository.searchMessages("quartzkeep").single().conversationId)
         assertEquals(destination.id.toString(), repository.searchMessages("original").single().conversationId)
         assertRowidTableMatches()
+    }
+
+    @Test
+    fun activeRecallHonorsGrantsAndPersistsOnlyActuallySelectedAtoms() = runBlocking {
+        val library = assistantId.toString()
+        val archive = conversation("recall fixture", UIMessage.user("quartz raw fixture"))
+        repository.insertConversation(archive)
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        atoms.create(library, "quartz first")
+        atoms.create(library, "quartz second")
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }.single()
+        suspend fun recall(vararg extra: Pair<String, JsonElement>): JsonObject {
+            val args = buildJsonObject {
+                put("query", "quartz"); put("limit", 1); put("token_budget", 5_000)
+                for ((key, value) in extra) put(key, value)
+            }
+            return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        }
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        assertTrue(runCatching { recall("include_archive" to JsonPrimitive(false)) }.isFailure)
+        home.grant(DaddyCapability.MEMORY_READ)
+        assertTrue(runCatching { recall() }.isFailure)
+        val first = recall("include_archive" to JsonPrimitive(false))
+        assertEquals(200, first.getValue("token_budget").jsonPrimitive.int)
+        assertEquals(1, first.getValue("atoms").jsonArray.size)
+        val ranking = first.getValue("ranking").jsonArray
+        assertEquals("TOP_K_LIMIT", ranking.last().jsonObject.getValue("filtered_reason").jsonPrimitive.content)
+        val traceId = first.getValue("operationId").jsonPrimitive.content
+        assertEquals(1, database.memoryAtomDao().getInjectedAtomIds(traceId).size)
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        val strict = recall("threshold" to JsonPrimitive(3.0))
+        assertTrue(strict.getValue("atoms").jsonArray.isEmpty())
+        assertEquals(1, strict.getValue("archive").jsonArray.size)
+        val zero = recall("token_budget" to JsonPrimitive(0))
+        assertEquals(0, zero.getValue("injected_tokens").jsonPrimitive.int)
+        database.close()
+        open()
+        assertEquals("memory_recall", database.daddyHomeDao().atomOperationReceipt(library, "daddy", traceId)?.action)
     }
 
     @Test
