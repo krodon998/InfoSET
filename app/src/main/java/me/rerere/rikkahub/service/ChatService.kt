@@ -2093,17 +2093,28 @@ class ChatService(
         conversationId: Uuid,
         messageId: Uuid,
     ) {
-        mutate(conversationId) { conversation ->
-            conversation.hideMessage(messageId) ?: throw NotFoundException("Message not found")
-        }
+        setMessagesHidden(conversationId, listOf(messageId), hidden = true)
     }
 
     suspend fun restoreHiddenMessage(
         conversationId: Uuid,
         messageId: Uuid,
     ) {
-        mutate(conversationId) { conversation ->
-            conversation.restoreHiddenMessage(messageId) ?: throw NotFoundException("Message not found")
+        setMessagesHidden(conversationId, listOf(messageId), hidden = false)
+    }
+
+    suspend fun setMessagesHidden(
+        conversationId: Uuid,
+        messageIds: Collection<Uuid>,
+        hidden: Boolean,
+    ) {
+        val targets = messageIds.distinct()
+        if (targets.isEmpty()) return
+        mutate(conversationId) { initial ->
+            targets.fold(initial) { conversation, messageId ->
+                (if (hidden) conversation.hideMessage(messageId) else conversation.restoreHiddenMessage(messageId))
+                    ?: throw NotFoundException("Message not found: $messageId")
+            }
         }
     }
 
