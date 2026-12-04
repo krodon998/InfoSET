@@ -368,7 +368,7 @@ jobs:
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
           if not any(c.get("name") == "historicalImportKeepsClocksAndRollsBackOnlyUnchangedNewObjects" for c in cases):
               raise SystemExit("historical import rollback case was not executed")
-          if totals != {"tests": 99, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 109, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

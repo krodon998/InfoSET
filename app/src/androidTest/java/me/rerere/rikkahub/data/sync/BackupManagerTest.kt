@@ -421,7 +421,14 @@ class BackupManagerTest {
                 snapshot.outputStream().use(input::copyTo)
             }
             withRoom(snapshot) { room ->
-                assertEquals(1, rowCount(room, "mailbox_letters"))
+                val mailboxIds = room.openHelper.readableDatabase.query(
+                    "SELECT id FROM mailbox_letters ORDER BY id"
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(0))
+                    }
+                }
+                assertEquals(listOf("mailbox-compare-change", "mailbox-export"), mailboxIds)
                 assertEquals(0, rowCount(room, "dynamic_post"))
                 assertEquals(0, rowCount(room, "navigation_origin"))
                 assertEquals(0, rowCount(room, "message_fts"))

@@ -302,7 +302,9 @@ internal class MemorySegmentService(
                 check(audit.lastSegmentChange(library, DADDY_ACTOR_ID, prior.path)?.id == reference) { "A later segment operation exists" }
                 if (current != null) check(current.isMemorySegment && current.version == prior.afterVersion)
                 prior.before?.also { validateSources(library, it) }
-            }) { _, restored ->
+            },
+            restoredTime = prior.beforeUpdatedAt,
+        ) { _, restored ->
             val id = UUID.randomUUID().toString()
             log(id, library, prior.path, "memory_segment_undo", reference)
             id to restored

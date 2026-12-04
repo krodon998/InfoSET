@@ -143,8 +143,10 @@ class MemoryRepository(
     internal suspend fun <T> editSegmentFile(
         database: AppDatabase, memoryId: String, path: String, ifVersion: String,
         content: suspend (MemoryFile?) -> String?,
+        restoredTime: Long? = null,
         record: suspend (MemoryFile?, MemoryFile?) -> T,
     ): T = editSegmentFiles(database, memoryId, mapOf(path to ifVersion),
+        restoredTimes = mapOf(path to restoredTime),
         content = { old -> mapOf(path to content(old[path])) },
         record = { old, next -> record(old[path], next[path]) },
     )

@@ -431,6 +431,33 @@ class MessageFtsManagerTest {
         val extra = window(listOf(ArchiveInputMessage(0, "assistant", "earliest")), "earlier")
         assertEquals(1, repository.appendArchiveToolBatch(extra, "earlier", 12).newMessages)
         val archive = requireNotNull(repository.getConversationById(first.id))
+        fun assertNodesEqual(stage: String, expected: List<MessageNode>, actual: List<MessageNode>?) {
+            val actualNodes = actual.orEmpty()
+            val commonSize = minOf(expected.size, actualNodes.size)
+            val firstDiffIndex = (0 until commonSize).firstOrNull { expected[it] != actualNodes[it] }
+                ?: commonSize.takeIf { expected.size != actualNodes.size }
+            val detail = firstDiffIndex?.let { index ->
+                val expectedNode = expected.getOrNull(index)
+                val actualNode = actualNodes.getOrNull(index)
+                val fields = buildList {
+                    if (expectedNode == null || actualNode == null) {
+                        add("presence")
+                    } else {
+                        if (expectedNode.id != actualNode.id) add("id")
+                        if (expectedNode.messages != actualNode.messages) add("messages")
+                        if (expectedNode.selectIndex != actualNode.selectIndex) add("selectIndex")
+                        if (expectedNode.reactions != actualNode.reactions) add("reactions")
+                        if (expectedNode.isFavorite != actualNode.isFavorite) add("isFavorite")
+                    }
+                }
+                "firstDiffIndex=$index expectedNodeId=${expectedNode?.id} actualNodeId=${actualNode?.id} diffFields=${fields.joinToString(",")}"
+            } ?: "firstDiffIndex=none"
+            assertEquals(
+                "$stage expectedNodes=${expected.size} actualNodes=${actual?.size ?: -1} $detail",
+                expected,
+                actual,
+            )
+        }
         val manuallyHidden = requireNotNull(archive.hideMessage(first.currentMessages.first().id))
         val hidden = manuallyHidden.setArchiveBatchHidden("first", true)
         assertEquals(1000, hidden.currentMessages.count { it.isHiddenFromTimeline })
@@ -493,7 +520,7 @@ class MessageFtsManagerTest {
         assertTrue(runCatching {
             repository.changeArchivePatch(owner, first.id, "first", listOf(patch, patch.copy(sourceMessageId = "absent")), snapshots)
         }.isFailure)
-        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("failed patch atomicity", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         val changeId = repository.changeArchivePatch(owner, first.id, "first", listOf(patch), snapshots)
         val patched = requireNotNull(repository.getConversationById(first.id))
         assertEquals(target, patched.currentMessages.first().archiveOrigin?.sourceMessageId)
@@ -507,7 +534,7 @@ class MessageFtsManagerTest {
         database.close()
         open()
         repository.changeArchivePatch(owner, first.id, changeId, null, snapshots)
-        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("single patch undo after restart", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         assertTrue(repository.searchMessages("patchedquartz").isEmpty())
         val group = "fixture-corrected"
         val firstGroup = repository.changeArchivePatch(owner, first.id, "first",
@@ -538,7 +565,7 @@ class MessageFtsManagerTest {
         assertEquals(grouped, groupHidden.setArchiveBatchHidden("earlier", false, ArchiveVisibilityScope.Group(group)))
         repository.changeArchivePatch(owner, first.id, secondGroup, null, snapshots)
         repository.changeArchivePatch(owner, first.id, firstGroup, null, snapshots)
-        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("maintenance group undo", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         val rollback = repository.changeArchiveRollback(owner, "first", false, snapshots)
         assertEquals(rollback, repository.changeArchiveRollback(owner, "first", false, snapshots))
         assertEquals("archive_rollback", repository.archiveImportReceipt(owner, rollback)?.action)
@@ -551,7 +578,7 @@ class MessageFtsManagerTest {
         open()
         val restored = repository.changeArchiveRollback(owner, "first", true, snapshots)
         assertEquals(restored, repository.changeArchiveRollback(owner, "first", true, snapshots))
-        assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("archive batch restore after restart", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         assertTrue(repository.searchMessages("archive").isNotEmpty())
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
     }
@@ -864,7 +891,8 @@ class MessageFtsManagerTest {
         atoms.create(library, "quartz first")
         atoms.create(library, "quartz second")
         val home = DaddyHomeRepository(database.daddyHomeDao())
-        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }.single()
+        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }
+            .single { it.name == "memory_recall" }
         suspend fun recall(vararg extra: Pair<String, JsonElement>): JsonObject {
             val args = buildJsonObject {
                 put("query", "quartz"); put("limit", 1); put("token_budget", 5_000)
