@@ -232,7 +232,7 @@ class VaultActorSessionTest {
 
     @Test fun organizationNeedsSeparateBodyGrantAndChecksRevocationBeforeCommit() = runBlocking {
         var calls = 0
-        metadataSession { _, _ -> calls++ }
+        metadataSession(apply = { _, _ -> calls++ })
         val brain = brain { home.revoke(organizeCap); """{"title":"fixture"}""" }
         assertEquals("私密操作暂不可用", VaultOrganizer.organize(home, brain, VaultMetadataChange.TITLE, true))
         assertEquals("私密操作暂不可用", VaultOrganizer.organize(home, brain, VaultMetadataChange.TITLE, false))
