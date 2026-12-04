@@ -1084,6 +1084,40 @@ class MessageFtsManagerTest {
         val stored = requireNotNull(repository.getConversationById(Uuid.parse(first.getValue("conversationId").jsonPrimitive.content)))
         assertEquals((1L..1000L).toList(), stored.currentMessages.map { it.archiveOrigin?.sourceOrder })
         assertTrue(stored.currentMessages.all { it.archiveOrigin?.sourceTimePrecision == ArchiveTimePrecision.WINDOW_ANCHOR })
+
+        val uncertainBatch = buildJsonObject {
+            put("source", "fixture")
+            put("conversationId", "uncertain-window")
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("sequence", 1)
+                    put("role", "user")
+                    put("content", "unknown-time-first")
+                    put("timePrecision", "UNKNOWN")
+                    put("sourceTime", "before dated reply")
+                })
+                add(buildJsonObject {
+                    put("sequence", 2)
+                    put("role", "assistant")
+                    put("content", "range-time-second")
+                    put("occurredAt", 1_735_689_600_000L)
+                    put("timePrecision", "RANGE")
+                    put("sourceTime", "January 2025")
+                })
+            })
+        }
+        val uncertainResult = invoke(insert, uncertainBatch)
+        val uncertain = requireNotNull(repository.getConversationById(
+            Uuid.parse(uncertainResult.getValue("conversationId").jsonPrimitive.content)
+        ))
+        assertEquals(listOf(1L, 2L), uncertain.currentMessages.map { it.archiveOrigin?.sourceOrder })
+        assertEquals(ArchiveTimePrecision.UNKNOWN, uncertain.currentMessages[0].archiveOrigin?.sourceTimePrecision)
+        assertEquals(null, uncertain.currentMessages[0].archiveOrigin?.sourceTimeEpochMillis)
+        assertEquals("before dated reply", uncertain.currentMessages[0].archiveOrigin?.sourceTime)
+        assertEquals(ArchiveTimePrecision.RANGE, uncertain.currentMessages[1].archiveOrigin?.sourceTimePrecision)
+        assertEquals(1_735_689_600_000L, uncertain.currentMessages[1].archiveOrigin?.sourceTimeEpochMillis)
+        assertEquals("January 2025", uncertain.currentMessages[1].archiveOrigin?.sourceTime)
+
         fts.deleteConversation(stored.id.toString())
         assertTrue(fts.search("synthetic").isEmpty())
         val rebuild = archiveRebuildSearchTool(assistant, repository, home)
