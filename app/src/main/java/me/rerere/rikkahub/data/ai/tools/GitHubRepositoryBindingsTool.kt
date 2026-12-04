@@ -2,8 +2,8 @@ package me.rerere.rikkahub.data.ai.tools
 
 import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -125,7 +125,14 @@ internal fun githubRepositoryBindingsTool(
         suspend fun replaceAll(desired: List<GitHubBindingConfig>) {
             require(desired.map { it.id }.distinct().size == desired.size)
             require(desired.map { scope(it.owner, it.repository).lowercase() }.distinct().size == desired.size)
-            desired.forEach { requireManagedScope(it.owner, it.repository) }
+            desired.forEach { config ->
+                requireManagedScope(config.owner, config.repository)
+                home.getRepositoryBinding(config.id)?.let { existing ->
+                    require(existing.accountId == accountId) {
+                        "Binding id belongs to another GitHub account: ${config.id}"
+                    }
+                }
+            }
 
             val existing = github.bindingsForCurrentAccount()
             existing.forEach { home.removeRepositoryBinding(it) }
@@ -157,8 +164,12 @@ internal fun githubRepositoryBindingsTool(
                 )
                 return receiptId.toString() to after
             } catch (failure: Throwable) {
-                runCatching { replaceAll(before) }
-                snapshots.discard(receiptId)
+                try {
+                    replaceAll(before)
+                    snapshots.discard(receiptId)
+                } catch (_: Throwable) {
+                    // Keep the before snapshot when automatic recovery also fails.
+                }
                 throw failure
             }
         }
