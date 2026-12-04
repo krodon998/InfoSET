@@ -39,10 +39,10 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 5 | 可按 batch 回滚 | 已实现按新增节点指纹校验并移除整批的逆操作。Room 用例覆盖其他批次保留、编辑冲突、数据库重开及 FTS。叙说可执行回滚和恢复，已保存的引用触发冲突保护；回滚与恢复的 Repository 设备用例已通过。 |
 | 6 | Aire 可新增 / 编辑 / 合并 Atom | 叙说新增、编辑复用 AtomicMemoryRepository；新增授权、可选修订时间校验、休眠和激活值控制。合并与 lineage 已接入工具，合成设备用例等待 CI。 |
 | 7 | Atom 修改不影响 Archive 原文 | 新增 chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart，执行聊天工具新增、编辑、休眠与删除，核对合成原文和全文索引，等待设备结果。 |
-| 8 | Aire 可创建 / 编辑 / 重生成 Segment | memory_segment 已支持人工创建、编辑、删除、读回、回执与撤销。与 UI 共享记忆 Markdown 正文和版本；模型重生成、段落拆并仍待补。 |
+| 8 | Aire 可创建 / 编辑 / 重生成 Segment | memory_segment 已支持人工创建、编辑、删除、读回、回执与撤销，并支持 merge / split / group undo；memory_regenerate_segment 可从指定 Atom、可选模型池候选真实生成并写回同一 Segment Service。 |
 | 9 | Segment 可追溯 Atom / Archive source | change_sources 已支持按版本增删来源 Atom，同一事务重新计算原文引用，保留段落正文并支持按回执撤销。设备用例新增缺失来源、最后一个来源、旧版本拒绝与重开撤销断言，本批结果待 CI。 从真实库内 Atom 推导原文引用，读回校验来源；新增合成设备用例，验证重开后仍可追溯。历史账本段落尚待映射。 |
 | 10 | Aire 可直接主动 recall | memory_recall 复用 activeRecall；纯 Atom 和含 Archive 分开授权，回执关联原召回 trace，新设备用例待跑。 |
-| 11 | Aire 可调整召回参数 | 当前调用可指定 topK、阈值及受用户预算限制的 token_budget。实际选择和过滤原因进入 trace。持续策略与权重待补。memory_segment 的 search 已支持当前库内按正文、标题及路径检索、游标翻页和来源校验。SQLite 合成数据通过助手隔离与 Unicode 路径翻页断言；新增聊天工具设备断言等待 CI。 |
+| 11 | Aire 可调整召回参数 | memory_recall_settings 已支持持久 topK、threshold、tokenBudget、Archive/Atom/Segment 开关、evidencePreference 与 RecallWeights，带 revision、export/import、undo；实际选择和过滤原因进入 trace。memory_segment search 支持正文、标题、路径、游标翻页和来源校验。 |
 | 12 | Aire 可修改 Context slot 顺序 | 待本轮逐项实测。 |
 | 13 | reload 后下一请求立即生效 | 待本轮逐项实测。 |
 | 14 | Aire 可修改模型 routing / fallback | 待本轮逐项实测。 |
@@ -93,7 +93,7 @@ Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset
 | Conversation Archive | 按窗口、来源与消息查找；分页读取稳定 message_id | 追加原文 | 批量修订、迁窗；普通消息文本 part 订正、隐藏恢复 | 批次、来源、窗口、选定普通消息 | 原时间、精度、角色、序号 | 导入、清理、时间线隐藏、普通消息批量隐藏恢复 | GitHub 索引、Markdown、附件、绑定工作区、已配置 WebDAV | 聊天快照 | 批次、修订、清理可撤销 | archive_bulk_insert、archive_bulk_patch、archive_relocate、archive_batch_rollback、archive_purge、archive_source_purge、window_remove、window_timeline_visibility、conversation_read、conversation_message_manage | 叙说、所有窗口、时间线 |
 | DynamicPost | 此刻与来源扫描 | 草稿、发布、预约 | 编辑、归档、恢复 | 删除动态、评论 | 作者、原文、对象引用、原发布时间 | 历史导入 | 附件、GitHub、工作区或结构化数据 | 此刻快照 | 历史导入批次、应用快照 | infoset_now_post、infoset_now_interact、historical_import、historical_import_github | 此刻 |
 | Mailbox | 按身份查收件箱、可拆、已拆及已寄；到期按收件人拆信 | 写信、历史信 | 按回执修复历史日期、标题和可识别来源的作者与位置 | 按导入回执撤销 | 原作者、writtenAt、unlockAt、来源 | 历史导入 | ZIP、JSON、GitHub、工作区 | 信箱快照；按 ID 导出本人已拆信件 | 历史批次、应用快照 | mailbox_write_letter、mailbox_open_letter、mailbox_query、mailbox_export_opened、historical_import、archive_import_attachment | 信箱 |
-| MemoryAtom | 搜索、来源、历史修订 | 写入、拆分 | 标签、发生时间、休眠、来源、原文解绑、项目与窗口召回范围 | 删除；永久清除待验 | 发生时间与原文来源 | 拆分、合并、按版本批量修订 | 选择性 JSON、重复导入核对来源与版本 | 选择性 JSON 附件或应用快照 | 修订、拆分、合并、批量编辑和导入 | memory_atom_find、memory_atom_read、memory_atom_write、memory_atom_revision、memory_atom_split、memory_atom_merge、memory_atom_batch、memory_atom_exchange、memory_atom_provenance | 管理记忆 |
+| MemoryAtom | 搜索、来源、历史修订 | 写入、拆分 | 标签、发生时间、休眠、来源、原文解绑、项目与窗口召回范围 | delete / purge 清除正文与来源并保留 tombstone identity | 发生时间与原文来源 | 拆分、合并、按版本批量修订 | 选择性 JSON、重复导入核对来源与版本 | 选择性 JSON 附件或应用快照 | 修订、拆分、合并、批量编辑和导入 | memory_atom_find、memory_atom_read、memory_atom_write、memory_atom_revision、memory_atom_split、memory_atom_merge、memory_atom_batch、memory_atom_exchange、memory_atom_provenance | 管理记忆 |
 | MemorySegment | 搜索、原子来源、原文引用 | 新建、模型生成 | 编辑、指定模型重生成、改来源、拆并 | 段落删除 | 来源与修订可追溯 | 拆并 | 记忆快照（memory_file） | 记忆快照（memory_file） | 操作回执 | memory_segment、memory_regenerate_segment | 管理记忆 |
 | Recall | 主动召回、候选及分数 | 执行召回 | 策略、权重、阈值、预算 | 独立轨迹删除待验 | 部分时间筛选 | 批量策略迁移待验 | 召回参数 JSON | 轨迹随记忆快照 | 按当前修订撤销 | memory_recall、memory_recall_settings、memory_vector_recall | 忆脉、管理记忆 |
 | Graph | 星系、原子关系与归属 | 创建星系与关系 | 名称、原子关系、成员归属、连线权重及置顶 | 删除星系或关联 | 与首页共用同一计算函数重建节点、成员、关联与时间顺序，可按节点查看来源 | 已有成员可拆分、合并并按回执撤销；可预览按主题重聚类并撤销 | 记忆快照 | 记忆快照 | 应用快照 | memory_galaxy_manage、memory_galaxy_assign、memory_graph_edge、memory_galaxy_transfer、memory_graph_projection、memory_atom_write | 首页星图 |
