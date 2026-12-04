@@ -66,8 +66,13 @@ internal fun vaultSourcesTool(
     },
 )
 
-internal fun vaultActorTools(home: DaddyHomeRepository, brain: VaultBrain?, context: suspend () -> String,
-    written: (PrivateVaultRef) -> Unit): List<Tool> {
+internal fun vaultActorTools(
+    home: DaddyHomeRepository,
+    brain: VaultBrain?,
+    context: suspend () -> String,
+    written: (PrivateVaultRef) -> Unit,
+    androidContext: android.content.Context,
+): List<Tool> {
     return buildList {
         add(Tool("infoset_vault_read", "读私密日记、查看私库。Report only the actual result. Read the owner-authorized record in the private model session. Send no arguments.",
             parameters = { InputSchema.Obj(JsonObject(emptyMap())) }, execute = { args ->
@@ -93,6 +98,67 @@ internal fun vaultActorTools(home: DaddyHomeRepository, brain: VaultBrain?, cont
                 } else "私密操作暂不可用"
                 listOf(UIMessagePart.Text(status))
             }))
+        add(Tool(
+            name = "infoset_vault_delete",
+            description = "Permanently delete the single private record currently authorized in the protected Vault session. Takes no record id or private text. Requires tool approval, the local PRIVATE_VAULT_DELETE capability, and a fresh single-record OAuth delete grant.",
+            needsApproval = { true },
+            parameters = { InputSchema.Obj(JsonObject(emptyMap())) },
+            execute = { args ->
+                val noArgs = (args as? JsonObject)?.isEmpty() == true
+                val organization = VaultOrganizer.current.value
+                val reading = VaultActorSession.reading.value
+                val ref = organization?.grant?.ref ?: reading?.read?.ref
+                suspend fun stillAllowed(): Boolean {
+                    if (!noArgs || ref == null || !home.hasCapability(me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_DELETE)) return false
+                    val metadataCurrent = organization != null &&
+                        VaultOrganizer.current.value === organization &&
+                        organization.grant.ref == ref &&
+                        organization.grant.expiresAt > System.currentTimeMillis() &&
+                        organization.lease.active(home)
+                    val readingCurrent = reading != null &&
+                        VaultActorSession.reading.value === reading &&
+                        reading.read?.ref == ref &&
+                        reading.active(home)
+                    return metadataCurrent || readingCurrent
+                }
+
+                var success = false
+                val status = try {
+                    check(stillAllowed())
+                    val grant = AireVaultGateway.authorizeDelete(androidContext, requireNotNull(ref))
+                    check(grant.ref == ref && stillAllowed())
+                    check(grant.delete(::stillAllowed))
+                    if (VaultOrganizer.current.value === organization) VaultOrganizer.current.value = null
+                    if (VaultActorSession.reading.value === reading) VaultActorSession.reading.value = null
+                    AireVaultGateway.forget()
+                    success = true
+                    "已删除"
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "私密操作暂不可用"
+                } finally {
+                    val capability = me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_DELETE
+                    val result = if (success) me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED
+                        else me.rerere.rikkahub.data.repository.ActivityResult.FAILED
+                    home.recordAudit(
+                        "PRIVATE_VAULT_DELETE",
+                        capability,
+                        result = result.name,
+                        executionSource = "VAULT_ACTOR",
+                    )
+                    if (home.hasCapability(me.rerere.rikkahub.data.repository.DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
+                        home.recordInstantActivity(
+                            me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+                            "删除私密记录",
+                            executionSource = "VAULT_ACTOR",
+                            result = result,
+                        )
+                    }
+                }
+                listOf(UIMessagePart.Text(status))
+            },
+        ))
         add(Tool("infoset_vault_append",
             "写私密日记、交接或意图。Report only the actual result. Write a private Aire journal, handoff, or intent using a separate private generation. Set use_authorized_record only to draw on the separately authorized record. Never put a draft in chat or in arguments.",
             parameters = { InputSchema.Obj(buildJsonObject {
