@@ -290,6 +290,35 @@ class BackupManagerTest {
         }
     }
 
+    @Test(timeout = 120_000) fun logicalSingleAppFingerprintIgnoresSQLiteHeaderAndDetectsRowChanges() = runBlocking {
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("fingerprint-letter", "first"))
+        val appId = InfoSetBackupApp.MAILBOX.appId
+        val archive = manager.createBackup(BackupSelection(listOf(BackupCategory.APP_DATA), listOf(appId)))
+        try {
+            val first = File(directory, "fingerprint-first.db")
+            val second = File(directory, "fingerprint-second.db")
+            readBackup(archive) { zip ->
+                zip.getInputStream(requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))).use { input ->
+                    first.outputStream().use { input.copyTo(it) }
+                }
+            }
+            first.copyTo(second)
+            withRoom(second) { room ->
+                room.openHelper.writableDatabase.execSQL("PRAGMA application_id=1234")
+            }
+            assertFalse(first.readBytes().contentEquals(second.readBytes()))
+            val baseline = SelectiveDatabaseRestore.fingerprint(context, first, appId)
+            assertEquals(baseline, SelectiveDatabaseRestore.fingerprint(context, second, appId))
+            withRoom(second) { room ->
+                room.openHelper.writableDatabase.execSQL(
+                    "UPDATE mailbox_letters SET body = ? WHERE id = ?", arrayOf("second", "fingerprint-letter"))
+            }
+            assertNotEquals(baseline, SelectiveDatabaseRestore.fingerprint(context, second, appId))
+        } finally {
+            archive.delete()
+        }
+    }
+
     @Test(timeout = 120_000) fun singleAppExportContainsOnlyCanonicalAppRows() = runBlocking {
         liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-export", "mailbox-secret"))
         liveDatabase.dynamicPostDao().insertPost(

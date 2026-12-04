@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.sync
 
 import android.content.Context
+import android.database.Cursor
+import java.io.DataOutputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
 import kotlinx.serialization.json.JsonObject
@@ -48,6 +52,71 @@ internal object SelectiveDatabaseRestore {
             // A fresh compact file also excludes bytes from rows replaced above.
             DatabaseBackup.createSnapshot(db, destination)
         }
+    }
+
+    /** Fingerprint the selected logical rows, excluding SQLite headers, page layout,
+     * derived FTS and sequence counters. Both sides use the same framed encoding. */
+    fun fingerprint(context: Context, file: File, appId: String): BackupContentFingerprint {
+        val app = InfoSetBackupApp.requireKnown(listOf(appId)).single()
+        val tables = (app.tables + listOf("object_reference_edge", "object_source_state")).distinct().sorted()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        val sink = object : OutputStream() {
+            override fun write(value: Int) {
+                digest.update(value.toByte())
+                bytes++
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                digest.update(buffer, offset, length)
+                bytes += length
+            }
+        }
+        val config = SQLiteConfiguration.configure(context,
+            SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY))
+        SQLiteDatabase.openDatabase(config, null) { error("Invalid selected app database") }.use { db ->
+            DataOutputStream(sink).use { out ->
+                fun writeBytes(value: ByteArray) {
+                    out.writeInt(value.size)
+                    out.write(value)
+                }
+                fun writeText(value: String) = writeBytes(value.toByteArray(Charsets.UTF_8))
+                writeText("infoset-app-content-v1")
+                writeText(app.appId)
+                out.writeInt(tables.size)
+                for (table in tables) {
+                    writeText(table)
+                    val columns = db.query("SELECT * FROM ${quoted(table)} LIMIT 0").use {
+                        it.columnNames.sorted()
+                    }
+                    require(columns.isNotEmpty())
+                    out.writeInt(columns.size)
+                    columns.forEach(::writeText)
+                    val selected = columns.joinToString(",") { quoted(it) }
+                    val order = columns.joinToString(",") {
+                        "typeof(${quoted(it)}), ${quoted(it)} COLLATE BINARY"
+                    }
+                    db.query("SELECT $selected FROM ${quoted(table)} ORDER BY $order").use { cursor ->
+                        while (cursor.moveToNext()) {
+                            out.writeByte(1)
+                            for (index in columns.indices) {
+                                val type = cursor.getType(index)
+                                out.writeByte(type)
+                                when (type) {
+                                    Cursor.FIELD_TYPE_NULL -> Unit
+                                    Cursor.FIELD_TYPE_INTEGER -> out.writeLong(cursor.getLong(index))
+                                    Cursor.FIELD_TYPE_FLOAT -> out.writeLong(cursor.getDouble(index).toBits())
+                                    Cursor.FIELD_TYPE_STRING -> writeText(cursor.getString(index))
+                                    Cursor.FIELD_TYPE_BLOB -> writeBytes(cursor.getBlob(index))
+                                    else -> error("Unsupported SQLite value type")
+                                }
+                            }
+                        }
+                        out.writeByte(0)
+                    }
+                }
+            }
+        }
+        return BackupContentFingerprint(app.appId, bytes, digest.digest().joinToString("") { "%02x".format(it) })
     }
 
     private fun rewriteExportColumn(

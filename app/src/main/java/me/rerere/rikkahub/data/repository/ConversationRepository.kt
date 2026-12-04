@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
 import me.rerere.rikkahub.data.archive.archiveBatchNodes
 import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.requireArchiveRelocationClosed
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
@@ -965,10 +966,14 @@ class ConversationRepository(
             require(nodes.isNotEmpty() && nodes.all { it.messages.size == 1 && !it.isFavorite })
             val origins = nodes.map { requireNotNull(it.messages.single().archiveOrigin) }
             require(selected == null || origins.map { it.sourceMessageId }.toSet() == selected)
-            val sourceIds = origins.mapTo(hashSetOf()) { it.sourceNodeId }
-            require(origins.all { it.sourceParentNodeId == null || it.sourceParentNodeId in sourceIds })
-            requireRollbackReferencesClear(source, nodes)
             val moved = nodes.mapTo(hashSetOf()) { it.id }
+            val remainingOrigins = source.messageNodes.asSequence()
+                .filterNot { it.id in moved }
+                .flatMap { it.messages.asSequence() }
+                .mapNotNull { it.archiveOrigin }
+                .toList()
+            requireArchiveRelocationClosed(origins, remainingOrigins)
+            requireRollbackReferencesClear(source, nodes)
             check(target.messageNodes.none { it.id in moved })
             val snapshot = ArchiveRollbackSnapshot(owner, source.id, batch, source.messageNodes.map { it.id },
                 nodes, destinationId = target.id)

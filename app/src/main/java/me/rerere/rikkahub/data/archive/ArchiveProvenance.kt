@@ -89,3 +89,25 @@ fun ArchiveProvenance.displayTime(): String = when (timePrecision) {
     ArchiveTimePrecision.WINDOW_ANCHOR -> sourceTime?.let { "窗口起点 · $it" }
     ArchiveTimePrecision.UNKNOWN -> null
 } ?: "原文未标时间"
+
+
+/** A relocation must not leave a known source-graph edge across two local windows.
+ * Node identities are scoped to the original source and conversation, never to the file path. */
+internal fun requireArchiveRelocationClosed(
+    moved: List<UIMessageAnnotation.ArchiveOrigin>,
+    remaining: List<UIMessageAnnotation.ArchiveOrigin>,
+) {
+    fun UIMessageAnnotation.ArchiveOrigin.key(node: String = sourceNodeId) =
+        Triple(source, sourceConversationId, node)
+    val selected = moved.mapTo(hashSetOf()) { it.key() }
+    val retained = remaining.mapTo(hashSetOf()) { it.key() }
+    require(selected.intersect(retained).isEmpty()) { "Source node spans the relocation boundary" }
+    require(moved.all { origin ->
+        (origin.sourceParentNodeId?.let { origin.key(it) in selected } ?: true) &&
+            origin.sourceChildNodeIds.none { origin.key(it) in retained }
+    }) { "Relocation must include the connected source nodes" }
+    require(remaining.none { origin ->
+        origin.sourceParentNodeId?.let { origin.key(it) in selected } == true ||
+            origin.sourceChildNodeIds.any { origin.key(it) in selected }
+    }) { "Relocation would strand a source graph edge" }
+}

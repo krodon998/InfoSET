@@ -141,7 +141,7 @@ class BackupManager(
                 createDatabaseSnapshot(snapshot)
                 val selected = File(staging, "selected.db")
                 SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, selected, selection.appIds)
-                BackupContentFingerprint(appId, selected.length(), digestFile(selected))
+                SelectiveDatabaseRestore.fingerprint(context, selected, appId)
             } finally {
                 staging.deleteRecursively()
             }
@@ -168,11 +168,7 @@ class BackupManager(
                     zip.getInputStream(databaseEntry).use { input ->
                         FileOutputStream(extracted).use { output -> input.copyTo(output) }
                     }
-                    BackupContentFingerprint(
-                        appId = selection.appIds.single(),
-                        bytes = extracted.length(),
-                        sha256 = digestFile(extracted),
-                    )
+                    SelectiveDatabaseRestore.fingerprint(context, extracted, selection.appIds.single())
                 }
             } finally {
                 staging.deleteRecursively()
@@ -357,19 +353,6 @@ class BackupManager(
         zip.putNextEntry(ZipEntry(name))
         file.inputStream().use { it.copyTo(zip) }
         zip.closeEntry()
-    }
-
-    private fun digestFile(file: File): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val size = input.read(buffer)
-                if (size < 0) break
-                digest.update(buffer, 0, size)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {
