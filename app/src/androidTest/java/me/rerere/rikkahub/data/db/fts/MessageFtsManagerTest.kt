@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.db.fts
 
 import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
 import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
@@ -392,10 +393,24 @@ class MessageFtsManagerTest {
         database.close()
         open()
         val grouped = requireNotNull(repository.getConversationById(first.id))
-        val groupHidden = grouped.setArchiveBatchHidden("first", true, group)
+        val local = UIMessage.user("local fixture")
+        val mixed = grouped.copy(messageNodes = grouped.messageNodes + MessageNode.of(local))
+        val one = ArchiveVisibilityScope.Message(grouped.currentMessages.last().id)
+        val oneHidden = mixed.setArchiveBatchHidden("first", true, one)
+        assertEquals(1, oneHidden.currentMessages.count { it.isHiddenFromTimeline })
+        val allHidden = oneHidden.setArchiveBatchHidden("first", true, ArchiveVisibilityScope.Window)
+        assertEquals(grouped.currentMessages.size, allHidden.currentMessages.count { it.isHiddenFromTimeline })
+        assertFalse(allHidden.currentMessages.last().isHiddenFromTimeline)
+        assertEquals(oneHidden, allHidden.setArchiveBatchHidden("first", false, ArchiveVisibilityScope.Window))
+        assertEquals(mixed, oneHidden.setArchiveBatchHidden("first", false, one))
+        val sourceScope = ArchiveVisibilityScope.Source("legacy")
+        assertEquals(grouped.currentMessages.size, mixed.setArchiveBatchHidden("first", true, sourceScope)
+            .currentMessages.count { it.isHiddenFromTimeline })
+        assertEquals(mixed, mixed.setArchiveBatchHidden("first", true, ArchiveVisibilityScope.Source("absent")))
+        val groupHidden = grouped.setArchiveBatchHidden("first", true, ArchiveVisibilityScope.Group(group))
         assertEquals(setOf(target, extraTarget), groupHidden.currentMessages.filter { it.isHiddenFromTimeline }
             .map { requireNotNull(it.archiveOrigin).sourceMessageId }.toSet())
-        assertEquals(grouped, groupHidden.setArchiveBatchHidden("earlier", false, group))
+        assertEquals(grouped, groupHidden.setArchiveBatchHidden("earlier", false, ArchiveVisibilityScope.Group(group)))
         repository.changeArchivePatch(owner, first.id, secondGroup, null, snapshots)
         repository.changeArchivePatch(owner, first.id, firstGroup, null, snapshots)
         assertEquals(archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)

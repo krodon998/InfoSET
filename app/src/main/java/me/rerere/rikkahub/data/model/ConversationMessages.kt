@@ -70,19 +70,39 @@ internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
     return if (found) copy(messageNodes = nodes) else null
 }
 
-/** Only undo a hide that this import owns. Existing manual hides and later edits survive. */
-internal fun Conversation.setArchiveBatchHidden(batchId: String, hidden: Boolean, group: String? = null): Conversation {
-    require(batchId.isNotBlank() && (group == null || group.isNotBlank()))
-    val marker = group?.let { "group:$it" } ?: batchId
+internal sealed interface ArchiveVisibilityScope {
+    data object Batch : ArchiveVisibilityScope
+    data object Window : ArchiveVisibilityScope
+    data class Group(val name: String) : ArchiveVisibilityScope
+    data class Source(val name: String) : ArchiveVisibilityScope
+    data class Message(val id: Uuid) : ArchiveVisibilityScope
+}
+
+/** Restore only messages hidden by the requested scope. */
+internal fun Conversation.setArchiveBatchHidden(
+    batchId: String, hidden: Boolean, scope: ArchiveVisibilityScope = ArchiveVisibilityScope.Batch,
+): Conversation {
+    require(batchId.isNotBlank())
+    val marker = when (scope) {
+        ArchiveVisibilityScope.Batch -> batchId
+        ArchiveVisibilityScope.Window -> "window:$id"
+        is ArchiveVisibilityScope.Group -> "group:${scope.name}"
+        is ArchiveVisibilityScope.Source -> "source:$id:${scope.name}"
+        is ArchiveVisibilityScope.Message -> "message:${scope.id}"
+    }
     val nodes = messageNodes.map { node ->
         val messages = node.messages.map { message ->
-            val metadata = message.archiveOrigin?.metadata
-            val batch = metadata?.get("batch") as? JsonPrimitive
-            val selected = if (group == null) batch?.content == batchId
-                else (metadata?.get("maintenanceGroup") as? JsonPrimitive)?.content == group
+            val origin = message.archiveOrigin
+            val selected = when (scope) {
+                ArchiveVisibilityScope.Batch -> (origin?.metadata?.get("batch") as? JsonPrimitive)?.content == batchId
+                ArchiveVisibilityScope.Window -> origin != null
+                is ArchiveVisibilityScope.Group -> (origin?.metadata?.get("maintenanceGroup") as? JsonPrimitive)?.content == scope.name
+                is ArchiveVisibilityScope.Source -> origin?.source == scope.name
+                is ArchiveVisibilityScope.Message -> message.id == scope.id
+            }
             val lifecycle = message.annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()
             when {
-                batch == null -> message
+                origin == null -> message
                 hidden && lifecycle == null && selected ->
                     message.withLifecycleState(MessageLifecycleState.HIDDEN, marker)
                 !hidden && lifecycle?.state == MessageLifecycleState.HIDDEN &&

@@ -7,6 +7,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -98,7 +99,7 @@ internal fun archiveImportReceiptTool(
                 else put("batchId", receipt.targetRef)
                 put("occurredAt", receipt.occurredAt)
                 put("result", receipt.result)
-                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || receipt.action == "archive_undo_relocation" || it.startsWith("sourceBatch=") || it.startsWith("group=")) "detail" else "counts", it) }
+                receipt.detail?.let { put(if (receipt.action.endsWith("patch") || receipt.action == "archive_rebuild_search" || receipt.action == "archive_undo_relocation" || it.startsWith("sourceBatch=") || receipt.action in setOf("archive_batch_hide", "archive_batch_restore")) "detail" else "counts", it) }
             }
         }.toString()))
     } },
@@ -110,11 +111,13 @@ internal fun archiveBatchVisibilityTool(
     chat: Lazy<me.rerere.rikkahub.service.ChatService>,
 ) = Tool(
     name = "archive_batch_visibility",
-    description = "Hide an imported batch from the reading timeline, or restore messages hidden by that batch. Preserves source content and other batches. Use the original archive_bulk_insert operationId to select the window. Optionally pass maintenanceGroup to select a named group across imports within that window.",
+    description = "Hide an imported batch from the reading timeline, or restore messages hidden by that batch. Preserves source content and other batches. Use the original archive_bulk_insert operationId to select the window. Select at most one of maintenanceGroup, source, messageId (local UUID), or wholeWindow=true. All selections apply only to archived messages in the selected window. Omit selectors for the import batch.",
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
             put("operationId", buildJsonObject { put("type", "string") })
-            put("maintenanceGroup", buildJsonObject { put("type", "string") })
+            for (key in listOf("maintenanceGroup", "source", "messageId"))
+                put(key, buildJsonObject { put("type", "string") })
+            put("wholeWindow", buildJsonObject { put("type", "boolean") })
             put("hidden", buildJsonObject { put("type", "boolean") })
         }, required = listOf("operationId", "hidden"))
     },
@@ -122,16 +125,32 @@ internal fun archiveBatchVisibilityTool(
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         home.requireCapability(DaddyCapability.ARCHIVE_TOMBSTONE)
         val batchId = UUID.fromString(args.jsonObject.getValue("operationId").jsonPrimitive.content).toString()
-        val group = args.jsonObject["maintenanceGroup"]?.jsonPrimitive?.content
-        require(group == null || group.isNotBlank())
+        val obj = args.jsonObject
+        val scopes = setOf("maintenanceGroup", "source", "messageId", "wholeWindow")
+        require(obj.keys.all { it in scopes || it == "operationId" || it == "hidden" }) { "Unknown visibility argument" }
+        val selectors = scopes.filter(obj::containsKey)
+        require(selectors.size <= 1) { "Choose one visibility scope" }
+        val key = selectors.singleOrNull()
+        val value = key?.let { obj.getValue(it).jsonPrimitive.content }
+        require(value == null || value.isNotBlank())
+        val scope = when (key) {
+            "maintenanceGroup" -> ArchiveVisibilityScope.Group(requireNotNull(value))
+            "source" -> ArchiveVisibilityScope.Source(requireNotNull(value))
+            "messageId" -> ArchiveVisibilityScope.Message(kotlin.uuid.Uuid.parse(requireNotNull(value)))
+            "wholeWindow" -> {
+                require(obj.getValue(key).jsonPrimitive.boolean)
+                ArchiveVisibilityScope.Window
+            }
+            else -> ArchiveVisibilityScope.Batch
+        }
         val hidden = args.jsonObject.getValue("hidden").jsonPrimitive.boolean
         val operationId = UUID.randomUUID().toString()
         suspend fun record(result: String) = home.recordArchiveVisibility(
-            operationId, assistant.id.toString(), batchId, hidden, result, group,
+            operationId, assistant.id.toString(), batchId, hidden, result, key?.let { "$it=$value" },
         )
         record("STARTED")
         try {
-            chat.value.setArchiveBatchHidden(assistant.id, batchId, hidden, group)
+            chat.value.setArchiveBatchHidden(assistant.id, batchId, hidden, scope)
         } catch (failure: Exception) {
             if (failure is kotlinx.coroutines.CancellationException) throw failure
             record("FAILED")
@@ -141,7 +160,7 @@ internal fun archiveBatchVisibilityTool(
         listOf(UIMessagePart.Text(buildJsonObject {
             put("operationId", operationId)
             put("batchId", batchId)
-            group?.let { put("maintenanceGroup", it) }
+            key?.let { put(it, obj.getValue(it)) }
             put("hidden", hidden)
         }.toString()))
     } },
