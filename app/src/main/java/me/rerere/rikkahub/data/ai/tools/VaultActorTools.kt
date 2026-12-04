@@ -128,9 +128,13 @@ internal fun vaultActorTools(
                     val grant = AireVaultGateway.authorizeDelete(requireNotNull(androidContext), requireNotNull(ref))
                     check(grant.ref == ref && stillAllowed())
                     check(grant.delete(::stillAllowed))
-                    if (VaultOrganizer.current.value === organization) VaultOrganizer.current.value = null
-                    if (VaultActorSession.reading.value === reading) VaultActorSession.reading.value = null
-                    AireVaultGateway.forget()
+                    if (VaultOrganizer.current.value === organization && organization?.grant?.ref == ref) {
+                        VaultOrganizer.current.value = null
+                    }
+                    if (VaultActorSession.reading.value === reading && reading?.read?.ref == ref) {
+                        VaultActorSession.reading.value = null
+                    }
+                    if (AireVaultGateway.grants.value?.ref == ref) AireVaultGateway.forget()
                     success = true
                     "已删除"
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
