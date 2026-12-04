@@ -22,6 +22,7 @@ import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceManager
 import org.koin.java.KoinJavaComponent.getKoin
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.uuid.Uuid
 
 private const val SHELL_TIMEOUT_MAX_SECONDS = 600L
@@ -35,12 +36,14 @@ val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_edit_file" to false,
     "workspace_move_file" to true,
     "workspace_delete_file" to true,
+    "workspace_text_batch" to true,
     "workspace_shell" to true,
 )
 
 /** 直接写文件的工具, 只在支持 [WorkspaceCapabilities.fileWriteTools] 的工作区提供 */
 val WorkspaceFileWriteToolNames: Set<String> = setOf(
-    "workspace_write_file", "workspace_edit_file", "workspace_move_file", "workspace_delete_file"
+    "workspace_write_file", "workspace_edit_file", "workspace_move_file", "workspace_delete_file",
+    "workspace_text_batch",
 )
 
 fun resolveWorkspaceToolApproval(name: String, overrides: Map<String, Boolean>): Boolean =
@@ -52,6 +55,7 @@ suspend fun createWorkspaceTools(
     cwd: String? = null,
     conversationId: Uuid? = null,
     backgroundShellManager: BackgroundShellManager? = null,
+    snapshotDirectory: File? = null,
 ): List<Tool> {
     if (workspaceId.isNullOrBlank()) return emptyList()
     val layout = workspaceRepository.layout(workspaceId) ?: return emptyList()
@@ -74,6 +78,9 @@ suspend fun createWorkspaceTools(
             add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
             add(createMoveFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
             add(createDeleteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+            snapshotDirectory?.let {
+                add(workspaceTextBatchTool(workspaceId, layout, workspaceRepository, it, ::needsApproval))
+            }
         }
         add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd, background))
         if (background != null) {
