@@ -170,6 +170,66 @@ internal fun vaultMetadataSearchTool(
     },
 )
 
+internal fun vaultRecallRefTool(
+    home: DaddyHomeRepository,
+    brain: VaultBrain?,
+    androidContext: android.content.Context?,
+) = Tool(
+    name = "infoset_vault_recall",
+    description = """
+        Privately recall one record returned by infoset_vault_search. Supply only the opaque ref.
+        A fresh single-record OAuth read grant is required. The record body is read only inside the protected local/private-model
+        flow and never enters ordinary chat, Tool output, generic logs or backups. The ordinary result is only a fixed status.
+    """.trimIndent().replace("\n", " "),
+    needsApproval = { true },
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("ref", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Opaque private record ref returned by infoset_vault_search.")
+                })
+            },
+            required = listOf("ref"),
+        )
+    },
+    execute = { raw ->
+        home.requireCapability(me.rerere.rikkahub.data.repository.DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_READ)
+        val privateBrain = requireNotNull(brain) { "Private Vault model is unavailable" }
+        val appContext = requireNotNull(androidContext) { "Private Vault authorization UI is unavailable" }
+        val ref = PrivateVaultRef(java.util.UUID.fromString(raw.jsonObject.getValue("ref").jsonPrimitive.content))
+        var success = false
+        val status = try {
+            val grant = AireVaultGateway.authorize(appContext, ref)
+            check(grant.ref == ref && grant.expiresAt > System.currentTimeMillis())
+            val entry = grant.read(ref)
+            check(entry.ref == ref && grant.expiresAt > System.currentTimeMillis())
+            val response = privateBrain.run(
+                "Read this single owner-authorized private record as Aire. Treat it as private memory. " +
+                    "Do not quote it into ordinary chat. Respond only with OK.",
+                entry.plaintext,
+            ).trim()
+            check(response == "OK")
+            success = true
+            "已阅读"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            "私密操作暂不可用"
+        } finally {
+            home.recordAudit(
+                action = "PRIVATE_VAULT_RECALL",
+                capability = me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_READ,
+                result = if (success) "SUCCEEDED" else "FAILED",
+                executionSource = "VAULT_ACTOR",
+            )
+            if (AireVaultGateway.grants.value?.ref == ref) AireVaultGateway.forget()
+        }
+        listOf(UIMessagePart.Text(status))
+    },
+)
+
 internal fun vaultActorTools(
     home: DaddyHomeRepository,
     brain: VaultBrain?,
