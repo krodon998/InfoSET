@@ -35,6 +35,9 @@ data class LetterReferenceAvailability(
     @ColumnInfo("unlock_at") val unlockAt: Long,
 )
 
+@kotlinx.serialization.Serializable
+data class HistoricalLetterMetadata(val title: String, val writtenAt: Long, val unlockAt: Long, val sourceRef: String?)
+
 @Dao
 interface MailboxLetterDAO {
     @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id OR
@@ -106,6 +109,18 @@ interface MailboxLetterDAO {
             OR (:box = 'opened' AND opened_at >= unlock_at AND opened_at <= :now)))
         ) ORDER BY id LIMIT :limit""")
     suspend fun queryActorMailbox(actor: String, box: String, now: Long, after: String, limit: Int): List<UpcomingLetterProjection>
+
+    @Query("""SELECT * FROM mailbox_letters WHERE id IN (:ids) AND source = 'user_sent' AND source_ref = :actor
+        AND opened_at >= unlock_at AND opened_at <= :now""")
+    suspend fun openedForExport(ids: List<String>, actor: String, now: Long): List<MailboxLetterEntity>
+
+    @Query("""SELECT title, written_at AS writtenAt, unlock_at AS unlockAt, source_ref AS sourceRef
+        FROM mailbox_letters WHERE id = :id AND source = :source AND source != 'user_sent'""")
+    suspend fun historicalMetadata(id: String, source: String): HistoricalLetterMetadata?
+
+    @Query("""UPDATE mailbox_letters SET title = :title, written_at = :written, unlock_at = :unlock, source_ref = :ref
+        WHERE id = :id AND source = :source AND source != 'user_sent' AND (opened_at IS NULL OR opened_at >= :unlock)""")
+    suspend fun replaceHistoricalMetadata(id: String, source: String, title: String, written: Long, unlock: Long, ref: String?): Int
 
     /** Safe resolver projection: locked letter text never crosses the DAO boundary. */
     @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id AND source != 'user_sent' LIMIT 1")

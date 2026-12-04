@@ -5,6 +5,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.db.dao.HistoricalLetterMetadata
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
@@ -17,10 +18,62 @@ internal data class HistoricalAdditions(
     val objects: Map<String, List<DynamicPostObjectEntity>> = emptyMap(),
 )
 
+@Serializable
+private data class LetterCorrection(val actor: String, val batch: String, val letterId: String,
+    val source: String, val before: HistoricalLetterMetadata, val after: HistoricalLetterMetadata)
+
 internal data class HistoricalImportResult(val operationId: String, val inserted: Int, val duplicates: Int)
 
 internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
     private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
+
+    private val corrections = EncryptedSnapshotStore(File(directory, "letter-revisions"), LetterCorrection.serializer())
+
+    suspend fun listImportedLetters(actor: String, batch: String): List<String> {
+        val id = UUID.fromString(batch)
+        require(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
+        return snapshots.read(id).also { check(it.actor == actor) }.letters.map { it.id }
+    }
+
+    suspend fun editLetter(actor: String, batch: String, letterId: String, title: String?, written: Long?,
+                           unlock: Long?, location: String?, author: String?): String = db.withTransaction {
+        val id = UUID.fromString(batch)
+        require(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
+        check(db.daddyHomeDao().historicalReceipt("undo/$id", actor) == null) { "导入批次已撤销" }
+        val letter = snapshots.read(id).also { check(it.actor == actor) }.letters.first { it.id == letterId }
+        val dao = db.mailboxLetterDao()
+        val before = requireNotNull(dao.historicalMetadata(letter.id, letter.source))
+        val reference = if (location == null && author == null) before.sourceRef else {
+            require(letter.source == "historical_letter") { "此来源使用不同的元数据格式" }
+            buildJsonObject {
+                Json.parseToJsonElement(requireNotNull(before.sourceRef)).jsonObject.forEach { (k,v) -> put(k,v) }
+                location?.let { require(it.isNotBlank()); put("location", it) }
+                author?.let { require(it.isNotBlank()); put("author", it) }
+            }.toString()
+        }
+        val after = HistoricalLetterMetadata(title?.also { require(it.isNotBlank()) } ?: before.title,
+            written ?: before.writtenAt, unlock ?: before.unlockAt, reference)
+        val receipt = UUID.randomUUID()
+        val change = LetterCorrection(actor, batch, letter.id, letter.source, before, after)
+        corrections.write(receipt, change)
+        check(corrections.read(receipt) == change)
+        check(dao.replaceHistoricalMetadata(letter.id, letter.source, after.title, after.writtenAt, after.unlockAt, after.sourceRef) == 1)
+        record(receipt.toString(), actor, "letter_metadata_edit", batch, letter.id)
+        receipt.toString()
+    }
+
+    suspend fun undoLetterEdit(actor: String, receipt: String) = db.withTransaction {
+        val id = UUID.fromString(receipt)
+        require(db.daddyHomeDao().hasLetterChange(id.toString(), actor, "letter_metadata_edit"))
+        if (db.daddyHomeDao().hasLetterChange("undo/$id", actor, "letter_metadata_undo")) return@withTransaction
+        val change = corrections.read(id)
+        check(change.actor == actor)
+        val dao = db.mailboxLetterDao()
+        check(dao.historicalMetadata(change.letterId, change.source) == change.after) { "信件元数据已有后续修改" }
+        val before = change.before
+        check(dao.replaceHistoricalMetadata(change.letterId, change.source, before.title, before.writtenAt, before.unlockAt, before.sourceRef) == 1)
+        record("undo/$id", actor, "letter_metadata_undo", receipt, change.letterId)
+    }
 
     suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
                       objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap()): HistoricalImportResult {

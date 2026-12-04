@@ -97,6 +97,7 @@ class LocalTools(
             mailboxRecipientId?.takeIf { it.isNotBlank() }?.let {
                 tools.add(buildMailboxOpenTool(mailboxLetterDAO, it))
                 tools.add(buildMailboxQueryTool(mailboxLetterDAO, it))
+                tools.add(mailboxExportTool(it, mailboxLetterDAO, filesManager))
             }
         }
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供

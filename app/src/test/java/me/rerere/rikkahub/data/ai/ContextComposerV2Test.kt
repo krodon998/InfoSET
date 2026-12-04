@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.serialization.json.*
+import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.ai.core.Tool
 import me.rerere.ai.core.MessageRole
@@ -53,6 +55,29 @@ class ContextComposerV2Test {
         assertEquals(5, me.rerere.rikkahub.data.runtime.affordableOutput(rates, 444, 101, 1000))
         assertTrue(runCatching { me.rerere.rikkahub.data.runtime.affordableOutput(rates, 2, 3, 1) }.isFailure)
         assertTrue(runCatching { me.rerere.rikkahub.data.runtime.affordableOutput(rates.copy(inputPerMillion = null), 100, 1, 1) }.isFailure)
+    }
+
+    @Test fun discoveryProvidesInspectableAttachmentAndRepositoryCandidates() = runBlocking {
+        val attachment = Tool("archive_import_attachment", "") { input ->
+            assertEquals("list", input.jsonObject.getValue("action").jsonPrimitive.content)
+            listOf(me.rerere.ai.ui.UIMessagePart.Text("""[{"attachmentId":"synthetic#0","filename":"未来信.json"}]"""))
+        }
+        val github = Tool("memory_import_github_archive", "") { input ->
+            assertEquals("bindings", input.jsonObject.getValue("action").jsonPrimitive.content)
+            listOf(me.rerere.ai.ui.UIMessagePart.Text("""[{"bindingId":"bound","repository":"fixture/repo"}]"""))
+        }
+        val search = me.rerere.rikkahub.data.ai.tools.discoverHistorySources(listOf(attachment, github))
+        val output = search.execute(buildJsonObject { put("query","未来信"); put("domain","mailbox") })
+        val rows = Json.parseToJsonElement((output.single() as me.rerere.ai.ui.UIMessagePart.Text).text).jsonArray
+        val candidates = rows.map { it.jsonObject.getValue("candidates").jsonArray.single().jsonObject }
+        val file = candidates[0].getValue("readArguments").jsonObject
+        assertEquals("scan", file.getValue("action").jsonPrimitive.content)
+        assertEquals("mailbox-json", file.getValue("domain").jsonPrimitive.content)
+        assertEquals("synthetic#0", file.getValue("attachmentId").jsonPrimitive.content)
+        assertEquals("bound", candidates[1].getValue("readArguments").jsonObject.getValue("bindingId").jsonPrimitive.content)
+        assertTrue(runCatching { me.rerere.rikkahub.data.ai.tools.webDavSourcePath("../outside") }.isFailure)
+        assertTrue(runCatching { me.rerere.rikkahub.data.ai.tools.webDavSourcePath("%2e%2e/file") }.isFailure)
+        assertEquals("old/letter%201.json", me.rerere.rikkahub.data.ai.tools.webDavSourcePath("old/letter 1.json"))
     }
 
     private fun claim(

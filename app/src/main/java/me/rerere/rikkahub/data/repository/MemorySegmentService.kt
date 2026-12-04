@@ -133,7 +133,7 @@ internal class MemorySegmentService(
             meta["sourceAtomIds"] = sourceIds
             meta["sourceArchiveRefs"] = archiveRefs(library, sourceIds)
             meta["createdAt"] = meta["createdAt"] ?: System.currentTimeMillis()
-            meta["scope"] = "library"
+            meta["scope"] = meta["scope"] ?: "library"
             meta["importance"] = importance ?: meta["importance"] ?: 0.5
             meta["eligible"] = eligible ?: meta["eligible"] ?: true
             if (title != null) meta["title"] = title
@@ -146,6 +146,24 @@ internal class MemorySegmentService(
                 meta["promptVersion"] = "segment-synthesis-1"
             }
             SkillFrontmatterParser.compose(meta, body)
+        }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
+    }
+
+    suspend fun changePolicy(library: String, path: String, version: String, scope: String?, dormant: Boolean?,
+                             eligible: Boolean?, importance: Double?): Pair<String, MemoryFile?> {
+        require(scope != null || dormant != null || eligible != null || importance != null) { "Specify a policy change" }
+        require(importance == null || importance in 0.0..1.0)
+        require(scope == null || scope == "library" || (scope.substringBefore(':') in setOf("assistant","conversation","project") &&
+            ':' in scope && scope.substringAfter(':').isNotBlank()))
+        val normalized = segmentPath(path)
+        return files.editSegmentFile(database, library, normalized, version, content = { current ->
+            val file = requireNotNull(current)
+            require(file.isMemorySegment)
+            validateSources(library, file.content)
+            val meta = SkillFrontmatterParser.parse(file.content).toMap().toMutableMap()
+            scope?.let { meta["scope"] = it }; dormant?.let { meta["dormant"] = it }
+            eligible?.let { meta["eligible"] = it }; importance?.let { meta["importance"] = it }
+            SkillFrontmatterParser.compose(meta, file.body)
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }
 
@@ -195,9 +213,10 @@ internal class MemorySegmentService(
             outputs.forEachIndexed { index, draft ->
                 val ids = memberships[index]
                 val values = mapOf(
-                    "kind" to "memory_segment", "scope" to "library",
+                    "kind" to "memory_segment", "scope" to metadata.map { it["scope"] ?: "library" }.distinct().single(),
+                    "dormant" to metadata.any { it.toMap()["dormant"] == true },
                     "createdAt" to System.currentTimeMillis(),
-                    "eligible" to parents.all { it.segmentEligible },
+                    "eligible" to metadata.all { it.toMap()["eligible"] == true },
                     "importance" to (metadata.mapNotNull { (it.toMap()["importance"] as? Number)?.toDouble() }.maxOrNull() ?: 0.5),
                     "sourceAtomIds" to ids, "sourceArchiveRefs" to archiveRefs(library, ids),
                 )

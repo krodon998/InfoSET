@@ -18,7 +18,15 @@ data class MemoryFile(
     private val frontmatter by lazy { SkillFrontmatterParser.parse(content) }
 
     val isMemorySegment: Boolean get() = path.startsWith("/segments/") && frontmatter["kind"] == "memory_segment"
-    val segmentEligible: Boolean get() = !isMemorySegment || frontmatter.toMap()["eligible"] == true
+    val segmentEligible: Boolean get() = !isMemorySegment || (frontmatter.toMap()["eligible"] == true && frontmatter.toMap()["dormant"] != true)
+
+    fun segmentMatches(assistantId: String?, conversationId: String?, projectId: String?): Boolean {
+        if (!isMemorySegment) return true
+        val scope = frontmatter["scope"] ?: "library"
+        return scope == "library" || (assistantId != null && scope == "assistant:$assistantId") ||
+            (conversationId != null && scope == "conversation:$conversationId") ||
+            (projectId != null && scope == "project:$projectId")
+    }
 
     /** frontmatter 里的一句话描述，用于清单 */
     val description: String get() = frontmatter["description"]?.trim().orEmpty()

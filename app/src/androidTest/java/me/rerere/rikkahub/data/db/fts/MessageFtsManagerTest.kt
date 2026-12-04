@@ -574,6 +574,16 @@ class MessageFtsManagerTest {
         assertFalse(requireNotNull(ledger().getFile(library, path)).segmentEligible)
         assertEquals(listOf(atom.id), atoms().getAtoms(library).map { it.id })
         val version = first.getValue("version").jsonPrimitive.content
+        val policy = invoke(buildJsonObject {
+            put("action", "policy"); put("path", path); put("ifVersion", version)
+            put("scope", "project:fixture"); put("dormant", true); put("eligible", true)
+        })
+        val scoped = requireNotNull(ledger().getFile(library, path))
+        assertFalse(scoped.segmentEligible)
+        assertTrue(scoped.segmentMatches(null, null, "fixture"))
+        assertFalse(scoped.segmentMatches(null, null, "other"))
+        invoke(buildJsonObject { put("action", "undo"); put("operationId", policy.getValue("operationId")) })
+        assertEquals(version, requireNotNull(ledger().getFile(library, path)).version)
         val edit = invoke(write(version, "fixture two"))
         assertTrue(runCatching { invoke(write(version, "stale")) }.isFailure)
         assertEquals("fixture two", requireNotNull(ledger().getFile(library, path)).body.trim())

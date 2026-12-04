@@ -13,11 +13,11 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 
 internal fun memorySegmentTool(library: String, service: MemorySegmentService, home: DaddyHomeRepository) = Tool(
     name = "memory_segment",
-    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Use change_sources with path, ifVersion, addAtomIds and/or removeAtomIds to edit just the source membership. At least one source must remain. Undo and receipt take operationId. For merge or split, inputs are existing {path,ifVersion} objects and outputs are new {path,body,sourceAtomIds} objects. Merge combines all sources. Split must cover all original atom IDs. Undo restores the entire group. Use revision with a write operationId to inspect the version before that edit.",
+    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Use policy with scope (library, assistant:id, conversation:id or project:id), dormant, eligible or importance to change injection. Use change_sources with path, ifVersion, addAtomIds and/or removeAtomIds to edit just the source membership. At least one source must remain. Undo and receipt take operationId. For merge or split, inputs are existing {path,ifVersion} objects and outputs are new {path,body,sourceAtomIds} objects. Merge combines all sources. Split must cover all original atom IDs. Undo restores the entire group. Use revision with a write operationId to inspect the version before that edit.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("merge", "split") },
     parameters = {
         InputSchema.Obj(buildJsonObject {
-            for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId", "query", "after"))
+            for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId", "query", "after", "scope"))
                 put(key, buildJsonObject { put("type", "string") })
             for (key in listOf("sourceAtomIds", "addAtomIds", "removeAtomIds"))
                 put(key, buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
@@ -37,6 +37,7 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
                 })
             })
             put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 50) })
+            put("dormant", buildJsonObject { put("type", "boolean") })
             put("eligible", buildJsonObject { put("type", "boolean") })
             put("importance", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
         }, listOf("action"))
@@ -48,6 +49,12 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         home.requireCapability(if (action in setOf("read", "receipt", "search", "revision")) DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
         val response = when (action) {
+            "policy" -> {
+                val (receipt, file) = service.changePolicy(library, string("path"), string("ifVersion"),
+                    args["scope"]?.jsonPrimitive?.content, args["dormant"]?.jsonPrimitive?.boolean,
+                    args["eligible"]?.jsonPrimitive?.boolean, args["importance"]?.jsonPrimitive?.double)
+                segmentOutput(receipt, file)
+            }
             "search" -> {
                 val limit = args["limit"]?.jsonPrimitive?.int ?: 20
                 val matches = service.search(library, args["query"]?.jsonPrimitive?.content.orEmpty(),
@@ -149,6 +156,7 @@ internal fun segmentOutput(operation: String, file: MemoryFile?, includeUpdatedA
         (meta.toMap()["createdAt"] as? Number)?.let { put("createdAt", it.toLong()) }
         (meta.toMap()["importance"] as? Number)?.let { put("importance", it.toDouble()) }
         put("scope", meta["scope"])
+        put("dormant", meta.toMap()["dormant"] == true)
         for (key in listOf("generatedByModel", "promptVersion")) meta.toMap()[key]?.let { put(key, it.toString()) }
         for (key in listOf("sourceAtomIds", "sourceArchiveRefs")) put(key, JsonArray(meta.getList(key).map(::JsonPrimitive)))
     }

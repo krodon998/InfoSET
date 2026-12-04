@@ -827,7 +827,7 @@ class ChatRequestFactory(
             items = customSlotItems,
         )
 
-        val longTermText = if (assistant.enableMemory) buildLongTermMemorySummary(turn.memories) else ""
+        val longTermText = if (assistant.enableMemory) buildLongTermMemorySummary(turn.memories, assistant.id.toString(), turn.conversationId.toString(), turn.projectContext?.projectId) else ""
         val longTermSummary = ContextLayer(
             kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
             source = "memory_listing",
@@ -1247,6 +1247,9 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "discover_history_sources" && listOf("导入", "搬进", "搬过来", "旧信", "未来信", "以前的聊天", "以前写的", "信息来源", "旧动态", "历史文件").any(normalizedQuery::contains) -> 1f
+        tool.name == "github_project_files" && listOf("整理仓库", "重整仓库", "仓库重新整理", "仓库文件", "分支文件", "github 文件", "文件去重", "更新索引").any(normalizedQuery::contains) -> 1f
+        tool.name == "webdav_historical_import" && listOf("webdav", "nas", "网盘", "远程目录").any(normalizedQuery::contains) -> 1f
         tool.name == "workspace_historical_import" && "工作区" in normalizedQuery &&
             listOf("导入", "搬", "找", "旧", "历史").any(normalizedQuery::contains) -> 1f
         tool.name == "mailbox_query" && listOf("收件箱", "已寄", "以前寄", "可拆", "到期的信", "我寄的信").any(normalizedQuery::contains) -> 1f

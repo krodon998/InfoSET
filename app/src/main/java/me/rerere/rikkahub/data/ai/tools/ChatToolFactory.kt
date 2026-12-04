@@ -80,6 +80,7 @@ class ChatToolFactory(
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val settingsStore: SettingsStore,
+    private val sourceHttpClient: io.ktor.client.HttpClient,
     backupManager: me.rerere.rikkahub.data.sync.BackupManager,
     private val runtimeModels: me.rerere.rikkahub.data.runtime.RuntimeModelExecutor,
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
@@ -179,12 +180,15 @@ class ChatToolFactory(
                 add(workspaceImportTool(workspaceId, approval, assistant, workspaceRepository, settingsStore,
                     conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
             }
+            if (settings.webDavConfig.url.isNotBlank()) add(webDavHistoryTool(assistant, settingsStore, sourceHttpClient, daddyHome, conversationRepository, historicalImports, recoverySchedulerRepository))
             add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
             add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
             add(githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository))
             if (runtimeTaskId != null) add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
             add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
+            add(githubFilesTool(assistant.id.toString(), github, daddyHome, File(context.noBackupFilesDir, "github-file-revisions")))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
+            add(discoverHistorySources(toList()))
             addAll(questionnaireTools)
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))

@@ -8,6 +8,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GitHubMemoryArchiveTest {
+    @org.junit.Test fun bulkFilePlanPreservesModeAndConfinesPathsToTheBinding() {
+        val rows = listOf(kotlinx.serialization.json.buildJsonObject {
+            put("path", kotlinx.serialization.json.JsonPrimitive("old"))
+            put("sha", kotlinx.serialization.json.JsonPrimitive("fixture-blob"))
+            put("mode", kotlinx.serialization.json.JsonPrimitive("100755"))
+            put("type", kotlinx.serialization.json.JsonPrimitive("blob"))
+        })
+        fun move(source: String, destination: String) = me.rerere.rikkahub.data.repository.GitFileChange("move", source, destination)
+        val plan = me.rerere.rikkahub.data.repository.planGitFileChanges(rows, listOf(move("old","new/file")), "notes")
+        val inserted = plan[1] as kotlinx.serialization.json.JsonObject
+        org.junit.Assert.assertEquals(kotlinx.serialization.json.JsonPrimitive("notes/new/file"), inserted["path"])
+        org.junit.Assert.assertEquals(kotlinx.serialization.json.JsonPrimitive("100755"), inserted["mode"])
+        org.junit.Assert.assertEquals(kotlinx.serialization.json.JsonPrimitive("fixture-blob"), inserted["sha"])
+        org.junit.Assert.assertTrue(runCatching { me.rerere.rikkahub.data.repository.planGitFileChanges(rows, listOf(move("old","../other")), "notes") }.isFailure)
+        org.junit.Assert.assertTrue(runCatching { me.rerere.rikkahub.data.repository.planGitFileChanges(rows, listOf(move("old","old/child")), "") }.isFailure)
+    }
+
     private val assistant = Uuid.random()
     @Test fun untimedOriginalsRetainBoundariesAndStableIds() {
         val file = GitHubTextFile("01.md", "old", "# 原窗\n\n**隐**：\n\n第一行\n第二行\n\n---\n\n**Aire**：\n\n答")

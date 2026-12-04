@@ -39,13 +39,15 @@ internal fun historicalPostTool(
     scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "historical_import",
-    description = "Scan or import historical text posts from authorized sources into Now. Use a stable collection name and source externalId independent of filename; sourceRef holds the observed location. Timestamps are original epoch milliseconds. rollback accepts an operationId from this tool or a mailbox attachment import. It only removes new unchanged objects in that batch.",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback") },
+    description = "导入旧动态、旧信，按导入回执 list_letters 取得信件 ID，以 edit_letter 修正历史元数据，或用 undo_letter_edit 撤销。Scan or import historical text posts from authorized sources into Now. Use a stable collection name and source externalId independent of filename; sourceRef holds the observed location. Timestamps are original epoch milliseconds. rollback accepts an operationId from this tool or a mailbox attachment import. It only removes new unchanged objects in that batch.",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback", "edit_letter", "undo_letter_edit") },
     parameters = {
         fun type(value: String) = buildJsonObject { put("type", value) }
         InputSchema.Obj(properties = buildJsonObject {
-            put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("scan", "import", "rollback").map(::JsonPrimitive))) })
+            put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("scan", "import", "rollback", "list_letters", "edit_letter", "undo_letter_edit").map(::JsonPrimitive))) })
             put("operationId", type("string"))
+            for (key in listOf("letterId", "title", "location", "author")) put(key, type("string"))
+            for (key in listOf("writtenAt", "unlockAt")) put(key, type("integer"))
             put("collection", type("string"))
             put("posts", buildJsonObject {
                 put("type", "array")
@@ -77,6 +79,18 @@ internal fun historicalPostTool(
         val actor = assistant.id.toString()
         val receipt = buildJsonObject {
             when (action) {
+                "list_letters" -> put("letterIds", JsonArray(history.listImportedLetters(actor, obj.getValue("operationId").jsonPrimitive.content).map(::JsonPrimitive)))
+                "edit_letter" -> {
+                    fun str(key: String) = obj[key]?.jsonPrimitive?.content
+                    put("receipt", history.editLetter(actor, requireNotNull(str("operationId")), requireNotNull(str("letterId")),
+                        str("title"), obj["writtenAt"]?.jsonPrimitive?.long, obj["unlockAt"]?.jsonPrimitive?.long, str("location"), str("author")))
+                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+                }
+                "undo_letter_edit" -> {
+                    history.undoLetterEdit(actor, obj.getValue("operationId").jsonPrimitive.content)
+                    put("status", "restored")
+                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+                }
                 "rollback" -> {
                     val id = obj.getValue("operationId").jsonPrimitive.content
                     put("removed", history.rollback(actor, id))
