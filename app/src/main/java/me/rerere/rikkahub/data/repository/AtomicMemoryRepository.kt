@@ -388,6 +388,8 @@ class AtomicMemoryRepository(
         tokenBudget: Int,
         conversationId: String? = null,
         traceKey: String? = null,
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
@@ -396,6 +398,7 @@ class AtomicMemoryRepository(
         destination = "PASSIVE_SURFACE",
         traceKey = traceKey,
         mode = MemoryAccessMode.PASSIVE_SURFACE,
+        topK = topK, threshold = threshold,
     )
 
     suspend fun activeRecall(

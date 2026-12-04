@@ -31,6 +31,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.model.RecallPreferences
 import java.time.Instant
 import me.rerere.rikkahub.data.archive.sourceClock
 import java.time.LocalDate
@@ -51,6 +52,7 @@ fun buildActiveMemoryRecallTools(
     currentConversationId: Uuid,
     database: AppDatabase,
     home: DaddyHomeRepository,
+    recallPreferences: suspend () -> RecallPreferences = { RecallPreferences() },
     recallBudget: suspend () -> Int,
 ): List<Tool> = listOf(
     Tool(
@@ -81,15 +83,16 @@ fun buildActiveMemoryRecallTools(
             )
         },
         execute = { raw ->
-            val userBudget = recallBudget().coerceAtLeast(0)
+            val preferences = recallPreferences()
+            val userBudget = preferences.budget(recallBudget())
             database.withTransaction {
                 home.requireCapability(DaddyCapability.TOOL_EXECUTE)
                 home.requireCapability(DaddyCapability.MEMORY_READ)
                 val args = raw.jsonObject
-                val includeArchive = args["include_archive"]?.jsonPrimitive?.boolean ?: true
+                val includeArchive = preferences.includeArchive && (args["include_archive"]?.jsonPrimitive?.boolean ?: true)
                 if (includeArchive) home.requireCapability(DaddyCapability.ARCHIVE_READ)
-                val budget = (args["token_budget"]?.jsonPrimitive?.int ?: ACTIVE_RECALL_ATOM_BUDGET).coerceIn(0, userBudget)
-                val threshold = args["threshold"]?.jsonPrimitive?.double ?: 0.0
+                val budget = (args["token_budget"]?.jsonPrimitive?.int ?: preferences.tokenBudget ?: ACTIVE_RECALL_ATOM_BUDGET).coerceIn(0, userBudget)
+                val threshold = args["threshold"]?.jsonPrimitive?.double ?: preferences.threshold
                 val query = args.stringOrNull("query")
                 val exactPhrase = args.stringOrNull("exact_phrase")
                 val person = args.stringOrNull("person")
@@ -108,7 +111,7 @@ fun buildActiveMemoryRecallTools(
                 val targetConversationId = conversationFilter?.let {
                     runCatching { Uuid.parse(it) }.getOrElse { error("invalid conversation_id") }
                 }
-                val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: ACTIVE_RECALL_DEFAULT_LIMIT)
+                val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: preferences.topK ?: ACTIVE_RECALL_DEFAULT_LIMIT)
                     .coerceIn(1, ACTIVE_RECALL_MAX_LIMIT)
                 val radius = (args["context_radius"]?.jsonPrimitive?.intOrNull ?: 2).coerceIn(0, 5)
                 val zone = ZoneId.systemDefault()

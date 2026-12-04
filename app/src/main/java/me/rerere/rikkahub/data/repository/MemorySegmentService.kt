@@ -14,6 +14,8 @@ import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 @Serializable
 internal data class SegmentEdit(val library: String, val path: String, val before: String?, val afterVersion: String?, val beforeUpdatedAt: Long? = null)
 
+internal data class SegmentEvidence(val id: String, val statement: String, val occurredAt: Long?, val sources: Set<Pair<String, String>>)
+
 internal class MemorySegmentService(
     private val files: MemoryRepository, private val atoms: AtomicMemoryRepository,
     private val database: AppDatabase, directory: File,
@@ -102,9 +104,19 @@ internal class MemorySegmentService(
         check(live.containsAll(meta.getList("sourceArchiveRefs"))) { "A segment source has been removed" }
     }
 
+    suspend fun generationEvidence(library: String, ids: List<String>): List<SegmentEvidence> = database.withTransaction {
+        require(ids.size in 1..64 && ids == ids.distinct()) { "Select 1 to 64 distinct source atoms" }
+        ids.map { id ->
+            val atom = requireNotNull(atoms.getAtom(library, id)) { "Missing source atom" }
+            check(atom.state != MemoryAtomState.TOMBSTONED) { "Removed source atom" }
+            SegmentEvidence(id, atom.statement, atom.occurredAt, atoms.sourcesOf(library, id).toSet())
+        }
+    }
+
     suspend fun write(
         library: String, path: String, version: String, body: String, sourceIds: List<String>,
         title: String?, importance: Double?, eligible: Boolean?,
+        generatedFrom: List<SegmentEvidence>? = null, generatedBy: String? = null,
     ): Pair<String, MemoryFile?> {
         require(body.isNotBlank() && (importance == null || importance in 0.0..1.0))
         val normalized = segmentPath(path)
@@ -119,8 +131,14 @@ internal class MemorySegmentService(
             meta["importance"] = importance ?: meta["importance"] ?: 0.5
             meta["eligible"] = eligible ?: meta["eligible"] ?: true
             if (title != null) meta["title"] = title
-            meta.remove("generatedByModel")
-            meta.remove("promptVersion")
+            if (generatedFrom == null) {
+                meta.remove("generatedByModel")
+                meta.remove("promptVersion")
+            } else {
+                check(generationEvidence(library, sourceIds) == generatedFrom) { "Source atoms changed during generation" }
+                meta["generatedByModel"] = requireNotNull(generatedBy)
+                meta["promptVersion"] = "segment-synthesis-1"
+            }
             SkillFrontmatterParser.compose(meta, body)
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }

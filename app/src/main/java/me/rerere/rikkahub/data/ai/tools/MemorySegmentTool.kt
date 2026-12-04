@@ -102,7 +102,7 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
     },
 )
 
-private fun segmentOutput(operation: String, file: MemoryFile?, includeUpdatedAt: Boolean = true) = buildJsonObject {
+internal fun segmentOutput(operation: String, file: MemoryFile?, includeUpdatedAt: Boolean = true) = buildJsonObject {
     put("operationId", operation)
     put("hasFile", file != null)
     if (file != null) {
@@ -113,6 +113,7 @@ private fun segmentOutput(operation: String, file: MemoryFile?, includeUpdatedAt
         (meta.toMap()["createdAt"] as? Number)?.let { put("createdAt", it.toLong()) }
         (meta.toMap()["importance"] as? Number)?.let { put("importance", it.toDouble()) }
         put("scope", meta["scope"])
+        for (key in listOf("generatedByModel", "promptVersion")) meta.toMap()[key]?.let { put(key, it.toString()) }
         for (key in listOf("sourceAtomIds", "sourceArchiveRefs")) put(key, JsonArray(meta.getList(key).map(::JsonPrimitive)))
     }
 }

@@ -120,6 +120,8 @@ class ChatToolFactory(
         }
         val tools = buildList {
             if (assistant.enableMemory) {
+                add(regenerateSegmentTool(assistant.memoryId, assistant.id, conversationId, segments, runtimeModels, settingsStore, daddyHome))
+                add(recallSettingsTool(assistant.id, settingsStore, daddyHome))
                 add(memorySegmentTool(assistant.memoryId, segments, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
@@ -145,6 +147,7 @@ class ChatToolFactory(
                         assistantId = assistant.id,
                         currentConversationId = conversationId,
                         database = database, home = daddyHome,
+                        recallPreferences = { settingsStore.awaitLoaded().assistants.first { it.id == assistant.id }.recallPolicy.current },
                         recallBudget = {
                             settingsStore.awaitLoaded().assistants.firstOrNull { it.id == assistant.id }?.contextRecallTokenBudget ?: 0
                         },

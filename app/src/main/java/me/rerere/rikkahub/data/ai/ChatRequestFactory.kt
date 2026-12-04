@@ -168,14 +168,15 @@ class ChatRequestFactory(
                 messages = listOf(UIMessage.user("已归档旁支的参考摘要：\n" + conversationRepository.joinSummary(join).first()).copy(isSynthetic = true)),
             )
         }
-        val archiveRecall = if (assistant.enableMemory && recallQuery != null && recallQuery.toText().isNotBlank()) {
+        val recallPrefs = assistant.recallPolicy.current
+        val archiveRecall = if (recallPrefs.includeArchive && assistant.enableMemory && recallQuery != null && recallQuery.toText().isNotBlank()) {
             archiveRawRecallEngine.recall(
                 query = recallQuery.toText(),
                 assistantId = assistant.id,
                 currentConversationId = conversation.id,
                 currentProjectId = projectContext?.projectId,
                 excludedMessageIds = conversation.currentMessages.hotHistoryMessageIds(),
-            )
+            ).take(recallPrefs.topK ?: Int.MAX_VALUE)
         } else {
             emptyList()
         }
@@ -186,7 +187,7 @@ class ChatRequestFactory(
         }
         val passiveSurface = recallQuery?.takeIf { atoms.isNotEmpty() && it.toText().isNotBlank() }?.let { cue ->
             val atomicBudget = (
-                assistant.contextRecallTokenBudget / 2 -
+                recallPrefs.budget(assistant.contextRecallTokenBudget) / 2 -
                     ContextComposer.estimateTextTokens(buildAtomicMemoryPrompt(""))
                 ).coerceAtLeast(0)
             atomicMemoryRepository.passiveSurface(
@@ -194,7 +195,9 @@ class ChatRequestFactory(
                 query = cue.toText(),
                 tokenBudget = atomicBudget,
                 conversationId = conversation.id.toString(),
-                traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}",
+                traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}" +
+                    if (assistant.recallPolicy.revision == "initial") "" else ":${assistant.recallPolicy.revision}:$atomicBudget",
+                topK = recallPrefs.topK ?: Int.MAX_VALUE, threshold = recallPrefs.threshold,
             )
         }
         val configuredSharedState = conversation.config?.currentSharedState
@@ -903,14 +906,17 @@ class ChatRequestFactory(
                 }
             }
         }
+        val recallLimit = assistant.recallPolicy.current.budget(assistant.contextRecallTokenBudget)
         val retrievedEvidence = ContextLayer(
             kind = ContextLayerKind.RETRIEVED_EVIDENCE,
             source = "archive_and_memory_recall",
             selectionReason = "mechanical recall → rank → budget; verbatim archive retained",
             enabled = retrievedItems.isNotEmpty(),
-            tokenBudget = assistant.contextRecallTokenBudget,
+            tokenBudget = recallLimit,
             items = retrievedItems,
-        ).configured("retrieved_memory")
+        ).configured("retrieved_memory").let { layer ->
+            layer.copy(tokenBudget = minOf(layer.tokenBudget ?: recallLimit, recallLimit))
+        }
 
         val usedToolNames = activeToolNames
         val toolItems = turn.toolRegistry.tools.mapIndexed { index, tool ->

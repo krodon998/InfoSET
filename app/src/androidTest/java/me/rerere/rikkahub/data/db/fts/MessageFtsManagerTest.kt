@@ -596,6 +596,24 @@ class MessageFtsManagerTest {
             assertEquals("fixture one", previous.getValue("body").jsonPrimitive.content.trim())
             assertEquals(first.getValue("sourceArchiveRefs"), previous.getValue("sourceArchiveRefs"))
 
+            val generation = MemorySegmentService(ledger(), atoms(), database, File(directory, "segment-revisions"))
+            val selectedIds = listOf(atom.id)
+            val evidence = generation.generationEvidence(library, selectedIds)
+            val draftPath = "/segments/regenerated-fixture.md"
+            atoms().upsert(atom.copy(statement = "changed during generation"))
+            assertTrue(runCatching {
+                generation.write(library, draftPath, "new", "stale draft", selectedIds, null, null, null, evidence, "fixture/model")
+            }.isFailure)
+            assertEquals(null, ledger().getFile(library, draftPath))
+            val fresh = generation.generationEvidence(library, selectedIds)
+            val (generationId, _) = generation.write(library, draftPath, "new", "fresh draft", selectedIds, null, null, null, fresh, "fixture/model")
+            val generated = invoke(buildJsonObject { put("action", "read"); put("path", draftPath) })
+            assertEquals("fixture/model", generated.getValue("generatedByModel").jsonPrimitive.content)
+            assertEquals(first.getValue("sourceArchiveRefs"), generated.getValue("sourceArchiveRefs"))
+            generation.undo(library, generationId)
+            assertEquals(null, ledger().getFile(library, draftPath))
+            atoms().upsert(atom)
+
             val additional = atoms().create(library, "additional fixture")
             fun sources(expected: JsonElement, add: String? = null, remove: String? = null) = buildJsonObject {
                 put("action", "change_sources")

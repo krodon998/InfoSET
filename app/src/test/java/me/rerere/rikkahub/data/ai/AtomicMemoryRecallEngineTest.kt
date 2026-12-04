@@ -5,9 +5,24 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallFilterReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import me.rerere.rikkahub.data.model.RecallPolicy
 import org.junit.Test
 
 class AtomicMemoryRecallEngineTest {
+    @Test
+    fun recallPolicyRejectsStaleUpdatesAndKeepsTheUserBudgetAcrossUndo() {
+        val initial = RecallPolicy()
+        val tuned = initial.change(initial.revision, initial.current.copy(topK = 3, tokenBudget = 1800, includeArchive = false))
+        assertEquals(400, tuned.current.budget(400))
+        assertEquals(1800, tuned.current.budget(2500))
+        assertTrue(runCatching { tuned.undo(initial.revision) }.isFailure)
+        assertTrue(runCatching { tuned.change(initial.revision, initial.current) }.isFailure)
+        val restored = tuned.undo(tuned.revision)
+        assertEquals(initial.current, restored.current)
+        assertEquals(null, restored.previous)
+        assertTrue(runCatching { restored.current.copy(threshold = Double.NaN) }.isFailure)
+    }
+
     @Test
     fun `chinese cue ranks matching sparse atom and keeps empty fields valid`() {
         val result = AtomicMemoryRecallEngine.recall(

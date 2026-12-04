@@ -71,6 +71,8 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.RecallPolicy
+import me.rerere.rikkahub.data.datastore.editRecallPolicy
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
@@ -262,6 +264,7 @@ fun AssistantMemoryPage(
                         MemorySettingsTab(
                             assistant = assistant,
                             settings = settings,
+                            onRecallEdit = { edit -> vm.updateSettings { it.editRecallPolicy(assistant.id, edit) } },
                             onUpdateAssistant = { vm.update(it) },
                             onUpdateSettings = { vm.updateSettings { _ -> it } },
                             management = {
@@ -330,6 +333,7 @@ private fun MemoryManagementItems(
 private fun MemorySettingsTab(
     assistant: Assistant,
     settings: Settings,
+    onRecallEdit: ((RecallPolicy) -> RecallPolicy) -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateSettings: (Settings) -> Unit,
     management: @Composable () -> Unit,
@@ -505,9 +509,56 @@ private fun MemorySettingsTab(
                     }
                 },
             )
+            switchItem(
+                checked = assistant.recallPolicy.current.includeArchive,
+                onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeArchive = enabled)) } },
+                headlineContent = { Text("召回聊天原文") },
+                supportingContent = { Text("允许自动浮现和主动搜索引用原始聊天记录") },
+            )
+            item(
+                headlineContent = { Text("召回条数") },
+                trailingContent = {
+                    TextButton(onClick = { onRecallEdit { policy ->
+                        val options = listOf(null, 1, 3, 6, 9, 12)
+                        val next = options[(options.indexOf(policy.current.topK) + 1) % options.size]
+                        policy.change(policy.revision, policy.current.copy(topK = next))
+                    } }) { Text(assistant.recallPolicy.current.topK?.toString() ?: "自动") }
+                },
+            )
             formItem(
-                headlineContent = { Text("被动浮现预算") },
-                supportingContent = { Text("只控制每轮自动浮现的少量原子记忆；主动召回按工具结果进入统一总预算") },
+                headlineContent = { Text("原子记忆最低匹配分") },
+                trailingContent = { CardGroupValue("%.2f".format(assistant.recallPolicy.current.threshold)) },
+            ) {
+                Slider(
+                    value = assistant.recallPolicy.current.threshold.toFloat(),
+                    onValueChange = { value -> onRecallEdit { policy ->
+                        policy.change(policy.revision, policy.current.copy(threshold = (value * 20).roundToInt() / 20.0))
+                    } },
+                    steps = 19,
+                )
+            }
+            item(
+                headlineContent = { Text("召回默认预算") },
+                supportingContent = { Text("实际使用量受下方的预算上限约束") },
+                trailingContent = {
+                    TextButton(onClick = { onRecallEdit { policy ->
+                        val options = listOf(null, 500, 1000, 1500, 2000, 4000, 8000)
+                        val next = options[(options.indexOf(policy.current.tokenBudget) + 1) % options.size]
+                        policy.change(policy.revision, policy.current.copy(tokenBudget = next))
+                    } }) { Text(assistant.recallPolicy.current.tokenBudget?.toString() ?: "自动") }
+                },
+            )
+            if (assistant.recallPolicy.previous != null) {
+                item(
+                    headlineContent = { Text("撤销上次召回设置") },
+                    onClick = { onRecallEdit { live ->
+                        if (live.revision == assistant.recallPolicy.revision) live.undo(live.revision) else live
+                    } },
+                )
+            }
+            formItem(
+                headlineContent = { Text("召回预算上限") },
+                supportingContent = { Text("限制每轮自动浮现和主动召回可使用的记忆词元数") },
                 trailingContent = { CardGroupValue("${assistant.contextRecallTokenBudget / 1_000.0}K") },
             ) {
                 Slider(
