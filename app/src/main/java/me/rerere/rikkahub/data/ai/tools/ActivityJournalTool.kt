@@ -192,7 +192,10 @@ internal fun activityJournalTool(
                 val from = args["from"]?.jsonPrimitive?.long ?: until - 86_400_000
                 require(from >= 0 && from < until && until - from <= 31L * 86_400_000)
                 buildJsonArray {
-                    for (row in home.observeActivities(ActivityRange(from, until)).first().take(100)) add(buildJsonObject {
+                    for (row in home.observeAssistantActivities(
+                        actor.toString(),
+                        ActivityRange(from, until),
+                    ).first().take(100)) add(buildJsonObject {
                         put("id", row.id); put("category", row.category); put("title", row.title)
                         put("startedAt", row.startedAt); put("endedAt", row.endedAt); put("result", row.result)
                         put("relatedKind", row.relatedKind); put("relatedRef", row.relatedRef)

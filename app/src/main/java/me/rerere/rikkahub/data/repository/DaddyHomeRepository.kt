@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
@@ -410,6 +411,18 @@ class DaddyHomeRepository(
         range: ActivityRange,
         actorId: String = DADDY_ACTOR_ID,
     ): Flow<List<ActivityJournalEntity>> = dao.observeActivities(actorId, range.fromInclusive, range.toExclusive)
+
+    fun observeAssistantActivities(
+        assistantId: String,
+        range: ActivityRange,
+    ): Flow<List<ActivityJournalEntity>> {
+        require(assistantId.isNotBlank()) { "assistantId must not be blank" }
+        return observeActivities(range).map { rows ->
+            rows.filter {
+                it.relatedKind == "assistant" && it.relatedRef == assistantId
+            }
+        }
+    }
 
     fun observeActivity(id: String): Flow<ActivityJournalEntity?> = dao.observeActivity(id)
 

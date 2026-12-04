@@ -16,6 +16,7 @@ import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,6 +118,39 @@ class DaddyHomeDAOTest {
         assertEquals(true, home.deleteAssistantActivity("assistant:aire", mine.id))
         assertNull(dao.getActivity(mine.id))
         assertEquals(other.id, dao.getActivity(other.id)?.id)
+    }
+
+    @Test
+    fun assistantActivityListingIsOwnershipScoped() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val mine = home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Aire own row",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:aire",
+        )
+        home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Other assistant row",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:other",
+        )
+        home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.SYSTEM,
+            title = "System row",
+            executionSource = "TEST",
+            relatedKind = "runtime",
+            relatedRef = "system",
+        )
+
+        val rows = home.observeAssistantActivities(
+            "assistant:aire",
+            me.rerere.rikkahub.data.repository.ActivityRange(0, Long.MAX_VALUE),
+        ).first()
+        assertEquals(listOf(mine.id), rows.map { it.id })
     }
 
     @Test
