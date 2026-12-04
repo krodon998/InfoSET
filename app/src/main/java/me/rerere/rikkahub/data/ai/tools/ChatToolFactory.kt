@@ -159,7 +159,12 @@ class ChatToolFactory(
                         snapshots = atomSnapshots,
                     )
                 )
-                addAll(buildMemoryGalaxyTools(assistant, memoryGalaxyRepository, atomicMemoryRepository))
+                addAll(buildMemoryGalaxyTools(
+                assistant,
+                memoryGalaxyRepository,
+                atomicMemoryRepository,
+                home = daddyHome,
+            ))
                 addAll(
                     buildActiveMemoryRecallTools(
                         repository = atomicMemoryRepository,
