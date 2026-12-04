@@ -40,7 +40,12 @@ internal fun workspaceTextBatchTool(
         directories and binary files are intentionally excluded. Apply stores an encrypted before/after snapshot and
         returns one receipt. Rollback refuses to overwrite files changed after the batch.
     """.trimIndent().replace("\n", " "),
-    needsApproval = { true || needsApproval("workspace_text_batch") },
+    needsApproval = { input ->
+        needsApproval("workspace_text_batch") ||
+            input.jsonObject["operations"]?.jsonArray?.any {
+                it.jsonObject["action"]?.jsonPrimitive?.content in setOf("move", "delete")
+            } == true
+    },
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -182,7 +187,7 @@ internal fun workspaceTextBatchTool(
                 val id = UUID.randomUUID()
                 store.write(id, WorkspaceTextBatchReceipt(workspaceId, before))
                 try {
-                    operations.forEach { applyOperation(it) }
+                    for (operation in operations) applyOperation(operation)
                     val after = capture(paths)
                     store.write(id, WorkspaceTextBatchReceipt(workspaceId, before, after))
                     buildJsonObject {
@@ -191,7 +196,12 @@ internal fun workspaceTextBatchTool(
                         put("paths", JsonArray(paths.distinct().map(::JsonPrimitive)))
                     }
                 } catch (failure: Throwable) {
-                    runCatching { restore(before) }
+                    try {
+                        restore(before)
+                    } catch (_: Throwable) {
+                        // Keep the encrypted before-snapshot if automatic restoration also fails.
+                        throw failure
+                    }
                     store.discard(id)
                     throw failure
                 }
