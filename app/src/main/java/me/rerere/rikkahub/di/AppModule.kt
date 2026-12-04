@@ -130,6 +130,7 @@ val appModule = module {
             memoryGalaxyRepository = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
+            favoriteRepository = get(),
             habitatRoomRepository = get(),
             objectReferenceRepository = get(),
             crossAppOperationRepository = get(),
