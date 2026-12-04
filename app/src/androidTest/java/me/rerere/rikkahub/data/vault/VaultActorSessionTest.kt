@@ -121,7 +121,7 @@ class VaultActorSessionTest {
     private val organizeCap = DaddyCapability.PRIVATE_VAULT_ORGANIZE
     private suspend fun metadataSession(
         apply: (String, JsonObject) -> Unit,
-        rollback: (String) -> Unit = {},
+        onRollback: (String) -> Unit = {},
     ) {
         home.grant(organizeCap)
         home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
@@ -132,7 +132,7 @@ class VaultActorSessionTest {
                 put("version", "fixture-v1"); put("category", "journal"); put("title", JsonNull)
             }
             override suspend fun revise(version: String, patch: JsonObject) = apply(version, patch)
-            override suspend fun rollback(version: String) = rollback(version)
+            override suspend fun rollback(version: String) = onRollback(version)
         }
         VaultOrganizer.current.value = VaultOrganization(VaultActorLease(binding, Long.MAX_VALUE, organizeCap,
             checkNotNull(activeVaultGrants(home, organizeCap))), grant)
@@ -148,7 +148,7 @@ class VaultActorSessionTest {
                 assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
                 calls++
             },
-            rollback = { version ->
+            onRollback = { version ->
                 assertEquals("fixture-v1", version)
                 rollbacks++
             },
