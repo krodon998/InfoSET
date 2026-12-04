@@ -484,12 +484,16 @@ class MessageFtsManagerTest {
             "range",
         )
         assertEquals(1, repository.appendArchiveToolBatch(ranged, "range", 13).newMessages)
-        val rangedStored = requireNotNull(repository.getConversationById(first.id)).currentMessages
+        val archiveWithRange = requireNotNull(repository.getConversationById(first.id))
+        val rangedStored = archiveWithRange.currentMessages
             .single { it.toText() == "range fixture" }
             .archiveOrigin!!
         assertEquals(ArchiveTimePrecision.RANGE, rangedStored.sourceTimePrecision)
         assertEquals(january2025 + 86_400_000L, rangedStored.sourceTimeEpochMillis)
         assertEquals("2025-01-02", rangedStored.sourceTime)
+        val retainedNodeIds = setOf(extra.messageNodes.single().id, ranged.messageNodes.single().id)
+        val afterFirstRollback = archiveWithRange.messageNodes.filter { it.id in retainedNodeIds }
+        assertEquals(listOf(extra.messageNodes.single().id, ranged.messageNodes.single().id), afterFirstRollback.map { it.id })
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
         assertEquals("NO_ADDITIONS", repository.inspectArchiveRollback(owner, "retry"))
         assertEquals("NOT_FOUND", repository.inspectArchiveRollback(Uuid.random(), "first"))
@@ -520,7 +524,7 @@ class MessageFtsManagerTest {
         assertTrue(runCatching {
             repository.changeArchivePatch(owner, first.id, "first", listOf(patch, patch.copy(sourceMessageId = "absent")), snapshots)
         }.isFailure)
-        assertNodesEqual("failed patch atomicity", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("failed patch atomicity", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         val changeId = repository.changeArchivePatch(owner, first.id, "first", listOf(patch), snapshots)
         val patched = requireNotNull(repository.getConversationById(first.id))
         assertEquals(target, patched.currentMessages.first().archiveOrigin?.sourceMessageId)
@@ -534,7 +538,7 @@ class MessageFtsManagerTest {
         database.close()
         open()
         repository.changeArchivePatch(owner, first.id, changeId, null, snapshots)
-        assertNodesEqual("single patch undo after restart", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("single patch undo after restart", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         assertTrue(repository.searchMessages("patchedquartz").isEmpty())
         val group = "fixture-corrected"
         val firstGroup = repository.changeArchivePatch(owner, first.id, "first",
@@ -565,20 +569,20 @@ class MessageFtsManagerTest {
         assertEquals(grouped, groupHidden.setArchiveBatchHidden("earlier", false, ArchiveVisibilityScope.Group(group)))
         repository.changeArchivePatch(owner, first.id, secondGroup, null, snapshots)
         repository.changeArchivePatch(owner, first.id, firstGroup, null, snapshots)
-        assertNodesEqual("maintenance group undo", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("maintenance group undo", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         val rollback = repository.changeArchiveRollback(owner, "first", false, snapshots)
         assertEquals(rollback, repository.changeArchiveRollback(owner, "first", false, snapshots))
         assertEquals("archive_rollback", repository.archiveImportReceipt(owner, rollback)?.action)
         assertEquals("ROLLED_BACK", repository.inspectArchiveRollback(owner, "first"))
         assertTrue(runCatching { repository.changeArchiveRollback(Uuid.random(), "first", true, snapshots) }.isFailure)
-        assertEquals(extra.currentMessages, repository.getConversationById(first.id)?.currentMessages)
+        assertNodesEqual("first batch rollback", afterFirstRollback, repository.getConversationById(first.id)?.messageNodes)
         assertTrue(repository.searchMessages("archive").isEmpty())
         assertTrue(repository.searchMessages("earliest").isNotEmpty())
         database.close()
         open()
         val restored = repository.changeArchiveRollback(owner, "first", true, snapshots)
         assertEquals(restored, repository.changeArchiveRollback(owner, "first", true, snapshots))
-        assertNodesEqual("archive batch restore after restart", archive.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual("archive batch restore after restart", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
         assertTrue(repository.searchMessages("archive").isNotEmpty())
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
     }
