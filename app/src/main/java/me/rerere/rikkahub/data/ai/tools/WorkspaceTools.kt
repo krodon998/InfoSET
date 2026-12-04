@@ -29,6 +29,7 @@ private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
 
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_list_files" to false,
+    "workspace_search_files" to false,
     "workspace_read_file" to false,
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
@@ -66,6 +67,7 @@ suspend fun createWorkspaceTools(
 
     return buildList {
         add(createListFilesTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+        add(createSearchFilesTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         if (workspace.capabilities().fileWriteTools) {
             add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
@@ -115,6 +117,67 @@ private fun createListFilesTool(
                     put("path", path)
                     put("entries", kotlinx.serialization.json.buildJsonArray {
                         entries.forEach { entry -> add(entry.toJson()) }
+                    })
+                }.toString()
+            )
+        )
+    },
+)
+
+private fun createSearchFilesTool(
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    needsApproval: (String) -> Boolean,
+    workspaceRepository: WorkspaceRepository,
+) = Tool(
+    name = "workspace_search_files",
+    description = """
+        Search file names and UTF-8 text contents in the assistant's bound workspace files area.
+        The search runs through the shared WorkspaceRepository on both local and SSH workspaces.
+        Optional path restricts the search to one directory under ${layout.workspaceDir}.
+    """.trimIndent().replace("\n", " "),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("query", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Case-insensitive literal text to search for.")
+                })
+                put("path", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Optional absolute directory under ${layout.workspaceDir}.")
+                })
+                put("limit", buildJsonObject {
+                    put("type", "integer")
+                    put("minimum", 1)
+                    put("maximum", 100)
+                })
+            },
+            required = listOf("query"),
+        )
+    },
+    needsApproval = { needsApproval("workspace_search_files") },
+    execute = {
+        val params = it.jsonObject
+        val query = params.string("query") ?: error("query is required")
+        val absolute = params.string("path")?.takeIf(String::isNotBlank) ?: layout.workspaceDir
+        val relative = layout.workspaceRelativePath(absolute)
+        val limit = params.string("limit")?.toIntOrNull()?.coerceIn(1, 100) ?: 50
+        val matches = workspaceRepository.searchFiles(workspaceId, query, relative, limit)
+        listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("query", query)
+                    put("path", absolute)
+                    put("matches", kotlinx.serialization.json.buildJsonArray {
+                        matches.forEach { match ->
+                            add(buildJsonObject {
+                                put("path", layout.absolutePath(me.rerere.workspace.WorkspaceStorageArea.FILES, match.path))
+                                match.line?.let { put("line", it) }
+                                match.text?.let { put("text", it) }
+                                put("pathMatch", match.pathMatch)
+                            })
+                        }
                     })
                 }.toString()
             )
