@@ -158,6 +158,8 @@ internal fun segmentOutput(operation: String, file: MemoryFile?, includeUpdatedA
         put("scope", meta["scope"])
         put("dormant", meta.toMap()["dormant"] == true)
         for (key in listOf("generatedByModel", "promptVersion")) meta.toMap()[key]?.let { put(key, it.toString()) }
-        for (key in listOf("sourceAtomIds", "sourceArchiveRefs")) put(key, JsonArray(meta.getList(key).map(::JsonPrimitive)))
+        for (key in listOf("sourceAtomIds", "sourceArchiveRefs", "sourceRefs")) {
+            put(key, JsonArray(meta.getList(key).map(::JsonPrimitive)))
+        }
     }
 }
