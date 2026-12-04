@@ -137,7 +137,6 @@ fun ChatMessage(
     model: Model? = null,
     assistant: Assistant? = null,
     lastMessage: Boolean = false,
-    readOnly: Boolean = false,
     onFork: (partId: kotlin.uuid.Uuid?) -> Unit,
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
@@ -155,6 +154,7 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    readOnly: Boolean = false,
 ) {
     val message = node.currentMessage.forOrdinaryChat(keepPendingApproval = true)
     if (message.isContextCheckpoint) {
