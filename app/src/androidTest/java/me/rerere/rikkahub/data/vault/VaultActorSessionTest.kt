@@ -112,6 +112,30 @@ class VaultActorSessionTest {
         assertFalse(tool.toString().contains(privateRef))
     }
 
+    @Test fun directoryWrappedVaultRecallIsAlsoSanitized() {
+        val privateRef = java.util.UUID.randomUUID().toString()
+        val raw = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "directory-vault-recall",
+                    toolName = "infoset_tool_directory",
+                    input = buildJsonObject {
+                        put("action", "execute")
+                        put("tool_name", "infoset_vault_recall")
+                        put("arguments", buildJsonObject { put("ref", privateRef) })
+                    }.toString(),
+                    output = listOf(UIMessagePart.Text("已阅读")),
+                )
+            ),
+        )
+        val protected = raw.protectVaultToolProtocol()
+        val tool = protected.parts.single() as UIMessagePart.Tool
+        assertEquals("{}", tool.input)
+        assertEquals("已阅读", (tool.output.single() as UIMessagePart.Text).text)
+        assertFalse(tool.toString().contains(privateRef))
+    }
+
     @Test fun privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord() = runBlocking {
         var stored: String? = null
         grant { stored = it }
