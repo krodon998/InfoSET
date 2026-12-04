@@ -350,8 +350,12 @@ class ChatTimelineJourneyTest {
         val modelRef = me.rerere.rikkahub.data.datastore.ModelCandidateRef(model.provider.id, model.model.id)
         val homeForPrompt = koin.get<DaddyHomeRepository>()
         val temporaryGrants = runBlocking {
-            listOf(DaddyCapability.TOOL_EXECUTE, DaddyCapability.ARCHIVE_READ, DaddyCapability.SETTINGS_WRITE)
-                .filterNot { homeForPrompt.hasCapability(it) }
+            listOf(
+                DaddyCapability.TOOL_EXECUTE,
+                DaddyCapability.ARCHIVE_READ,
+                DaddyCapability.SETTINGS_WRITE,
+                DaddyCapability.CONTEXT_TUNE,
+            ).filterNot { homeForPrompt.hasCapability(it) }
         }
         fun window(title: String, lines: List<UIMessage>) =
             Conversation.ofId(Uuid.random(), assistantId = assistant.id).copy(title = title).updateCurrentMessages(lines)
