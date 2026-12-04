@@ -26,10 +26,11 @@ internal fun archiveAttachmentTool(
     assistant: Assistant, conversationId: Uuid, uploads: File, store: SettingsStore,
     archive: ConversationRepository, home: DaddyHomeRepository,
     history: HistoricalImportService, scheduler: RecoverySchedulerRepository, chatGpt: ChatGptExportMigrator,
+    mailboxDrafts: MailboxDraftService,
 ) = Tool(
     name = "archive_import_attachment",
-    description = "Find official ChatGPT export ZIPs (domain=chatgpt), RikkaHub Markdown exports or historical mailbox ZIPs (domain=mailbox) or historical post JSON (domain=posts-json: {collection, posts:[{externalId,sourceRef,author,body,publishedAt}]}), or incoming letter JSON (domain=mailbox-json: {collection, letters:[{externalId,sourceRef,author,title,body,writtenAt,unlockAt,summary?,salutation?,signature?}]}, times in epoch milliseconds) attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
-    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("chatgpt", "mailbox", "mailbox-json", "posts-json") &&
+    description = "Find official ChatGPT export ZIPs (domain=chatgpt), RikkaHub Markdown exports, historical mailbox ZIPs (domain=mailbox), private unsent draft Markdown (domain=mailbox-draft), historical post JSON, or incoming letter JSON attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
+    needsApproval = { it.jsonObject["domain"]?.jsonPrimitive?.content in setOf("chatgpt", "mailbox", "mailbox-draft", "mailbox-json", "posts-json") &&
         it.jsonObject["action"]?.jsonPrimitive?.content == "import" },
     parameters = { InputSchema.Obj(properties = buildJsonObject {
         put("action", buildJsonObject {
@@ -55,6 +56,58 @@ internal fun archiveAttachmentTool(
         require(action in setOf("scan", "import"))
         val doc = documents.getValue(requireNotNull(arg("attachmentId")))
         val file = sourceDocumentFile(doc, uploads)
+        if (arg("domain") == "mailbox-draft") {
+            require(assistant.localTools.contains(me.rerere.rikkahub.data.ai.tools.local.LocalToolOption.Mailbox)) {
+                "Mailbox tool is disabled for this assistant"
+            }
+            require(file.length() in 1L..4L * 1024 * 1024)
+            val text = file.readText(Charsets.UTF_8)
+            val parsed = parseMailboxDraftMarkdown(text, doc.fileName.substringBeforeLast('.'))
+            val hash = mailboxContentHash(text.replace("\r\n", "\n").trimStart('\uFEFF'))
+            val descriptor = MailboxSourceDescriptor(
+                sourceType = "attachment",
+                sourceRef = requireNotNull(arg("attachmentId")),
+                sourceUri = doc.url,
+                sourcePath = doc.fileName,
+                externalId = parsed.externalId,
+                contentHash = hash,
+                sourceVersion = hash,
+                metadata = buildJsonObject {
+                    put("filename", doc.fileName)
+                    parsed.authorLabel?.let { put("author", it) }
+                },
+            )
+            val result = buildJsonObject {
+                put("title", parsed.title)
+                parsed.writtenAt?.let { put("writtenAt", it) }
+                parsed.authorLabel?.let { put("author", it) }
+                put("sha256", hash)
+                put("bodyAvailable", true)
+                put("source", Json.encodeToJsonElement(MailboxSourceDescriptor.serializer(), descriptor))
+                if (action == "import") {
+                    require(arg("sha256") == hash) { "请重新扫描附件" }
+                    val written = parsed.writtenAt ?: error("历史待寄出需要原写作时间")
+                    val imported = mailboxDrafts.importDrafts(
+                        actorId = assistant.id.toString(),
+                        documents = listOf(
+                            MailboxDraftImportDocument(
+                                title = parsed.title,
+                                body = parsed.body,
+                                writtenAt = written,
+                                source = descriptor,
+                            )
+                        ),
+                    )
+                    put("operationId", imported.operationId)
+                    put("inserted", imported.inserted)
+                    put("updated", imported.updated)
+                    put("skipped_duplicate", imported.skippedDuplicate)
+                    put("conflicted", imported.conflicted)
+                    put("stable_ids", JsonArray(imported.stableIds.map(::JsonPrimitive)))
+                }
+            }
+            return@withContext listOf(UIMessagePart.Text(result.toString()))
+        }
         if (arg("domain") == "chatgpt") {
             val staged = chatGpt.stage(Uri.fromFile(file))
             try {

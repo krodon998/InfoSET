@@ -29,6 +29,13 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.db.entity.MAILBOX_DRAFT_SOURCE
+import me.rerere.rikkahub.data.db.entity.MailboxEnvelopeMetadata
+import me.rerere.rikkahub.data.db.entity.MailboxLetterLifecycle
+import me.rerere.rikkahub.data.db.entity.MailboxSourceDescriptor
+import me.rerere.rikkahub.data.db.entity.mailboxLifecycle
+import me.rerere.rikkahub.data.db.entity.mailboxSentAt
+import me.rerere.rikkahub.data.db.entity.mailboxSourceRef
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
@@ -292,6 +299,80 @@ class BackupManagerTest {
         } finally {
             settingsStore.update { it.copy(infoOsSettings = originalInfoOs) }
         }
+    }
+
+    @Test(timeout = 120_000)
+    fun mailboxDraftAndSentLifecycleSurviveSelectiveRestore() = runBlocking {
+        val draftMeta = MailboxEnvelopeMetadata(
+            lifecycle = MailboxLetterLifecycle.DRAFT,
+            authorId = "assistant:aire",
+            recipientId = "user:self",
+            updatedAt = 2_000,
+            sourceDescriptor = MailboxSourceDescriptor(
+                sourceType = "github",
+                externalId = "fixture-draft",
+                contentHash = "hash-fixture-draft",
+                sourcePath = "old/place/fixture.md",
+            ),
+        )
+        val sentMeta = draftMeta.copy(
+            lifecycle = MailboxLetterLifecycle.SENT,
+            updatedAt = 3_000,
+            sentAt = 3_000,
+        )
+        liveDatabase.mailboxLetterDao().insert(
+            MailboxLetterEntity(
+                id = "backup-draft",
+                title = "待寄出",
+                summary = null,
+                salutation = null,
+                body = "draft backup body",
+                signature = null,
+                unlockAt = 0,
+                writtenAt = 1_000,
+                openedAt = null,
+                source = MAILBOX_DRAFT_SOURCE,
+                sourceRef = mailboxSourceRef(draftMeta),
+            )
+        )
+        liveDatabase.mailboxLetterDao().insert(
+            MailboxLetterEntity(
+                id = "backup-sent",
+                title = "已寄出",
+                summary = null,
+                salutation = null,
+                body = "sent backup body",
+                signature = null,
+                unlockAt = 8_000,
+                writtenAt = 1_000,
+                openedAt = null,
+                source = "assistant_sent",
+                sourceRef = mailboxSourceRef(sentMeta),
+            )
+        )
+        val selection = BackupSelection(
+            categories = listOf(BackupCategory.APP_DATA),
+            appIds = listOf(InfoSetBackupApp.MAILBOX.appId),
+        )
+        val archive = manager.createBackup(selection)
+        liveDatabase.openHelper.writableDatabase.execSQL(
+            "DELETE FROM mailbox_letters WHERE id IN ('backup-draft','backup-sent')"
+        )
+
+        manager.stageRestore(archive, selection)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        val restoredDraft = liveDatabase.mailboxLetterDao().getLetter("backup-draft")!!
+        val restoredSent = liveDatabase.mailboxLetterDao().getLetter("backup-sent")!!
+        assertEquals(MailboxLetterLifecycle.DRAFT, restoredDraft.mailboxLifecycle())
+        assertEquals("draft backup body", restoredDraft.body)
+        assertEquals("old/place/fixture.md", restoredDraft.mailboxEnvelope()!!.sourceDescriptor!!.sourcePath)
+        assertEquals(MailboxLetterLifecycle.SENT, restoredSent.mailboxLifecycle())
+        assertEquals(3_000L, restoredSent.mailboxSentAt())
+        assertEquals(8_000L, restoredSent.unlockAt)
+        assertEquals("sent backup body", restoredSent.body)
     }
 
     @Test(timeout = 120_000) fun logicalSingleAppFingerprintIgnoresSQLiteHeaderAndDetectsRowChanges() = runBlocking {

@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 
@@ -72,71 +73,75 @@ interface MailboxLetterDAO {
 
     @Query(
         "SELECT id, unlock_at FROM mailbox_letters " +
-            "WHERE source != 'user_sent' AND opened_at IS NULL AND unlock_at > :now ORDER BY unlock_at, id"
+            "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at IS NULL AND unlock_at > :now ORDER BY unlock_at, id"
     )
     fun observeUpcoming(now: Long): Flow<List<UpcomingLetterProjection>>
 
     @Query(
         "SELECT id, unlock_at FROM mailbox_letters " +
-            "WHERE source != 'user_sent' AND opened_at IS NULL AND unlock_at <= :now ORDER BY unlock_at, id"
+            "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at IS NULL AND unlock_at <= :now ORDER BY unlock_at, id"
     )
     fun observeReady(now: Long): Flow<List<ReadyLetterProjection>>
 
     /** Scheduler-safe projection: unread incoming letters expose only stable id + unlock time. */
     @Query(
         "SELECT id, unlock_at FROM mailbox_letters " +
-            "WHERE source != 'user_sent' AND opened_at IS NULL ORDER BY unlock_at, id"
+            "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at IS NULL ORDER BY unlock_at, id"
     )
     suspend fun getUnopenedReceived(): List<UpcomingLetterProjection>
 
     @Query(
         "SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters " +
-            "WHERE source != 'user_sent' AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"
+            "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"
     )
     fun observeArchived(now: Long = System.currentTimeMillis()): Flow<List<ArchivedLetterProjection>>
 
-    @Query(
-        "SELECT * FROM mailbox_letters " +
-            "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at >= unlock_at AND opened_at <= :now LIMIT 1"
-    )
+    @Query("""SELECT * FROM mailbox_letters
+        WHERE id = :id AND ((source NOT IN ('user_sent','mailbox_draft') AND :recipientId = 'user:self') OR
+        (source = 'user_sent' AND (source_ref = :recipientId OR
+         CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :recipientId)
+         AND :recipientId != 'user:self')) AND opened_at >= unlock_at AND opened_at <= :now LIMIT 1""")
     suspend fun getOpened(id: String, now: Long, recipientId: String = "user:self"): MailboxLetterEntity?
 
     @Query("""SELECT id, unlock_at FROM mailbox_letters WHERE id > :after AND (
         (:box = 'sent' AND source = 'assistant_sent' AND
             CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.senderId') END = :actor)
-        OR (source = 'user_sent' AND source_ref = :actor AND (:box = 'inbox'
+        OR (source = 'user_sent' AND (source_ref = :actor OR
+            CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :actor) AND (:box = 'inbox'
             OR (:box = 'ready' AND unlock_at <= :now AND opened_at IS NULL)
             OR (:box = 'opened' AND opened_at >= unlock_at AND opened_at <= :now)))
         ) ORDER BY id LIMIT :limit""")
     suspend fun queryActorMailbox(actor: String, box: String, now: Long, after: String, limit: Int): List<UpcomingLetterProjection>
 
-    @Query("""SELECT * FROM mailbox_letters WHERE id IN (:ids) AND source = 'user_sent' AND source_ref = :actor
+    @Query("""SELECT * FROM mailbox_letters WHERE id IN (:ids) AND source = 'user_sent' AND
+        (source_ref = :actor OR CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :actor)
         AND opened_at >= unlock_at AND opened_at <= :now""")
     suspend fun openedForExport(ids: List<String>, actor: String, now: Long): List<MailboxLetterEntity>
 
     @Query("""SELECT title, written_at AS writtenAt, unlock_at AS unlockAt, source_ref AS sourceRef
-        FROM mailbox_letters WHERE id = :id AND source = :source AND source != 'user_sent'""")
+        FROM mailbox_letters WHERE id = :id AND source = :source AND source NOT IN ('user_sent','mailbox_draft','assistant_sent')""")
     suspend fun historicalMetadata(id: String, source: String): HistoricalLetterMetadata?
 
     @Query("""UPDATE mailbox_letters SET title = :title, written_at = :written, unlock_at = :unlock, source_ref = :ref
-        WHERE id = :id AND source = :source AND source != 'user_sent' AND (opened_at IS NULL OR opened_at >= :unlock)""")
+        WHERE id = :id AND source = :source AND source NOT IN ('user_sent','mailbox_draft','assistant_sent') AND (opened_at IS NULL OR opened_at >= :unlock)""")
     suspend fun replaceHistoricalMetadata(id: String, source: String, title: String, written: Long, unlock: Long, ref: String?): Int
 
     /** Safe resolver projection: locked letter text never crosses the DAO boundary. */
-    @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id AND source != 'user_sent' LIMIT 1")
+    @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id AND source NOT IN ('user_sent','mailbox_draft') LIMIT 1")
     suspend fun getReferenceAvailability(id: String): LetterReferenceAvailability?
 
     /** Safe projection for a future letter addressed to one assistant. No body crosses this query. */
-    @Query(
-        "SELECT id, unlock_at FROM mailbox_letters " +
-            "WHERE id = :id AND source = 'user_sent' AND source_ref = :recipientId LIMIT 1"
-    )
+    @Query("""SELECT id, unlock_at FROM mailbox_letters
+        WHERE id = :id AND source = 'user_sent' AND
+        (source_ref = :recipientId OR CASE WHEN json_valid(source_ref) THEN
+         json_extract(source_ref,'$.recipientId') END = :recipientId) LIMIT 1""")
     suspend fun getRecipientAvailability(id: String, recipientId: String): LetterReferenceAvailability?
 
-    @Query(
-        "UPDATE mailbox_letters SET opened_at = :openedAt " +
-            "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at IS NULL AND unlock_at <= :openedAt"
-    )
+    @Query("""UPDATE mailbox_letters SET opened_at = :openedAt
+        WHERE id = :id AND ((source NOT IN ('user_sent','mailbox_draft') AND :recipientId = 'user:self') OR
+        (source = 'user_sent' AND (source_ref = :recipientId OR
+         CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :recipientId)
+         AND :recipientId != 'user:self')) AND opened_at IS NULL AND unlock_at <= :openedAt""")
     suspend fun markOpened(id: String, openedAt: Long, recipientId: String): Int
 
     @Transaction
@@ -148,15 +153,47 @@ interface MailboxLetterDAO {
     @Query("SELECT id, unlock_at FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC, id")
     fun observeSentByUser(): Flow<List<UpcomingLetterProjection>>
 
-    @Query(
-        "SELECT id, unlock_at FROM mailbox_letters " +
-            "WHERE source = 'user_sent' AND source_ref = :recipientId ORDER BY written_at DESC, id"
-    )
+    @Query("""SELECT id, unlock_at FROM mailbox_letters
+        WHERE source = 'user_sent' AND
+        (source_ref = :recipientId OR CASE WHEN json_valid(source_ref) THEN
+         json_extract(source_ref,'$.recipientId') END = :recipientId)
+        ORDER BY written_at DESC, id""")
     fun observeSentByUserTo(recipientId: String): Flow<List<UpcomingLetterProjection>>
 
-    @Query("SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id " +
-        "AND (:recipientId IS NULL OR source_ref = :recipientId)")
+    @Query("""SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id AND
+        (:recipientId IS NULL OR source_ref = :recipientId OR
+         CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :recipientId)""")
     suspend fun getSentByUser(id: String, recipientId: String? = null): MailboxLetterEntity?
+
+    @Query("""SELECT * FROM mailbox_letters WHERE source = 'mailbox_draft' AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId AND
+        (:recipientId IS NULL OR CASE WHEN json_valid(source_ref) THEN
+            json_extract(source_ref,'$.mailboxEnvelope.recipientId') END = :recipientId) AND
+        (:includeArchived OR CASE WHEN json_valid(source_ref) THEN
+            json_extract(source_ref,'$.mailboxEnvelope.archivedAt') END IS NULL)
+        ORDER BY CASE WHEN json_valid(source_ref) THEN
+            json_extract(source_ref,'$.mailboxEnvelope.updatedAt') END DESC, id""")
+    fun observeDrafts(authorId: String, recipientId: String? = null, includeArchived: Boolean = false):
+        Flow<List<MailboxLetterEntity>>
+
+    @Query("""SELECT * FROM mailbox_letters WHERE source = 'mailbox_draft' AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId AND
+        (:includeArchived OR CASE WHEN json_valid(source_ref) THEN
+            json_extract(source_ref,'$.mailboxEnvelope.archivedAt') END IS NULL)
+        ORDER BY CASE WHEN json_valid(source_ref) THEN
+            json_extract(source_ref,'$.mailboxEnvelope.updatedAt') END DESC, id""")
+    suspend fun listDrafts(authorId: String, includeArchived: Boolean = false): List<MailboxLetterEntity>
+
+    @Query("""SELECT * FROM mailbox_letters WHERE id = :id AND source = 'mailbox_draft' AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId
+        LIMIT 1""")
+    suspend fun getDraftOwned(id: String, authorId: String): MailboxLetterEntity?
+
+    @Query("SELECT * FROM mailbox_letters WHERE id = :id LIMIT 1")
+    suspend fun getLetter(id: String): MailboxLetterEntity?
+
+    @Update
+    suspend fun update(letter: MailboxLetterEntity): Int
 
     suspend fun sendFromUser(
         body: String,

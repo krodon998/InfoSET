@@ -16,6 +16,14 @@ internal data class HistoricalAdditions(
     val posts: List<DynamicPostEntity>,
     val letters: List<MailboxLetterEntity>,
     val objects: Map<String, List<DynamicPostObjectEntity>> = emptyMap(),
+    val mailboxDraftUpdatesBefore: List<MailboxLetterEntity> = emptyList(),
+    val mailboxDraftUpdatesAfter: List<MailboxLetterEntity> = emptyList(),
+    val mailboxDraftStableIds: List<String> = emptyList(),
+    val mailboxDraftDiscovered: Int = 0,
+    val mailboxDraftAccepted: Int = 0,
+    val mailboxDraftDuplicates: Int = 0,
+    val mailboxDraftConflicts: Int = 0,
+    val mailboxDraftFailed: Int = 0,
 )
 
 @Serializable
@@ -23,6 +31,34 @@ private data class LetterCorrection(val actor: String, val batch: String, val le
     val source: String, val before: HistoricalLetterMetadata, val after: HistoricalLetterMetadata)
 
 internal data class HistoricalImportResult(val operationId: String, val inserted: Int, val duplicates: Int)
+
+internal data class MailboxDraftPersistenceResult(
+    val operationId: String,
+    val inserted: Int,
+    val updated: Int,
+    val duplicates: Int,
+    val conflicts: Int,
+    val stableIds: List<String>,
+)
+
+internal data class MailboxDraftImportReceipt(
+    val operationId: String,
+    val discovered: Int,
+    val accepted: Int,
+    val inserted: Int,
+    val updated: Int,
+    val duplicates: Int,
+    val conflicts: Int,
+    val failed: Int,
+    val stableIds: List<String>,
+)
+
+internal data class MailboxDraftRollbackResult(
+    val operationId: String,
+    val removed: Int,
+    val restored: Int,
+    val conflicted: Int,
+)
 
 internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
     private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
@@ -73,6 +109,150 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         val before = change.before
         check(dao.replaceHistoricalMetadata(change.letterId, change.source, before.title, before.writtenAt, before.unlockAt, before.sourceRef) == 1)
         record("undo/$id", actor, "letter_metadata_undo", receipt, change.letterId)
+    }
+
+    suspend fun applyMailboxDrafts(
+        actor: String,
+        drafts: List<MailboxLetterEntity>,
+        executionSource: String,
+        discovered: Int = drafts.size,
+        failed: Int = 0,
+    ): MailboxDraftPersistenceResult {
+        require(actor.isNotBlank())
+        require(discovered >= drafts.size && failed >= 0)
+        val operation = UUID.randomUUID()
+        return db.withTransaction {
+            val dao = db.mailboxLetterDao()
+            val inserted = mutableListOf<MailboxLetterEntity>()
+            val before = mutableListOf<MailboxLetterEntity>()
+            val after = mutableListOf<MailboxLetterEntity>()
+            var duplicates = 0
+            var conflicts = 0
+            for (incoming in drafts) {
+                val incomingEnvelope = requireNotNull(incoming.mailboxEnvelope())
+                require(incoming.source == MAILBOX_DRAFT_SOURCE &&
+                    incomingEnvelope.lifecycle == MailboxLetterLifecycle.DRAFT &&
+                    incomingEnvelope.authorId == actor)
+                val prior = dao.getLetter(incoming.id)
+                if (prior == null) {
+                    dao.insert(incoming)
+                    inserted += incoming
+                    continue
+                }
+                val priorEnvelope = prior.mailboxEnvelope()
+                val sameSnapshot = prior.source == MAILBOX_DRAFT_SOURCE &&
+                    priorEnvelope?.sourceDescriptor?.contentHash != null &&
+                    priorEnvelope.sourceDescriptor.contentHash == incomingEnvelope.sourceDescriptor?.contentHash
+                when {
+                    sameSnapshot -> duplicates++
+                    prior.source != MAILBOX_DRAFT_SOURCE ||
+                        priorEnvelope?.lifecycle != MailboxLetterLifecycle.DRAFT ||
+                        priorEnvelope.authorId != actor ||
+                        priorEnvelope.localRevision > 0 -> conflicts++
+                    else -> {
+                        check(dao.update(incoming) == 1)
+                        before += prior
+                        after += incoming
+                    }
+                }
+            }
+            val snapshot = HistoricalAdditions(
+                actor = actor,
+                posts = emptyList(),
+                letters = inserted,
+                mailboxDraftUpdatesBefore = before,
+                mailboxDraftUpdatesAfter = after,
+                mailboxDraftStableIds = drafts.map { it.id },
+                mailboxDraftDiscovered = discovered,
+                mailboxDraftAccepted = drafts.size,
+                mailboxDraftDuplicates = duplicates,
+                mailboxDraftConflicts = conflicts,
+                mailboxDraftFailed = failed,
+            )
+            snapshots.write(operation, snapshot)
+            check(snapshots.read(operation) == snapshot)
+            record(
+                operation.toString(),
+                actor,
+                "historical_draft_import",
+                null,
+                "discovered=$discovered accepted=${drafts.size} inserted=${inserted.size} updated=${after.size} duplicates=$duplicates conflicts=$conflicts failed=$failed",
+                executionSource,
+            )
+            MailboxDraftPersistenceResult(
+                operation.toString(), inserted.size, after.size, duplicates, conflicts, drafts.map { it.id },
+            )
+        }
+    }
+
+    suspend fun mailboxDraftReceipt(actor: String, operationId: String): MailboxDraftImportReceipt {
+        val id = UUID.fromString(operationId)
+        require(db.daddyHomeDao().historicalReceipt(operationId, actor)?.action == "historical_draft_import")
+        val snapshot = snapshots.read(id).also { check(it.actor == actor) }
+        return MailboxDraftImportReceipt(
+            operationId = operationId,
+            discovered = snapshot.mailboxDraftDiscovered,
+            accepted = snapshot.mailboxDraftAccepted,
+            inserted = snapshot.letters.count { it.source == MAILBOX_DRAFT_SOURCE },
+            updated = snapshot.mailboxDraftUpdatesAfter.size,
+            duplicates = snapshot.mailboxDraftDuplicates,
+            conflicts = snapshot.mailboxDraftConflicts,
+            failed = snapshot.mailboxDraftFailed,
+            stableIds = snapshot.mailboxDraftStableIds,
+        )
+    }
+
+    suspend fun rollbackMailboxDrafts(
+        actor: String,
+        operationId: String,
+        executionSource: String,
+    ): MailboxDraftRollbackResult {
+        val id = UUID.fromString(operationId)
+        require(db.daddyHomeDao().historicalReceipt(operationId, actor)?.action == "historical_draft_import")
+        return db.withTransaction {
+            val undoId = "undo/$operationId"
+            db.daddyHomeDao().historicalReceipt(undoId, actor)?.let {
+                return@withTransaction MailboxDraftRollbackResult(undoId, 0, 0, 0)
+            }
+            val snapshot = snapshots.read(id).also { check(it.actor == actor) }
+            val dao = db.mailboxLetterDao()
+            var removed = 0
+            var restored = 0
+            var conflicts = 0
+            snapshot.letters.filter { it.source == MAILBOX_DRAFT_SOURCE }.forEach { inserted ->
+                val current = dao.getLetter(inserted.id)
+                when {
+                    current == null -> Unit
+                    current == inserted -> {
+                        removed += dao.removeUnchangedImport(
+                            inserted.id, inserted.title, inserted.summary, inserted.salutation, inserted.body,
+                            inserted.signature, inserted.unlockAt, inserted.writtenAt, inserted.source, inserted.sourceRef,
+                        )
+                    }
+                    else -> conflicts++
+                }
+            }
+            snapshot.mailboxDraftUpdatesBefore.zip(snapshot.mailboxDraftUpdatesAfter).forEach { (before, after) ->
+                val current = dao.getLetter(after.id)
+                when {
+                    current == before -> Unit
+                    current == after -> {
+                        check(dao.update(before) == 1)
+                        restored++
+                    }
+                    else -> conflicts++
+                }
+            }
+            record(
+                undoId,
+                actor,
+                "historical_draft_rollback",
+                operationId,
+                "removed=$removed restored=$restored conflicts=$conflicts",
+                executionSource,
+            )
+            MailboxDraftRollbackResult(undoId, removed, restored, conflicts)
+        }
     }
 
     suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
@@ -151,9 +331,16 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         removed
     }
 
-    private suspend fun record(id: String, actor: String, action: String, target: String?, counts: String) {
+    private suspend fun record(
+        id: String,
+        actor: String,
+        action: String,
+        target: String?,
+        counts: String,
+        executionSource: String = if (actor == INFOSET_USER_ACTOR_ID) "UI" else "CHAT_TOOL",
+    ) {
         db.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(id = id, actorId = actor, action = action,
-            executionSource = if (actor == INFOSET_USER_ACTOR_ID) "UI" else "CHAT_TOOL",
-            targetRef = target, result = "SUCCEEDED", detail = counts, occurredAt = System.currentTimeMillis()))
+            executionSource = executionSource, targetRef = target, result = "SUCCEEDED",
+            detail = counts, occurredAt = System.currentTimeMillis()))
     }
 }

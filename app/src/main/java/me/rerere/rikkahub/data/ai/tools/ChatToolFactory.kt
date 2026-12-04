@@ -12,6 +12,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.enabledModelCandidates
@@ -26,6 +27,7 @@ import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MailboxDraftService
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
@@ -68,6 +70,7 @@ class ChatToolFactory(
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
+    private val mailboxDraftService: MailboxDraftService,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
     private val favoriteRepository: FavoriteRepository,
@@ -195,10 +198,17 @@ class ChatToolFactory(
                 val workspace = requireNotNull(workspaceRepository.getById(workspaceId))
                 val approval = resolveWorkspaceToolApproval("workspace_read_file", workspace.toolApprovalOverrides())
                 add(workspaceImportTool(workspaceId, approval, assistant, workspaceRepository, settingsStore,
-                    conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository))
+                    conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository, mailboxDraftService))
             }
-            if (settings.webDavConfig.url.isNotBlank()) add(webDavHistoryTool(assistant, settingsStore, sourceHttpClient, daddyHome, conversationRepository, historicalImports, recoverySchedulerRepository))
-            add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository, chatGptMigrator))
+            if (settings.webDavConfig.url.isNotBlank()) add(webDavHistoryTool(
+                assistant, settingsStore, sourceHttpClient, daddyHome, conversationRepository,
+                historicalImports, recoverySchedulerRepository, mailboxDraftService,
+            ))
+            add(archiveAttachmentTool(
+                assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore,
+                conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository,
+                chatGptMigrator, mailboxDraftService,
+            ))
             add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
             add(githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository))
             if (runtimeTaskId != null) add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
@@ -219,6 +229,14 @@ class ChatToolFactory(
             ))
             add(githubFilesTool(assistant.id.toString(), github, daddyHome, File(context.noBackupFilesDir, "github-file-revisions")))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
+            if (assistant.localTools.contains(LocalToolOption.Mailbox)) {
+                add(mailboxDraftTool(
+                    assistant,
+                    mailboxDraftService,
+                    liveMailboxDraftSourceResolver(assistant, github, workspaceRepository, daddyHome),
+                    daddyHome,
+                ))
+            }
             add(discoverHistorySources(toList()))
             addAll(questionnaireTools)
             addAll(joinTools)

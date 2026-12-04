@@ -82,6 +82,50 @@ class VaultMessageBoundaryTest {
         assertFalse(Json.encodeToString(message.toDto()).contains(marker))
     }
 
+    @Test fun mailboxDraftAndDirectoryWrappedArgumentsNeverReachOrdinarySurfaces() {
+        val secret = "synthetic-unsent-draft-body"
+        val direct = UIMessagePart.Tool(
+            "draft-direct", "mailbox_draft",
+            """{"action":"create","body":"$secret","title":"private"}""",
+            listOf(UIMessagePart.Text("""{"letterId":"draft-1","body":"$secret"}""")),
+        )
+        val directory = UIMessagePart.Tool(
+            "draft-directory", "infoset_tool_directory",
+            """{"action":"execute","tool_name":"mailbox_draft","arguments":{"action":"update","letterId":"draft-1","body":"$secret"}}""",
+            listOf(UIMessagePart.Text("""{"status":"saved","body":"$secret"}""")),
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(direct, directory))
+        val ordinary = Json.encodeToString(message.forOrdinaryChat())
+        val exported = Json.encodeToString(message.forOrdinaryExport())
+        val dto = Json.encodeToString(message.toDto())
+        assertFalse(ordinary.contains(secret))
+        assertFalse(exported.contains(secret))
+        assertFalse(dto.contains(secret))
+        assertTrue(message.forOrdinaryChat().parts.all {
+            it is UIMessagePart.Text && it.text == "未来信 · 请前往信箱查看"
+        })
+    }
+
+    @Test fun mailboxDraftDiscoveryPathsArePrivateToo() {
+        val marker = "private-draft-filename.md"
+        val direct = UIMessagePart.Tool(
+            "discover", "discover_history_sources",
+            """{"domain":"mailbox_draft","query":"$marker"}""",
+            listOf(UIMessagePart.Text("""{"path":"$marker"}""")),
+        )
+        val wrapped = UIMessagePart.Tool(
+            "wrapped", "infoset_tool_directory",
+            """{"action":"execute","tool_name":"workspace_historical_import","arguments":{"domain":"mailbox-draft","path":"$marker"}}""",
+            listOf(UIMessagePart.Text("""{"title":"$marker"}""")),
+        )
+        val visible = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(direct, wrapped),
+        ).forOrdinaryChat()
+        assertFalse(Json.encodeToString(visible).contains(marker))
+        assertTrue(visible.parts.all { it is UIMessagePart.Text })
+    }
+
     @Test fun ordinaryToolAndTextRemainIntact() {
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
             UIMessagePart.Tool("call", "time", "{}"), UIMessagePart.Text("public")

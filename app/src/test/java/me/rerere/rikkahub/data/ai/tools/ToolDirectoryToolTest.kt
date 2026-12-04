@@ -135,6 +135,29 @@ class ToolDirectoryToolTest {
     }
 
     @Test
+    fun mailboxDraftCapabilityIsDiscoverableWithoutExposingItsSchemaInCatalog() = runBlocking {
+        val draft = Tool(
+            name = "mailbox_draft",
+            description = "管理待寄出草稿、历史导入、发送和回滚。",
+            execute = { listOf(UIMessagePart.Text("{}")) },
+        )
+        val directory = toolDirectoryTool(listOf(draft), model)
+        val search = (directory.execute(buildJsonObject {
+            put("action", "search")
+            put("query", "待寄出 草稿 历史导入")
+        }).single() as UIMessagePart.Text).text
+        val match = kotlinx.serialization.json.Json.parseToJsonElement(search).jsonObject
+            .getValue("matches").jsonArray.single().jsonObject
+        assertEquals("mailbox_draft", match.getValue("tool_name").jsonPrimitive.content)
+        assertEquals("mailbox", match.getValue("category").jsonPrimitive.content)
+
+        val catalog = (directory.execute(buildJsonObject { put("action", "catalog") })
+            .single() as UIMessagePart.Text).text
+        assertTrue(catalog.contains("\"mailbox\""))
+        assertFalse(catalog.contains("\"body\""))
+    }
+
+    @Test
     fun categoryCatalogDoesNotExposeSchemas() = runBlocking {
         val tools = listOf(
             Tool("workspace_search_files", "Search workspace files.", execute = { emptyList() }),

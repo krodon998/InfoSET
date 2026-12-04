@@ -128,6 +128,7 @@ val appModule = module {
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             memoryGalaxyRepository = get(),
+            mailboxDraftService = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
             favoriteRepository = get(),

@@ -176,3 +176,16 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 这些冻结审计提交全部使用 `[skip ci]`，因此上述新增测试源码在本轮尚未实际执行。此前 Archive/Room/设备合成证据（#438～#443 等）继续有效；下一阶段“最终合成数据验收”应执行当前 HEAD 的 JVM targeted tests、Android instrumentation、loopback Provider 全链以及 v51→v52 migration/backup round-trip，再决定 release APK。该阶段只验证现有功能，不继续新增功能。
 
 **冻结判断：功能施工层可在当前代码状态停止新增并进入最终合成数据验收；当前状态尚未作为 release APK 验收结论。**
+
+## 2026-12-05｜Mailbox 待寄出 Draft 与 Aire 自主历史导入
+
+- Mailbox Draft 与正式 FutureLetter 共用 `mailbox_letters` 正本；Draft 使用显式 `MailboxLetterLifecycle.DRAFT` 元数据，发送时同一 stable letterId 原地转为 SENT，不以 `unlockAt == null` 猜状态，也不复制第二封信。
+- 本轮保持 Room v52：Draft lifecycle / author / recipient / updatedAt / sentAt / source descriptor 使用版本化 `sourceRef.mailboxEnvelope`；旧正式信无 envelope 时按 SENT 投影，原 id / unlockAt / openedAt / source / sourceRef 不改写。
+- `MailboxDraftService` 统一提供 create / read / update / archive / restore / send now / send later / generic historical import / receipt / rollback；UI 与 Aire Tool 共用该 Service。
+- 新增隐藏工具 `mailbox_draft`，受 Mailbox local-tool 开关与 TOOL_EXECUTE 授权约束，并通过 Tool Directory 按需发现。支持 list/read/create/update/inspect_source/import/bulk_import/send_now/send_later/archive/delete/restore/receipt/rollback。
+- Source Discovery 新增 `domain=mailbox_draft`。GitHub 可按 blob 重新发现移动文件；Workspace / attachment / WebDAV adapter 将来源解析成同一 `MailboxSourceDescriptor` 后交给 Draft Service。路径只作 provenance，stable identity 使用 externalId/contentHash。
+- 历史批量导入返回 discovered / accepted / inserted / updated / skipped_duplicate / conflicted / failed / stable_ids；同 snapshot 重导新增 0，来源变化且本地已有编辑时拒绝静默覆盖，批次 rollback 只撤该批实际写入且仍未变化的 Draft。
+- 未寄 Draft 在 SQL 查询层排除出收信 Ready/Upcoming/Archive、通知调度与普通信箱全文搜索；Draft actor scope 只允许 author 读取与修改。
+- 普通聊天、Tool detail 与普通导出继续复用未来信封存边界：直接 `mailbox_draft` 和 Directory 包裹调用都投影为“未来信 · 请前往信箱查看”，不持久化/展示 Draft 正文参数与结果正文。
+- UI 在“寄信”内部新增“待寄出 / 已寄出”；写信页可保存草稿或立即寄出，Draft 编辑页可保存、立即寄出、设置未来开启时间、可恢复删除（归档）。
+- 针对性测试源码新增：`MailboxDraftServiceTest`、`MailboxDraftToolIntegrationTest`、`MailboxDraftSourceParserTest`、`MailboxDraftSourceDiscoveryTest`，并扩展 Vault boundary、Message FTS、Tool Directory、Mailbox selective backup 测试；既有 `MonthlyLifeLettersImporterTest` / `DelayedBoxImporterTest` 保持原 importer 与既有日期语义。本轮按任务约束未启动整套 CI，设备执行交给后续 Work 窗。

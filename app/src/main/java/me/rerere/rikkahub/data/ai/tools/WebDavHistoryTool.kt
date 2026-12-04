@@ -26,13 +26,14 @@ internal fun webDavSourcePath(path: String): String {
 
 internal fun webDavHistoryTool(assistant: Assistant, store: SettingsStore, client: HttpClient,
                                home: DaddyHomeRepository, archive: ConversationRepository,
-                               history: HistoricalImportService, scheduler: RecoverySchedulerRepository) = Tool(
+                               history: HistoricalImportService, scheduler: RecoverySchedulerRepository,
+                               mailboxDrafts: MailboxDraftService) = Tool(
     name = "webdav_historical_import",
-    description = "从已有 WebDAV 或 NAS 授权目录发现历史聊天、动态、信件。从 list 根目录开始，目录用 path 继续浏览。Scan a JSON or RikkaHub Markdown source, then import using the scanned sha256. Paths are relative to the configured folder.",
+    description = "从已有 WebDAV 或 NAS 授权目录发现历史聊天、动态、信件和待寄出草稿。从 list 根目录开始，目录用 path 继续浏览。Scan a JSON, RikkaHub Markdown, or private draft Markdown source, then import using the scanned sha256. Paths are provenance only.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content == "import" },
     parameters = { InputSchema.Obj(buildJsonObject {
         put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("list","scan","import").map(::JsonPrimitive))) })
-        for (key in listOf("path","after","sha256","timezone","locale")) put(key, buildJsonObject { put("type","string") })
+        for (key in listOf("path","after","sha256","timezone","locale","domain")) put(key, buildJsonObject { put("type","string") })
     }, listOf("action")) },
     execute = { raw -> withContext(Dispatchers.IO) {
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
@@ -74,7 +75,53 @@ internal fun webDavHistoryTool(assistant: Assistant, store: SettingsStore, clien
                 }
                 out.toByteArray()
             }
-            if (jsonFile) {
+            if (arg("domain") == "mailbox-draft") {
+                require(assistant.localTools.contains(me.rerere.rikkahub.data.ai.tools.local.LocalToolOption.Mailbox)) {
+                    "Mailbox tool is disabled for this assistant"
+                }
+                val text = bytes.decodeToString(throwOnInvalidSequence = true)
+                val parsed = parseMailboxDraftMarkdown(text, path.substringAfterLast('/').substringBeforeLast('.'))
+                val sha = mailboxContentHash(text.replace("\r\n", "\n").trimStart('\uFEFF'))
+                val descriptor = MailboxSourceDescriptor(
+                    sourceType = "webdav",
+                    sourceRef = "configured",
+                    sourceUri = "webdav:$path",
+                    sourcePath = path,
+                    externalId = parsed.externalId,
+                    contentHash = sha,
+                    sourceVersion = sha,
+                    metadata = buildJsonObject {
+                        parsed.authorLabel?.let { put("author", it) }
+                    },
+                )
+                buildJsonObject {
+                    put("title", parsed.title)
+                    parsed.writtenAt?.let { put("writtenAt", it) }
+                    parsed.authorLabel?.let { put("author", it) }
+                    put("sha256", sha)
+                    put("bodyAvailable", true)
+                    put("source", Json.encodeToJsonElement(MailboxSourceDescriptor.serializer(), descriptor))
+                    if (action == "import") {
+                        require(arg("sha256") == sha) { "来源内容已变化，请重新扫描" }
+                        val written = parsed.writtenAt ?: error("历史待寄出需要原写作时间")
+                        val imported = mailboxDrafts.importDrafts(
+                            actorId = assistant.id.toString(),
+                            documents = listOf(MailboxDraftImportDocument(
+                                title = parsed.title,
+                                body = parsed.body,
+                                writtenAt = written,
+                                source = descriptor,
+                            )),
+                        )
+                        put("operationId", imported.operationId)
+                        put("inserted", imported.inserted)
+                        put("updated", imported.updated)
+                        put("skipped_duplicate", imported.skippedDuplicate)
+                        put("conflicted", imported.conflicted)
+                        put("stable_ids", JsonArray(imported.stableIds.map(::JsonPrimitive)))
+                    }
+                }
+            } else if (jsonFile) {
                 val sha = archiveSha256(bytes)
                 val batch = parseHistoricalJson(bytes.decodeToString(throwOnInvalidSequence = true), assistant)
                 buildJsonObject {

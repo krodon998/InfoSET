@@ -22,6 +22,8 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
+import me.rerere.rikkahub.data.repository.MailboxDraftService
+import me.rerere.rikkahub.data.repository.MailboxRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
 import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
@@ -58,6 +60,8 @@ import java.io.File
 
 val repositoryModule = module {
     single { me.rerere.rikkahub.data.repository.HistoricalImportService(get(), File(get<android.content.Context>().noBackupFilesDir, "historical-imports")) }
+    single { MailboxRepository(get<AppDatabase>().mailboxLetterDao()) }
+    single { MailboxDraftService(get(), get(), get(), get()) }
     single { me.rerere.rikkahub.data.repository.MomentTaskReferences(get(), get(), get()) }
     single { TaskRepository(get<AppDatabase>().taskDao()) }
     single {
