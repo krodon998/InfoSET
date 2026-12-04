@@ -137,6 +137,10 @@ internal object AireVaultGateway {
                 }
                 check(invoke("revise", params)["ok"]?.jsonPrimitive?.content == "true")
             }
+            override suspend fun rollback(version: String) {
+                val params = buildJsonObject { put("version", version) }
+                check(invoke("rollback", params)["ok"]?.jsonPrimitive?.content == "true")
+            }
         }
     }
 
