@@ -288,12 +288,15 @@ class FilesManager(
 
     fun deleteChatFiles(uris: List<Uri>) {
         val relativePaths = mutableSetOf<String>()
+        val uploadPrefix = FileFolders.UPLOAD.trimEnd('/') + "/"
         uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
             val file = uri.toFile()
-            getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
-            if (file.exists()) {
-                file.delete()
-            }
+            val relative = getRelativePathInFilesDir(file) ?: return@forEach
+            // Chat attachments are owned only inside the managed upload folder.
+            // Never unlink an arbitrary external file:// URI supplied by imported history.
+            if (relative != FileFolders.UPLOAD && !relative.startsWith(uploadPrefix)) return@forEach
+            relativePaths.add(relative)
+            if (file.exists()) file.delete()
         }
         if (relativePaths.isNotEmpty()) {
             appScope.launch(Dispatchers.IO) {
