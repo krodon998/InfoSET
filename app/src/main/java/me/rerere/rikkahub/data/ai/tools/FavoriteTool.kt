@@ -103,8 +103,8 @@ internal fun favoriteTool(
         suspend fun replaceOwn(desired: List<FavoriteEntity>) {
             require(desired.map { it.refKey }.distinct().size == desired.size)
             for (entity in desired) requireTarget(entity)
-            current().forEach { favorites.deleteByRefKey(it.refKey) }
-            desired.forEach { favorites.upsert(it) }
+            for (entity in current()) favorites.deleteByRefKey(entity.refKey)
+            for (entity in desired) favorites.upsert(entity)
         }
 
         suspend fun mutate(block: suspend () -> Unit): Pair<String?, List<FavoriteEntity>> {
@@ -263,9 +263,10 @@ internal fun favoriteTool(
                     result = "SUCCEEDED",
                     executionSource = "CHAT_TOOL",
                 )
+                val restored = current()
                 buildJsonObject {
                     put("receipt", id.toString())
-                    put("favorites", buildJsonArray { current().forEach { add(item(it)) } })
+                    put("favorites", buildJsonArray { restored.forEach { add(item(it)) } })
                 }
             }
 
