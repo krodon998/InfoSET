@@ -260,7 +260,14 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 }
                 BackHandler(enabled = searching) { closeSearch() }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IText(tab.label, Infoset.type.heading, Modifier.weight(1f))
+                    IText(tab.label, Infoset.type.heading)
+                    IText(
+                        "Cosmos",
+                        Infoset.type.script.copy(fontSize = Infoset.type.script.fontSize * .82f),
+                        Modifier.padding(start = 10.dp),
+                        color = Infoset.palette.accent,
+                    )
+                    Spacer(Modifier.weight(1f))
                     androidx.compose.material3.IconButton(
                         onClick = { if (searching) closeSearch() else searching = true },
                         modifier = Modifier.testTag("software.armillary.searchToggle").semantics {

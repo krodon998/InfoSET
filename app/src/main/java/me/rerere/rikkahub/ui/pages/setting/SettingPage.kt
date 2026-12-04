@@ -333,14 +333,14 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.infoos_settings_apps_services)) },
                     )
                     item(
-                        onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.NOTIFICATIONS.name)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Megaphone01, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.infoos_settings_notifications)) },
-                    )
-                    item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Image02, containerColor = containerColor, contentColor = contentColor) },
                         headlineContent = { Text(stringResource(R.string.infoos_settings_display_brightness)) },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.NOTIFICATIONS.name)) },
+                        leadingContent = { CardGroupIcon(HugeIcons.Megaphone01, containerColor = containerColor, contentColor = contentColor) },
+                        headlineContent = { Text(stringResource(R.string.infoos_settings_notifications)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.HOME_DOCK.name)) },

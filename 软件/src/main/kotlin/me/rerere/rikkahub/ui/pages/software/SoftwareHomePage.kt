@@ -182,7 +182,6 @@ fun SoftwareHomePage(
                 onPublish = { vm.publish(authorLabel, files) },
                 hasPhoto = photo != null || video != null || taskId != null,
                 archive = {
-                    if (momentsOnly) MomentNotificationCenter(onOpenMoment = ::openFrom)
                     MomentSharedStateEditor(authorLabel)
                     val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
                     MomentDraftBox(
