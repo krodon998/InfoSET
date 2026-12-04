@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -25,7 +27,7 @@ fun buildSharedStateTools(
     Tool(
         name = SharedStateToolNames.STATE,
         description = """
-            Manage your own InfoSET shared Mood and Moment.
+            查询自己当前和历史心情、此刻状态。Manage your own InfoSET shared Mood and Moment.
             Mood is how you feel; Moment is what you are doing/thinking right now.
             Both are independent values, but one edit uses one shared duration. Updating only one value
             preserves the other active value and retimes both to the chosen duration.
@@ -35,7 +37,8 @@ fun buildSharedStateTools(
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("set", "end"))
+                    put("action", enumSchema("read", "history", "set", "end"))
+                    put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 100) })
                     put("mood", stringSchema("Optional mood text or preset display label."))
                     put("mood_preset_key", stringSchema("Optional stable preset key; omit for free-form mood."))
                     put("mood_intensity", numberSchema("Optional mood intensity."))
@@ -55,6 +58,27 @@ fun buildSharedStateTools(
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
             when (obj.string("action")) {
+                "read", "history" -> {
+                    val entries = if (obj.string("action") == "read") {
+                        val current = repository.snapshot(actorId)
+                        listOfNotNull(current.mood, current.moment)
+                    } else {
+                        val limit = obj.optionalString("limit")?.toInt() ?: 30
+                        require(limit in 1..100)
+                        repository.observeHistory(actorId, limit).first()
+                    }
+                    listOf(UIMessagePart.Text(buildJsonArray {
+                        entries.forEach { row -> add(buildJsonObject {
+                            put("id", row.id)
+                            put("kind", row.kind)
+                            put("value", row.value)
+                            put("startedAt", row.startedAt)
+                            put("expectedEndAt", row.expectedEndAt)
+                            put("endedAt", row.endedAt)
+                            put("sourceRef", row.sourceRef)
+                        }) }
+                    }.toString()))
+                }
                 "set" -> {
                     val durationMinutes = obj.double("duration_minutes")
                     require(durationMinutes == null || durationMinutes > 0.0) {

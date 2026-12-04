@@ -110,6 +110,19 @@ fun Settings.withOperationModelPool(
     )
 }
 
+internal fun Settings.withOrderedPool(op: ModelOperation, allowed: List<ModelCandidateRef>, priority: List<ModelCandidateRef>): Settings {
+    require(priority.distinct() == priority && priority.all { it in allowed })
+    val configured = withOperationModelPool(op, allowed)
+    val pool = configured.modelRoutingPolicy.pools.first { it.operation == op }
+    if (pool.priority == priority) return configured
+    return configured.copy(modelRoutingPolicy = configured.modelRoutingPolicy.copy(
+        version = configured.modelRoutingPolicy.version + 1,
+        pools = configured.modelRoutingPolicy.pools.map {
+            if (it.operation == op) it.copy(priority = priority, version = it.version + 1) else it
+        },
+    ))
+}
+
 fun Settings.withoutOperationModelPool(operation: ModelOperation): Settings {
     if (modelRoutingPolicy.pools.none { it.operation == operation }) return this
     return copy(

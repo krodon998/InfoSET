@@ -78,6 +78,7 @@ class ChatToolFactory(
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val settingsStore: SettingsStore,
+    backupManager: me.rerere.rikkahub.data.sync.BackupManager,
     private val runtimeModels: me.rerere.rikkahub.data.runtime.RuntimeModelExecutor,
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
@@ -85,6 +86,7 @@ class ChatToolFactory(
     private val segments = me.rerere.rikkahub.data.repository.MemorySegmentService(memoryRepository, atomicMemoryRepository,
         database, File(context.noBackupFilesDir, "segment-revisions"))
     private val atomMerges = me.rerere.rikkahub.data.repository.AtomMergeService(database, atomicMemoryRepository, File(context.noBackupFilesDir, "atom-merges"))
+    private val domainSnapshots = me.rerere.rikkahub.data.sync.DomainSnapshots(File(context.noBackupFilesDir, "domain-snapshots"), backupManager)
     private val historicalImports = me.rerere.rikkahub.data.repository.HistoricalImportService(database, File(context.noBackupFilesDir, "historical-imports"))
     private val atomSnapshots = me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(context.noBackupFilesDir, "atom-revisions"))
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
@@ -194,6 +196,9 @@ class ChatToolFactory(
                 }.joinToString("\n").takeLast(6000).also { check(it.isNotBlank()) }
             }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) }))
             addAll(buildBackupScopeTools(assistant))
+            add(projectContextTool(assistant.id, conversationId, lazyChatService, daddyHome, File(context.noBackupFilesDir, "project-revisions")))
+            add(modelRoutingTool(assistant.id, settingsStore, daddyHome, File(context.noBackupFilesDir, "routing-revisions")))
+            add(domainSnapshotTool(assistant.id, domainSnapshots, daddyHome))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
             }

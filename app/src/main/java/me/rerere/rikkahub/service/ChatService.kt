@@ -1508,6 +1508,23 @@ class ChatService(
         )
     }
 
+    internal suspend fun replaceProjectContext(
+        conversationId: Uuid,
+        actor: Uuid,
+        expected: me.rerere.rikkahub.data.model.ProjectContext?,
+        replacement: me.rerere.rikkahub.data.model.ProjectContext?,
+    ) = withLoadedSession(conversationId, createIfMissing = false) { session ->
+        val settings = settingsStore.awaitLoaded()
+        check(session.updateMetadata(
+            transform = { current ->
+                check(current.assistantId == actor && current.config?.projectContext == expected) { "项目已变动，请重新读取" }
+                val bound = if (current.config == null) current.bindConfig(settings) else current
+                bound.copy(config = requireNotNull(bound.config).copy(projectContext = replacement))
+            },
+            persist = conversationRepo::updateConversationConfig,
+        ))
+    }
+
     // ---- 聊天页配置 ----
 
     /**

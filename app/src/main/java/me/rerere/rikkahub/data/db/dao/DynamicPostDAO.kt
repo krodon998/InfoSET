@@ -202,6 +202,9 @@ interface DynamicPostDAO {
     @Query("SELECT * FROM dynamic_post_object WHERE post_id = :postId ORDER BY position, created_at, id")
     fun observeObjects(postId: String): Flow<List<DynamicPostObjectEntity>>
 
+    @Query("SELECT * FROM dynamic_post_object WHERE post_id = :postId ORDER BY position, created_at, id")
+    suspend fun getObjects(postId: String): List<DynamicPostObjectEntity>
+
     @Query(
         "SELECT * FROM dynamic_post_interaction WHERE post_id = :postId " +
             "ORDER BY created_at, id"

@@ -14,6 +14,7 @@ internal data class HistoricalAdditions(
     val actor: String,
     val posts: List<DynamicPostEntity>,
     val letters: List<MailboxLetterEntity>,
+    val objects: Map<String, List<DynamicPostObjectEntity>> = emptyMap(),
 )
 
 internal data class HistoricalImportResult(val operationId: String, val inserted: Int, val duplicates: Int)
@@ -21,20 +22,31 @@ internal data class HistoricalImportResult(val operationId: String, val inserted
 internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
     private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
 
-    suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>): HistoricalImportResult {
+    suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
+                      objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap()): HistoricalImportResult {
+        require(objects.keys.all { key -> posts.any { it.id == key } })
         val operation = UUID.randomUUID()
         return db.withTransaction {
             val newPosts = mutableListOf<DynamicPostEntity>()
             val newLetters = mutableListOf<MailboxLetterEntity>()
+            val addedObjects = mutableMapOf<String, List<DynamicPostObjectEntity>>()
             for (post in posts) {
-                require(post.status == DynamicPostStatuses.PUBLISHED && post.publishedAt != null && !post.body.isNullOrBlank())
+                val refs = objects[post.id].orEmpty().mapIndexed { index, draft ->
+                    require(draft.kind.isNotBlank() && draft.ref.isNotBlank())
+                    val key = UUID.nameUUIDFromBytes("historical-object/${post.id}/$index".toByteArray(Charsets.UTF_8))
+                    DynamicPostObjectEntity(key.toString(), post.id, draft.kind, draft.ref, draft.label,
+                        draft.payloadJson, index, post.createdAt)
+                }
+                require(post.status == DynamicPostStatuses.PUBLISHED && post.publishedAt != null && (!post.body.isNullOrBlank() || refs.isNotEmpty()))
                 val prior = db.dynamicPostDao().getPost(post.id)
                 if (prior == null) {
-                    db.dynamicPostDao().insertPost(post)
+                    db.dynamicPostDao().insertPostWithObjects(post, refs)
+                    if (refs.isNotEmpty()) addedObjects[post.id] = refs
                     newPosts += post
                 } else {
                     check(prior.originalText == post.originalText && prior.originalCreatedAt == post.originalCreatedAt &&
-                        prior.publishedAt == post.publishedAt && prior.authorId == post.authorId) { "相同来源 ID 的动态内容有冲突" }
+                        prior.publishedAt == post.publishedAt && prior.authorId == post.authorId &&
+                        db.dynamicPostDao().getObjects(post.id) == refs) { "相同来源 ID 的动态内容有冲突" }
                 }
             }
             for (letter in letters) {
@@ -51,7 +63,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                     }
                 }
             }
-            val snapshot = HistoricalAdditions(actor, newPosts, newLetters)
+            val snapshot = HistoricalAdditions(actor, newPosts, newLetters, addedObjects)
             snapshots.write(operation, snapshot)
             check(snapshots.read(operation) == snapshot)
             val count = newPosts.size + newLetters.size
@@ -69,6 +81,8 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         val snapshot = snapshots.read(id)
         check(snapshot.actor == actor)
         for (post in snapshot.posts) {
+            check(db.dynamicPostDao().getObjects(post.id) == snapshot.objects[post.id].orEmpty()) { "动态对象引用已变化" }
+            if (!snapshot.objects[post.id].isNullOrEmpty()) db.dynamicPostDao().deleteObjects(post.id)
             check(db.dynamicPostDao().getPost(post.id) == post &&
                 !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.NOW_APP, post.id) &&
                 db.dynamicPostDao().removeUnreferencedImport(post.id) == 1) { "动态已有修改或互动，已保留整批" }

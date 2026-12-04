@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.datastore.withOrderedPool
 import kotlin.math.sqrt
 import kotlin.uuid.Uuid
 
@@ -24,9 +25,7 @@ internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<Strin
     val byKey = pool.allowedCandidates.associateBy { "${it.providerId}/${it.modelId}" }
     require(ordered.distinct().size == ordered.size && ordered.toSet() == byKey.keys) { "排序必须恰好包含本步骤已授权的所有候选" }
     val priority = ordered.map(byKey::getValue)
-    if (pool.priority == priority) return this
-    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(version = modelRoutingPolicy.version + 1,
-        pools = modelRoutingPolicy.pools.map { if (it == pool) it.copy(priority = priority, version = it.version + 1) else it }))
+    return withOrderedPool(stage, pool.allowedCandidates, priority)
 }
 
 internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(

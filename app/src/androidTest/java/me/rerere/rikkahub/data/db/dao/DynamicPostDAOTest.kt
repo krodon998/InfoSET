@@ -59,6 +59,20 @@ class DynamicPostDAOTest {
         val letter = MailboxLetterEntity("letter-1", "未拆信", null, null, "合成信件正文", null,
             13000, 12000, null, "monthly_life_letters", """{"contentHash":"fixture","path":"old/mail.md"}""")
         try {
+            fun richPost(path: String, ref: String) = me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(
+                """{"collection":"fixture","posts":[{"externalId":"rich","sourceRef":"$path","author":"旧作者","body":"","publishedAt":11000,"objects":[{"kind":"TASK","ref":"$ref","label":"旧待办"}]}]}""",
+                assistant,
+            )
+            val rich = richPost("old/path", "task-1")
+            val richId = rich.posts.single().id
+            val imported = service.apply(actor, rich.posts, emptyList(), rich.objects)
+            val relocated = richPost("new/path", "task-1")
+            assertEquals(1, service.apply(actor, relocated.posts, emptyList(), relocated.objects).duplicates)
+            assertEquals("task-1", dao.getObjects(richId).single().ref)
+            val changed = richPost("new/path", "task-2")
+            assertTrue(runCatching { service.apply(actor, changed.posts, emptyList(), changed.objects) }.isFailure)
+            assertEquals(1, service.rollback(actor, imported.operationId))
+            assertTrue(dao.getObjects(richId).isEmpty())
             val batch = service.apply(actor, listOf(post), listOf(letter))
             val moved = scannedAt("moved/location")
             val renamed = letter.copy(id = "renamed", sourceRef = """{"contentHash":"fixture","path":"new/mail.md"}""")

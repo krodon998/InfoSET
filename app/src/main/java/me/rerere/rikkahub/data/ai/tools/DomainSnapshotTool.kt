@@ -1,0 +1,57 @@
+package me.rerere.rikkahub.data.ai.tools
+
+import kotlin.uuid.Uuid
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.sync.DomainSnapshot
+import me.rerere.rikkahub.data.sync.DomainSnapshots
+import me.rerere.rikkahub.data.sync.InfoSetBackupApp
+
+internal fun domainSnapshotTool(actor: Uuid, snapshots: DomainSnapshots, home: DaddyHomeRepository) = Tool(
+    name = "domain_snapshot",
+    description = "给聊天、信箱、此刻、记忆、工作区等单个应用创建快照、检查或恢复。Use create with appId; inspect or restore with snapshotId returned by list. Restore replaces the selected app's data at next app launch and first snapshots its current state. Receipts contain no business content.",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("restore", "create") },
+    parameters = { InputSchema.Obj(buildJsonObject {
+        put("action", buildJsonObject {
+            put("type", "string")
+            put("enum", JsonArray(listOf("list", "create", "inspect", "restore").map(::JsonPrimitive)))
+        })
+        put("appId", buildJsonObject {
+            put("type", "string")
+            put("enum", JsonArray(InfoSetBackupApp.allIds.map(::JsonPrimitive)))
+        })
+        put("snapshotId", buildJsonObject { put("type", "string") })
+    }, listOf("action")) },
+    execute = { raw ->
+        val args = raw.jsonObject
+        val action = args.getValue("action").jsonPrimitive.content
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.DOMAIN_SNAPSHOT)
+        val result = when (action) {
+            "list" -> JsonArray(snapshots.list(actor).map { Json.encodeToJsonElement(DomainSnapshot.serializer(), it) })
+            "inspect" -> Json.encodeToJsonElement(DomainSnapshot.serializer(), snapshots.inspect(actor, args.getValue("snapshotId").jsonPrimitive.content))
+            "create" -> {
+                val snapshot = snapshots.create(actor, args.getValue("appId").jsonPrimitive.content)
+                home.recordAudit("CREATE_DOMAIN_SNAPSHOT", DaddyCapability.DOMAIN_SNAPSHOT, actor.toString(), snapshot.id, "SUCCEEDED", snapshot.appId, "CHAT_TOOL")
+                Json.encodeToJsonElement(DomainSnapshot.serializer(), snapshot)
+            }
+            "restore" -> {
+                home.requireCapability(DaddyCapability.DOMAIN_RESTORE)
+                val id = args.getValue("snapshotId").jsonPrimitive.content
+                val previous = snapshots.stageRestore(actor, id)
+                home.recordAudit("STAGE_DOMAIN_RESTORE", DaddyCapability.DOMAIN_RESTORE, actor.toString(), id, "STAGED", "previous=${previous.id}", "CHAT_TOOL")
+                buildJsonObject {
+                    put("status", "staged_until_next_app_start")
+                    put("snapshotId", id)
+                    put("rollbackSnapshotId", previous.id)
+                }
+            }
+            else -> error("Unknown snapshot action")
+        }
+        listOf(UIMessagePart.Text(result.toString()))
+    },
+)

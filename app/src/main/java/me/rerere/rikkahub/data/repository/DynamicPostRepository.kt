@@ -24,6 +24,7 @@ fun interface DynamicPostNotifier {
     fun notify(kind: DynamicPostNotificationKind, actorLabel: String): Boolean
 }
 
+@kotlinx.serialization.Serializable
 data class DynamicPostObjectDraft(
     val kind: String,
     val ref: String,

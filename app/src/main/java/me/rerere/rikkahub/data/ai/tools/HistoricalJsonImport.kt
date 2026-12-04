@@ -11,11 +11,13 @@ internal data class HistoricalJsonBatch(
     val collection: String,
     val posts: List<DynamicPostEntity> = emptyList(),
     val letters: List<MailboxLetterEntity> = emptyList(),
+    val objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap(),
 ) {
     fun summary() = buildJsonObject {
         put("collection", collection)
         put("posts", posts.size)
         put("letters", letters.size)
+        put("objectReferences", objects.values.sumOf { it.size })
         put("sample", buildJsonArray {
             posts.take(5).forEach { add(buildJsonObject {
                 put("author", it.authorLabel); put("publishedAt", it.publishedAt); put("body", it.body?.take(100))
@@ -27,7 +29,7 @@ internal data class HistoricalJsonBatch(
     }
 
     suspend fun apply(assistant: Assistant, service: HistoricalImportService, scheduler: RecoverySchedulerRepository): JsonObject {
-        val result = service.apply(assistant.id.toString(), posts, letters)
+        val result = service.apply(assistant.id.toString(), posts, letters, objects)
         if (letters.isNotEmpty()) scheduler.reconcile(RecoveryReconcileReason.APP_START)
         return buildJsonObject {
             put("operationId", result.operationId); put("inserted", result.inserted); put("existing", result.duplicates)
@@ -46,5 +48,7 @@ internal fun parseHistoricalJson(text: String, assistant: Assistant): Historical
     }
     val rows = Json.decodeFromJsonElement<List<HistoricalPostInput>>(obj.getValue("posts"))
     require(rows.isNotEmpty() && rows.distinctBy { it.externalId }.size == rows.size) { "Expected distinct post IDs" }
-    return HistoricalJsonBatch(collection, posts = rows.map { it.toPost(collection, assistant) })
+    val posts = rows.map { it.toPost(collection, assistant) }
+    return HistoricalJsonBatch(collection, posts = posts, objects = posts.indices
+        .filter { rows[it].objects.isNotEmpty() }.associate { posts[it].id to rows[it].objects })
 }

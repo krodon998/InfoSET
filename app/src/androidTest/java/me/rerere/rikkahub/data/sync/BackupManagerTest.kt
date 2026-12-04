@@ -342,6 +342,14 @@ class BackupManagerTest {
             )
         )
 
+        val snapshots = DomainSnapshots(File(directory, "domain-receipts"), manager)
+        val actor = kotlin.uuid.Uuid.random()
+        val receipt = snapshots.create(actor, InfoSetBackupApp.MAILBOX.appId)
+        assertEquals(receipt, snapshots.inspect(actor, receipt.id))
+        assertEquals(listOf(receipt), snapshots.list(actor))
+        assertTrue(runCatching { snapshots.inspect(kotlin.uuid.Uuid.random(), receipt.id) }.isFailure)
+        File(File(File(directory, "domain-receipts"), actor.toString()), "${receipt.id}/backup").appendBytes(byteArrayOf(1))
+        assertTrue(runCatching { snapshots.inspect(actor, receipt.id) }.isFailure)
         val archive = manager.createBackup(
             BackupSelection(
                 categories = listOf(BackupCategory.APP_DATA),

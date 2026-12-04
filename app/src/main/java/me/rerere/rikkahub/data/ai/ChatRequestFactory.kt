@@ -301,7 +301,8 @@ class ChatRequestFactory(
                     .toIntOrNull()
                     ?: routedStepIndex
                 routedAttemptId = prepared.attempt.id
-                activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                activeTurn = turn.withModel(prepared.model, prepared.providerSetting,
+                    conversationRepository.projectContext(turn.conversationId, turn.assistant.id))
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
                 val step = buildStep(activeTurn, messages, processingStatus, runtimeModelExecutor.effectiveRequestProfile(prepared.execution))
@@ -483,7 +484,7 @@ class ChatRequestFactory(
             activeToolNames = activeToolNames,
             memoryRecallHappened = turn.archiveRecall.isNotEmpty() || turn.passiveSurface?.injectedContent?.isNotBlank() == true,
         )
-        val effectiveSlots = turn.settings.contextConfiguration.effectiveSlots(slotEnvironment)
+        val effectiveSlots = settingsStore.awaitLoaded().contextConfiguration.effectiveSlots(slotEnvironment)
         val resolvedSlots = turn.settings.contextConfiguration.resolvedSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
@@ -1159,7 +1160,7 @@ private fun ChatTurnContext.toolRequirements(messages: List<UIMessage>): Set<Mod
     return if (usesTools) setOf(ModelAbility.TOOL) else emptySet()
 }
 
-private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting) = ChatTurnContext(
+private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting, projectContext: ProjectContext? = this.projectContext) = ChatTurnContext(
     settings = settings,
     assistant = assistant,
     model = model,
@@ -1227,6 +1228,10 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "project_context" && listOf("项目映射", "项目文件", "项目指令", "项目状态", "项目范围", "项目任务").any(normalizedQuery::contains) -> 1f
+        tool.name == "model_routing" && listOf("模型路由", "备用模型", "主模型", "模型池", "压缩模型", "翻译模型", "后台模型", "fallback").any(normalizedQuery::contains) -> 1f
+        tool.name == "domain_snapshot" && listOf("快照", "备份信箱", "恢复备份", "备份聊天", "备份记忆").any(normalizedQuery::contains) -> 1f
+        tool.name == "infoset_shared_state" && listOf("当前心情", "以往心情", "心情记录", "历史状态", "此刻状态").any(normalizedQuery::contains) -> 1f
         tool.name == "task_runtime_profile" && listOf("工作模式", "工作配置", "日常模式", "最强的脑子", "别烧太多钱",
             "上下文", "推理程度", "本次任务", "模型池", "工作预算", "省钱模式", "deep work").any(normalizedQuery::contains) -> 1f
         tool.name == "window_timeline_visibility" && (

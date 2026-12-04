@@ -16,9 +16,12 @@ internal data class HistoricalPostInput(
     val externalId: String, val sourceRef: String, val author: String,
     val body: String, val publishedAt: Long, val originalCreatedAt: Long = publishedAt,
     val originalText: String = body, val authorId: String? = null,
+    val objects: List<DynamicPostObjectDraft> = emptyList(),
 ) {
     fun toPost(collection: String, assistant: Assistant): DynamicPostEntity {
-        require(listOf(collection, externalId, sourceRef, author, body).all(String::isNotBlank))
+        require(listOf(collection, externalId, sourceRef, author).all(String::isNotBlank))
+        require(body.isNotBlank() || objects.isNotEmpty())
+        require(objects.all { it.kind.isNotBlank() && it.ref.isNotBlank() })
         val key = listOf("historical-post", collection, externalId).joinToString("") { "${it.length}:$it" }
         val id = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
         return DynamicPostEntity(id = id, authorId = authorId ?: assistant.id.toString(), authorLabel = author,
@@ -50,6 +53,16 @@ internal fun historicalPostTool(
                     put("type", "object")
                     put("properties", buildJsonObject {
                         for (key in listOf("externalId", "sourceRef", "author", "authorId", "body", "originalText")) put(key, type("string"))
+                        put("objects", buildJsonObject {
+                            put("type", "array")
+                            put("items", buildJsonObject {
+                                put("type", "object")
+                                put("properties", buildJsonObject {
+                                    for (key in listOf("kind", "ref", "label", "payloadJson")) put(key, type("string"))
+                                })
+                                put("required", JsonArray(listOf("kind", "ref").map(::JsonPrimitive)))
+                            })
+                        })
                         for (key in listOf("publishedAt", "originalCreatedAt")) put(key, type("integer"))
                     })
                     put("required", JsonArray(listOf("externalId", "sourceRef", "author", "body", "publishedAt").map(::JsonPrimitive)))

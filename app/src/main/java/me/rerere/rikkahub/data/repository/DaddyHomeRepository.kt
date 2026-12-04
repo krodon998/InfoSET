@@ -30,6 +30,8 @@ enum class DaddyCapability(val label: String, val description: String) {
     MEMORY_WRITE("维护稳定记忆", "确认、编辑、休眠、置顶或关联原子"),
     CONTEXT_TUNE("调整 Context Composer", "调整各层预算与召回参数"),
     MODEL_SWITCH("切换模型", "选择 Provider、模型与 reasoning effort"),
+    DOMAIN_SNAPSHOT("创建应用快照", "创建和检查单一应用的本机数据快照"),
+    DOMAIN_RESTORE("恢复应用快照", "在下一次启动时将指定应用的数据恢复到选中的快照"),
     TOOL_EXECUTE("使用工具", "使用获准工具、MCP 与工作区"),
     SETTINGS_WRITE("修改设置", "修改获准的软件设置"),
     CODE_WORKSPACE_WRITE("修改代码工作区", "修改 InfoSET 或获准仓库代码"),

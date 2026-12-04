@@ -133,6 +133,9 @@ interface ConversationDAO {
     @Query("""SELECT config FROM conversationentity WHERE id = :id AND instr(config, '"branchJoin":') > 0""")
     suspend fun joinedConfig(id: String): String?
 
+    @Query("SELECT config FROM conversationentity WHERE id = :id AND assistant_id = :actor")
+    suspend fun configForActor(id: String, actor: String): String?
+
     @Query("UPDATE conversationentity SET config = :config WHERE id = :id")
     suspend fun setBranchConfig(id: String, config: String)
 
