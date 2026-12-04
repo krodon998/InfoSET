@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import android.util.Base64
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -60,6 +61,13 @@ class GitHubHomeGateway(
     private val homeRepository: DaddyHomeRepository,
     private val workspaceRepository: WorkspaceRepository,
 ) {
+    suspend fun readableArchiveBindings(): List<GitHubRepositoryBindingEntity> {
+        val accountId = accountManager.requireCredential().accountId
+        return homeRepository.observeRepositoryBindings().first().filter { binding ->
+            binding.accountId == accountId && homeRepository.hasCapability(DaddyCapability.GITHUB_REPOSITORY_READ, binding.scope)
+        }
+    }
+
     suspend fun memoryBinding(): GitHubRepositoryBindingEntity {
         val account = accountManager.requireCredential()
         return requireNotNull(homeRepository.findRepositoryBinding(account.accountId, "krodon998", "Aire-memory")) {
@@ -69,7 +77,7 @@ class GitHubHomeGateway(
 
     suspend fun listSyncFiles(bindingId: String, directory: String, revision: String): Map<String, String> {
         val binding = requireBinding(bindingId)
-        val path = binding.controlledPath(directory)
+        val path = if (directory.isEmpty()) binding.pathPrefix.orEmpty().trim('/') else binding.controlledPath(directory)
         val capability = DaddyCapability.GITHUB_REPOSITORY_READ
         suspend fun read(endpoint: String): JsonObject {
             homeRepository.requireCapability(capability, binding.scope)
@@ -82,7 +90,7 @@ class GitHubHomeGateway(
             check(result["truncated"]?.jsonPrimitive?.booleanOrNull != true) { "同步目录过大，GitHub 未返回完整文件列表" }
             return result.getValue("tree").jsonArray.map { it.jsonObject }
         }
-        for (segment in path.split('/')) {
+        for (segment in path.split('/').filter(String::isNotEmpty)) {
             val row = tree(false).firstOrNull { it.getValue("path").jsonPrimitive.content == segment } ?: return emptyMap()
             check(row.getValue("type").jsonPrimitive.content == "tree") { "同步目录被文件占用" }
             sha = row.getValue("sha").jsonPrimitive.content

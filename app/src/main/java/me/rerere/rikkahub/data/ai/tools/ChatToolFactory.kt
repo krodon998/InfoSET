@@ -160,6 +160,7 @@ class ChatToolFactory(
             add(archiveBatchVisibilityTool(assistant, daddyHome, lazyChatService))
             add(archiveImportReceiptTool(assistant, conversationRepository, daddyHome))
             add(archiveBulkInsertTool(assistant, settingsStore::awaitLoaded, conversationRepository, daddyHome))
+            add(archiveAttachmentTool(assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore, conversationRepository, daddyHome))
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             addAll(questionnaireTools)
             addAll(joinTools)

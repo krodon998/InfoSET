@@ -887,6 +887,12 @@ class ConversationRepository(
         }
     }
 
+    internal suspend fun appendArchiveWindows(
+        windows: Map<String, Conversation>, now: Long,
+    ): Map<String, ArchiveImportMergeResult> = database.withTransaction {
+        windows.mapValues { (operation, window) -> appendArchiveToolBatch(window, operation, now) }
+    }
+
     /** Chat tools append only missing source IDs. A retry cannot replace edits or move a batch's ownership. */
     internal suspend fun appendArchiveToolBatch(window: Conversation, operationId: String, now: Long): ArchiveImportMergeResult =
         database.withTransaction {

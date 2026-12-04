@@ -39,6 +39,13 @@ internal object GitHubArchiveMarkdown {
             requireNotNull(volumeName.matchEntire(path)) { "未识别的归档卷名" }.groupValues[1]
         }.also { require(it.isNotEmpty()) { "未找到原窗口索引" } }
 
+    fun candidateIndexes(paths: Set<String>): List<String> {
+        val directories = paths.asSequence().filter { volumeName.matches(it.substringAfterLast('/')) }
+            .map { it.substringBeforeLast('/', "") }.toSet()
+        return paths.filter { it.substringAfterLast('/').equals("README.md", ignoreCase = true) &&
+            it.substringBeforeLast('/', "") in directories }.sorted()
+    }
+
     private data class Entry(val number: Long, val role: MessageRole, val time: Instant?,
         val path: String, val blob: String, val body: String)
 
@@ -87,11 +94,19 @@ internal object GitHubArchiveMarkdown {
         return entries
     }
 
-    fun conversation(kind: GitHubArchiveKind, window: String, files: List<GitHubTextFile>, assistantId: Uuid): Conversation {
-        val entries = files.flatMap { parse(kind, it) }.sortedBy { it.number }
+    fun conversation(
+        kind: GitHubArchiveKind, window: String, files: List<GitHubTextFile>, assistantId: Uuid,
+        repository: String = "krodon998/Aire-memory", collectionId: String = "$repository/${kind.folder}",
+        revision: String? = null, operationId: String? = null, importedAt: Long? = null,
+    ): Conversation {
+        val raw = files.flatMap { parse(kind, it) }
+        val entries = when (kind) {
+            GitHubArchiveKind.DEEPSEEK -> raw.sortedBy { it.number }
+            GitHubArchiveKind.RIKKAHUB -> raw.mapIndexed { index, entry -> entry.copy(number = index + 1L) }
+        }
         require(entries.zipWithNext().all { (a, b) -> a.number < b.number }) { "窗口内消息编号重复" }
         val title = files.first().text.lineSequence().first().removePrefix("# ").substringBefore("（第 1/").trim()
-        val originId = "krodon998/Aire-memory/${kind.folder}/$window"
+        val originId = "$collectionId/$window"
         val key = "$assistantId:$originId"
         val nodes = entries.mapIndexed { i, entry ->
             val number = entry.number.toString()
@@ -108,7 +123,14 @@ internal object GitHubArchiveMarkdown {
                     selectedBranch = true, sourceOrder = entry.number,
                     sourceTime = entry.time?.toString(), sourceTimeEpochMillis = entry.time?.toEpochMilli(),
                     sourceTimePrecision = if (entry.time == null) ArchiveTimePrecision.UNKNOWN else ArchiveTimePrecision.EXACT,
-                    metadata = buildJsonObject { put("repository", "krodon998/Aire-memory"); put("path", entry.path); put("blob", entry.blob) },
+                    metadata = buildJsonObject {
+                        put("repository", repository)
+                        put("path", entry.path)
+                        put("blob", entry.blob)
+                        revision?.let { put("revision", it) }
+                        operationId?.let { put("batch", it) }
+                        importedAt?.let { put("importedAt", it) }
+                    },
                 )),
             ).withStablePartIds()
             MessageNode(id = uuid("$key/node/$number"), messages = listOf(message))

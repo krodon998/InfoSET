@@ -1,0 +1,96 @@
+package me.rerere.rikkahub.data.ai.tools
+
+import android.net.Uri
+import java.io.File
+import java.time.ZoneId
+import java.util.Locale
+import java.util.UUID
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.bindConfig
+import me.rerere.rikkahub.data.repository.*
+import me.rerere.rikkahub.data.sync.importer.*
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
+
+internal fun archiveAttachmentTool(
+    assistant: Assistant, conversationId: Uuid, uploads: File, store: SettingsStore,
+    archive: ConversationRepository, home: DaddyHomeRepository,
+) = Tool(
+    name = "archive_import_attachment",
+    description = "Find RikkaHub Markdown exports attached by the user in this chat. Use list, scan the chosen attachmentId, then import with the returned sha256. For timestamps use the original locale (BCP 47) and timezone (IANA) when known. Returns counts and a reversible archive operationId.",
+    parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("action", buildJsonObject {
+            put("type", "string")
+            put("enum", JsonArray(listOf("list", "scan", "import").map(::JsonPrimitive)))
+        })
+        for (key in listOf("attachmentId", "sha256", "locale", "timezone")) {
+            put(key, buildJsonObject { put("type", "string") })
+        }
+    }, required = listOf("action")) },
+    execute = { args -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.ARCHIVE_READ)
+        val chat = requireNotNull(archive.getConversationById(conversationId))
+        check(chat.assistantId == assistant.id)
+        val documents = buildMap {
+            for (raw in chat.currentMessages) {
+                if (raw.role != MessageRole.USER || raw.isHiddenFromTimeline || raw.isPermanentlyDeleted) continue
+                raw.forOrdinaryChat().parts.forEachIndexed { i, part ->
+                    if (part is UIMessagePart.Document) put("${raw.id}/$i", part)
+                }
+            }
+        }
+        fun arg(key: String) = args.jsonObject[key]?.jsonPrimitive?.content
+        val action = arg("action")
+        if (action == "list") return@withContext listOf(UIMessagePart.Text(buildJsonArray {
+            documents.forEach { (id, part) -> add(buildJsonObject {
+                put("attachmentId", id)
+                put("filename", part.fileName)
+            }) }
+        }.toString()))
+        require(action in setOf("scan", "import"))
+        val doc = documents.getValue(requireNotNull(arg("attachmentId")))
+        val uri = Uri.parse(doc.url)
+        require(uri.scheme == "file")
+        val file = File(requireNotNull(uri.path)).canonicalFile
+        require(file.parentFile == uploads.canonicalFile && file.isFile) { "附件已移动或不可读取" }
+        require(file.length() in 1L..32L * 1024 * 1024) { "支持 32 MiB 以内的聊天 Markdown" }
+        val bytes = file.readBytes()
+        val hash = archiveSha256(bytes)
+        val zone = arg("timezone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
+        val locale = arg("locale")?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+        val parsed = parseRikkaMarkdown(bytes.decodeToString(throwOnInvalidSequence = true), doc.fileName, hash, zone, locale)
+        val output = buildJsonObject {
+            put("title", parsed.title)
+            put("window", parsed.window)
+            put("messages", parsed.rows.size)
+            put("sha256", hash)
+            put("timezone", zone.id)
+            put("firstTime", parsed.rows.first().sourceTime)
+            put("lastTime", parsed.rows.last().sourceTime)
+            if (action == "import") {
+                require(arg("sha256") == hash) { "请重新扫描附件" }
+                val op = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+                val window = archiveInputWindow(assistant.id, "RikkaHub", parsed.window, parsed.title, parsed.rows, op, now)
+                    .bindConfig(store.awaitLoaded())
+                home.requireCapability(DaddyCapability.ARCHIVE_APPEND)
+                val result = archive.appendArchiveToolBatch(window, op, now)
+                put("operationId", op)
+                put("inserted", result.newMessages)
+                put("existing", result.existingMessages)
+            }
+        }
+        listOf(UIMessagePart.Text(output.toString()))
+    } },
+)
