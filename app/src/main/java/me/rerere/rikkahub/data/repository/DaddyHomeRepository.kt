@@ -301,6 +301,23 @@ class DaddyHomeRepository(
         ).also { dao.upsertActivity(it) }
     }
 
+    suspend fun startAssistantActivity(
+        assistantId: String,
+        category: ActivityCategory,
+        title: String,
+        summary: String? = null,
+    ): ActivityJournalEntity {
+        require(assistantId.isNotBlank())
+        return startActivity(
+            category = category,
+            title = title,
+            summary = summary,
+            executionSource = "CHAT_TOOL",
+            relatedKind = "assistant",
+            relatedRef = assistantId,
+        )
+    }
+
     suspend fun recordInstantActivity(
         category: ActivityCategory,
         title: String,
@@ -358,6 +375,35 @@ class DaddyHomeRepository(
             outputRefsJson = outputRefsJson,
             updatedAt = endedAt,
         ).also { dao.upsertActivity(it) }
+    }
+
+    suspend fun finishAssistantActivity(
+        assistantId: String,
+        id: String,
+        result: ActivityResult,
+        activeDurationMs: Long? = null,
+        waitingDurationMs: Long = 0,
+        summary: String? = null,
+        failureReason: String? = null,
+    ): ActivityJournalEntity {
+        requireCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val current = requireNotNull(dao.getActivity(id)) { "Unknown activity $id" }
+        require(
+            current.actorId == DADDY_ACTOR_ID &&
+                current.relatedKind == "assistant" &&
+                current.relatedRef == assistantId
+        ) { "Activity belongs to another assistant or system task" }
+        require(current.endedAt == null && current.result == ActivityResult.RUNNING.name) {
+            "Activity is already finished"
+        }
+        return finishActivity(
+            id = id,
+            result = result,
+            activeDurationMs = activeDurationMs,
+            waitingDurationMs = waitingDurationMs,
+            summary = summary,
+            failureReason = failureReason,
+        )
     }
 
     fun observeActivities(
