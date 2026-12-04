@@ -493,7 +493,7 @@ class ChatTimelineJourneyTest {
                 click(hasText("取消"))
                 awaitNode(hasText("已选 2"))
                 click(remove)
-                click(hasText("删除"))
+                click(hasTestTag("window.delete.confirm"))
                 compose.waitUntil(20_000) { compose.onAllNodes(hasText(old.title)).fetchSemanticsNodes().isEmpty() &&
                     compose.onAllNodes(hasText(extra.title)).fetchSemanticsNodes().isEmpty() }
                 closeWindowsToChat()
