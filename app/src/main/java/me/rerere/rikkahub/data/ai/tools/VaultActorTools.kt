@@ -71,7 +71,7 @@ internal fun vaultActorTools(
     brain: VaultBrain?,
     context: suspend () -> String,
     written: (PrivateVaultRef) -> Unit,
-    androidContext: android.content.Context,
+    androidContext: android.content.Context? = null,
 ): List<Tool> {
     return buildList {
         add(Tool("infoset_vault_read", "读私密日记、查看私库。Report only the actual result. Read the owner-authorized record in the private model session. Send no arguments.",
@@ -125,7 +125,7 @@ internal fun vaultActorTools(
                 var success = false
                 val status = try {
                     check(stillAllowed())
-                    val grant = AireVaultGateway.authorizeDelete(androidContext, requireNotNull(ref))
+                    val grant = AireVaultGateway.authorizeDelete(requireNotNull(androidContext), requireNotNull(ref))
                     check(grant.ref == ref && stillAllowed())
                     check(grant.delete(::stillAllowed))
                     if (VaultOrganizer.current.value === organization) VaultOrganizer.current.value = null
