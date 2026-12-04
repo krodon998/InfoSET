@@ -22,9 +22,6 @@ internal class WindowPromptFixture : Closeable {
         private set
     @Volatile private var targetWindowId: String? = null
     @Volatile private var targetMessageId: String? = null
-    @Volatile private var projectBatchReceipt: String? = null
-    @Volatile private var activityPolicyReceipt: String? = null
-    @Volatile private var safeSettingsReceipt: String? = null
     @Volatile private var phase = 0
 
     private val worker = thread(isDaemon = true, name = "window-prompt-fixture") {
@@ -71,162 +68,178 @@ internal class WindowPromptFixture : Closeable {
             it.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
         }.toSet()
         if (request && phase == 0) {
-            require(
-                setOf(
-                    "infoset_context_workbench",
-                    "model_routing",
-                    "project_context",
-                    "task_runtime_profile",
-                    "activity_journal",
-                    "infoset_settings",
-                    "window_timeline_visibility",
-                    "conversation_search",
-                    "conversation_read",
-                    "conversation_message_manage",
-                ).all { it in offered }
-            ) {
-                "Narration did not offer the complete maintenance tool set: $offered"
+            require("infoset_tool_directory" in offered) {
+                "Narration did not offer Tool Directory: $offered"
             }
+            val hidden = setOf(
+                "infoset_context_workbench",
+                "model_routing",
+                "project_context",
+                "task_runtime_profile",
+                "activity_journal",
+                "infoset_settings",
+                "window_timeline_visibility",
+                "conversation_search",
+                "conversation_read",
+                "conversation_message_manage",
+            )
+            require(hidden.none { it in offered }) {
+                "Hidden InfoSET tools leaked into Provider schema: ${offered.intersect(hidden)}"
+            }
+        }
+
+        fun directory(
+            action: String,
+            toolName: String? = null,
+            arguments: JsonObject? = null,
+            query: String? = null,
+            category: String? = null,
+        ) = "infoset_tool_directory" to buildJsonObject {
+            put("action", action)
+            toolName?.let { put("tool_name", it) }
+            arguments?.let { put("arguments", it) }
+            query?.let { put("query", it) }
+            category?.let { put("category", it) }
         }
 
         val call: Pair<String, JsonObject>? = when {
             !request -> null
             phase == 0 -> {
                 phase = 1
-                "infoset_context_workbench" to buildJsonObject { put("action", "list") }
+                directory("catalog")
             }
             phase == 1 -> {
-                check(result?.get("status") == JsonPrimitive("listed"))
-                check("version" in requireNotNull(result))
+                val categories = requireNotNull(result).getValue("categories").jsonArray
+                    .map { it.jsonObject.getValue("category").jsonPrimitive.content }
+                    .toSet()
+                check("settings_runtime" in categories)
+                check("conversation_archive" in categories)
                 phase = 2
-                "model_routing" to buildJsonObject {
-                    put("operation", "CHAT")
-                    put("action", "read")
-                }
+                directory("search", query = "上下文插槽 context workbench")
             }
             phase == 2 -> {
-                check("policyVersion" in requireNotNull(result))
-                check(result["operation"] == JsonPrimitive("CHAT"))
+                val matches = requireNotNull(result).getValue("matches").jsonArray.map { it.jsonObject }
+                check(matches.any { it["tool_name"] == JsonPrimitive("infoset_context_workbench") })
                 phase = 3
-                "project_context" to buildJsonObject { put("action", "read") }
+                directory("describe", toolName = "infoset_context_workbench")
             }
             phase == 3 -> {
-                check("project" in requireNotNull(result))
+                val described = requireNotNull(result)
+                check(described["tool_name"] == JsonPrimitive("infoset_context_workbench"))
+                check(described["parameters"] is JsonObject)
                 phase = 4
-                "task_runtime_profile" to buildJsonObject { put("action", "read") }
+                directory(
+                    "execute",
+                    "infoset_context_workbench",
+                    buildJsonObject { put("action", "list") },
+                )
             }
             phase == 4 -> {
-                check("taskId" in requireNotNull(result))
-                check("modelPool" in result)
+                check(result?.get("status") == JsonPrimitive("listed"))
+                check("version" in requireNotNull(result))
                 phase = 5
-                "activity_journal" to buildJsonObject {
-                    put("action", "update_policy")
-                    put("maxActivitiesPerDay", 7)
-                }
+                directory(
+                    "execute",
+                    "model_routing",
+                    buildJsonObject {
+                        put("operation", "CHAT")
+                        put("action", "read")
+                    },
+                )
             }
             phase == 5 -> {
-                val updated = requireNotNull(result)
-                activityPolicyReceipt = updated.getValue("receipt").jsonPrimitive.content
-                check(updated.getValue("policy").jsonObject["maxActivitiesPerDay"] == JsonPrimitive(7))
+                check("policyVersion" in requireNotNull(result))
+                check(result["operation"] == JsonPrimitive("CHAT"))
                 phase = 6
-                "activity_journal" to buildJsonObject {
-                    put("action", "rollback_policy")
-                    put("receipt", requireNotNull(activityPolicyReceipt))
-                }
+                directory(
+                    "execute",
+                    "project_context",
+                    buildJsonObject { put("action", "read") },
+                )
             }
             phase == 6 -> {
-                check(requireNotNull(result)["action"] == JsonPrimitive("rollback_policy"))
+                check("project" in requireNotNull(result))
                 phase = 7
-                "infoset_settings" to buildJsonObject {
-                    put("action", "update")
-                    put("patch", buildJsonObject {
-                        put("assistant.enableTimeReminder", true)
-                        put("assistant.timeReminderIntervalMinutes", 37)
-                    })
-                }
+                directory(
+                    "execute",
+                    "task_runtime_profile",
+                    buildJsonObject { put("action", "read") },
+                )
             }
             phase == 7 -> {
-                val updated = requireNotNull(result)
-                safeSettingsReceipt = updated.getValue("receipt").jsonPrimitive.content
-                val values = updated.getValue("document").jsonObject.getValue("values").jsonObject
-                check(values["assistant.enableTimeReminder"] == JsonPrimitive(true))
-                check(values["assistant.timeReminderIntervalMinutes"] == JsonPrimitive(37))
+                check("taskId" in requireNotNull(result))
+                check("modelPool" in result)
                 phase = 8
-                "infoset_settings" to buildJsonObject {
-                    put("action", "rollback")
-                    put("receipt", requireNotNull(safeSettingsReceipt))
-                }
+                directory("search", query = "搜索历史窗口 时间线 隐藏 fixtureworklog")
             }
             phase == 8 -> {
-                check(requireNotNull(result)["receipt"] == JsonPrimitive(requireNotNull(safeSettingsReceipt)))
+                val matches = requireNotNull(result).getValue("matches").jsonArray.map { it.jsonObject }
+                check(matches.any { it["tool_name"] == JsonPrimitive("window_timeline_visibility") })
                 phase = 9
-                "window_timeline_visibility" to buildJsonObject {
-                    put("action", "search")
-                    put("query", "fixtureworklog")
-                }
+                directory("describe", toolName = "window_timeline_visibility")
             }
             phase == 9 -> {
+                check(requireNotNull(result)["tool_name"] == JsonPrimitive("window_timeline_visibility"))
+                phase = 10
+                directory(
+                    "execute",
+                    "window_timeline_visibility",
+                    buildJsonObject {
+                        put("action", "search")
+                        put("query", "fixtureworklog")
+                    },
+                )
+            }
+            phase == 10 -> {
                 val candidates = requireNotNull(result).getValue("windows").jsonArray.map { it.jsonObject }
                 val match = candidates.single { it["title"] == JsonPrimitive("另一个测试窗口") }
                 val id = match.getValue("id").jsonPrimitive.content
                 targetWindowId = id
-                phase = 10
-                "project_context" to buildJsonObject {
-                    put("action", "batch")
-                    put("changes", buildJsonArray {
-                        add(buildJsonObject {
-                            put("conversationId", id)
-                            put("action", "patch")
-                            put("projectId", "fixture-project")
-                            put("currentTask", "verify-batch")
-                        })
-                    })
-                }
-            }
-            phase == 10 -> {
-                check(requireNotNull(result)["changed"] == JsonPrimitive(1))
-                projectBatchReceipt = result.getValue("receipt").jsonPrimitive.content
                 phase = 11
-                "project_context" to buildJsonObject {
-                    put("action", "batch_rollback")
-                    put("receipt", requireNotNull(projectBatchReceipt))
-                }
+                directory(
+                    "execute",
+                    "conversation_read",
+                    buildJsonObject {
+                        put("conversation_id", id)
+                        put("offset", 0)
+                        put("limit", 20)
+                    },
+                )
             }
             phase == 11 -> {
-                check(requireNotNull(result)["restored"] == JsonPrimitive(1))
-                phase = 12
-                "conversation_read" to buildJsonObject {
-                    put("conversation_id", requireNotNull(targetWindowId))
-                    put("offset", 0)
-                    put("limit", 20)
-                }
-            }
-            phase == 12 -> {
                 val message = requireNotNull(result).getValue("messages").jsonArray
                     .map { it.jsonObject }
                     .single { "fixtureworklog" in it.toString() }
                 val id = message.getValue("message_id").jsonPrimitive.content
                 targetMessageId = id
-                phase = 13
-                "conversation_message_manage" to buildJsonObject {
-                    put("action", "inspect")
-                    put("conversation_id", requireNotNull(targetWindowId))
-                    put("message_id", id)
-                }
+                phase = 12
+                directory(
+                    "execute",
+                    "conversation_message_manage",
+                    buildJsonObject {
+                        put("action", "inspect")
+                        put("conversation_id", requireNotNull(targetWindowId))
+                        put("message_id", id)
+                    },
+                )
             }
-            phase == 13 -> {
+            phase == 12 -> {
                 val inspected = requireNotNull(result).getValue("messages").jsonArray.single().jsonObject
                 check(inspected["message_id"] == JsonPrimitive(requireNotNull(targetMessageId)))
                 check("fixtureworklog" in inspected.toString())
-                phase = 14
-                "window_timeline_visibility" to buildJsonObject {
-                    put("action", "hide")
-                    put("windowIds", JsonArray(listOf(JsonPrimitive(requireNotNull(targetWindowId)))))
-                }
+                phase = 13
+                directory(
+                    "execute",
+                    "window_timeline_visibility",
+                    buildJsonObject {
+                        put("action", "hide")
+                        put("windowIds", JsonArray(listOf(JsonPrimitive(requireNotNull(targetWindowId)))))
+                    },
+                )
             }
             else -> {
                 check(requireNotNull(result)["changed"] == JsonPrimitive(1) && result["timelineHidden"] == JsonPrimitive(true))
-                phase = 15
+                phase = 14
                 null
             }
         }
@@ -239,16 +252,7 @@ internal class WindowPromptFixture : Closeable {
                 put("content", if (request) finalText else "测试窗口")
             } else {
                 put("tool_calls", buildJsonArray { add(buildJsonObject {
-                    val callId = "fixture-" + when (call.first) {
-                        "infoset_context_workbench" -> "context"
-                        "model_routing" -> "routing"
-                        "project_context" -> "project"
-                        "task_runtime_profile" -> "runtime"
-                        "conversation_read" -> "read"
-                        "conversation_message_manage" -> "inspect"
-                        "window_timeline_visibility" -> if (phase <= 6) "search" else "hide"
-                        else -> "tool"
-                    }
+                    val callId = "fixture-directory-" + phase
                     put("id", callId)
                     put("type", "function")
                     put("function", buildJsonObject {
