@@ -365,6 +365,22 @@ class DaddyHomeRepository(
 
     fun observeActivity(id: String): Flow<ActivityJournalEntity?> = dao.observeActivity(id)
 
+    suspend fun deleteAssistantActivity(assistantId: String, id: String): Boolean {
+        requireCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val deleted = dao.deleteAssistantActivity(id, DADDY_ACTOR_ID, assistantId) == 1
+        if (deleted) {
+            recordAudit(
+                action = "DELETE_ACTIVITY_JOURNAL_ROW",
+                capability = DaddyCapability.ACTIVITY_JOURNAL_WRITE,
+                sourceRef = assistantId,
+                targetRef = id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
+        }
+        return deleted
+    }
+
     fun observeSummary(
         range: ActivityRange,
         previousRange: ActivityRange,
