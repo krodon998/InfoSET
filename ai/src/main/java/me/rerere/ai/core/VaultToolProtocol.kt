@@ -18,6 +18,7 @@ private val successStatuses = mapOf(
     "infoset_vault_delete" to "已删除",
 )
 private const val VAULT_SOURCES = "infoset_vault_sources"
+private const val TOOL_DIRECTORY = "infoset_tool_directory"
 private val sourceActions = setOf("match", "sources", "check", "link", "unlink")
 private val safeSourceStatuses = setOf("已匹配获准的记录", "获准的记录未匹配", "已关联来源", "未关联来源", "已解除关联", "私密操作暂不可用")
 private val chatSourcePattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -29,23 +30,35 @@ internal const val VAULT_UNAVAILABLE = "私密操作暂不可用"
 
 fun isPrivateVaultTool(name: String) = name.substringAfterLast("__") in protectedTools
 
+private fun UIMessagePart.Tool.directoryPrivateTarget(): String? {
+    if (toolName != TOOL_DIRECTORY) return null
+    val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject
+        ?: return null
+    if ((obj["action"] as? JsonPrimitive)?.content != "execute") return null
+    val target = (obj["tool_name"] as? JsonPrimitive)?.content ?: return null
+    return target.takeIf(::isPrivateVaultTool)
+}
+
+private fun UIMessagePart.Tool.isProtectedVaultInvocation(): Boolean =
+    isPrivateVaultTool(toolName) || directoryPrivateTarget() != null
+
 fun safeVaultStatus(part: UIMessagePart): String {
-    if (part is UIMessagePart.Tool && part.toolName == VAULT_SOURCES) {
+    if (part !is UIMessagePart.Tool) return "受保护的私密操作"
+    val effectiveName = part.directoryPrivateTarget() ?: part.toolName
+    if (effectiveName == VAULT_SOURCES) {
         val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
         return result?.takeIf { it in safeSourceStatuses } ?: "受保护的私密操作"
     }
-    if (part is UIMessagePart.Tool && part.toolName in successStatuses) {
+    if (effectiveName in successStatuses) {
         val text = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
-        if (text == VAULT_UNAVAILABLE || text != null && text == successStatuses[part.toolName]) return text
+        if (text == VAULT_UNAVAILABLE || text != null && text == successStatuses[effectiveName]) return text
     }
     return "受保护的私密操作"
 }
 
 // Keep only the native trigger's finite control values while it is pending. An invalid or
 // inherited MCP call must never become a valid empty-argument read when a run resumes.
-private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
-    val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject ?: return null
-    return when (toolName) {
+private fun validVaultControlInput(toolName: String, obj: JsonObject): JsonObject? = when (toolName) {
         VAULT_SOURCES -> {
             val action = (obj["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val source = (obj["source"] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -65,7 +78,19 @@ private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
         }
         "infoset_vault_append" -> obj.controls("kind", setOf("journal", "handoff", "intent"), "use_authorized_record")
         "infoset_vault_organize" -> obj.controls("change", setOf("title", "category", "both", "clear_title", "rollback"), "use_authorized_body")
-        else -> null
+    else -> null
+}
+
+private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
+    val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject ?: return null
+    if (toolName != TOOL_DIRECTORY) return validVaultControlInput(toolName, obj)
+    val target = directoryPrivateTarget() ?: return null
+    val arguments = obj["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+    val safeArguments = validVaultControlInput(target, arguments) ?: return null
+    return buildJsonObject {
+        put("action", "execute")
+        put("tool_name", target)
+        put("arguments", safeArguments)
     }
 }
 
@@ -79,9 +104,9 @@ private fun JsonObject.controls(key: String, choices: Set<String>, flag: String)
 }
 
 internal fun UIMessage.protectVaultToolProtocol(): UIMessage {
-    if (parts.none { it is UIMessagePart.Tool && isPrivateVaultTool(it.toolName) }) return this
+    if (parts.none { it is UIMessagePart.Tool && it.isProtectedVaultInvocation() }) return this
     return copy(translation = null, parts = parts.map { part ->
-        if (part !is UIMessagePart.Tool || !isPrivateVaultTool(part.toolName)) return@map part
+        if (part !is UIMessagePart.Tool || !part.isProtectedVaultInvocation()) return@map part
         val state = when (part.approvalState) {
             is ToolApprovalState.Denied -> ToolApprovalState.Denied()
             is ToolApprovalState.Answered -> ToolApprovalState.Answered("")
