@@ -37,27 +37,73 @@ internal object SelectiveDatabaseRestore {
         merge(context, working, source, selectedAppIds)
         open(context, working).use { db ->
             if (InfoSetBackupApp.CHAT.appId in selectedAppIds) {
-                rewriteExportColumn(db, "message_node", "messages") { raw ->
-                    val payload = decodeMessageNodePayload(raw)
-                    val messages = payload.messages.map { it.forOrdinaryExport() }
-                    if (JsonInstant.parseToJsonElement(raw) is JsonArray) {
-                        JsonInstant.encodeToString(messages)
-                    } else {
-                        encodeMessageNodePayload(messages, payload.reactions)
-                    }
-                }
-                rewriteExportColumn(db, "ConversationEntity", "nodes", "nodes <> '[]'") { raw ->
-                    val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->
-                        val fields = element.jsonObject
-                        val messages = migrateMessagesElement(fields.getValue("messages"))
-                        val node = JsonInstant.decodeFromJsonElement<MessageNode>(JsonObject(fields + ("messages" to messages)))
-                        node.copy(messages = node.messages.map { it.forOrdinaryExport() })
-                    }
-                    JsonInstant.encodeToString(nodes)
-                }
+                projectChatForExport(db)
             }
             // A fresh compact file also excludes bytes from rows replaced above.
             DatabaseBackup.createSnapshot(db, destination)
+        }
+    }
+
+    /** Sanitize the detached full backup as well; retain canonical non-chat tables and
+     * let Room recreate the derived message index when the restored database opens. */
+    fun exportWholeDatabase(context: Context, source: File, destination: File): Int {
+        return open(context, source).use { db ->
+            val version = db.query("PRAGMA user_version").use { cursor ->
+                check(cursor.moveToFirst())
+                cursor.getInt(0)
+            }
+            projectChatForExport(db)
+            db.execSQL("DROP TABLE IF EXISTS message_fts")
+            db.execSQL("DROP TABLE IF EXISTS message_fts_rowid")
+            db.execSQL("DROP TABLE IF EXISTS $MESSAGE_FTS_PENDING_TABLE")
+            DatabaseBackup.createSnapshot(db, destination)
+            version
+        }
+    }
+
+    fun snapshotSchemaVersion(context: Context, source: File): Int =
+        open(context, source).use { db ->
+            db.query("PRAGMA user_version").use { cursor ->
+                check(cursor.moveToFirst())
+                cursor.getInt(0)
+            }
+        }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
+        db.query("PRAGMA table_info(${quoted(table)})").use { cursor ->
+            val index = cursor.getColumnIndexOrThrow("name")
+            var found = false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(index).equals(column, ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+
+    private fun projectChatForExport(db: SQLiteDatabase) {
+        if (hasColumn(db, "message_node", "messages")) {
+            rewriteExportColumn(db, "message_node", "messages") { raw ->
+                val payload = decodeMessageNodePayload(raw)
+                val messages = payload.messages.map { it.forOrdinaryExport() }
+                if (JsonInstant.parseToJsonElement(raw) is JsonArray) {
+                    JsonInstant.encodeToString(messages)
+                } else {
+                    encodeMessageNodePayload(messages, payload.reactions)
+                }
+            }
+        }
+        if (hasColumn(db, "ConversationEntity", "nodes")) {
+            rewriteExportColumn(db, "ConversationEntity", "nodes", "nodes <> '[]'") { raw ->
+                val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->
+                    val fields = element.jsonObject
+                    val messages = migrateMessagesElement(fields.getValue("messages"))
+                    val node = JsonInstant.decodeFromJsonElement<MessageNode>(JsonObject(fields + ("messages" to messages)))
+                    node.copy(messages = node.messages.map { it.forOrdinaryExport() })
+                }
+                JsonInstant.encodeToString(nodes)
+            }
         }
     }
 

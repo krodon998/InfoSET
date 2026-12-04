@@ -497,6 +497,48 @@ class BackupManagerTest {
         assertEquals(messages, liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).single().messages)
     }
 
+    @Test(timeout = 120_000) fun fullBackupSealsLegacyVaultAndDropsDerivedIndexWithoutChangingLiveRows() = runBlocking {
+        val secret = "vaultfullbackupsyntheticquartz"
+        val publicWord = "publicfullbackupfixture"
+        val message = UIMessage.assistant(publicWord).copy(parts = listOf(
+            UIMessagePart.Text(publicWord),
+            UIMessagePart.Tool("private", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
+        ))
+        val node = MessageNode(messages = listOf(message))
+        val conversationId = Uuid.random().toString()
+        liveDatabase.conversationDao().insert(ConversationEntity(
+            id = conversationId, assistantId = Uuid.random().toString(), title = "Fixture",
+            nodes = JsonInstant.encodeToString(listOf(node)), createAt = 1, updateAt = 1,
+            chatSuggestions = "[]", isPinned = false,
+        ))
+        val raw = encodeMessageNodePayload(node.messages, node.reactions)
+        liveDatabase.messageNodeDao().insert(MessageNodeEntity(node.id.toString(), conversationId, 0, raw, 0))
+        liveDatabase.openHelper.writableDatabase.execSQL(
+            "INSERT INTO message_fts(text, node_id, message_id, conversation_id) VALUES (?, 'n', 'm', ?)",
+            arrayOf(secret, conversationId),
+        )
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("full-backup-letter", "canonical letter"))
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        try {
+            readBackup(archive) { zip ->
+                val snapshot = File(directory, "full-export-test.db")
+                val bytes = zip.getInputStream(requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))).use { it.readBytes() }
+                assertFalse(bytes.toString(Charsets.ISO_8859_1).contains(secret))
+                snapshot.writeBytes(bytes)
+                withRoom(snapshot) { restored ->
+                    val row = restored.messageNodeDao().getNodesOfConversation(conversationId).single()
+                    assertTrue(row.messages.contains(publicWord))
+                    assertEquals(message.id, decodeMessageNodePayload(row.messages).messages.single().id)
+                    assertEquals(1, rowCount(restored, "mailbox_letters"))
+                    assertEquals(0, rowCount(restored, "message_fts"))
+                }
+            }
+            assertEquals(raw, liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).single().messages)
+        } finally {
+            archive.delete()
+        }
+    }
+
     @Test(timeout = 120_000) fun unreadableExportHasSafeErrorAndLeavesNoPartialZip() = runBlocking {
         val secret = "privateinvalidfixture"
         val id = Uuid.random().toString()

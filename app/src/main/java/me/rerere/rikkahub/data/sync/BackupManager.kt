@@ -71,11 +71,12 @@ class BackupManager(
                 if (BackupCategory.APP_DATA in safeSelection.categories) {
                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                     createDatabaseSnapshot(snapshot)
-                    schemaVersion = database.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
-                        check(cursor.moveToFirst()) { "Unable to read database schema version" }
-                        cursor.getInt(0)
-                    }
-                    val export = if (safeSelection.isAllApps) snapshot else {
+                    val export = if (safeSelection.isAllApps) {
+                        File(staging, "full-export.db").also {
+                            schemaVersion = SelectiveDatabaseRestore.exportWholeDatabase(context, snapshot, it)
+                        }
+                    } else {
+                        schemaVersion = SelectiveDatabaseRestore.snapshotSchemaVersion(context, snapshot)
                         File(staging, "selected-export.db").also {
                             SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, it, safeSelection.appIds)
                         }
@@ -120,8 +121,10 @@ class BackupManager(
         } catch (e: Throwable) {
             archive.delete()
             // A decoder or SQLite exception can quote the failing row.
-            if (!safeSelection.isAllApps && e is Exception && e !is kotlinx.coroutines.CancellationException) {
-                throw IllegalStateException("Could not export selected app data")
+            if (BackupCategory.APP_DATA in safeSelection.categories &&
+                e is Exception && e !is kotlinx.coroutines.CancellationException) {
+                throw IllegalStateException(if (safeSelection.isAllApps)
+                    "Could not export app data" else "Could not export selected app data")
             }
             throw e
         } finally {
