@@ -95,11 +95,12 @@ internal fun toolDirectoryTool(
     hiddenTools: List<Tool>,
     model: Model,
 ): Tool {
-    val byName = hiddenTools.associateBy { it.name }
-    require(byName.size == hiddenTools.size) { "Tool names must be unique inside the directory" }
-    require("infoset_tool_directory" !in byName)
+    val grouped = hiddenTools.groupBy { it.name }
+    val ambiguousNames = grouped.filterValues { it.size > 1 }.keys.sorted()
+    val byName = grouped.filterValues { it.size == 1 }.mapValues { (_, tools) -> tools.single() }
+    require("infoset_tool_directory" !in grouped)
 
-    val entries = hiddenTools.map {
+    val entries = byName.values.map {
         ToolDirectoryEntry(
             name = it.name,
             category = toolDirectoryCategory(it.name),
@@ -110,6 +111,7 @@ internal fun toolDirectoryTool(
         val obj = raw.jsonObject
         val targetName = obj["tool_name"]?.jsonPrimitive?.contentOrNull
             ?: error("tool_name is required for execute")
+        require(targetName !in ambiguousNames) { "Ambiguous hidden tool name: $targetName" }
         val target = byName[targetName] ?: error("Unknown hidden tool: $targetName")
         val arguments = obj["arguments"]?.jsonObject ?: JsonObject(emptyMap())
         return target to arguments
@@ -192,6 +194,9 @@ internal fun toolDirectoryTool(
                             }
                         })
                         put("hidden_tool_count", entries.size)
+                        if (ambiguousNames.isNotEmpty()) {
+                            put("ambiguous_tool_names", JsonArray(ambiguousNames.map(::JsonPrimitive)))
+                        }
                     }.toString()))
                 }
 
@@ -220,6 +225,7 @@ internal fun toolDirectoryTool(
 
                 "describe" -> {
                     val name = obj.getValue("tool_name").jsonPrimitive.content
+                    require(name !in ambiguousNames) { "Ambiguous hidden tool name: $name" }
                     val target = byName[name] ?: error("Unknown hidden tool: $name")
                     val schema = target.parameters()
                     val usageNotes = runCatching { target.systemPrompt(model, emptyList()).trim() }
