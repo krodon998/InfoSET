@@ -172,7 +172,7 @@ internal fun infosetSettingsTool(
                 require(it.isNotBlank() && it.length <= 64) { "Invalid translation language" }
             }
             patch["assistant.name"]?.jsonPrimitive?.contentOrNull?.let {
-                require(it.length <= 200 && it.none(Char::isISOControl)) { "Invalid assistant name" }
+                require(it.length <= 200 && it.none { ch -> ch.isISOControl() }) { "Invalid assistant name" }
             }
             patch["assistant.systemPrompt"]?.jsonPrimitive?.contentOrNull?.let {
                 require(it.length <= 200_000) { "System prompt is too large" }
