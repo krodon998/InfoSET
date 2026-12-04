@@ -62,6 +62,7 @@ class ChatToolFactory(
     private val context: Context,
     private val database: me.rerere.rikkahub.data.db.AppDatabase,
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
+    private val filesManager: me.rerere.rikkahub.data.files.FilesManager,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
@@ -133,6 +134,9 @@ class ChatToolFactory(
                 add(graphEdgeTool(assistant, atomicMemoryRepository, settingsStore, daddyHome, File(context.noBackupFilesDir, "graph-edge-revisions")))
                 add(galaxyTransferTool(assistant, galaxyTransfers, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
+                add(atomExchangeTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome, conversationId,
+                    File(context.filesDir, FileFolders.UPLOAD), filesManager))
+                add(atomBatchTool(assistant.memoryId, memoryChatSourceRef, atomicMemoryRepository, atomMerges, daddyHome))
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
                 if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant))

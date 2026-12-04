@@ -134,6 +134,54 @@ internal fun buildAtomicMemoryTools(
     }
 }
 
+internal fun atomBatchTool(
+    memoryId: String, source: String, repository: AtomicMemoryRepository,
+    service: AtomMergeService, home: DaddyHomeRepository,
+): Tool {
+    val write = atomReadWriteTools(repository, memoryId, source).single { it.name == "memory_atom_write" }
+    return Tool(
+        name = "memory_atom_batch",
+        description = "批量调整选中的记忆原子。Pass patches, one per atom, using memory_atom_write update fields including atom_id and expected_updated_at from a read. All edits commit together. Undo the entire selection with undoOperationId.",
+        needsApproval = { true },
+        parameters = {
+            val fields = (write.parameters() as InputSchema.Obj).properties - "action"
+            InputSchema.Obj(buildJsonObject {
+                put("patches", buildJsonObject {
+                    put("type", "array")
+                    put("items", buildJsonObject {
+                        put("type", "object"); put("properties", JsonObject(fields))
+                        put("required", JsonArray(listOf("atom_id", "expected_updated_at").map(::JsonPrimitive)))
+                        put("additionalProperties", false)
+                    })
+                })
+                put("undoOperationId", stringSchema("Restore the whole batch."))
+            })
+        },
+        execute = { raw ->
+            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            home.requireCapability(DaddyCapability.MEMORY_WRITE)
+            val args = raw.jsonObject
+            val operation = if ("undoOperationId" in args) {
+                require(args.keys == setOf("undoOperationId"))
+                service.undo(memoryId, args.requiredString("undoOperationId"), "memory_atom_batch")
+            } else {
+                val fields = (write.parameters() as InputSchema.Obj).properties.keys - "action"
+                val patches = (args.getValue("patches") as JsonArray).map { it.jsonObject }
+                val ids = patches.map { row ->
+                    require(row.keys.all { it in fields } && row.keys.size > 2)
+                    requireNotNull(row.optionalLong("expected_updated_at"))
+                    row.requiredString("atom_id")
+                }
+                val byId = ids.zip(patches).toMap()
+                service.editSelection(memoryId, ids) { id ->
+                    write.execute(JsonObject(byId.getValue(id) + ("action" to JsonPrimitive("update"))))
+                }
+            }
+            atomToolOutput { put("operationId", operation) }
+        },
+    )
+}
+
 internal fun atomMergeTool(memoryId: String, merge: AtomMergeService, home: DaddyHomeRepository) = Tool(
     name = "memory_atom_merge",
     description = "Merge editable atoms into targetAtomId using the given statement. Preserves provenance, redirects incoming atom relations and combines galaxy memberships. Supply undoOperationId alone to restore the whole change set.",
@@ -193,7 +241,7 @@ internal fun atomSplitTool(memoryId: String, service: AtomMergeService, home: Da
     },
 )
 
-private fun atomReadWriteTools(
+internal fun atomReadWriteTools(
     repository: AtomicMemoryRepository,
     memoryId: String,
     chatSourceRef: String,

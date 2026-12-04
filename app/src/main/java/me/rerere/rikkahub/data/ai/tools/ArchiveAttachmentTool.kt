@@ -43,16 +43,7 @@ internal fun archiveAttachmentTool(
     execute = { args -> withContext(Dispatchers.IO) {
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         home.requireCapability(DaddyCapability.ARCHIVE_READ)
-        val chat = requireNotNull(archive.getConversationById(conversationId))
-        check(chat.assistantId == assistant.id)
-        val documents = buildMap {
-            for (raw in chat.currentMessages) {
-                if (raw.role != MessageRole.USER || raw.isHiddenFromTimeline || raw.isPermanentlyDeleted) continue
-                raw.forOrdinaryChat().parts.forEachIndexed { i, part ->
-                    if (part is UIMessagePart.Document) put("${raw.id}/$i", part)
-                }
-            }
-        }
+        val documents = sourceDocuments(assistant, conversationId, archive)
         fun arg(key: String) = args.jsonObject[key]?.jsonPrimitive?.content
         val action = arg("action")
         if (action == "list") return@withContext listOf(UIMessagePart.Text(buildJsonArray {
@@ -63,10 +54,7 @@ internal fun archiveAttachmentTool(
         }.toString()))
         require(action in setOf("scan", "import"))
         val doc = documents.getValue(requireNotNull(arg("attachmentId")))
-        val uri = Uri.parse(doc.url)
-        require(uri.scheme == "file")
-        val file = File(requireNotNull(uri.path)).canonicalFile
-        require(file.parentFile == uploads.canonicalFile && file.isFile) { "附件已移动或不可读取" }
+        val file = sourceDocumentFile(doc, uploads)
         if (arg("domain") in setOf("mailbox-json", "posts-json")) {
             require(file.length() in 1L..32L * 1024 * 1024)
             val bytes = file.readBytes()
@@ -153,4 +141,25 @@ internal suspend fun importRikkaSource(
             put("existing", result.existingMessages)
         }
     }
+}
+
+internal suspend fun sourceDocuments(assistant: Assistant, conversationId: Uuid, archive: ConversationRepository): Map<String, UIMessagePart.Document> {
+    val chat = requireNotNull(archive.getConversationById(conversationId))
+    check(chat.assistantId == assistant.id)
+    return buildMap {
+        for (raw in chat.currentMessages) {
+            if (raw.role != MessageRole.USER || raw.isHiddenFromTimeline || raw.isPermanentlyDeleted) continue
+            raw.forOrdinaryChat().parts.forEachIndexed { i, part ->
+                if (part is UIMessagePart.Document) put("${raw.id}/$i", part)
+            }
+        }
+    }
+}
+
+internal fun sourceDocumentFile(doc: UIMessagePart.Document, uploads: File): File {
+    val uri = Uri.parse(doc.url)
+    require(uri.scheme == "file")
+    val file = File(requireNotNull(uri.path)).canonicalFile
+    require(file.parentFile == uploads.canonicalFile && file.isFile) { "附件已移动或不可读取" }
+    return file
 }

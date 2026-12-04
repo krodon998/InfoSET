@@ -91,6 +91,67 @@ internal class AtomMergeService(
         }
     }
 
+    suspend fun exportSelection(memoryId: String, ids: List<String>): List<AtomRevision> = database.withTransaction {
+        require(ids.size in 1..500 && ids.distinct() == ids)
+        ids.map { id ->
+            atoms.revision(memoryId, id).also { require(it.atom.state != MemoryAtomState.TOMBSTONED) }
+        }
+    }
+
+    suspend fun importSelection(
+        memoryId: String, rows: List<AtomRevision>, validateSource: suspend (String, String) -> Unit,
+    ): Pair<String?, Int> = database.withTransaction {
+        val ids = rows.map { it.atom.id }
+        require(ids.size in 1..500 && ids.distinct() == ids)
+        val new = rows.filter { row ->
+            val atom = row.atom
+            require(atom.memoryId == memoryId && atom.state != MemoryAtomState.TOMBSTONED && atom.statement.isNotBlank())
+            require(atom.id.isNotBlank() && atom.activation in 0.0..1.0 && atom.importance?.let { it in 0.0..1.0 } != false)
+            val existing = database.memoryAtomDao().getAtom(atom.id)
+            if (existing == null) {
+                require(!atom.id.startsWith("md_") && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
+                    "Import the Markdown file to recreate its projected atoms"
+                }
+                true
+            } else {
+                require(existing.memoryId == memoryId && atoms.revision(memoryId, atom.id) == row) {
+                    "Atom identity exists with a different revision"
+                }
+                false
+            }
+        }
+        if (new.isEmpty()) return@withTransaction null to 0
+        val newIds = new.map { it.atom.id }.toSet()
+        for (row in new) {
+            val atom = row.atom
+            require((atom.sourceKind == null) == (atom.sourceRef == null))
+            if (atom.sourceKind != null) require((atom.sourceKind to requireNotNull(atom.sourceRef)) in row.sources)
+            for ((kind, ref) in row.sources) validateSource(kind, ref)
+            require(atom.id !in atom.relations && atom.relations.distinct() == atom.relations)
+            atoms.validateRelations(memoryId, atom.id, atom.relations.filterNot { it in newIds })
+        }
+        val op = recordChange(memoryId, new.first().atom.id, "memory_atom_import", newIds.toList(), emptyMap()) {
+            new.forEach { atoms.insertRevision(it) }
+            newIds
+        }
+        op to new.size
+    }
+
+    suspend fun editSelection(
+        memoryId: String, ids: List<String>, edit: suspend (String) -> Unit,
+    ): String = database.withTransaction {
+        require(ids.size in 1..500 && ids.distinct() == ids)
+        val before = capture(memoryId, ids)
+        require(before.values.none {
+            it.revision.atom.state == MemoryAtomState.TOMBSTONED ||
+                it.revision.atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE
+        })
+        recordChange(memoryId, ids.first(), "memory_atom_batch", ids, before) {
+            ids.forEach { edit(it) }
+            ids
+        }
+    }
+
     private suspend fun recordChange(
         memoryId: String, target: String, action: String, related: List<String>, before: Map<String, MergeAtomState>,
         apply: suspend () -> Collection<String>,
@@ -118,9 +179,9 @@ internal class AtomMergeService(
 
     suspend fun undo(memoryId: String, reference: String, expectedAction: String): String = database.withTransaction {
         val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
-        require(expectedAction == "memory_atom_merge" || expectedAction == "memory_atom_split")
+        require(expectedAction in setOf("memory_atom_merge", "memory_atom_split", "memory_atom_batch", "memory_atom_import"))
         require(receipt.action == expectedAction && receipt.result == "SUCCEEDED")
-        val undoAction = if (expectedAction == "memory_atom_merge") "memory_atom_undo_merge" else "memory_atom_undo_split"
+        val undoAction = expectedAction.replace("memory_atom_", "memory_atom_undo_")
         audit.restoredAtomChange(memoryId, DADDY_ACTOR_ID, reference, undoAction)?.let { return@withTransaction it }
         val snapshot = snapshots.read(UUID.fromString(reference))
         check(snapshot.after.isNotEmpty() && snapshot.after.keys.containsAll(snapshot.before.keys))

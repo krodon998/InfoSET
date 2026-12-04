@@ -88,6 +88,13 @@ class AtomicMemoryRepository(
         return restored
     }
 
+    internal suspend fun insertRevision(revision: AtomRevision) {
+        val atom = revision.atom
+        require(dao.getAtom(atom.id) == null)
+        upsert(atom)
+        for ((kind, ref) in revision.sources) upsertSourceEdge(atom.memoryId, atom.id, kind, ref, atom.createdAt)
+    }
+
     private suspend fun sourceEdgesOf(atomId: String): List<Pair<String, String>> =
         objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
             .mapNotNull(::decodeSourceEdge)

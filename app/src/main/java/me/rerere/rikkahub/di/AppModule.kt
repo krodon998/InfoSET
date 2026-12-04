@@ -115,6 +115,7 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            filesManager = get(),
             sourceHttpClient = get(),
             backupManager = get(),
             database = get(),

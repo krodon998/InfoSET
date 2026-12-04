@@ -873,6 +873,35 @@ class MessageFtsManagerTest {
         assertEquals("fictional fixture", reverted.getValue("statement").jsonPrimitive.content)
         assertEquals(reverted.getValue("operationId"), call("memory_atom_revision", restoreArgs).getValue("operationId"))
         assertEquals(source, call("memory_atom_read", lookup).getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content)
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        val service = me.rerere.rikkahub.data.repository.AtomMergeService(database, atoms, File(directory, "bulk-test"))
+        val batch = me.rerere.rikkahub.data.ai.tools.atomBatchTool(library, source, atoms, service, DaddyHomeRepository(database.daddyHomeDao()))
+        val another = atoms.create(library, "second test atom", sourceKind = "CHAT", sourceRef = source)
+        val before = service.exportSelection(library, listOf(atomId.jsonPrimitive.content, another.id))
+        fun patches(stale: Boolean) = buildJsonObject {
+            put("patches", buildJsonArray {
+                before.forEachIndexed { index, row -> add(buildJsonObject {
+                    put("atom_id", row.atom.id)
+                    put("expected_updated_at", if (stale && index == 1) -1L else row.atom.updatedAt)
+                    put("pinned", true)
+                }) }
+            })
+        }
+        assertTrue(runCatching { batch.execute(patches(true)) }.isFailure)
+        assertEquals(before, service.exportSelection(library, before.map { it.atom.id }))
+        val changed = Json.parseToJsonElement((batch.execute(patches(false)).single() as UIMessagePart.Text).text).jsonObject
+        assertTrue(service.exportSelection(library, before.map { it.atom.id }).all { it.atom.pinned })
+        batch.execute(buildJsonObject { put("undoOperationId", changed.getValue("operationId")) })
+        assertFalse(service.exportSelection(library, before.map { it.atom.id }).any { it.atom.pinned })
+        val copied = before.map { it.copy(atom = it.atom.copy(id = Uuid.random().toString())) }
+        val (imported, count) = service.importSelection(library, copied) { kind, ref ->
+            assertEquals("CHAT", kind); assertEquals(source, ref)
+        }
+        assertEquals(2, count)
+        assertEquals(copied, service.exportSelection(library, copied.map { it.atom.id }))
+        assertEquals(0, service.importSelection(library, copied) { _, _ -> error("duplicate source read") }.second)
+        service.undo(library, requireNotNull(imported), "memory_atom_import")
+        assertTrue(copied.all { atoms.getAtom(library, it.atom.id)?.state?.name == "TOMBSTONED" })
         call("memory_atom_write", buildJsonObject { put("action", "delete"); put("atom_id", atomId) })
         assertTrue(runCatching { call("memory_atom_revision", receiptArgs) }.isFailure)
         assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
