@@ -32,6 +32,7 @@ private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_list_files" to false,
     "workspace_search_files" to false,
+    "workspace_inventory" to false,
     "workspace_read_file" to false,
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
@@ -73,6 +74,9 @@ suspend fun createWorkspaceTools(
     return buildList {
         add(createListFilesTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         add(createSearchFilesTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+        snapshotDirectory?.let {
+            add(workspaceInventoryTool(workspaceId, layout, workspaceRepository, File(it, "inventory")))
+        }
         add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         if (workspace.capabilities().fileWriteTools) {
             add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
