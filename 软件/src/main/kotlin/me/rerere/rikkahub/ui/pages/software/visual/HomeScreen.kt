@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +82,7 @@ fun InfosetHomeScreen(
     life: @Composable () -> Unit = {},
 ) {
     val cardSource = if (momentsOnly) ObjectSource.MOMENT else ObjectSource.TIMELINE
+    BackHandler(enabled = composer.composing) { composer.onClose() }
     val p = Infoset.palette
     val t = Infoset.type
     Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
