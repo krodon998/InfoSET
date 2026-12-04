@@ -247,8 +247,9 @@ internal fun projectContextTool(
                 val ref = UUID.fromString(args.getValue("receipt").jsonPrimitive.content)
                 val change = batches.read(ref)
                 require(change.actor == actor) { "Project batch belongs to another assistant" }
-                val current = change.entries.associateWith { entry ->
-                    owned(entry.conversation).config?.projectContext
+                val current = linkedMapOf<ProjectBatchEntry, ProjectContext?>()
+                for (entry in change.entries) {
+                    current[entry] = owned(entry.conversation).config?.projectContext
                 }
                 current.forEach { (entry, state) ->
                     check(state == entry.after || state == entry.before) {
