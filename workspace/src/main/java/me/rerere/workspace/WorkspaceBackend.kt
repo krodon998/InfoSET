@@ -41,6 +41,14 @@ interface WorkspaceBackend {
 
     fun deleteFile(area: WorkspaceStorageArea, path: String, recursive: Boolean): Boolean
 
+    /** Move or rename a file/directory inside one storage area. */
+    fun moveFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+    ): WorkspaceFileEntry
+
     fun absoluteFileSize(path: String): Long
 
     fun exportAbsoluteFile(path: String, outputStream: OutputStream)
