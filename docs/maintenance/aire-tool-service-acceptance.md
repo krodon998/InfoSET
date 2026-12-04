@@ -84,7 +84,7 @@ Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset
 
 现有 WindowPromptFixture 合成 Provider 链已扩为：Context Workbench read → Model Routing read → Project Context read → Task Runtime Profile read → 窗口搜索 → 分页原文读取 → 消息检查 → 时间线隐藏，用真实 Tool.execute 路径覆盖叙说工具注册与执行，不只检查函数名。
 
-## 2026-12-04 附件核对
+Project 批量维护现已支持跨同一助手的多个历史窗口：`project_context(batch)` 在写入前保存整批 before/after 快照，逐窗通过 `ChatService.replaceProjectContext` 写入；失败时回滚已应用窗口，`batch_rollback` 接受同一 receipt 并对后续变更做冲突检查。现有合成 Provider 旅程会真实执行 batch patch 与 batch rollback。\n\n## 2026-12-04 附件核对
 
 表中写明当前入口能操作的对象。「快照」指通过 domain_snapshot 生成、校验及恢复一份单应用数据快照。「待验」表示尚无对应场景的完整验收记录。单应用快照中的多条记录不能作为逐条可编辑的交换格式。
 
@@ -100,7 +100,7 @@ Shared State 新增按 actor + 精确 id 删除历史行，叙说通过 `infoset
 | Context Slot | 插槽配置、已记录请求的选择与丢弃原因 | 新建、预设 | 开关、顺序、范围、激活、预算 | 自定义插槽 | 配置版本 | 切换预设、选择多条自定义插槽 | 选中插槽配置 | 选中插槽配置 | 配置历史 | infoset_context_workbench、configuration_transfer | 上下文设置 |
 | Runtime Profile | 本任务配置、候选池、尝试记录 | 任务覆盖 | 上下文、输出、召回、工具预算、模型、推理及按配置单价估算的任务费用上限 | 恢复继承 | 按任务回看 | 单任务 | 任务配置 JSON 附件 | 任务配置 JSON 附件 | 恢复原配置 | task_runtime_profile、configuration_transfer | 叙说；默认值在设置 |
 | Model Routing | 候选模型、能力与优先级 | 建池 | 修改主模型和回退顺序 | 恢复继承 | 配置修订 | 整池排序 | 按任务类型导入候选池 | 导出候选池 | 按回执恢复 | model_routing、memory_stage_models | 模型路由设置 |
-| Project | 本窗口项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除本窗口映射 | 修订快照 | 多项目维护待验 | 按窗口导入映射 | 按窗口导出映射 | 按回执恢复 | project_context | 叙说 |
+| Project | 当前或指定同助手窗口的项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除指定窗口映射 | 单窗与批量修订快照 | batch 可跨多个同助手窗口 patch / clear / import | 按窗口或批量导入映射 | 按窗口导出映射 | 单窗回执与整批回执恢复 | project_context | 叙说 |
 | Workspace Files | 结构化浏览、读取；Shell 搜索 | 写文件 | 编辑、结构化移动／改名、Shell 整理 | 结构化删除；Shell 操作 | 文件历史依赖工作区版本管理 | Shell 操作；整批快照待验 | Markdown、动态和信件 JSON | 工作区绑定快照；外部文件正文单独管理 | 跨文件回滚待验 | workspace_list_files、workspace_read_file、workspace_write_file、workspace_edit_file、workspace_move_file、workspace_delete_file、workspace_shell、workspace_historical_import | 工作区 |
 | GitHub | 绑定、目录、固定提交、blob 与候选内容 | 按授权提交文本文件 | 按固定提交改写、移动、按 blob 查重 | 单一提交删除选定文件 | 固定 revision | 按集合导入 | 聊天索引、单文件、历史动态和信件 | 仓库映射待验 | 导入回执；分支版本一致时按回执创建还原提交 | github_project_files、memory_import_github_archive、historical_import_github | GitHub 绑定、叙说 |
 | Shared State | 当前与历史心情、此刻 | 写状态 | 更新、延长和结束 | 按 actor + id 删除自己的历史行 | 可查原始起止时间 | 单项 | 此刻快照 | 此刻快照 | 此刻快照 | infoset_shared_state | 此刻、共享状态 |
