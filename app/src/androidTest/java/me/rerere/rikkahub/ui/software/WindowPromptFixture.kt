@@ -24,6 +24,7 @@ internal class WindowPromptFixture : Closeable {
     @Volatile private var targetMessageId: String? = null
     @Volatile private var projectBatchReceipt: String? = null
     @Volatile private var activityPolicyReceipt: String? = null
+    @Volatile private var safeSettingsReceipt: String? = null
     @Volatile private var phase = 0
 
     private val worker = thread(isDaemon = true, name = "window-prompt-fixture") {
@@ -77,6 +78,7 @@ internal class WindowPromptFixture : Closeable {
                     "project_context",
                     "task_runtime_profile",
                     "activity_journal",
+                    "infoset_settings",
                     "window_timeline_visibility",
                     "conversation_search",
                     "conversation_read",
@@ -135,17 +137,40 @@ internal class WindowPromptFixture : Closeable {
             phase == 6 -> {
                 check(requireNotNull(result)["action"] == JsonPrimitive("rollback_policy"))
                 phase = 7
+                "infoset_settings" to buildJsonObject {
+                    put("action", "update")
+                    put("patch", buildJsonObject {
+                        put("assistant.enableTimeReminder", true)
+                        put("assistant.timeReminderIntervalMinutes", 37)
+                    })
+                }
+            }
+            phase == 7 -> {
+                val updated = requireNotNull(result)
+                safeSettingsReceipt = updated.getValue("receipt").jsonPrimitive.content
+                val values = updated.getValue("document").jsonObject.getValue("values").jsonObject
+                check(values["assistant.enableTimeReminder"] == JsonPrimitive(true))
+                check(values["assistant.timeReminderIntervalMinutes"] == JsonPrimitive(37))
+                phase = 8
+                "infoset_settings" to buildJsonObject {
+                    put("action", "rollback")
+                    put("receipt", requireNotNull(safeSettingsReceipt))
+                }
+            }
+            phase == 8 -> {
+                check(requireNotNull(result)["receipt"] == JsonPrimitive(requireNotNull(safeSettingsReceipt)))
+                phase = 9
                 "window_timeline_visibility" to buildJsonObject {
                     put("action", "search")
                     put("query", "fixtureworklog")
                 }
             }
-            phase == 7 -> {
+            phase == 9 -> {
                 val candidates = requireNotNull(result).getValue("windows").jsonArray.map { it.jsonObject }
                 val match = candidates.single { it["title"] == JsonPrimitive("另一个测试窗口") }
                 val id = match.getValue("id").jsonPrimitive.content
                 targetWindowId = id
-                phase = 8
+                phase = 10
                 "project_context" to buildJsonObject {
                     put("action", "batch")
                     put("changes", buildJsonArray {
@@ -158,42 +183,42 @@ internal class WindowPromptFixture : Closeable {
                     })
                 }
             }
-            phase == 8 -> {
+            phase == 10 -> {
                 check(requireNotNull(result)["changed"] == JsonPrimitive(1))
                 projectBatchReceipt = result.getValue("receipt").jsonPrimitive.content
-                phase = 9
+                phase = 11
                 "project_context" to buildJsonObject {
                     put("action", "batch_rollback")
                     put("receipt", requireNotNull(projectBatchReceipt))
                 }
             }
-            phase == 9 -> {
+            phase == 11 -> {
                 check(requireNotNull(result)["restored"] == JsonPrimitive(1))
-                phase = 10
+                phase = 12
                 "conversation_read" to buildJsonObject {
                     put("conversation_id", requireNotNull(targetWindowId))
                     put("offset", 0)
                     put("limit", 20)
                 }
             }
-            phase == 10 -> {
+            phase == 12 -> {
                 val message = requireNotNull(result).getValue("messages").jsonArray
                     .map { it.jsonObject }
                     .single { "fixtureworklog" in it.toString() }
                 val id = message.getValue("message_id").jsonPrimitive.content
                 targetMessageId = id
-                phase = 11
+                phase = 13
                 "conversation_message_manage" to buildJsonObject {
                     put("action", "inspect")
                     put("conversation_id", requireNotNull(targetWindowId))
                     put("message_id", id)
                 }
             }
-            phase == 11 -> {
+            phase == 13 -> {
                 val inspected = requireNotNull(result).getValue("messages").jsonArray.single().jsonObject
                 check(inspected["message_id"] == JsonPrimitive(requireNotNull(targetMessageId)))
                 check("fixtureworklog" in inspected.toString())
-                phase = 12
+                phase = 14
                 "window_timeline_visibility" to buildJsonObject {
                     put("action", "hide")
                     put("windowIds", JsonArray(listOf(JsonPrimitive(requireNotNull(targetWindowId)))))
@@ -201,7 +226,7 @@ internal class WindowPromptFixture : Closeable {
             }
             else -> {
                 check(requireNotNull(result)["changed"] == JsonPrimitive(1) && result["timelineHidden"] == JsonPrimitive(true))
-                phase = 13
+                phase = 15
                 null
             }
         }
