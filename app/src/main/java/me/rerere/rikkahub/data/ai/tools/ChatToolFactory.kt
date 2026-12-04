@@ -251,9 +251,9 @@ class ChatToolFactory(
                 addAll(createSearchTools(settings))
             }
             addAll(enabledLocalTools)
-            if (assistant.enableRecentChatsReference) {
-                addAll(createConversationTools(conversationRepository, assistant.id))
-            }
+            // Historical chat access is an operational capability of narration tools.
+            // enableRecentChatsReference only controls passive prompt/reference behavior; it must not remove Aire's hands.
+            addAll(createConversationTools(conversationRepository, assistant.id))
             addAll(workspaceTools)
             if (assistant.enabledSkills.isNotEmpty()) {
                 addAll(
