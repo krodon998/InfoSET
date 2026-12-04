@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.InputSchema
@@ -8,17 +11,30 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.data.repository.*
+import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 
-internal fun activityJournalTool(actor: Uuid, store: SettingsStore, home: DaddyHomeRepository) = Tool(
+@Serializable
+internal data class ActivityPolicyChange(
+    val actor: String,
+    val before: AutonomousActivityPolicy,
+    val after: AutonomousActivityPolicy,
+)
+
+internal fun activityJournalTool(
+    actor: Uuid,
+    store: SettingsStore,
+    home: DaddyHomeRepository,
+    revisionDirectory: File? = null,
+) = Tool(
     name = "activity_journal",
-    description = "查看活动账本，记录已完成的活动，查询或调整自己已有的自主活动设置。List returns dates, titles and outcomes in the requested epoch-ms range. Record a real completed activity. Policy is scoped to the current assistant.",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("update_policy", "delete") },
+    description = "查看活动账本，记录已完成的活动，查询或调整自己已有的自主活动设置。Policy changes are scoped to the current assistant. update_policy returns a rollback receipt in the controlled runtime; rollback_policy restores it only when the current policy still matches that change's after-state.",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("update_policy", "rollback_policy", "delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
-        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("list","record","delete","policy","update_policy").map(::JsonPrimitive))) })
+        put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("list","record","delete","policy","update_policy","rollback_policy").map(::JsonPrimitive))) })
         for (key in listOf("from","until","heartbeatIntervalMinutes","activeStartMinutes","activeEndMinutes","maxActivitiesPerDay"))
             put(key, buildJsonObject { put("type","integer") })
         for (key in listOf("enabled", "paused")) put(key, buildJsonObject { put("type","boolean") })
-        for (key in listOf("id", "title", "summary")) put(key, buildJsonObject { put("type","string") })
+        for (key in listOf("id", "title", "summary", "receipt")) put(key, buildJsonObject { put("type","string") })
         put("category", buildJsonObject { put("type","string"); put("enum", JsonArray(ActivityCategory.entries.map { JsonPrimitive(it.name) })) })
         put("allowedKinds", buildJsonObject { put("type","array"); put("items", buildJsonObject {
             put("type","string"); put("enum", JsonArray(AutonomousActivityKind.entries.map { JsonPrimitive(it.name) }))
@@ -29,26 +45,83 @@ internal fun activityJournalTool(actor: Uuid, store: SettingsStore, home: DaddyH
         val action = args.getValue("action").jsonPrimitive.content
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         val result = when (action) {
-            "policy", "update_policy" -> {
-                if (action == "update_policy") {
-                    home.requireCapability(DaddyCapability.SETTINGS_WRITE)
-                    home.requireCapability(DaddyCapability.BACKGROUND_WAKE)
-                    fun bounded(key: String, fallback: Int, range: IntRange): Int =
-                        (args[key]?.jsonPrimitive?.int ?: fallback).also { require(it in range) { "Invalid $key" } }
-                    store.update { current -> current.updateActivityPolicy(actor) { policy ->
-                        policy.copy(
-                            enabled = args["enabled"]?.jsonPrimitive?.boolean ?: policy.enabled,
-                            paused = args["paused"]?.jsonPrimitive?.boolean ?: policy.paused,
-                            heartbeatIntervalMinutes = bounded("heartbeatIntervalMinutes", policy.heartbeatIntervalMinutes, 30..720),
-                            activeStartMinutes = bounded("activeStartMinutes", policy.activeStartMinutes, 0..1439),
-                            activeEndMinutes = bounded("activeEndMinutes", policy.activeEndMinutes, 0..1439),
-                            maxActivitiesPerDay = bounded("maxActivitiesPerDay", policy.maxActivitiesPerDay, 1..12),
-                            allowedKinds = args["allowedKinds"]?.jsonArray?.map { AutonomousActivityKind.valueOf(it.jsonPrimitive.content) }?.toSet() ?: policy.allowedKinds,
+            "policy", "update_policy", "rollback_policy" -> {
+                var receipt: String? = null
+                when (action) {
+                    "update_policy" -> {
+                        home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+                        home.requireCapability(DaddyCapability.BACKGROUND_WAKE)
+                        fun bounded(key: String, fallback: Int, range: IntRange): Int =
+                            (args[key]?.jsonPrimitive?.int ?: fallback).also { require(it in range) { "Invalid $key" } }
+
+                        store.update { current ->
+                            val before = current.activityPolicyFor(actor)
+                            val after = before.copy(
+                                enabled = args["enabled"]?.jsonPrimitive?.boolean ?: before.enabled,
+                                paused = args["paused"]?.jsonPrimitive?.boolean ?: before.paused,
+                                heartbeatIntervalMinutes = bounded("heartbeatIntervalMinutes", before.heartbeatIntervalMinutes, 30..720),
+                                activeStartMinutes = bounded("activeStartMinutes", before.activeStartMinutes, 0..1439),
+                                activeEndMinutes = bounded("activeEndMinutes", before.activeEndMinutes, 0..1439),
+                                maxActivitiesPerDay = bounded("maxActivitiesPerDay", before.maxActivitiesPerDay, 1..12),
+                                allowedKinds = args["allowedKinds"]?.jsonArray
+                                    ?.map { AutonomousActivityKind.valueOf(it.jsonPrimitive.content) }?.toSet()
+                                    ?: before.allowedKinds,
+                            )
+                            if (after == before) return@update current
+                            revisionDirectory?.let { directory ->
+                                val id = UUID.randomUUID()
+                                EncryptedSnapshotStore(directory, ActivityPolicyChange.serializer()).write(
+                                    id,
+                                    ActivityPolicyChange(actor.toString(), before, after),
+                                )
+                                receipt = id.toString()
+                            }
+                            current.updateActivityPolicy(actor) { after }
+                        }
+                        home.recordAudit(
+                            "UPDATE_ACTIVITY_POLICY",
+                            DaddyCapability.SETTINGS_WRITE,
+                            actor.toString(),
+                            targetRef = receipt,
+                            result = "SUCCEEDED",
+                            executionSource = "CHAT_TOOL",
                         )
-                    } }
-                    home.recordAudit("UPDATE_ACTIVITY_POLICY", DaddyCapability.SETTINGS_WRITE, actor.toString(), result = "SUCCEEDED", executionSource = "CHAT_TOOL")
+                    }
+
+                    "rollback_policy" -> {
+                        home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+                        home.requireCapability(DaddyCapability.BACKGROUND_WAKE)
+                        val directory = requireNotNull(revisionDirectory) { "Policy revision storage is unavailable" }
+                        val id = UUID.fromString(args.getValue("receipt").jsonPrimitive.content)
+                        val snapshots = EncryptedSnapshotStore(directory, ActivityPolicyChange.serializer())
+                        val change = snapshots.read(id)
+                        require(change.actor == actor.toString()) { "Policy receipt belongs to another assistant" }
+                        store.update { current ->
+                            check(current.activityPolicyFor(actor) == change.after) {
+                                "Activity policy changed after this receipt"
+                            }
+                            current.updateActivityPolicy(actor) { change.before }
+                        }
+                        home.recordAudit(
+                            "ROLLBACK_ACTIVITY_POLICY",
+                            DaddyCapability.SETTINGS_WRITE,
+                            actor.toString(),
+                            targetRef = id.toString(),
+                            result = "SUCCEEDED",
+                            executionSource = "CHAT_TOOL",
+                        )
+                        receipt = id.toString()
+                    }
                 }
-                Json.encodeToJsonElement(AutonomousActivityPolicy.serializer(), store.awaitLoaded().activityPolicyFor(actor))
+
+                buildJsonObject {
+                    put("policy", Json.encodeToJsonElement(
+                        AutonomousActivityPolicy.serializer(),
+                        store.awaitLoaded().activityPolicyFor(actor),
+                    ))
+                    receipt?.let { put("receipt", it) }
+                    put("action", action)
+                }
             }
             "record" -> {
                 val title = args.getValue("title").jsonPrimitive.content.trim()
