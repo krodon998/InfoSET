@@ -42,7 +42,7 @@ internal data class ArchiveMessagePatch(
         require(!(clearParent && parentId != null)) { "Use clearParent or parentId, not both" }
         require(parentId == null || parentId != origin.sourceNodeId) { "A source node cannot parent itself" }
         childIds?.let { ids ->
-            require(ids.distinct() == ids && ids.all(String::isNotBlank)) { "Child ids must be distinct and non-blank" }
+            require(ids.distinct() == ids && ids.all { it.isNotBlank() }) { "Child ids must be distinct and non-blank" }
             require(origin.sourceNodeId !in ids) { "A source node cannot contain itself as a child" }
         }
         branchIds?.let { ids ->
