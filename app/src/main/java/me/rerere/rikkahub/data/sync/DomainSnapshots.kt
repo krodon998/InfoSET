@@ -26,10 +26,10 @@ internal data class DomainSnapshot(
 internal data class DomainSnapshotComparison(
     val snapshotId: String,
     val appId: String,
-    val snapshotBytes: Long,
-    val snapshotSha256: String,
-    val currentBytes: Long,
-    val currentSha256: String,
+    val snapshotContentBytes: Long,
+    val snapshotContentSha256: String,
+    val currentContentBytes: Long,
+    val currentContentSha256: String,
     val changed: Boolean,
 )
 
@@ -138,21 +138,19 @@ internal class DomainSnapshots(private val directory: File, private val manager:
     suspend fun compareCurrent(actor: Uuid, id: String): DomainSnapshotComparison =
         withContext(Dispatchers.IO) {
             val target = inspect(actor, id)
-            val archive = manager.createBackup(selection(target.appId))
-            try {
-                val currentHash = digest(archive)
-                DomainSnapshotComparison(
-                    snapshotId = target.id,
-                    appId = target.appId,
-                    snapshotBytes = target.bytes,
-                    snapshotSha256 = target.sha256,
-                    currentBytes = archive.length(),
-                    currentSha256 = currentHash,
-                    changed = currentHash != target.sha256 || archive.length() != target.bytes,
-                )
-            } finally {
-                archive.delete()
-            }
+            val archive = File(File(root(actor), target.id), "backup")
+            val saved = manager.fingerprintSingleAppArchive(archive)
+            val current = manager.fingerprintCurrentApp(target.appId)
+            check(saved.appId == target.appId && current.appId == target.appId)
+            DomainSnapshotComparison(
+                snapshotId = target.id,
+                appId = target.appId,
+                snapshotContentBytes = saved.bytes,
+                snapshotContentSha256 = saved.sha256,
+                currentContentBytes = current.bytes,
+                currentContentSha256 = current.sha256,
+                changed = saved.sha256 != current.sha256 || saved.bytes != current.bytes,
+            )
         }
 
     suspend fun stageRestore(actor: Uuid, id: String): DomainSnapshot = restoreLock.withLock {
