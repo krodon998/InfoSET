@@ -258,6 +258,11 @@ class ChatToolFactory(
                 },
                 androidContext = context,
             ))
+            add(vaultRecallRefTool(
+                daddyHome,
+                vaultBrain,
+                androidContext = context,
+            ))
             add(vaultSourcesTool(daddyHome, vaultBrain, me.rerere.rikkahub.data.vault.VaultSourceRelations(
                 File(context.noBackupFilesDir, "vault-source-links")), userRequest = {
                 conversationRepository.getConversationById(conversationId)?.takeIf { it.assistantId == assistant.id }
