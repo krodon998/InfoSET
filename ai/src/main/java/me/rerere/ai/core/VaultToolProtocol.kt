@@ -58,7 +58,7 @@ private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
         }
         "infoset_vault_read", "infoset_vault_delete" -> obj.takeIf { it.isEmpty() }
         "infoset_vault_append" -> obj.controls("kind", setOf("journal", "handoff", "intent"), "use_authorized_record")
-        "infoset_vault_organize" -> obj.controls("change", setOf("title", "category", "both", "clear_title"), "use_authorized_body")
+        "infoset_vault_organize" -> obj.controls("change", setOf("title", "category", "both", "clear_title", "rollback"), "use_authorized_body")
         else -> null
     }
 }
