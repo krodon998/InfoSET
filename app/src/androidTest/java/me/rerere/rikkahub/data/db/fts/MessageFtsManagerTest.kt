@@ -478,8 +478,18 @@ class MessageFtsManagerTest {
         assertTrue(runCatching { manuallyHidden.withoutUnchangedArchiveBatch("first", baseline) }.isFailure)
         val snapshots = ArchiveSnapshotStore(File(directory, "snapshots"))
         val target = requireNotNull(archive.currentMessages.last().archiveOrigin).sourceMessageId
-        val patch = ArchiveMessagePatch(target, content = "patchedquartz", source = "corrected",
-            sequence = -1L, timePrecision = "UNKNOWN", metadata = buildJsonObject { put("project", "fixture") })
+        val patch = ArchiveMessagePatch(
+            target,
+            content = "patchedquartz",
+            source = "corrected",
+            sequence = -1L,
+            timePrecision = "UNKNOWN",
+            parentId = "source-parent-fixed",
+            childIds = listOf("source-child-fixed"),
+            branchIds = listOf("branch-fixed"),
+            selectedBranch = true,
+            metadata = buildJsonObject { put("project", "fixture") },
+        )
         assertTrue(runCatching {
             repository.changeArchivePatch(owner, first.id, "first", listOf(patch, patch.copy(sourceMessageId = "absent")), snapshots)
         }.isFailure)
@@ -489,6 +499,10 @@ class MessageFtsManagerTest {
         assertEquals(target, patched.currentMessages.first().archiveOrigin?.sourceMessageId)
         assertEquals("corrected", patched.currentMessages.first().archiveOrigin?.source)
         assertEquals(null, patched.currentMessages.first().archiveOrigin?.sourceTimeEpochMillis)
+        assertEquals("source-parent-fixed", patched.currentMessages.first().archiveOrigin?.sourceParentNodeId)
+        assertEquals(listOf("source-child-fixed"), patched.currentMessages.first().archiveOrigin?.sourceChildNodeIds)
+        assertEquals(listOf("branch-fixed"), patched.currentMessages.first().archiveOrigin?.sourceBranchIds)
+        assertEquals(true, patched.currentMessages.first().archiveOrigin?.selectedBranch)
         assertTrue(repository.searchMessages("patchedquartz").isNotEmpty())
         database.close()
         open()
