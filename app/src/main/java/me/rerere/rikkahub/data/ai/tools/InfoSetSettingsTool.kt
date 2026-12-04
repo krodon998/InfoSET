@@ -235,12 +235,19 @@ internal fun infosetSettingsTool(
                 systemPrompt = string("assistant.systemPrompt", current.systemPrompt),
                 messageTemplate = string("assistant.messageTemplate", current.messageTemplate),
                 useAssistantAvatar = bool("assistant.useAssistantAvatar", current.useAssistantAvatar),
-                temperature = patch["assistant.temperature"]?.let { nullableFloat(it, "assistant.temperature") } ?: current.temperature,
-                topP = patch["assistant.topP"]?.let { nullableFloat(it, "assistant.topP") } ?: current.topP,
+                temperature = if ("assistant.temperature" in patch) {
+                    nullableFloat(patch.getValue("assistant.temperature"), "assistant.temperature")
+                } else current.temperature,
+                topP = if ("assistant.topP" in patch) {
+                    nullableFloat(patch.getValue("assistant.topP"), "assistant.topP")
+                } else current.topP,
                 contextMessageLimit = int("assistant.contextMessageLimit", current.contextMessageLimit),
-                contextTokenBudgetOverride = patch["assistant.contextTokenBudgetOverride"]?.let {
-                    nullableInt(it, "assistant.contextTokenBudgetOverride")
-                } ?: current.contextTokenBudgetOverride,
+                contextTokenBudgetOverride = if ("assistant.contextTokenBudgetOverride" in patch) {
+                    nullableInt(
+                        patch.getValue("assistant.contextTokenBudgetOverride"),
+                        "assistant.contextTokenBudgetOverride",
+                    )
+                } else current.contextTokenBudgetOverride,
                 contextRecallTokenBudget = int("assistant.contextRecallTokenBudget", current.contextRecallTokenBudget),
                 contextMinimumRecentTurns = int("assistant.contextMinimumRecentTurns", current.contextMinimumRecentTurns),
                 streamOutput = bool("assistant.streamOutput", current.streamOutput),
@@ -250,7 +257,9 @@ internal fun infosetSettingsTool(
                 enableRecentChatsReference = bool("assistant.enableRecentChatsReference", current.enableRecentChatsReference),
                 reasoningLevel = patch["assistant.reasoningLevel"]?.jsonPrimitive?.contentOrNull
                     ?.let(ReasoningLevel::valueOf) ?: current.reasoningLevel,
-                maxTokens = patch["assistant.maxTokens"]?.let { nullableInt(it, "assistant.maxTokens") } ?: current.maxTokens,
+                maxTokens = if ("assistant.maxTokens" in patch) {
+                    nullableInt(patch.getValue("assistant.maxTokens"), "assistant.maxTokens")
+                } else current.maxTokens,
                 enableWebSearch = bool("assistant.enableWebSearch", current.enableWebSearch),
                 useGradientBackground = bool("assistant.useGradientBackground", current.useGradientBackground),
                 backgroundOpacity = patch["assistant.backgroundOpacity"]?.jsonPrimitive?.floatOrNull ?: current.backgroundOpacity,
