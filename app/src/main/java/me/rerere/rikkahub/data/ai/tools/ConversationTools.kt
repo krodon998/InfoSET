@@ -71,6 +71,7 @@ fun createConversationTools(
         }
     ),
     conversationSearchTool { query -> conversationRepo.searchMessages(query, MessageSearchSort.RELEVANCE) },
+    conversationReadTool(conversationRepo, setOf(assistantId)),
 )
 
 private fun conversationSearchTool(search: suspend (query: String) -> List<MessageSearchResult>) = Tool(
@@ -133,7 +134,13 @@ fun createMemoryConversationTools(
     assistantIds: Set<Uuid>,
 ): List<Tool> = listOf(
     conversationSearchTool { query -> conversationRepo.searchMessagesOfAssistants(query, assistantIds) },
-    Tool(
+    conversationReadTool(conversationRepo, assistantIds),
+)
+
+private fun conversationReadTool(
+    conversationRepo: ConversationRepository,
+    assistantIds: Set<Uuid>,
+) = Tool(
         name = "conversation_read",
         description = """
             Read the messages of one conversation in full, by position.
@@ -189,8 +196,7 @@ fun createMemoryConversationTools(
             }
             listOf(UIMessagePart.Text(payload.toString()))
         }
-    ),
-)
+    )
 
 /** 当前分支上用户和助手的消息，位置编号以这个列表为准 */
 internal fun Conversation.dialogueMessages(): List<UIMessage> =
