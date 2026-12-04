@@ -284,6 +284,14 @@ internal fun buildMailboxQueryTool(
         val limit = args["limit"]?.jsonPrimitive?.int ?: 30
         require(limit in 1..100 && box in setOf("sent", "inbox", "ready", "opened"))
         val rows = dao.queryActorMailbox(actor, box, System.currentTimeMillis(), args["after"]?.jsonPrimitive?.content.orEmpty(), limit + 1)
+        home?.recordAudit(
+            action = "MAILBOX_QUERY",
+            capability = DaddyCapability.TOOL_EXECUTE,
+            sourceRef = actor,
+            result = "SUCCEEDED",
+            detail = "box=$box count=${rows.take(limit).size}",
+            executionSource = "CHAT_TOOL",
+        )
         listOf(UIMessagePart.Text(buildJsonObject {
             put("letters", buildJsonArray { for (row in rows.take(limit)) add(buildJsonObject {
                 put("id", row.id)
