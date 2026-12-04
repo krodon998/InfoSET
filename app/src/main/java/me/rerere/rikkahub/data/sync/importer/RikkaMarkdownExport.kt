@@ -8,11 +8,153 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import me.rerere.ai.ui.UIMessagePart
 
 internal data class RikkaMarkdownExport(val title: String, val window: String, val rows: List<ArchiveInputMessage>)
 
 internal fun archiveSha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(Locale.ROOT, it) }
+
+private val rikkaToolHeader = Regex("""^\*\*Tool\*\*: `([^`]+)`$""")
+private val rikkaToolCallId = Regex("""^- Call ID: `([^`]*)`$""")
+private val rikkaToolImage = Regex("""^!\[Tool Image]\((.+)\)$""")
+private val rikkaToolDocument = Regex("""^\[Document: (.+)]\((.+)\)$""")
+private val rikkaToolVideo = Regex("""^\[Video]\((.+)\)$""")
+private val rikkaToolAudio = Regex("""^\[Audio]\((.+)\)$""")
+
+private data class ParsedTool(val part: UIMessagePart.Tool, val nextIndex: Int)
+
+private fun fencedBlock(lines: List<String>, start: Int, language: String): Pair<String, Int>? {
+    val opening = lines.getOrNull(start)?.trim() ?: return null
+    val marker = opening.takeWhile { it == '`' || it == '~' }
+    if (marker.length < 3 || marker.any { it != marker.first() }) return null
+    if (opening.removePrefix(marker).trim() != language) return null
+    var index = start + 1
+    while (index < lines.size) {
+        val candidate = lines[index].trim()
+        if (candidate.length >= marker.length && candidate.all { it == marker.first() }) {
+            return lines.subList(start + 1, index).joinToString("\n") to (index + 1)
+        }
+        index++
+    }
+    return null
+}
+
+private fun parseRikkaTool(lines: List<String>, start: Int): ParsedTool? {
+    val tool = rikkaToolHeader.matchEntire(lines.getOrNull(start).orEmpty()) ?: return null
+    var index = start + 1
+    val callId = rikkaToolCallId.matchEntire(lines.getOrNull(index).orEmpty())?.groupValues?.get(1).orEmpty()
+    if (callId.isNotEmpty() || rikkaToolCallId.matches(lines.getOrNull(index).orEmpty())) index++
+    if (lines.getOrNull(index) != "Input:") return null
+    index++
+    val input = fencedBlock(lines, index, "json") ?: return null
+    index = input.second
+
+    val output = mutableListOf<UIMessagePart>()
+    if (lines.getOrNull(index) == "Output:") {
+        index++
+        while (index < lines.size) {
+            val line = lines[index]
+            if (line.isBlank() || rikkaToolHeader.matches(line)) break
+
+            val text = fencedBlock(lines, index, "text")
+            if (text != null) {
+                output += UIMessagePart.Text(text.first)
+                index = text.second
+                continue
+            }
+
+            if (line.startsWith(">")) {
+                val reasoning = mutableListOf<String>()
+                while (index < lines.size && lines[index].startsWith(">")) {
+                    reasoning += lines[index].removePrefix(">").removePrefix(" ")
+                    index++
+                }
+                output += UIMessagePart.Reasoning(reasoning.joinToString("\n"))
+                continue
+            }
+
+            rikkaToolImage.matchEntire(line)?.let { match ->
+                output += UIMessagePart.Image(match.groupValues[1])
+                index++
+                continue
+            }
+            rikkaToolDocument.matchEntire(line)?.let { match ->
+                output += UIMessagePart.Document(url = match.groupValues[2], fileName = match.groupValues[1])
+                index++
+                continue
+            }
+            rikkaToolVideo.matchEntire(line)?.let { match ->
+                output += UIMessagePart.Video(match.groupValues[1])
+                index++
+                continue
+            }
+            rikkaToolAudio.matchEntire(line)?.let { match ->
+                output += UIMessagePart.Audio(match.groupValues[1])
+                index++
+                continue
+            }
+
+            val plain = mutableListOf<String>()
+            while (index < lines.size && lines[index].isNotBlank() &&
+                !rikkaToolHeader.matches(lines[index]) &&
+                fencedBlock(lines, index, "text") == null &&
+                !lines[index].startsWith(">") &&
+                rikkaToolImage.matchEntire(lines[index]) == null &&
+                rikkaToolDocument.matchEntire(lines[index]) == null &&
+                rikkaToolVideo.matchEntire(lines[index]) == null &&
+                rikkaToolAudio.matchEntire(lines[index]) == null
+            ) {
+                plain += lines[index]
+                index++
+            }
+            if (plain.isNotEmpty()) output += UIMessagePart.Text(plain.joinToString("\n"))
+        }
+    }
+    while (index < lines.size && lines[index].isBlank()) index++
+    return ParsedTool(
+        UIMessagePart.Tool(
+            toolCallId = callId,
+            toolName = tool.groupValues[1],
+            input = input.first,
+            output = output,
+        ),
+        index,
+    )
+}
+
+/**
+ * Restore the structured Tool parts emitted by RikkaHub's Markdown exporter.
+ * Text outside tool blocks remains ordinary message text, so imported history can use the same gear-card renderer
+ * without treating the Markdown scaffolding itself as chat content.
+ */
+internal fun parseRikkaMarkdownParts(body: String): List<UIMessagePart> {
+    if (body.isEmpty()) return emptyList()
+    val lines = body.replace("\r\n", "\n").lines()
+    val parts = mutableListOf<UIMessagePart>()
+    val text = mutableListOf<String>()
+
+    fun flushText() {
+        val value = text.joinToString("\n").trim('\n')
+        if (value.isNotEmpty()) parts += UIMessagePart.Text(value)
+        text.clear()
+    }
+
+    var index = 0
+    while (index < lines.size) {
+        val parsed = parseRikkaTool(lines, index)
+        if (parsed == null) {
+            text += lines[index]
+            index++
+        } else {
+            flushText()
+            parts += parsed.part
+            index = parsed.nextIndex
+        }
+    }
+    flushText()
+    return parts.ifEmpty { listOf(UIMessagePart.Text(body)) }
+}
 
 /** Reads the Markdown emitted by ChatExportSheet. The export header clock is never a message clock. */
 internal fun parseRikkaMarkdown(
@@ -37,11 +179,27 @@ internal fun parseRikkaMarkdown(
             runCatching { LocalDateTime.parse(sourceTime, format) }.getOrNull()
         } ?: error("无法识别原始消息时间：$sourceTime。请指定导出的语言地区。")
         val sequence = rows.size + 1L
-        rows += ArchiveInputMessage(sequence, match.groupValues[1].lowercase(Locale.ROOT),
-            lines.subList(start, end).joinToString("\n").trim('\n'), sequence.toString(),
-            localTime.atZone(zone).toInstant().toEpochMilli(), "EXACT", sourceTime,
+        val body = lines.subList(start, end).joinToString("\n").trim('\n')
+        val parts = parseRikkaMarkdownParts(body)
+        val visibleText = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n\n") { it.text }
+        rows += ArchiveInputMessage(
+            sequence = sequence,
+            role = match.groupValues[1].lowercase(Locale.ROOT),
+            content = visibleText,
+            sourceMessageId = sequence.toString(),
+            occurredAt = localTime.atZone(zone).toInstant().toEpochMilli(),
+            timePrecision = "EXACT",
+            sourceTime = sourceTime,
             parentId = rows.lastOrNull()?.sourceMessageId,
-            metadata = buildJsonObject { put("filename", filename); put("sha256", hash); put("timezone", zone.id) })
+            metadata = buildJsonObject {
+                put("filename", filename)
+                put("sha256", hash)
+                put("timezone", zone.id)
+            },
+            toolRefs = parts.filterIsInstance<UIMessagePart.Tool>()
+                .map { it.toolCallId.ifBlank { it.toolName } },
+            parts = parts,
+        )
     }
     for (i in 1 until lines.size) {
         val line = lines[i]
@@ -71,7 +229,14 @@ internal fun parseRikkaMarkdown(
     finish(if (separator >= start) separator else lines.size)
     require(rows.isNotEmpty()) { "未找到 RikkaHub 导出的消息" }
     val first = rows.first()
-    val identity = listOf(title, first.role, first.sourceTime.orEmpty(), first.content)
+    val structuralIdentity = first.parts.joinToString("\n") { part ->
+        when (part) {
+            is UIMessagePart.Text -> "text:" + part.text
+            is UIMessagePart.Tool -> "tool:" + part.toolName + ":" + part.toolCallId + ":" + part.input
+            else -> part::class.simpleName.orEmpty()
+        }
+    }
+    val identity = listOf(title, first.role, first.sourceTime.orEmpty(), structuralIdentity)
         .joinToString("") { "${it.length}:$it" }
     return RikkaMarkdownExport(title, archiveSha256(identity.toByteArray(Charsets.UTF_8)), rows)
 }
