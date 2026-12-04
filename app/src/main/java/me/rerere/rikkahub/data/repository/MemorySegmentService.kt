@@ -14,6 +14,11 @@ import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 @Serializable
 internal data class SegmentEdit(val library: String, val path: String, val before: String?, val afterVersion: String?, val beforeUpdatedAt: Long? = null)
 
+@Serializable
+internal data class SegmentGroupSnapshot(val library: String, val changes: List<SegmentEdit>)
+
+internal data class SegmentOutputDraft(val path: String, val body: String, val sourceAtomIds: List<String> = emptyList())
+
 internal data class SegmentEvidence(val id: String, val statement: String, val occurredAt: Long?, val sources: Set<Pair<String, String>>)
 
 internal class MemorySegmentService(
@@ -21,6 +26,7 @@ internal class MemorySegmentService(
     private val database: AppDatabase, directory: File,
 ) {
     private val snapshots = EncryptedSnapshotStore(directory, SegmentEdit.serializer())
+    private val groups = EncryptedSnapshotStore(File(directory, "groups"), SegmentGroupSnapshot.serializer())
     private val audit get() = database.daddyHomeDao()
 
     private fun segmentPath(path: String): String {
@@ -164,6 +170,72 @@ internal class MemorySegmentService(
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }
 
+    suspend fun reshape(
+        library: String, action: String, inputs: Map<String, String>, outputs: List<SegmentOutputDraft>,
+    ): Pair<String, List<MemoryFile>> {
+        require((action == "merge" && inputs.size in 2..16 && outputs.size == 1) ||
+            (action == "split" && inputs.size == 1 && outputs.size in 2..16))
+        val targets = outputs.map { segmentPath(it.path) }
+        val sources = inputs.mapKeys { segmentPath(it.key) }
+        require(sources.size == inputs.size && targets.distinct() == targets && targets.none { it in sources })
+        require(outputs.all { it.body.isNotBlank() })
+        val versions = sources + targets.associateWith { MemoryRepository.NEW_FILE_VERSION }
+        return files.editSegmentFiles(database, library, versions, content = { old ->
+            val parents = sources.keys.map { requireNotNull(old[it]) }
+            parents.forEach { check(it.isMemorySegment); validateSources(library, it.content) }
+            val metadata = parents.map { SkillFrontmatterParser.parse(it.content) }
+            val union = metadata.flatMap { it.getList("sourceAtomIds") }.distinct()
+            val memberships = if (action == "merge") {
+                require(outputs.single().sourceAtomIds.isEmpty() || outputs.single().sourceAtomIds.toSet() == union.toSet())
+                listOf(union)
+            } else outputs.map { it.sourceAtomIds }
+            require(memberships.flatten().toSet() == union.toSet()) { "Every original source must be retained" }
+            val contents = mutableMapOf<String, String?>()
+            sources.keys.forEach { contents[it] = null }
+            outputs.forEachIndexed { index, draft ->
+                val ids = memberships[index]
+                val values = mapOf(
+                    "kind" to "memory_segment", "scope" to "library",
+                    "createdAt" to System.currentTimeMillis(),
+                    "eligible" to parents.all { it.segmentEligible },
+                    "importance" to (metadata.mapNotNull { (it.toMap()["importance"] as? Number)?.toDouble() }.maxOrNull() ?: 0.5),
+                    "sourceAtomIds" to ids, "sourceArchiveRefs" to archiveRefs(library, ids),
+                )
+                contents[targets[index]] = SkillFrontmatterParser.compose(values, draft.body)
+            }
+            contents
+        }) { old, next ->
+            val id = UUID.randomUUID()
+            val changes = versions.keys.map { path -> SegmentEdit(library, path, old[path]?.content, next[path]?.version, old[path]?.updatedAt) }
+            val snapshot = SegmentGroupSnapshot(library, changes)
+            groups.write(id, snapshot)
+            check(groups.read(id) == snapshot)
+            for (change in changes) log(UUID.randomUUID().toString(), library, change.path, "memory_segment_group_change", id.toString())
+            log(id.toString(), library, targets.first(), "memory_segment_$action", null)
+            id.toString() to next.values.filterNotNull()
+        }
+    }
+
+    private suspend fun undoGroup(library: String, reference: String): Pair<String, MemoryFile?> {
+        val snapshot = groups.read(UUID.fromString(reference))
+        check(snapshot.library == library)
+        val undoId = UUID.nameUUIDFromBytes("segment-undo/$reference".toByteArray(Charsets.UTF_8)).toString()
+        inspect(library, undoId)?.let { return undoId to null }
+        val versions = snapshot.changes.associate { it.path to (it.afterVersion ?: MemoryRepository.NEW_FILE_VERSION) }
+        val restoredTimes = snapshot.changes.associate { it.path to it.beforeUpdatedAt }
+        return files.editSegmentFiles(database, library, versions, restoredTimes, content = {
+            snapshot.changes.associate { change ->
+                val last = audit.lastSegmentChange(library, DADDY_ACTOR_ID, change.path)
+                check(last?.action == "memory_segment_group_change" && last.detail == reference) { "A later segment edit exists" }
+                change.path to change.before?.also { validateSources(library, it) }
+            }
+        }) { _, next ->
+            for (path in versions.keys) log(UUID.randomUUID().toString(), library, path, "memory_segment_undo", reference)
+            log(undoId, library, reference, "memory_segment_group_undo", reference)
+            undoId to next.values.firstOrNull { it != null }
+        }
+    }
+
     suspend fun remove(library: String, path: String, version: String): Pair<String, MemoryFile?> {
         val normalized = segmentPath(path)
         return files.editSegmentFile(database, library, normalized, version, content = { old ->
@@ -174,6 +246,7 @@ internal class MemorySegmentService(
 
     suspend fun undo(library: String, reference: String): Pair<String, MemoryFile?> {
         val receipt = requireNotNull(audit.segmentReceipt(library, DADDY_ACTOR_ID, reference))
+        if (receipt.action in setOf("memory_segment_merge", "memory_segment_split")) return undoGroup(library, reference)
         require(receipt.action in setOf("memory_segment_write", "memory_segment_delete"))
         val prior = snapshots.read(UUID.fromString(reference))
         require(prior.library == library && prior.path == receipt.targetRef)

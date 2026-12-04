@@ -68,11 +68,11 @@ interface DaddyHomeDAO {
     suspend fun restoredAtomChange(memoryId: String, actor: String, reference: String, action: String): String?
 
     @Query("SELECT * FROM actor_audit_event WHERE id = :id AND source_ref = :library AND actor_id = :actor " +
-        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_read')")
+        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_read', 'memory_segment_merge', 'memory_segment_split', 'memory_segment_group_undo')")
     suspend fun segmentReceipt(library: String, actor: String, id: String): ActorAuditEventEntity?
 
     @Query("SELECT * FROM actor_audit_event WHERE source_ref = :library AND actor_id = :actor AND target_ref = :path " +
-        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo') ORDER BY rowid DESC LIMIT 1")
+        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_group_change') ORDER BY rowid DESC LIMIT 1")
     suspend fun lastSegmentChange(library: String, actor: String, path: String): ActorAuditEventEntity?
 
     @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor AND

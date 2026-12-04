@@ -136,7 +136,7 @@ class MemoryRepository(
         ifVersion: String?,
         allowCreate: Boolean = false,
         edit: (current: String) -> Edit,
-    ): MemoryWriteResult = writeLock.withLock { updateLocked(assistantId, path, ifVersion, allowCreate, edit) }
+    ): MemoryWriteResult = writeLock.withLock { updateLocked(assistantId, path, ifVersion, allowCreate, edit = edit) }
 
     /** Keep the file mutation, Markdown projection and maintenance receipt in the same transaction.
      * Acquire the repository writer lock before Room so a competing UI edit cannot invert the lock order. */
@@ -144,20 +144,38 @@ class MemoryRepository(
         database: AppDatabase, memoryId: String, path: String, ifVersion: String,
         content: suspend (MemoryFile?) -> String?,
         record: suspend (MemoryFile?, MemoryFile?) -> T,
+    ): T = editSegmentFiles(database, memoryId, mapOf(path to ifVersion),
+        content = { old -> mapOf(path to content(old[path])) },
+        record = { old, next -> record(old[path], next[path]) },
+    )
+
+    internal suspend fun <T> editSegmentFiles(
+        database: AppDatabase, memoryId: String, versions: Map<String, String>,
+        restoredTimes: Map<String, Long?> = emptyMap(),
+        content: suspend (Map<String, MemoryFile?>) -> Map<String, String?>,
+        record: suspend (Map<String, MemoryFile?>, Map<String, MemoryFile?>) -> T,
     ): T = writeLock.withLock {
         database.withTransaction {
-            val old = getFile(memoryId, path)
-            check(if (old == null) ifVersion == NEW_FILE_VERSION else old.version == ifVersion) { "Segment version conflict" }
-            val next = content(old)
-            val result = if (next == null) deleteLocked(memoryId, path, ifVersion)
-                else updateLocked(memoryId, path, ifVersion, true) { Edit.Content(next) }
-            check(result is MemoryWriteResult.Success) { (result as? MemoryWriteResult.Rejected)?.reason ?: "Segment version conflict" }
-            record(old, result.file)
+            val old = versions.keys.associateWith { getFile(memoryId, it) }
+            for ((path, expected) in versions) {
+                check((old[path]?.version ?: NEW_FILE_VERSION) == expected) { "Segment version conflict: $path" }
+            }
+            val changes = content(old)
+            check(changes.keys == versions.keys)
+            val next = changes.mapValues { (path, body) ->
+                val version = versions.getValue(path)
+                val result = if (body == null) deleteLocked(memoryId, path, version)
+                    else updateLocked(memoryId, path, version, true, restoredTimes[path]) { Edit.Content(body) }
+                check(result is MemoryWriteResult.Success) { (result as? MemoryWriteResult.Rejected)?.reason ?: "Segment version conflict" }
+                result.file
+            }
+            record(old, next)
         }
     }
 
     private suspend fun updateLocked(
         assistantId: String, path: String, ifVersion: String?, allowCreate: Boolean,
+        restoredTime: Long? = null,
         edit: (current: String) -> Edit,
     ): MemoryWriteResult {
         val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
@@ -185,7 +203,7 @@ class MemoryRepository(
             assistantId = assistantId,
             path = normalized,
             content = content,
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = restoredTime ?: System.currentTimeMillis(),
         )
         memoryDAO.upsertFile(entity)
         atomicMemoryRepository?.syncMarkdownFile(assistantId, entity.toMemoryFile())

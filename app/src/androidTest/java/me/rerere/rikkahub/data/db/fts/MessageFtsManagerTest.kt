@@ -651,6 +651,45 @@ class MessageFtsManagerTest {
             assertFalse(lastPage.containsKey("next"))
             assertEquals(secondPath, lastPage.getValue("segments").jsonArray.single().jsonObject.getValue("path").jsonPrimitive.content)
             assertTrue(search("unmatched").getValue("segments").jsonArray.isEmpty())
+            fun input(ref: String, rev: String) = buildJsonObject { put("path", ref); put("ifVersion", rev) }
+            fun draft(ref: String, body: String) = buildJsonObject {
+                put("path", ref); put("body", body)
+                put("sourceAtomIds", buildJsonArray { add(JsonPrimitive(atom.id)) })
+            }
+            suspend fun group(action: String, inputs: List<JsonObject>, outputs: List<JsonObject>) = invoke(buildJsonObject {
+                put("action", action)
+                put("inputs", buildJsonArray { inputs.forEach { add(it) } })
+                put("outputs", buildJsonArray { outputs.forEach { add(it) } })
+            })
+            suspend fun undoGroup(result: JsonObject) = invoke(buildJsonObject {
+                put("action", "undo"); put("operationId", result.getValue("operationId"))
+            })
+            val combined = "/segments/combined.md"
+            val groupLeft = "/segments/group-left.md"
+            val groupRight = "/segments/group-right.md"
+            suspend fun seed(target: String) = invoke(JsonObject(write("new", "fixture") + ("path" to JsonPrimitive(target))))
+            val groupLeftVersion = seed(groupLeft).getValue("version").jsonPrimitive.content
+            val second = seed(groupRight).getValue("version").jsonPrimitive.content
+            val parents = listOf(input(groupLeft, groupLeftVersion), input(groupRight, second))
+            val merged = group("merge", parents, listOf(draft(combined, "joined fixture")))
+            assertEquals(null, ledger().getFile(library, groupLeft))
+            val joined = requireNotNull(ledger().getFile(library, combined))
+            assertFalse(joined.segmentEligible)
+            val children = listOf(draft(groupLeft, "part one"), draft(groupRight, "part two"))
+            val split = group("split", listOf(input(combined, joined.version)), children)
+            assertEquals(null, ledger().getFile(library, combined))
+            assertEquals("part two", requireNotNull(ledger().getFile(library, groupRight)).body.trim())
+            database.close()
+            open()
+            val undoSplit = undoGroup(split)
+            assertEquals(undoSplit.getValue("operationId"), undoGroup(split).getValue("operationId"))
+            assertEquals(joined, ledger().getFile(library, combined))
+            assertTrue(runCatching { undoGroup(merged) }.isFailure)
+            val restoredSplit = group("split", listOf(input(combined, joined.version)), children)
+            val left = requireNotNull(ledger().getFile(library, groupLeft))
+            invoke(JsonObject(write(left.version, "later edit") + ("path" to JsonPrimitive(groupLeft))))
+            assertTrue(runCatching { undoGroup(restoredSplit) }.isFailure)
+            assertEquals("part two", requireNotNull(ledger().getFile(library, groupRight)).body.trim())
             val removed = invoke(buildJsonObject { put("action", "delete"); put("path", path); put("ifVersion", version) })
             assertEquals(null, ledger().getFile(library, path))
             assertFalse(invoke(revision).getValue("hasFile").jsonPrimitive.boolean)

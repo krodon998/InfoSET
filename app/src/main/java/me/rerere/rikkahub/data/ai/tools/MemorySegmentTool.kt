@@ -7,18 +7,35 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.SegmentOutputDraft
 import me.rerere.rikkahub.data.repository.MemorySegmentService
 import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 
 internal fun memorySegmentTool(library: String, service: MemorySegmentService, home: DaddyHomeRepository) = Tool(
     name = "memory_segment",
-    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Use change_sources with path, ifVersion, addAtomIds and/or removeAtomIds to edit just the source membership. At least one source must remain. Undo and receipt take operationId. Use revision with a write operationId to inspect the version before that edit.",
+    description = "Read, write, delete, undo or look up a receipt for a source-linked segment in this memory library. Search with optional query, limit (1-50) and after (next page cursor). Omit query to list. Use /segments/name.md. Write takes body, sourceAtomIds and ifVersion (new or the last observed version). Use change_sources with path, ifVersion, addAtomIds and/or removeAtomIds to edit just the source membership. At least one source must remain. Undo and receipt take operationId. For merge or split, inputs are existing {path,ifVersion} objects and outputs are new {path,body,sourceAtomIds} objects. Merge combines all sources. Split must cover all original atom IDs. Undo restores the entire group. Use revision with a write operationId to inspect the version before that edit.",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("merge", "split") },
     parameters = {
         InputSchema.Obj(buildJsonObject {
             for (key in listOf("action", "path", "body", "title", "ifVersion", "operationId", "query", "after"))
                 put(key, buildJsonObject { put("type", "string") })
             for (key in listOf("sourceAtomIds", "addAtomIds", "removeAtomIds"))
                 put(key, buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+            for (key in listOf("inputs", "outputs")) put(key, buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject {
+                    put("type", "object")
+                    put("properties", buildJsonObject {
+                        put("path", buildJsonObject { put("type", "string") })
+                        if (key == "inputs") put("ifVersion", buildJsonObject { put("type", "string") })
+                        else {
+                            put("body", buildJsonObject { put("type", "string") })
+                            put("sourceAtomIds", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+                        }
+                    })
+                    put("required", JsonArray(listOf("path", if (key == "inputs") "ifVersion" else "body").map(::JsonPrimitive)))
+                })
+            })
             put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 50) })
             put("eligible", buildJsonObject { put("type", "boolean") })
             put("importance", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
@@ -74,6 +91,25 @@ internal fun memorySegmentTool(library: String, service: MemorySegmentService, h
                         put("source", it.executionSource); put("target", it.targetRef); put("occurredAt", it.occurredAt)
                         put("result", it.result)
                     }
+                }
+            }
+            "merge", "split" -> {
+                home.requireCapability(DaddyCapability.MEMORY_READ)
+                val inputs = args.getValue("inputs").jsonArray.map { it.jsonObject }.map {
+                    it.getValue("path").jsonPrimitive.content to it.getValue("ifVersion").jsonPrimitive.content
+                }
+                require(inputs.distinctBy { it.first }.size == inputs.size)
+                val drafts = args.getValue("outputs").jsonArray.map { row ->
+                    val obj = row.jsonObject
+                    val body = obj.getValue("body").jsonPrimitive.content
+                    require(findForbiddenMemoryContent(body) == null) { "Sensitive segment content" }
+                    SegmentOutputDraft(obj.getValue("path").jsonPrimitive.content, body,
+                        obj["sourceAtomIds"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
+                }
+                val (id, output) = service.reshape(library, action, inputs.toMap(), drafts)
+                buildJsonObject {
+                    put("operationId", id)
+                    put("files", buildJsonArray { output.forEach { add(segmentOutput(id, it)) } })
                 }
             }
             "write", "delete", "undo", "change_sources" -> {
