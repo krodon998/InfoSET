@@ -238,8 +238,16 @@ class ChatToolFactory(
                     ?.currentMessages?.asReversed()?.firstOrNull { it.contextBlocks.isNotEmpty() && !it.isPermanentlyDeleted && !it.isHiddenFromTimeline }
                     ?.contextBlocks.orEmpty()
             })
-            addAll(buildObjectReferenceTools(assistant = assistant, repository = objectReferenceRepository))
-            addAll(buildCrossAppOperationTools(assistant = assistant, repository = crossAppOperationRepository))
+            addAll(buildObjectReferenceTools(
+                assistant = assistant,
+                repository = objectReferenceRepository,
+                home = daddyHome,
+            ))
+            addAll(buildCrossAppOperationTools(
+                assistant = assistant,
+                repository = crossAppOperationRepository,
+                home = daddyHome,
+            ))
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
             addAll(buildRecoverySchedulerTools(assistant = assistant, repository = recoverySchedulerRepository))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
