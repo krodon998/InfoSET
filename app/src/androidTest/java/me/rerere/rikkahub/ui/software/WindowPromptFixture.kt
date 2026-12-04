@@ -20,6 +20,7 @@ internal class WindowPromptFixture : Closeable {
         baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
     @Volatile var failure: Throwable? = null
         private set
+    @Volatile private var targetWindowId: String? = null
 
     private val worker = thread(isDaemon = true, name = "window-prompt-fixture") {
         try {
@@ -60,37 +61,73 @@ internal class WindowPromptFixture : Closeable {
             if (it is JsonPrimitive) it.content else it.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
         }
         val result = last?.let { Json.parseToJsonElement(it).jsonObject }
-        val name = "window_timeline_visibility"
         val request = messages.any { it["role"] == JsonPrimitive("user") && prompt in it.toString() }
-        val command = when {
+        val offered = body["tools"]?.jsonArray.orEmpty().mapNotNull {
+            it.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+        }.toSet()
+        if (request && result == null) {
+            require(setOf("window_timeline_visibility", "conversation_search", "conversation_read").all { it in offered }) {
+                "Narration did not offer complete window/message read tools: $offered"
+            }
+        }
+
+        val call: Pair<String, JsonObject>? = when {
             !request -> null
-            result == null -> buildJsonObject { put("action", "search"); put("query", "fixtureworklog") }
-            "windows" in result -> buildJsonObject {
+            result == null -> "window_timeline_visibility" to buildJsonObject {
+                put("action", "search")
+                put("query", "fixtureworklog")
+            }
+            "windows" in result -> {
                 val candidates = result.getValue("windows").jsonArray.map { it.jsonObject }
                 // The current chat also mentions the query, so select the imported work window by its verified title.
                 val match = candidates.single { it["title"] == JsonPrimitive("另一个测试窗口") }
-                put("action", "hide"); put("windowIds", JsonArray(listOf(match.getValue("id"))))
+                val id = match.getValue("id").jsonPrimitive.content
+                targetWindowId = id
+                "conversation_read" to buildJsonObject {
+                    put("conversation_id", id)
+                    put("offset", 0)
+                    put("limit", 20)
+                }
+            }
+            "messages" in result -> {
+                check(result.getValue("messages").jsonArray.any { "fixtureworklog" in it.toString() })
+                "window_timeline_visibility" to buildJsonObject {
+                    put("action", "hide")
+                    put("windowIds", JsonArray(listOf(JsonPrimitive(requireNotNull(targetWindowId)))))
+                }
             }
             else -> {
                 check(result["changed"] == JsonPrimitive(1) && result["timelineHidden"] == JsonPrimitive(true))
                 null
             }
         }
-        if (command != null) require(body["tools"]?.jsonArray?.any {
-            it.jsonObject["function"]?.jsonObject?.get("name") == JsonPrimitive(name)
-        } == true) { "Narration did not offer the window tool" }
+        if (call != null) require(call.first in offered) {
+            "Narration did not offer required tool ${call.first}"
+        }
         val message = buildJsonObject {
             put("role", "assistant")
-            if (command == null) put("content", if (request) finalText else "测试窗口")
-            else put("tool_calls", buildJsonArray { add(buildJsonObject {
-                put("id", if (result == null) "fixture-search" else "fixture-hide"); put("type", "function")
-                put("function", buildJsonObject { put("name", name); put("arguments", command.toString()) })
-            }) })
+            if (call == null) {
+                put("content", if (request) finalText else "测试窗口")
+            } else {
+                put("tool_calls", buildJsonArray { add(buildJsonObject {
+                    val callId = when (call.first) {
+                        "conversation_read" -> "fixture-read"
+                        "window_timeline_visibility" -> if (result == null) "fixture-search" else "fixture-hide"
+                        else -> "fixture-tool"
+                    }
+                    put("id", callId)
+                    put("type", "function")
+                    put("function", buildJsonObject {
+                        put("name", call.first)
+                        put("arguments", call.second.toString())
+                    })
+                }) })
+            }
         }
         return buildJsonObject {
             put("id", "fixture-completion"); put("object", "chat.completion"); put("created", 1); put("model", model.modelId)
             put("choices", buildJsonArray { add(buildJsonObject {
-                put("index", 0); put("message", message); put("finish_reason", if (command == null) "stop" else "tool_calls")
+                put("index", 0); put("message", message); put("finish_reason", if (call == null) "stop" else "tool_calls")
             }) })
         }.toString()
     }
