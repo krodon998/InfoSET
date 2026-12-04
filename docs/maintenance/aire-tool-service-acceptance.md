@@ -40,7 +40,7 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 6 | Aire 可新增 / 编辑 / 合并 Atom | 叙说新增、编辑复用 AtomicMemoryRepository；新增授权、可选修订时间校验、休眠和激活值控制。合并与 lineage 已接入工具，合成设备用例等待 CI。 |
 | 7 | Atom 修改不影响 Archive 原文 | 新增 chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart，执行聊天工具新增、编辑、休眠与删除，核对合成原文和全文索引，等待设备结果。 |
 | 8 | Aire 可创建 / 编辑 / 重生成 Segment | memory_segment 已支持人工创建、编辑、删除、读回、回执与撤销，并支持 merge / split / group undo；memory_regenerate_segment 可从指定 Atom、可选模型池候选真实生成并写回同一 Segment Service。 |
-| 9 | Segment 可追溯 Atom / Archive source | change_sources 已支持按版本增删来源 Atom，同一事务重新计算原文引用，保留段落正文并支持按回执撤销。设备用例新增缺失来源、最后一个来源、旧版本拒绝与重开撤销断言，本批结果待 CI。 从真实库内 Atom 推导原文引用，读回校验来源；新增合成设备用例，验证重开后仍可追溯。历史账本段落尚待映射。 |
+| 9 | Segment 可追溯 Atom / Archive source | change_sources 已支持按版本增删来源 Atom，同一事务重新计算来源并支持回执撤销。兼容字段 sourceArchiveRefs 继续保存 CHAT 原文；新增 sourceRefs 投影 Atom 的全部 provenance（CHAT / MARKDOWN / 历史来源）。Markdown 原子通过 sourceRef=file.path + sourceExcerpt=原段落回到历史账本段落。合成用例验证 CHAT → MARKDOWN 来源切换及撤销。 |
 | 10 | Aire 可直接主动 recall | memory_recall 复用 activeRecall；纯 Atom 和含 Archive 分开授权，回执关联原召回 trace，新设备用例待跑。 |
 | 11 | Aire 可调整召回参数 | memory_recall_settings 已支持持久 topK、threshold、tokenBudget、Archive/Atom/Segment 开关、evidencePreference 与 RecallWeights，带 revision、export/import、undo；实际选择和过滤原因进入 trace。memory_segment search 支持正文、标题、路径、游标翻页和来源校验。 |
 | 12 | Aire 可修改 Context slot 顺序 | 待本轮逐项实测。 |
