@@ -110,10 +110,9 @@ internal fun githubRepositoryBindingsTool(
 
         fun scope(owner: String, repository: String): String = "$owner/$repository"
 
-        suspend fun requireManagedScope(owner: String, repository: String) {
+        fun validateScope(owner: String, repository: String) {
             require(owner.isNotBlank() && repository.isNotBlank())
             require('/' !in owner && '/' !in repository)
-            home.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, scope(owner, repository))
         }
 
         suspend fun selected(id: String): GitHubRepositoryBindingEntity {
@@ -126,7 +125,7 @@ internal fun githubRepositoryBindingsTool(
             require(desired.map { it.id }.distinct().size == desired.size)
             require(desired.map { scope(it.owner, it.repository).lowercase() }.distinct().size == desired.size)
             desired.forEach { config ->
-                requireManagedScope(config.owner, config.repository)
+                validateScope(config.owner, config.repository)
                 home.getRepositoryBinding(config.id)?.let { existing ->
                     require(existing.accountId == accountId) {
                         "Binding id belongs to another GitHub account: ${config.id}"
@@ -155,7 +154,7 @@ internal fun githubRepositoryBindingsTool(
                 snapshots.write(receiptId, GitHubBindingChange(actor, accountId, before, after))
                 home.recordAudit(
                     action = "GITHUB_BINDING_CHANGE",
-                    capability = DaddyCapability.GITHUB_REPOSITORY_READ,
+                    capability = DaddyCapability.SETTINGS_WRITE,
                     sourceRef = actor,
                     targetRef = receiptId.toString(),
                     result = "SUCCEEDED",
@@ -202,7 +201,8 @@ internal fun githubRepositoryBindingsTool(
             "bind" -> {
                 val owner = args.getValue("owner").jsonPrimitive.content.trim()
                 val repository = args.getValue("repository").jsonPrimitive.content.trim()
-                requireManagedScope(owner, repository)
+                home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+                validateScope(owner, repository)
                 require(home.findRepositoryBinding(accountId, owner, repository) == null) { "Repository is already bound" }
                 val (receipt, after) = mutate {
                     home.bindRepository(
@@ -224,7 +224,8 @@ internal fun githubRepositoryBindingsTool(
             "update" -> {
                 val id = args.getValue("bindingId").jsonPrimitive.content
                 val existing = selected(id)
-                requireManagedScope(existing.owner, existing.repository)
+                home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+                validateScope(existing.owner, existing.repository)
                 val next = existing.copy(
                     defaultBranch = if (args["clearDefaultBranch"]?.jsonPrimitive?.booleanOrNull == true) null
                         else args["defaultBranch"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
@@ -247,7 +248,8 @@ internal fun githubRepositoryBindingsTool(
 
             "remove" -> {
                 val binding = selected(args.getValue("bindingId").jsonPrimitive.content)
-                requireManagedScope(binding.owner, binding.repository)
+                home.requireCapability(DaddyCapability.SETTINGS_WRITE)
+                validateScope(binding.owner, binding.repository)
                 val (receipt, after) = mutate { home.removeRepositoryBinding(binding) }
                 buildJsonObject {
                     receipt?.let { put("receipt", it) }
@@ -256,6 +258,7 @@ internal fun githubRepositoryBindingsTool(
             }
 
             "import" -> {
+                home.requireCapability(DaddyCapability.SETTINGS_WRITE)
                 val document = args.getValue("document").jsonObject
                 require(document["format"] == JsonPrimitive("infoset-github-bindings-v1"))
                 val desired = Json.decodeFromJsonElement(
@@ -270,6 +273,7 @@ internal fun githubRepositoryBindingsTool(
             }
 
             "rollback" -> {
+                home.requireCapability(DaddyCapability.SETTINGS_WRITE)
                 val id = UUID.fromString(args.getValue("receipt").jsonPrimitive.content)
                 val change = snapshots.read(id)
                 require(change.actor == actor && change.accountId == accountId) {
@@ -280,7 +284,7 @@ internal fun githubRepositoryBindingsTool(
                 replaceAll(change.before)
                 home.recordAudit(
                     action = "GITHUB_BINDING_ROLLBACK",
-                    capability = DaddyCapability.GITHUB_REPOSITORY_READ,
+                    capability = DaddyCapability.SETTINGS_WRITE,
                     sourceRef = actor,
                     targetRef = id.toString(),
                     result = "SUCCEEDED",
