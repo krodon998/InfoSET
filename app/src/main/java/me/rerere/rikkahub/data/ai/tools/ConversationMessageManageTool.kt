@@ -112,7 +112,7 @@ internal fun conversationMessageManageTool(
 
             "edit_text_part" -> {
                 home.requireCapability(DaddyCapability.ARCHIVE_EDIT_VERSIONED)
-                val id = args["message_id"]?.jsonPrimitive?.contentOrNull?.let(Uuid::parse)
+                val id = args["message_id"]?.jsonPrimitive?.contentOrNull?.let { Uuid.parse(it) }
                     ?: error("message_id is required")
                 val index = args["part_index"]?.jsonPrimitive?.intOrNull ?: error("part_index is required")
                 val expectedText = args["expected_text"]?.jsonPrimitive?.contentOrNull ?: error("expected_text is required")
