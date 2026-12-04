@@ -360,13 +360,17 @@ private fun SharedStateOverviewDialog(
     var mood by rememberSaveable(activeMood?.id) { mutableStateOf(activeMood?.value.orEmpty()) }
     var moment by rememberSaveable(activeMoment?.id) { mutableStateOf(activeMoment?.value.orEmpty()) }
     var durationMs by rememberSaveable { mutableLongStateOf(DefaultSharedStateDuration) }
+    var initialDurationMs by rememberSaveable { mutableLongStateOf(DefaultSharedStateDuration) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         runCatching { repo.snapshot(INFOSET_USER_ACTOR_ID).defaultDurationMs }
             .getOrNull()
-            ?.let { durationMs = it }
+            ?.let {
+                durationMs = it
+                initialDurationMs = it
+            }
     }
 
     fun save() {
@@ -383,8 +387,12 @@ private fun SharedStateOverviewDialog(
                 if (activeMoment != null && nextMoment.isEmpty()) {
                     repo.end(INFOSET_USER_ACTOR_ID, SharedStateKinds.MOMENT)
                 }
-                val moodChange = nextMood.takeIf { it.isNotEmpty() && it != activeMood?.value }
-                val momentChange = nextMoment.takeIf { it.isNotEmpty() && it != activeMoment?.value }
+                var moodChange = nextMood.takeIf { it.isNotEmpty() && it != activeMood?.value }
+                var momentChange = nextMoment.takeIf { it.isNotEmpty() && it != activeMoment?.value }
+                if (durationMs != initialDurationMs && moodChange == null && momentChange == null) {
+                    if (activeMood != null && nextMood.isNotEmpty()) moodChange = nextMood
+                    else if (activeMoment != null && nextMoment.isNotEmpty()) momentChange = nextMoment
+                }
                 if (moodChange != null || momentChange != null) {
                     repo.update(
                         actorId = INFOSET_USER_ACTOR_ID,
@@ -430,13 +438,14 @@ private fun SharedStateOverviewDialog(
                     label = { IText("Moment · 正在做 / 想什么", Infoset.type.bodySmall) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row {
-                    listOf(
-                        30L * 60_000L to "30 分钟",
-                        60L * 60_000L to "1 小时",
-                        4L * 60L * 60_000L to "4 小时",
-                    ).forEach { (value, label) ->
-                        QuietAction(if (durationMs == value) "· $label ·" else label, { durationMs = value }, enabled = !saving)
+                listOf(
+                    listOf(30L * 60_000L to "30 分钟", 60L * 60_000L to "1 小时"),
+                    listOf(4L * 60L * 60_000L to "4 小时", 12L * 60L * 60_000L to "12 小时"),
+                ).forEach { choices ->
+                    Row {
+                        choices.forEach { (value, label) ->
+                            QuietAction(if (durationMs == value) "· $label ·" else label, { durationMs = value }, enabled = !saving)
+                        }
                     }
                 }
                 if (failed) IText("状态没有保存，请重试。", Infoset.type.bodySmall)
