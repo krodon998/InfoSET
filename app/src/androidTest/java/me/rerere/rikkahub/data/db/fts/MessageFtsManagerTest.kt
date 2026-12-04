@@ -26,6 +26,7 @@ import me.rerere.rikkahub.data.ai.tools.atomMergeTool
 import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
 import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
 import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
+import me.rerere.rikkahub.data.ai.tools.favoriteTool
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -39,6 +40,7 @@ import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
@@ -97,6 +99,84 @@ class MessageFtsManagerTest {
             database.conversationDao(), database.messageNodeDao(), database.favoriteDao(), database,
             FilesManager(context, FilesRepository(database.managedFileDao()), scope), fts,
         )
+    }
+
+    @Test(timeout = 90_000)
+    fun favoriteToolKeepsAssistantOwnershipAndRollsBackBulkChanges() = runBlocking {
+        val own = conversation("favorite-own", UIMessage.user("blue favorite fixture"))
+        val otherAssistant = Uuid.random()
+        val foreign = Conversation.ofId(Uuid.random(), assistantId = otherAssistant)
+            .copy(title = "foreign favorite")
+            .updateCurrentMessages(listOf(UIMessage.user("foreign favorite fixture")))
+        repository.insertConversation(own)
+        repository.insertConversation(foreign)
+
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        home.grant(DaddyCapability.FAVORITES_WRITE)
+        val tool = favoriteTool(
+            assistantId,
+            FavoriteRepository(database.favoriteDao()),
+            repository,
+            home,
+            File(directory, "favorite-revisions"),
+        )
+        suspend fun invoke(input: JsonObject): JsonObject {
+            val part = tool.execute(input).single() as UIMessagePart.Text
+            return Json.parseToJsonElement(part.text).jsonObject
+        }
+
+        val add = invoke(buildJsonObject {
+            put("action", "add")
+            put("conversationId", own.id.toString())
+            put("nodeId", own.messageNodes.single().id.toString())
+        })
+        assertEquals(1, add.getValue("favorites").jsonArray.size)
+
+        assertTrue(runCatching {
+            invoke(buildJsonObject {
+                put("action", "add")
+                put("conversationId", foreign.id.toString())
+                put("nodeId", foreign.messageNodes.single().id.toString())
+            })
+        }.isFailure)
+
+        val exported = invoke(buildJsonObject { put("action", "export") })
+        assertEquals("infoset-favorites-v1", exported.getValue("format").jsonPrimitive.content)
+        val refKey = add.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content
+
+        val removed = invoke(buildJsonObject {
+            put("action", "remove")
+            put("refKey", refKey)
+        })
+        val removeReceipt = removed.getValue("receipt").jsonPrimitive.content
+        assertEquals(0, removed.getValue("favorites").jsonArray.size)
+
+        val imported = invoke(buildJsonObject {
+            put("action", "import")
+            put("mode", "replace")
+            put("document", exported)
+        })
+        val importReceipt = imported.getValue("receipt").jsonPrimitive.content
+        assertEquals(1, imported.getValue("favorites").jsonArray.size)
+
+        val undoImport = invoke(buildJsonObject {
+            put("action", "rollback")
+            put("receipt", importReceipt)
+        })
+        assertEquals(0, undoImport.getValue("favorites").jsonArray.size)
+
+        val undoRemove = invoke(buildJsonObject {
+            put("action", "rollback")
+            put("receipt", removeReceipt)
+        })
+        assertEquals(1, undoRemove.getValue("favorites").jsonArray.size)
+
+        val listed = invoke(buildJsonObject { put("action", "list") })
+        assertEquals(1, listed.getValue("count").jsonPrimitive.int)
+        assertEquals(own.id.toString(),
+            listed.getValue("favorites").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content)
     }
 
     @Test(timeout = 90_000)
