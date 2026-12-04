@@ -102,11 +102,11 @@ internal fun workspaceInventoryTool(
             val digest = MessageDigest.getInstance("SHA-256")
             entries.sortedBy { it.path }.forEach { entry ->
                 digest.update(entry.path.toByteArray(Charsets.UTF_8))
-                digest.update(0)
+                digest.update(0.toByte())
                 digest.update(entry.sizeBytes.toString().toByteArray())
-                digest.update(0)
+                digest.update(0.toByte())
                 digest.update(entry.sha256.toByteArray())
-                digest.update(0)
+                digest.update(0.toByte())
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
