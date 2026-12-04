@@ -381,10 +381,18 @@ class ChatTimelineJourneyTest {
             return koin.get<me.rerere.rikkahub.data.db.AppDatabase>().openHelper.readableDatabase.query(query).use { it.count }
         }
         val back = hasContentDescription(ctx.getString(R.string.back))
-        val listButton = hasContentDescription("所有窗口")
+        val settingsButton = hasContentDescription("聊天设置")
         fun click(matcher: SemanticsMatcher) {
             awaitNode(matcher)
             compose.onNode(matcher).performClick()
+        }
+        fun openWindows() {
+            click(settingsButton)
+            click(hasText("所有窗口"))
+        }
+        fun closeWindowsToChat() {
+            click(back)
+            click(back)
         }
         try {
             runBlocking {
@@ -405,9 +413,9 @@ class ChatTimelineJourneyTest {
                     compose.onAllNodes(hasText(model.finalText)).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(0, projectedWork())
-                click(listButton)
+                openWindows()
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
-                click(hasText("恢复到时间线"))
+                click(hasText("恢复"))
                 compose.waitUntil(10_000) { projectedWork() == 1 }
                 click(hasText(old.title))
                 fun bubble(message: UIMessage) = hasTestTag("chat.bubble") and
@@ -434,17 +442,17 @@ class ChatTimelineJourneyTest {
                 click(hasText(extra.title))
                 awaitNode(hasText("已选 2"))
                 assertEquals(1, projectedWork())
-                click(hasText("从时间线隐藏"))
+                click(hasText("隐藏"))
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().size == 2 }
                 assertEquals(0, projectedWork())
-                click(back)
-                click(listButton)
+                closeWindowsToChat()
+                openWindows()
                 click(hasText(extra.title))
                 awaitNode(hasText("fixtureworklog"))
                 click(back)
                 compose.onNode(hasText(old.title)).performTouchInput { longClick() }
                 click(hasText(extra.title))
-                click(hasText("恢复到时间线"))
+                click(hasText("恢复"))
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().isEmpty() }
                 assertEquals(1, projectedWork())
                 runBlocking {
@@ -480,7 +488,7 @@ class ChatTimelineJourneyTest {
                 click(hasText("全选"))
                 awaitNode(hasText("已选 3"))
                 click(hasText(primary.title))
-                val remove = hasText(ctx.getString(R.string.history_page_delete_window))
+                val remove = hasText("删除")
                 click(remove)
                 click(hasText("取消"))
                 awaitNode(hasText("已选 2"))
@@ -488,8 +496,8 @@ class ChatTimelineJourneyTest {
                 click(hasText("删除"))
                 compose.waitUntil(20_000) { compose.onAllNodes(hasText(old.title)).fetchSemanticsNodes().isEmpty() &&
                     compose.onAllNodes(hasText(extra.title)).fetchSemanticsNodes().isEmpty() }
-                click(back)
-                click(listButton)
+                closeWindowsToChat()
+                openWindows()
                 awaitNode(hasText(primary.title))
                 compose.onNode(hasText(old.title)).assertDoesNotExist()
                 compose.onNode(hasText(extra.title)).assertDoesNotExist()
@@ -526,7 +534,9 @@ class ChatTimelineJourneyTest {
             assertEquals(63, indexForKey(nodes.last().id))
             assertEquals(-1, indexForKey(target.id))
 
-            compose.onNode(hasContentDescription("所有窗口")).performClick()
+            compose.onNode(hasContentDescription("聊天设置")).performClick()
+            awaitNode(hasText("所有窗口"))
+            compose.onNode(hasText("所有窗口")).performClick()
             awaitNode(hasText(chat.title))
             compose.onNode(hasText(chat.title)).performClick()
             val firstBubble = hasText("历史消息 0") and hasAnyAncestor(hasTestTag("chat.bubble"))
