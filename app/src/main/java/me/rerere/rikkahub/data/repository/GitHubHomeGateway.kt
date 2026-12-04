@@ -62,6 +62,15 @@ class GitHubHomeGateway(
     private val homeRepository: DaddyHomeRepository,
     private val workspaceRepository: WorkspaceRepository,
 ) {
+    fun currentAccountId(): Long = accountManager.requireCredential().accountId
+
+    suspend fun bindingsForCurrentAccount(): List<GitHubRepositoryBindingEntity> {
+        val accountId = currentAccountId()
+        return homeRepository.observeRepositoryBindings().first()
+            .filter { it.accountId == accountId }
+            .sortedWith(compareBy<GitHubRepositoryBindingEntity> { it.owner }.thenBy { it.repository })
+    }
+
     suspend fun readableArchiveBindings(): List<GitHubRepositoryBindingEntity> {
         val accountId = accountManager.requireCredential().accountId
         return homeRepository.observeRepositoryBindings().first().filter { binding ->
