@@ -181,6 +181,7 @@ internal fun parseRikkaMarkdown(
     var fence: String? = null
     var separator = -1
     val rows = mutableListOf<ArchiveInputMessage>()
+    var legacyIdentityContent: String? = null
     fun finish(end: Int) {
         val match = active ?: return
         val sourceTime = match.groupValues[2]
@@ -189,6 +190,7 @@ internal fun parseRikkaMarkdown(
         } ?: error("无法识别原始消息时间：$sourceTime。请指定导出的语言地区。")
         val sequence = rows.size + 1L
         val body = lines.subList(start, end).joinToString("\n").trim('\n')
+        if (legacyIdentityContent == null) legacyIdentityContent = body
         val parts = parseRikkaMarkdownParts(body)
         val visibleText = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n\n") { it.text }
         rows += ArchiveInputMessage(
@@ -238,14 +240,9 @@ internal fun parseRikkaMarkdown(
     finish(if (separator >= start) separator else lines.size)
     require(rows.isNotEmpty()) { "未找到 RikkaHub 导出的消息" }
     val first = rows.first()
-    val structuralIdentity = first.parts.joinToString("\n") { part ->
-        when (part) {
-            is UIMessagePart.Text -> "text:" + part.text
-            is UIMessagePart.Tool -> "tool:" + part.toolName + ":" + part.toolCallId + ":" + part.input
-            else -> part.javaClass.name
-        }
-    }
-    val identity = listOf(title, first.role, first.sourceTime.orEmpty(), structuralIdentity)
+    // Keep the pre-structured-import identity byte-for-byte so a file already imported by an older build
+    // still resolves to the same stable window after Tool blocks become first-class parts.
+    val identity = listOf(title, first.role, first.sourceTime.orEmpty(), requireNotNull(legacyIdentityContent))
         .joinToString("") { "${it.length}:$it" }
     return RikkaMarkdownExport(title, archiveSha256(identity.toByteArray(Charsets.UTF_8)), rows)
 }
