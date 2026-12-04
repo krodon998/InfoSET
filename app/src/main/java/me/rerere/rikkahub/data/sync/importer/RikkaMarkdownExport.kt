@@ -242,7 +242,7 @@ internal fun parseRikkaMarkdown(
         when (part) {
             is UIMessagePart.Text -> "text:" + part.text
             is UIMessagePart.Tool -> "tool:" + part.toolName + ":" + part.toolCallId + ":" + part.input
-            else -> part::class.simpleName.orEmpty()
+            else -> part.javaClass.name
         }
     }
     val identity = listOf(title, first.role, first.sourceTime.orEmpty(), structuralIdentity)
