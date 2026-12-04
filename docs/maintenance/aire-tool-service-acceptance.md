@@ -73,13 +73,19 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 39 | 任务完成后可以查询本次临时使用过的 model / reasoning / context / recall / tools / cost / overrides | 待本轮逐项实测。 |
 | 40 | 所有 Runtime 调节无需重新安装 APK | 待本轮逐项实测。 |
 
+## 2026-12-04 Chat 续补
+
+叙说历史聊天读取不再受 `enableRecentChatsReference` 开关控制。聊天工具始终提供 `recent_chats`、`conversation_search` 与分页 `conversation_read`；read 返回稳定 `message_id`，供后续维护动作定位。新增 `conversation_message_manage`，通过与 UI 相同的 `ChatService` 执行消息检查、文本 part 订正、批量隐藏／恢复和批量永久删除；对应使用 ARCHIVE_READ / ARCHIVE_EDIT_VERSIONED / ARCHIVE_TOMBSTONE / ARCHIVE_PURGE 权限并写审计。
+
+Workspace 文件能力新增结构化 `workspace_list_files`、`workspace_move_file`、`workspace_delete_file`。移动／改名已从 `WorkspaceBackend` 统一到底层本机与 SSH 实现，再经 `WorkspaceRepository` 暴露；删除沿既有 Repository 路径，不再要求 Aire 通过 shell 模拟。GitHub 文件整理继续使用既有 `github_project_files` 的 list/read/blob 查重、批量 put/delete/move 与 revision rollback。
+
 ## 2026-12-04 附件核对
 
 表中写明当前入口能操作的对象。「快照」指通过 domain_snapshot 生成、校验及恢复一份单应用数据快照。「待验」表示尚无对应场景的完整验收记录。单应用快照中的多条记录不能作为逐条可编辑的交换格式。
 
 | Domain | Read | Create | Update | Delete | Historical | Bulk | Import | Export | Rollback | Aire Tool | UI |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Conversation Archive | 按窗口、来源与消息查找 | 追加原文 | 批量修订、迁窗 | 批次、来源、窗口 | 原时间、精度、角色、序号 | 导入、清理、时间线隐藏 | GitHub 索引、Markdown、附件、绑定工作区、已配置 WebDAV | 聊天快照 | 批次、修订、清理可撤销 | archive_bulk_insert、archive_bulk_patch、archive_relocate、archive_batch_rollback、archive_purge、archive_source_purge、window_remove、window_timeline_visibility | 叙说、所有窗口、时间线 |
+| Conversation Archive | 按窗口、来源与消息查找；分页读取稳定 message_id | 追加原文 | 批量修订、迁窗；普通消息文本 part 订正、隐藏恢复 | 批次、来源、窗口、选定普通消息 | 原时间、精度、角色、序号 | 导入、清理、时间线隐藏、普通消息批量隐藏恢复 | GitHub 索引、Markdown、附件、绑定工作区、已配置 WebDAV | 聊天快照 | 批次、修订、清理可撤销 | archive_bulk_insert、archive_bulk_patch、archive_relocate、archive_batch_rollback、archive_purge、archive_source_purge、window_remove、window_timeline_visibility、conversation_read、conversation_message_manage | 叙说、所有窗口、时间线 |
 | DynamicPost | 此刻与来源扫描 | 草稿、发布、预约 | 编辑、归档、恢复 | 删除动态、评论 | 作者、原文、对象引用、原发布时间 | 历史导入 | 附件、GitHub、工作区或结构化数据 | 此刻快照 | 历史导入批次、应用快照 | infoset_now_post、infoset_now_interact、historical_import、historical_import_github | 此刻 |
 | Mailbox | 按身份查收件箱、可拆、已拆及已寄；到期按收件人拆信 | 写信、历史信 | 按回执修复历史日期、标题和可识别来源的作者与位置 | 按导入回执撤销 | 原作者、writtenAt、unlockAt、来源 | 历史导入 | ZIP、JSON、GitHub、工作区 | 信箱快照；按 ID 导出本人已拆信件 | 历史批次、应用快照 | mailbox_write_letter、mailbox_open_letter、mailbox_query、mailbox_export_opened、historical_import、archive_import_attachment | 信箱 |
 | MemoryAtom | 搜索、来源、历史修订 | 写入、拆分 | 标签、发生时间、休眠、来源、原文解绑、项目与窗口召回范围 | 删除；永久清除待验 | 发生时间与原文来源 | 拆分、合并、按版本批量修订 | 选择性 JSON、重复导入核对来源与版本 | 选择性 JSON 附件或应用快照 | 修订、拆分、合并、批量编辑和导入 | memory_atom_find、memory_atom_read、memory_atom_write、memory_atom_revision、memory_atom_split、memory_atom_merge、memory_atom_batch、memory_atom_exchange、memory_atom_provenance | 管理记忆 |
@@ -90,7 +96,7 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | Runtime Profile | 本任务配置、候选池、尝试记录 | 任务覆盖 | 上下文、输出、召回、工具预算、模型、推理及按配置单价估算的任务费用上限 | 恢复继承 | 按任务回看 | 单任务 | 任务配置 JSON 附件 | 任务配置 JSON 附件 | 恢复原配置 | task_runtime_profile、configuration_transfer | 叙说；默认值在设置 |
 | Model Routing | 候选模型、能力与优先级 | 建池 | 修改主模型和回退顺序 | 恢复继承 | 配置修订 | 整池排序 | 按任务类型导入候选池 | 导出候选池 | 按回执恢复 | model_routing、memory_stage_models | 模型路由设置 |
 | Project | 本窗口项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除本窗口映射 | 修订快照 | 多项目维护待验 | 按窗口导入映射 | 按窗口导出映射 | 按回执恢复 | project_context | 叙说 |
-| Workspace Files | 浏览、读取、搜索 | 写文件 | 编辑、Shell 整理 | 有权限的 Shell 操作 | 文件历史依赖工作区版本管理 | Shell 操作；整批快照待验 | Markdown、动态和信件 JSON | 工作区绑定快照；外部文件正文单独管理 | 跨文件回滚待验 | workspace_read_file、workspace_write_file、workspace_edit_file、workspace_shell、workspace_historical_import | 工作区 |
+| Workspace Files | 结构化浏览、读取；Shell 搜索 | 写文件 | 编辑、结构化移动／改名、Shell 整理 | 结构化删除；Shell 操作 | 文件历史依赖工作区版本管理 | Shell 操作；整批快照待验 | Markdown、动态和信件 JSON | 工作区绑定快照；外部文件正文单独管理 | 跨文件回滚待验 | workspace_list_files、workspace_read_file、workspace_write_file、workspace_edit_file、workspace_move_file、workspace_delete_file、workspace_shell、workspace_historical_import | 工作区 |
 | GitHub | 绑定、目录、固定提交、blob 与候选内容 | 按授权提交文本文件 | 按固定提交改写、移动、按 blob 查重 | 单一提交删除选定文件 | 固定 revision | 按集合导入 | 聊天索引、单文件、历史动态和信件 | 仓库映射待验 | 导入回执；分支版本一致时按回执创建还原提交 | github_project_files、memory_import_github_archive、historical_import_github | GitHub 绑定、叙说 |
 | Shared State | 当前与历史心情、此刻 | 写状态 | 更新、延长和结束 | 按历史行删除待验 | 可查原始起止时间 | 单项 | 此刻快照 | 此刻快照 | 此刻快照 | infoset_shared_state | 此刻、共享状态 |
 | Activity Journal | 指定日期范围 | 记录已完成活动 | 自主活动设置 | 历史账本删除待验 | 活动日期范围 | 应用快照 | 活动日志快照 | 活动日志快照 | 应用快照；设置修订待验 | activity_journal | 活动账本、自主活动设置 |
