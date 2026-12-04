@@ -117,4 +117,4 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 
 本次运行配置只对当前任务生效。设置费用预算后，下一次请求用模型配置的单价和本任务已记录的费用估算可用输出。已有调用费用未知或新模型缺价时停止；真实供应商账单金额仍待核对。文件改名和挪动时，已支持的来源可在应用内重新发现与导入。增加一种尚无解析器的文件格式或一种新的系统权限仍需更新应用。
 
-第 473 轮编译、单元测试、记忆设备套件与全部 22 组 Android 15 操作旅程均通过。第 475 轮编译和单元测试通过。更新后的窗口删除和单应用备份传递使用独立的合成记录验证。
+历史证据：第 473 轮编译、单元测试、记忆设备套件与全部 22 组 Android 15 操作旅程通过；第 475 轮编译和单元测试通过。以上只证明对应历史提交。本轮 Chat 续补新增了消息维护、Workspace inventory/batch、Project batch、Settings、Activity lifecycle、Vault v12 search/recall/delete/metadata rollback、Archive source graph/finalize、GitHub bindings、Backup compare 等代码与针对性测试源码；按本轮约束尚未启动新的整套 CI、设备套件、APK 构建或签名，因此这些新增提交仍等待后续验收窗执行。
