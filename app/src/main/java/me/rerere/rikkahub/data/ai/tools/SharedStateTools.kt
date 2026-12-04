@@ -61,6 +61,7 @@ fun buildSharedStateTools(
         execute = { args ->
             val obj = args.jsonObject
             val actorId = assistant.id.toString()
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val actorLabel = assistant.name.ifBlank { "Aire" }
             when (obj.string("action")) {
                 "read", "history" -> {
@@ -103,6 +104,13 @@ fun buildSharedStateTools(
                         source = "ASSISTANT_TOOL",
                         sourceRef = obj.optionalString("source_ref"),
                     )
+                    home?.recordAudit(
+                        action = "shared_state_set",
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        result = "SUCCEEDED",
+                        executionSource = "CHAT_TOOL",
+                    )
                     listOf(
                         UIMessagePart.Text(
                             buildJsonObject {
@@ -123,6 +131,14 @@ fun buildSharedStateTools(
                         else -> error("Unsupported end_kind")
                     }
                     val ended = repository.end(actorId, kind)
+                    home?.recordAudit(
+                        action = "shared_state_end",
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        result = "SUCCEEDED",
+                        detail = "ended=$ended",
+                        executionSource = "CHAT_TOOL",
+                    )
                     listOf(
                         UIMessagePart.Text(
                             buildJsonObject {
