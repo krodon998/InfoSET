@@ -1,6 +1,6 @@
 # Aire 自维护验收记录
 
-对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。Archive 1000 条批量写入由真实 Tool.execute 验证；另有 loopback Provider 让模型按工具协议连续选择并执行 Context、Routing、Project、Runtime、Activity、窗口与消息工具。外部付费 Provider 不用于这组验收。
+对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。Archive 1000 条批量写入由真实 Tool.execute 验证。2026-12-04 本轮将 Provider 可见 Tool 收成按需 Directory：loopback Provider 只直接看到 `infoset_tool_directory` 与少量即时交互 Tool，再实际执行 catalog/search → describe → execute，隐藏的 Context、Routing、Project、Runtime、窗口与消息 Tool 不再直接注入 Provider schema。外部付费 Provider 不用于这组验收；本轮新增源码和测试源码尚未跑新 CI。
 
 批次隐藏／恢复已通过 [#435 的设备测试](https://github.com/krodon998/InfoSET/actions/runs/47164675052/job/144467720255)。新批次将其新增节点的 SHA-256 指纹和条数与导入结果一起提交。回执里的 rollbackInputState 区分内容变化、零新增和旧批次缺少基线。
 
@@ -53,7 +53,7 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 19 | rollback 后数据一致 | 待校验批次撤销后的原文、索引、引用及重启一致性。 |
 | 20 | UI 与 Tool 调用最终进入同一套 Service | 窗口删除 UI/Tool 共用 ChatService.deleteSelectedWindows；窗口隐藏共用 WindowTimelineVisibility；普通消息 UI/Tool 共用 ChatService；收藏 UI/Tool 共用 FavoriteRepository；Project 写入共用 ChatService.replaceProjectContext；Workspace Tool 统一走 WorkspaceRepository。 |
 | 21 | Tool 操作有 operationId / actor / audit | 导入、Archive 修订/迁移/清除、窗口、消息、Project、Workspace batch、GitHub binding、Activity policy、Favorites、Recall trace 等 mutation 均有 receipt / actor 或 audit；新增 infoset_operation_audit 可按 action/capability/source/target/result 查询高层审计。 |
-| 22 | 所有能力均能从「叙说」聊天工具调用链触发 | Archive 入口已注册；待走叙说请求与工具执行链实测。 |
+| 22 | 所有能力均能从「叙说」聊天工具调用链触发 | ChatToolFactory 仍构建完整本机授权 Registry；Provider 默认只暴露 `infoset_tool_directory` 与少量即时 Tool。WindowPromptFixture 已改为真实 catalog/search→describe→execute 链，并断言 Context/Project/Archive/消息等隐藏 Tool 名不出现在 Provider schema；待本轮 CI/设备执行。 |
 | 23 | Daily Profile 下使用较小 context | 待本轮逐项实测。 |
 | 24 | 用户发起全仓库大型任务后，Aire 可自动建立 Work Override | 待本轮逐项实测。 |
 | 25 | Work Override 可临时扩大 context | 待本轮逐项实测。 |
@@ -72,6 +72,15 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 38 | Settings 中的用户硬限制始终高于 Aire 自动调节 | 待本轮逐项实测。 |
 | 39 | 任务完成后可以查询本次临时使用过的 model / reasoning / context / recall / tools / cost / overrides | 待本轮逐项实测。 |
 | 40 | 所有 Runtime 调节无需重新安装 APK | 待本轮逐项实测。 |
+
+### Tool Directory / 按需能力发现
+
+- 新增 `ToolDirectoryTool.kt`。完整授权 Tool Registry 仍由 `ChatToolFactory` 在本机建立，Provider 只直接接收 `infoset_tool_directory` 与当前助手启用的少量即时交互 Tool。
+- Directory 支持 `catalog / search / describe / execute`：search 只返回紧凑候选名、类别与摘要；describe 才返回单个目标 Tool 的完整 schema；execute 在本机调用原 Tool。
+- execute 的 `needsApproval` 直接转发目标 Tool，因此搜索/查看 schema 不弹业务确认，目标永久删除/敏感修改仍按原 Tool 风险策略审批。目标 Tool 原有 capability、audit、snapshot、rollback、ToolUnavailable 恢复逻辑继续执行。
+- MCP、Workspace、Archive、Memory、GitHub、Vault、Settings、Runtime 等大量 Tool 不再作为一整组 Provider-visible schema 注入；Context Composer 的 Tool Contract 只处理 Directory 和少量直接 Tool。
+- Vault 经 Directory 执行时仍使用 `protectVaultToolProtocol` 对嵌套目标做持久化脱敏；私库异常在 Directory 内 fail-closed，不把堆栈/私密参数写回普通聊天。
+- `ToolDirectoryToolTest` 覆盖中文能力搜索、describe schema、execute、category catalog 与目标 approval forwarding；`WindowPromptFixture` 覆盖 Provider 只看 Directory、隐藏 Tool 不泄露以及真实多步执行；`VaultActorSessionTest` 覆盖 Directory 包装的私库 recall ref 脱敏。以上为本轮新增测试源码，尚未执行新 CI。
 
 ## 2026-12-04 Chat 续补
 
@@ -102,6 +111,7 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 | Context Slot | 插槽配置、已记录请求的选择与丢弃原因 | 新建、预设 | 开关、顺序、范围、激活、预算 | 自定义插槽 | 配置版本 | 切换预设、选择多条自定义插槽 | 选中插槽配置 | 选中插槽配置 | 配置历史 | infoset_context_workbench、configuration_transfer | 上下文设置 |
 | Runtime Profile | 本任务配置、候选池、尝试记录 | 任务覆盖 | 上下文、输出、召回、工具预算、模型、推理及按配置单价估算的任务费用上限 | 恢复继承 | 按任务回看 | 单任务 | 任务配置 JSON 附件 | 任务配置 JSON 附件 | 恢复原配置 | task_runtime_profile、configuration_transfer | 叙说；默认值在设置 |
 | Model Routing | 候选模型、能力与优先级 | 建池 | 修改主模型和回退顺序 | 恢复继承 | 配置修订 | 整池排序 | 按任务类型导入候选池 | 导出候选池 | 按回执恢复 | model_routing、memory_stage_models | 模型路由设置 |
+| Tool Directory | 本机 catalog/search 隐藏能力 | 注册新 Tool 后自动进入本机 Registry | describe 单个 schema；execute 转发真实 Tool | Registry 生命周期随当前 ChatTurn 重建，不保存业务副本 | 不保存业务正文；仅工具定义与类别 | Provider 只见少量直接 Tool + Directory | 无业务导入 | 无业务导出 | execute 继承目标 Tool 的 approval/audit/snapshot/rollback | infoset_tool_directory | 叙说共通入口，OS/软件/游戏复用同一 Domain 能力 |
 | Settings | 安全白名单搜索、读取、提示词注入/世界书目录 | 由专项页面创建对象；本 Tool 不创建凭据型对象 | 当前助手与常用 App 设置；选择 modeInjectionIds / lorebookIds | 通过显式空值清除 nullable 安全项 | 当前 Settings 状态 | patch / import 整份安全设置文档 | infoset-safe-settings-v1 | infoset-safe-settings-v1；不含 Provider/OAuth/Vault/WebDAV/S3 凭据 | update/import 保存加密 before/after receipt，rollback 校验后续未变更 | infoset_settings + 各专项 Settings Tool | 设置、助手设置、扩展管理 |
 | Project | 当前或指定同助手窗口的项目、文档、检索范围 | 建立映射 | 更新指令、文档引用、任务和状态 | 清除指定窗口映射 | 单窗与批量修订快照 | batch 可跨多个同助手窗口 patch / clear / import | 按窗口或批量导入映射 | 按窗口导出映射 | 单窗回执与整批回执恢复 | project_context | 叙说 |
 | Workspace Files | 结构化浏览、跨本地/SSH 路径与正文搜索、读取；workspace_inventory inspect | 写文件 | 编辑、结构化移动／改名、Shell 整理 | 结构化删除；Shell 操作 | inventory 保留 builtAt / path / size / hash | workspace_text_batch 支持文本 write/edit/move/delete；inventory 支持 compare / duplicates / movedOrRenamed change set | Markdown、动态和信件 JSON | 工作区绑定快照；inventory 为派生索引 | workspace_text_batch 加密 before/after rollback；inventory 可随时 rebuild | workspace_list_files、workspace_search_files、workspace_inventory、workspace_read_file、workspace_write_file、workspace_edit_file、workspace_move_file、workspace_delete_file、workspace_text_batch、workspace_shell、workspace_historical_import | 工作区 |
