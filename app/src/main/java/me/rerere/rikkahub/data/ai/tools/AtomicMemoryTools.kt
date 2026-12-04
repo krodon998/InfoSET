@@ -56,7 +56,7 @@ internal fun buildAtomicMemoryTools(
                     if (it.action == "memory_atom_merge") put("mergedAtomIds", Json.parseToJsonElement(requireNotNull(it.detail)))
                     if (it.action == "memory_atom_split") put("createdAtomIds", Json.parseToJsonElement(requireNotNull(it.detail)))
                     if (it.action in setOf("memory_atom_undo_merge", "memory_atom_undo_split")) put("reversedOperationId", it.detail)
-                    it.targetRef?.let { target -> put("atom_id", target) }
+                    it.targetRef?.let { target -> put(if (it.action == "memory_recall") "conversationId" else "atom_id", target) }
                 }
             }
         },

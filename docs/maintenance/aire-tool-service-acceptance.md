@@ -35,8 +35,8 @@ memory_atom_merge 通过存活 Atom 合并所选来源、标签、人物、固�
 | 5 | 可按 batch 回滚 | 已实现按新增节点指纹校验并移除整批的逆操作。Room 用例覆盖其他批次保留、编辑冲突、数据库重开及 FTS。叙说可执行回滚和恢复，已保存的引用触发冲突保护；回滚与恢复的 Repository 设备用例已通过。 |
 | 6 | Aire 可新增 / 编辑 / 合并 Atom | 叙说新增、编辑复用 AtomicMemoryRepository；新增授权、可选修订时间校验、休眠和激活值控制。合并与 lineage 已接入工具，合成设备用例等待 CI。 |
 | 7 | Atom 修改不影响 Archive 原文 | 新增 chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart，执行聊天工具新增、编辑、休眠与删除，核对合成原文和全文索引，等待设备结果。 |
-| 8 | Aire 可创建 / 编辑 / 重生成 Segment | 待本轮逐项实测。 |
-| 9 | Segment 可追溯 Atom / Archive source | 待本轮逐项实测。 |
+| 8 | Aire 可创建 / 编辑 / 重生成 Segment | memory_segment 已支持人工创建、编辑、删除、读回、回执与撤销。与 UI 共享记忆 Markdown 正文和版本；模型重生成、段落拆并仍待补。 |
+| 9 | Segment 可追溯 Atom / Archive source | 从真实库内 Atom 推导原文引用，读回校验来源；新增合成设备用例，验证重开后仍可追溯。历史账本段落尚待映射。 |
 | 10 | Aire 可直接主动 recall | memory_recall 复用 activeRecall；纯 Atom 和含 Archive 分开授权，回执关联原召回 trace，新设备用例待跑。 |
 | 11 | Aire 可调整召回参数 | 当前调用可指定 topK、阈值及受用户预算限制的 token_budget。实际选择和过滤原因进入 trace。持续策略、权重及 Segment 搜索待补。 |
 | 12 | Aire 可修改 Context slot 顺序 | 待本轮逐项实测。 |

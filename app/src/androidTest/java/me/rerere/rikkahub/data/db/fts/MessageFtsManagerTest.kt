@@ -17,6 +17,9 @@ import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.ai.tools.memorySegmentTool
+import me.rerere.rikkahub.data.repository.MemorySegmentService
+import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.ai.tools.buildActiveMemoryRecallTools
 import me.rerere.rikkahub.data.ai.tools.atomSplitTool
 import me.rerere.rikkahub.data.ai.tools.atomMergeTool
@@ -541,6 +544,56 @@ class MessageFtsManagerTest {
         assertEquals(source.id.toString(), repository.searchMessages("quartzkeep").single().conversationId)
         assertEquals(destination.id.toString(), repository.searchMessages("original").single().conversationId)
         assertRowidTableMatches()
+    }
+
+    @Test
+    fun segmentEditsShareLedgerAndRestoreSourceLinksAcrossRestart() = runBlocking {
+        val library = assistantId.toString()
+        val archive = conversation("segment fixture", UIMessage.user("rawsegmentfixture"))
+        repository.insertConversation(archive)
+        val source = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), archive.currentMessages.first().id.toString())
+        fun atoms() = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        fun ledger() = MemoryRepository(database.memoryDao(), atoms())
+        val atom = atoms().create(library, "fixture evidence", sourceKind = "CHAT", sourceRef = source)
+        val path = "/segments/fixture.md"
+        suspend fun invoke(args: JsonObject): JsonObject {
+            val service = MemorySegmentService(ledger(), atoms(), database, File(directory, "segment-revisions"))
+            val tool = memorySegmentTool(library, service, DaddyHomeRepository(database.daddyHomeDao()))
+            return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        }
+        fun write(version: String, body: String) = buildJsonObject {
+            put("action", "write"); put("path", path); put("body", body); put("ifVersion", version); put("eligible", false)
+            put("sourceAtomIds", buildJsonArray { add(JsonPrimitive(atom.id)) })
+        }
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        assertTrue(runCatching { invoke(write("new", "fixture one")) }.isFailure)
+        home.grant(DaddyCapability.MEMORY_WRITE)
+        val first = invoke(write("new", "fixture one"))
+        assertEquals(source, first.getValue("sourceArchiveRefs").jsonArray.single().jsonPrimitive.content)
+        assertFalse(requireNotNull(ledger().getFile(library, path)).segmentEligible)
+        assertEquals(listOf(atom.id), atoms().getAtoms(library).map { it.id })
+        val version = first.getValue("version").jsonPrimitive.content
+        val edit = invoke(write(version, "fixture two"))
+        assertTrue(runCatching { invoke(write(version, "stale")) }.isFailure)
+        assertEquals("fixture two", requireNotNull(ledger().getFile(library, path)).body.trim())
+        database.close()
+        open()
+        val undo = buildJsonObject { put("action", "undo"); put("operationId", edit.getValue("operationId")) }
+        val reverted = invoke(undo)
+        assertEquals(version, reverted.getValue("version").jsonPrimitive.content)
+        assertEquals(reverted.getValue("operationId"), invoke(undo).getValue("operationId"))
+        run {
+            val read = buildJsonObject { put("action", "read"); put("path", path) }
+            assertTrue(runCatching { invoke(read) }.isFailure)
+            DaddyHomeRepository(database.daddyHomeDao()).grant(DaddyCapability.MEMORY_READ)
+            assertEquals(atom.id, invoke(read).getValue("sourceAtomIds").jsonArray.single().jsonPrimitive.content)
+            val removed = invoke(buildJsonObject { put("action", "delete"); put("path", path); put("ifVersion", version) })
+            assertEquals(null, ledger().getFile(library, path))
+            invoke(buildJsonObject { put("action", "undo"); put("operationId", removed.getValue("operationId")) })
+            assertEquals("fixture one", invoke(read).getValue("body").jsonPrimitive.content.trim())
+        }
+        assertEquals(archive.id.toString(), repository.searchMessages("rawsegmentfixture").single().conversationId)
     }
 
     @Test

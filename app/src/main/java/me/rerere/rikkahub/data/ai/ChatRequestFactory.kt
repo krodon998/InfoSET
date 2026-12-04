@@ -1212,6 +1212,7 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_segment" && listOf("记忆段落", "成段记忆", "段落来源", "memory segment").any(normalizedQuery::contains) -> 1f
         tool.name == "memory_atom_split" && listOf("拆分原子", "拆分记忆", "撤销拆分", "split atom").any(normalizedQuery::contains) -> 1f
         tool.name == "memory_atom_merge" && listOf("合并原子", "合并记忆", "撤销合并", "merge atom").any(normalizedQuery::contains) -> 1f
         tool.name == "memory_atom_revision" && listOf("记忆历史版本", "撤销记忆编辑", "atom revision").any(normalizedQuery::contains) -> 1f

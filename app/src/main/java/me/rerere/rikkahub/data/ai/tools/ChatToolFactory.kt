@@ -82,6 +82,8 @@ class ChatToolFactory(
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
+    private val segments = me.rerere.rikkahub.data.repository.MemorySegmentService(memoryRepository, atomicMemoryRepository,
+        database, File(context.noBackupFilesDir, "segment-revisions"))
     private val atomMerges = me.rerere.rikkahub.data.repository.AtomMergeService(database, atomicMemoryRepository, File(context.noBackupFilesDir, "atom-merges"))
     private val atomSnapshots = me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(context.noBackupFilesDir, "atom-revisions"))
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
@@ -117,6 +119,7 @@ class ChatToolFactory(
         }
         val tools = buildList {
             if (assistant.enableMemory) {
+                add(memorySegmentTool(assistant.memoryId, segments, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))

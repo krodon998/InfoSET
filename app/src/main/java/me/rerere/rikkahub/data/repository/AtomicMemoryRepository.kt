@@ -585,6 +585,7 @@ internal object MarkdownMemoryImporter {
     private val bullet = Regex("^\\s*[-*+]\\s+(?:\\[[ xX]]\\s*)?(?:\\[stated\\]\\s*)?(.*)$", RegexOption.IGNORE_CASE)
 
     fun extract(file: MemoryFile): List<String> {
+        if (file.isMemorySegment) return emptyList()
         val lines = file.displayBody.lines()
         val bullets = lines.mapNotNull { line -> bullet.matchEntire(line)?.groupValues?.get(1)?.cleanStatement() }
         if (bullets.isNotEmpty()) return bullets.distinct()

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
+import androidx.room.withTransaction
+import me.rerere.rikkahub.data.db.AppDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -92,7 +94,9 @@ class MemoryRepository(
         assistantId: String,
         path: String,
         ifVersion: String? = null,
-    ): MemoryWriteResult = writeLock.withLock {
+    ): MemoryWriteResult = writeLock.withLock { deleteLocked(assistantId, path, ifVersion) }
+
+    private suspend fun deleteLocked(assistantId: String, path: String, ifVersion: String?): MemoryWriteResult {
         val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
         val current = memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()
         if (current == null || (ifVersion != null && ifVersion != current.version)) {
@@ -100,7 +104,7 @@ class MemoryRepository(
         }
         memoryDAO.deleteFile(assistantId, normalized)
         atomicMemoryRepository?.deleteMarkdownSource(assistantId, normalized)
-        MemoryWriteResult.Success(null)
+        return MemoryWriteResult.Success(null)
     }
 
     suspend fun deleteFilesOfAssistant(assistantId: String) {
@@ -129,7 +133,30 @@ class MemoryRepository(
         ifVersion: String?,
         allowCreate: Boolean = false,
         edit: (current: String) -> Edit,
-    ): MemoryWriteResult = writeLock.withLock {
+    ): MemoryWriteResult = writeLock.withLock { updateLocked(assistantId, path, ifVersion, allowCreate, edit) }
+
+    /** Keep the file mutation, Markdown projection and maintenance receipt in the same transaction.
+     * Acquire the repository writer lock before Room so a competing UI edit cannot invert the lock order. */
+    internal suspend fun <T> editSegmentFile(
+        database: AppDatabase, memoryId: String, path: String, ifVersion: String,
+        content: suspend (MemoryFile?) -> String?,
+        record: suspend (MemoryFile?, MemoryFile?) -> T,
+    ): T = writeLock.withLock {
+        database.withTransaction {
+            val old = getFile(memoryId, path)
+            check(if (old == null) ifVersion == NEW_FILE_VERSION else old.version == ifVersion) { "Segment version conflict" }
+            val next = content(old)
+            val result = if (next == null) deleteLocked(memoryId, path, ifVersion)
+                else updateLocked(memoryId, path, ifVersion, true) { Edit.Content(next) }
+            check(result is MemoryWriteResult.Success) { (result as? MemoryWriteResult.Rejected)?.reason ?: "Segment version conflict" }
+            record(old, result.file)
+        }
+    }
+
+    private suspend fun updateLocked(
+        assistantId: String, path: String, ifVersion: String?, allowCreate: Boolean,
+        edit: (current: String) -> Edit,
+    ): MemoryWriteResult {
         val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
         val current = memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()
         val versionMatches = when (ifVersion) {
@@ -159,7 +186,7 @@ class MemoryRepository(
         )
         memoryDAO.upsertFile(entity)
         atomicMemoryRepository?.syncMarkdownFile(assistantId, entity.toMemoryFile())
-        MemoryWriteResult.Success(entity.toMemoryFile())
+        return MemoryWriteResult.Success(entity.toMemoryFile())
     }
 
     private fun invalidPath(path: String) = MemoryWriteResult.Rejected(

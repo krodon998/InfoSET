@@ -1,0 +1,125 @@
+package me.rerere.rikkahub.data.repository
+
+import java.io.File
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
+import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
+
+@Serializable
+internal data class SegmentEdit(val library: String, val path: String, val before: String?, val afterVersion: String?)
+
+internal class MemorySegmentService(
+    private val files: MemoryRepository, private val atoms: AtomicMemoryRepository,
+    private val database: AppDatabase, directory: File,
+) {
+    private val snapshots = EncryptedSnapshotStore(directory, SegmentEdit.serializer())
+    private val audit get() = database.daddyHomeDao()
+
+    private fun segmentPath(path: String): String {
+        val valid = requireNotNull(MemoryFile.normalizePath(path))
+        require(valid.startsWith("/segments/")) { "Segment paths must be under /segments/" }
+        return valid
+    }
+
+    private suspend fun archiveRefs(library: String, ids: List<String>): List<String> {
+        require(ids.isNotEmpty() && ids.distinct() == ids) { "Provide distinct source atoms" }
+        return ids.flatMap { id ->
+            val atom = requireNotNull(atoms.getAtom(library, id)) { "Source atom is missing" }
+            require(atom.state != MemoryAtomState.TOMBSTONED)
+            atoms.sourcesOf(library, id).filter { it.first == AtomicMemoryRepository.CHAT_SOURCE }.map { it.second }
+        }.distinct().sorted()
+    }
+
+    suspend fun read(library: String, path: String): MemoryFile? {
+        val file = files.getFile(library, segmentPath(path)) ?: return null
+        check(file.isMemorySegment) { "This file has no segment metadata" }
+        validateSources(library, file.content)
+        return file
+    }
+
+    suspend fun inspect(library: String, reference: String) = audit.segmentReceipt(library, DADDY_ACTOR_ID, reference)
+
+    suspend fun recordRead(library: String, target: String, found: Boolean): String {
+        val id = UUID.randomUUID().toString()
+        audit.upsertAuditEvent(ActorAuditEventEntity(id = id, actorId = DADDY_ACTOR_ID, action = "memory_segment_read",
+            capability = DaddyCapability.MEMORY_READ.name, executionSource = "CHAT_TOOL", sourceRef = library, targetRef = target,
+            result = if (found) "SUCCEEDED" else "NOT_FOUND", occurredAt = System.currentTimeMillis()))
+        return id
+    }
+
+    private suspend fun validateSources(library: String, content: String) {
+        val meta = SkillFrontmatterParser.parse(content)
+        val live = archiveRefs(library, meta.getList("sourceAtomIds"))
+        check(live.containsAll(meta.getList("sourceArchiveRefs"))) { "A segment source has been removed" }
+    }
+
+    suspend fun write(
+        library: String, path: String, version: String, body: String, sourceIds: List<String>,
+        title: String?, importance: Double?, eligible: Boolean?,
+    ): Pair<String, MemoryFile?> {
+        require(body.isNotBlank() && (importance == null || importance in 0.0..1.0))
+        val normalized = segmentPath(path)
+        return files.editSegmentFile(database, library, normalized, version, content = { old ->
+            require(old == null || old.isMemorySegment) { "An ordinary memory file already uses this path" }
+            val meta = old?.let { SkillFrontmatterParser.parse(it.content).toMap() }.orEmpty().toMutableMap()
+            meta["kind"] = "memory_segment"
+            meta["sourceAtomIds"] = sourceIds
+            meta["sourceArchiveRefs"] = archiveRefs(library, sourceIds)
+            meta["createdAt"] = meta["createdAt"] ?: System.currentTimeMillis()
+            meta["scope"] = "library"
+            meta["importance"] = importance ?: meta["importance"] ?: 0.5
+            meta["eligible"] = eligible ?: meta["eligible"] ?: true
+            if (title != null) meta["title"] = title
+            meta.remove("generatedByModel")
+            meta.remove("promptVersion")
+            SkillFrontmatterParser.compose(meta, body)
+        }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
+    }
+
+    suspend fun remove(library: String, path: String, version: String): Pair<String, MemoryFile?> {
+        val normalized = segmentPath(path)
+        return files.editSegmentFile(database, library, normalized, version, content = { old ->
+            require(old?.isMemorySegment == true)
+            null
+        }) { old, next -> record(library, normalized, "memory_segment_delete", old, next) }
+    }
+
+    suspend fun undo(library: String, reference: String): Pair<String, MemoryFile?> {
+        val receipt = requireNotNull(audit.segmentReceipt(library, DADDY_ACTOR_ID, reference))
+        require(receipt.action in setOf("memory_segment_write", "memory_segment_delete"))
+        val prior = snapshots.read(UUID.fromString(reference))
+        require(prior.library == library && prior.path == receipt.targetRef)
+        val last = audit.lastSegmentChange(library, DADDY_ACTOR_ID, prior.path)
+        if (last?.action == "memory_segment_undo" && last.detail == reference) return last.id to null
+        return files.editSegmentFile(database, library, segmentPath(prior.path), prior.afterVersion ?: MemoryRepository.NEW_FILE_VERSION,
+            content = { current ->
+                check(audit.lastSegmentChange(library, DADDY_ACTOR_ID, prior.path)?.id == reference) { "A later segment operation exists" }
+                if (current != null) check(current.isMemorySegment && current.version == prior.afterVersion)
+                prior.before?.also { validateSources(library, it) }
+            }) { _, restored ->
+            val id = UUID.randomUUID().toString()
+            log(id, library, prior.path, "memory_segment_undo", reference)
+            id to restored
+        }
+    }
+
+    private suspend fun record(library: String, path: String, action: String, old: MemoryFile?, next: MemoryFile?): Pair<String, MemoryFile?> {
+        val id = UUID.randomUUID()
+        val snapshot = SegmentEdit(library, path, old?.content, next?.version)
+        snapshots.write(id, snapshot)
+        check(snapshots.read(id) == snapshot)
+        log(id.toString(), library, path, action, next?.version)
+        return id.toString() to next
+    }
+
+    private suspend fun log(id: String, library: String, path: String, action: String, detail: String?) {
+        audit.upsertAuditEvent(ActorAuditEventEntity(id = id, actorId = DADDY_ACTOR_ID, action = action,
+            capability = DaddyCapability.MEMORY_WRITE.name, executionSource = "CHAT_TOOL", sourceRef = library,
+            targetRef = path, result = "SUCCEEDED", detail = detail, occurredAt = System.currentTimeMillis()))
+    }
+}
