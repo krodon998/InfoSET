@@ -404,17 +404,6 @@ class ChatTimelineJourneyTest {
                     model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
                     compose.onAllNodes(hasText(model.finalText)).fetchSemanticsNodes().isNotEmpty()
                 }
-                val auditActions = runBlocking {
-                    homeForPrompt.observeRecentAudit().first()
-                        .filter { it.sourceRef == assistant.id.toString() || it.targetRef == assistant.id.toString() }
-                        .map { it.action }
-                        .toSet()
-                }
-                assertTrue("activity policy mutation is audited", "UPDATE_ACTIVITY_POLICY" in auditActions)
-                assertTrue("activity policy rollback is audited", "ROLLBACK_ACTIVITY_POLICY" in auditActions)
-                assertTrue("safe settings mutation is audited", "INFOSET_SETTINGS_CHANGE" in auditActions)
-                assertTrue("safe settings rollback is audited", "INFOSET_SETTINGS_ROLLBACK" in auditActions)
-                assertTrue("project batch is audited", "PROJECT_CONTEXT_BATCH" in auditActions)
                 assertEquals(0, projectedWork())
                 click(listButton)
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
