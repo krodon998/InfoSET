@@ -30,6 +30,7 @@ internal object AireVaultGateway {
     private const val CONSENT = "https://aire-private-vault-personal-20261028.icika.chatgpt.site/oauth/authorize"
     private const val READ = "$BASE/read"
     private const val ARCHIVE = "$BASE/archive"
+    private const val DELETE = "$BASE/delete"
     private const val CALLBACK = "http://127.0.0.1:52135/infoset/vault"
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(25, TimeUnit.SECONDS).build()
@@ -54,6 +55,23 @@ internal object AireVaultGateway {
     val grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> get() = current
 
     fun forget() { current.value = null }
+
+    class DeleteGrant internal constructor(
+        val ref: PrivateVaultRef,
+        val expiresAt: Long,
+        private val bearer: String,
+    ) {
+        suspend fun delete(allowed: suspend () -> Boolean): Boolean {
+            check(allowed() && System.currentTimeMillis() < expiresAt)
+            val body = buildJsonObject { put("id", ref.id.toString()) }
+            val request = Request.Builder().url(DELETE).header("Authorization", "Bearer $bearer")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val result = requestJson(request)
+            check(allowed() && System.currentTimeMillis() < expiresAt)
+            return result["ok"]?.jsonPrimitive?.content == "true" &&
+                result["id"]?.jsonPrimitive?.content == ref.id.toString()
+        }
+    }
 
     class AppendGrant internal constructor(val expiresAt: Long, private val bearer: String) {
         suspend fun append(kind: VaultRecordKind, text: String, allowed: suspend () -> Boolean): PrivateVaultRef {
@@ -84,6 +102,13 @@ internal object AireVaultGateway {
     suspend fun authorizeAppend(context: Context): AppendGrant {
         val token = authorizeScope(context, "archive", ARCHIVE)
         return AppendGrant(expiry(token), token.string("access_token"))
+    }
+
+    suspend fun authorizeDelete(context: Context, ref: PrivateVaultRef): DeleteGrant {
+        val token = authorizeScope(context, "delete", DELETE, ref)
+        val granted = PrivateVaultRef(UUID.fromString(token.string("entry_id")))
+        check(granted == ref) { "Delete grant selected a different record" }
+        return DeleteGrant(granted, expiry(token), token.string("access_token"))
     }
 
     suspend fun authorizeMetadata(context: Context): VaultMetadataGrant {
