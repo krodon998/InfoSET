@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.core.safeVaultStatus
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -22,7 +23,7 @@ private fun UIMessagePart.ServerTool.isVaultCall(): Boolean {
 
 @Suppress("DEPRECATION")
 private fun UIMessagePart.isVaultPart(): Boolean = when (this) {
-    is UIMessagePart.Tool -> isPrivateVaultTool(toolName) || output.any { it.isVaultPart() }
+    is UIMessagePart.Tool -> isProtectedVaultInvocation() || output.any { it.isVaultPart() }
     is UIMessagePart.ServerTool -> isVaultCall()
     is UIMessagePart.ToolCall -> isPrivateVaultTool(toolName)
     is UIMessagePart.ToolResult -> isPrivateVaultTool(toolName)

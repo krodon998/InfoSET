@@ -8,7 +8,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.VAULT_UNAVAILABLE
-import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.core.transientVaultSearchOutput
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
 import me.rerere.ai.core.ToolUnavailableException
@@ -47,6 +48,9 @@ internal class AgentLoop(
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
+    // Search refs live only in this AgentLoop and are injected after context compilation.
+    // Never place them in the durable message, Inspector, preview, or runtime checkpoint.
+    private val transientVaultResults = mutableMapOf<String, List<UIMessagePart>>()
 
     init {
         val messages = request.messages.map { it.protectVaultToolProtocol() }
@@ -109,6 +113,13 @@ internal class AgentLoop(
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
             val params = if (step.toolSelectionApplied) step.params else step.params.copy(tools = request.tools)
+            val providerMessages = if (transientVaultResults.isEmpty()) step.messages else step.messages.map { item ->
+                if (item.id != current?.id) item else item.copy(parts = item.parts.map { part ->
+                    if (part is UIMessagePart.Tool && part.isExecuted) {
+                        transientVaultResults[part.toolCallId]?.let { part.copy(output = it) } ?: part
+                    } else part
+                })
+            }
             val provider = step.provider ?: request.provider
             val providerSetting = step.providerSetting ?: request.providerSetting
             val base = seed.copy(
@@ -122,7 +133,7 @@ internal class AgentLoop(
             val generated = try {
                 if (request.stream) {
                     stream(
-                        step.messages,
+                        providerMessages,
                         params,
                         base,
                         provider,
@@ -131,7 +142,7 @@ internal class AgentLoop(
                     )
                 } else {
                     generate(
-                        step.messages,
+                        providerMessages,
                         params,
                         base,
                         provider,
@@ -147,6 +158,7 @@ internal class AgentLoop(
                 throw e.cause
             }
             hooks.onStepRequestSucceeded()
+            transientVaultResults.clear()
             update(
                 hooks.finishStep(
                     generated.protectVaultToolProtocol(),
@@ -296,6 +308,9 @@ internal class AgentLoop(
                 }
                 throw e
             }
+            if (runs) tool.transientVaultSearchOutput(output)?.let {
+                transientVaultResults[tool.toolCallId] = it
+            }
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
@@ -315,7 +330,7 @@ internal class AgentLoop(
     }
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> {
-        if (isPrivateVaultTool(tool.toolName) && (tool.input == "null" ||
+        if (tool.isProtectedVaultInvocation() && (tool.input == "null" ||
                 tool.approvalState is ToolApprovalState.Denied || tool.approvalState is ToolApprovalState.Answered)) {
             return listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
         }
@@ -338,6 +353,9 @@ internal class AgentLoop(
     } catch (e: CancellationException) {
         throw e
     } catch (e: ToolUnavailableException) {
+        if (tool.isProtectedVaultInvocation()) {
+            throw ToolUnavailableException(tool.toolName, VAULT_UNAVAILABLE, autoRetryAllowed = false)
+        }
         val definition = findTool(tool.toolName)
         val policy = definition?.executionPolicyFor(tool.inputAsJson())
         throw ToolUnavailableException(
@@ -346,7 +364,7 @@ internal class AgentLoop(
             autoRetryAllowed = policy?.autoRetryAllowed == true,
         )
     } catch (e: Throwable) {
-        if (isPrivateVaultTool(tool.toolName)) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        if (tool.isProtectedVaultInvocation()) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
         else errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
     }
 

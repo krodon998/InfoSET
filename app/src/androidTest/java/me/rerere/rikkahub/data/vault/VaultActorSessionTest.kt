@@ -131,9 +131,11 @@ class VaultActorSessionTest {
         )
         val protected = raw.protectVaultToolProtocol()
         val tool = protected.parts.single() as UIMessagePart.Tool
-        assertEquals("{}", tool.input)
+        assertEquals("infoset_vault_recall", Json.parseToJsonElement(tool.input).jsonObject.getValue("tool_name").jsonPrimitive.content)
         assertEquals("已阅读", (tool.output.single() as UIMessagePart.Text).text)
         assertFalse(tool.toString().contains(privateRef))
+        assertEquals(protected, protected.protectVaultToolProtocol())
+        assertEquals("已阅读", (protected.forOrdinaryExport().parts.single() as UIMessagePart.Text).text)
     }
 
     @Test fun privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord() = runBlocking {

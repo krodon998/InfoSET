@@ -70,6 +70,18 @@ class VaultMessageBoundaryTest {
         assertSame(ordinary, ordinary.sealPrivateVaultParts())
     }
 
+    @Test fun directoryVaultSearchAndMalformedEnvelopesAreSealedForExports() {
+        val marker = "synthetic-private-ref"
+        val search = UIMessagePart.Tool("search", "infoset_tool_directory",
+            """{"action":"execute","tool_name":"infoset_vault_search","arguments":{}}""",
+            listOf(UIMessagePart.Text(marker)))
+        val malformed = UIMessagePart.Tool("partial", "infoset_tool_directory", """{"action":"execute","arguments":"$marker""")
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(search, malformed))
+        assertFalse(Json.encodeToString(message.forOrdinaryExport()).contains(marker))
+        assertTrue(message.forOrdinaryExport().parts.all { it is UIMessagePart.Text })
+        assertFalse(Json.encodeToString(message.toDto()).contains(marker))
+    }
+
     @Test fun ordinaryToolAndTextRemainIntact() {
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
             UIMessagePart.Tool("call", "time", "{}"), UIMessagePart.Text("public")

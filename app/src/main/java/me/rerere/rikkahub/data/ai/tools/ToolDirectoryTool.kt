@@ -266,7 +266,9 @@ internal fun toolDirectoryTool(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (unavailable: ToolUnavailableException) {
-                        throw unavailable
+                        if (isPrivateVaultTool(target.name)) {
+                            listOf(UIMessagePart.Text("私密操作暂不可用"))
+                        } else throw unavailable
                     } catch (failure: Throwable) {
                         if (isPrivateVaultTool(target.name)) {
                             listOf(UIMessagePart.Text("私密操作暂不可用"))

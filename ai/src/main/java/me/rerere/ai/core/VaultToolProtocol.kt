@@ -1,6 +1,7 @@
 package me.rerere.ai.core
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -20,11 +21,12 @@ private val successStatuses = mapOf(
     "infoset_vault_delete" to "已删除",
 )
 private const val VAULT_SOURCES = "infoset_vault_sources"
+private const val VAULT_SEARCH = "infoset_vault_search"
 private const val TOOL_DIRECTORY = "infoset_tool_directory"
 private val sourceActions = setOf("match", "sources", "check", "link", "unlink")
 private val safeSourceStatuses = setOf("已匹配获准的记录", "获准的记录未匹配", "已关联来源", "未关联来源", "已解除关联", "私密操作暂不可用")
 private val chatSourcePattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-private val protectedTools = successStatuses.keys + setOf(VAULT_SOURCES,
+private val protectedTools = successStatuses.keys + setOf(VAULT_SOURCES, VAULT_SEARCH,
     "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
     "list_vault_categories", "revise_entry_metadata",
 )
@@ -32,21 +34,62 @@ internal const val VAULT_UNAVAILABLE = "私密操作暂不可用"
 
 fun isPrivateVaultTool(name: String) = name.substringAfterLast("__") in protectedTools
 
+private fun UIMessagePart.Tool.directoryInput(): JsonObject? =
+    runCatching { Json.parseToJsonElement(input) }.getOrNull() as? JsonObject
+
 private fun UIMessagePart.Tool.directoryPrivateTarget(): String? {
     if (toolName != TOOL_DIRECTORY) return null
-    val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject
-        ?: return null
+    val obj = directoryInput() ?: return null
     if ((obj["action"] as? JsonPrimitive)?.content != "execute") return null
-    val target = (obj["tool_name"] as? JsonPrimitive)?.content ?: return null
+    val target = (obj["tool_name"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
     return target.takeIf(::isPrivateVaultTool)
 }
 
-private fun UIMessagePart.Tool.isProtectedVaultInvocation(): Boolean =
-    isPrivateVaultTool(toolName) || directoryPrivateTarget() != null
+/** Includes incomplete Directory envelopes: a streaming fragment must not expose a
+ * protected argument before its target has been parsed. */
+fun UIMessagePart.Tool.isProtectedVaultInvocation(): Boolean {
+    if (isPrivateVaultTool(toolName)) return true
+    if (toolName != TOOL_DIRECTORY) return false
+    val obj = directoryInput() ?: return true
+    return when ((obj["action"] as? JsonPrimitive)?.content) {
+        "catalog", "search", "describe" -> false
+        "execute" -> {
+            val target = (obj["tool_name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            target.isNullOrBlank() || isPrivateVaultTool(target)
+        }
+        else -> true
+    }
+}
+
+internal fun UIMessagePart.Tool.isVaultMetadataSearch(): Boolean =
+    (directoryPrivateTarget() ?: toolName) == VAULT_SEARCH
+
+/** Only the narrow reference protocol can cross into the next live Provider step.
+ * This payload is never written into MessageUpdated, checkpoints or history. */
+internal fun UIMessagePart.Tool.transientVaultSearchOutput(output: List<UIMessagePart>): List<UIMessagePart>? {
+    if (!isVaultMetadataSearch()) return null
+    val text = (output.singleOrNull() as? UIMessagePart.Text)?.text ?: return null
+    val obj = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return null
+    if (obj.keys != setOf("count", "matches")) return null
+    val matches = obj["matches"] as? JsonArray ?: return null
+    if (matches.size > 10 || (obj["count"] as? JsonPrimitive)?.content?.toIntOrNull() != matches.size) return null
+    if (matches.any { value ->
+            val entry = value as? JsonObject ?: return@any true
+            val ref = (entry["ref"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val kind = (entry["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            entry.keys != setOf("ref", "kind") || ref == null || !chatSourcePattern.matches(ref) ||
+                kind !in setOf("journal", "handoff", "intent", "record")
+        }) return null
+    return listOf(UIMessagePart.Text(obj.toString()))
+}
 
 fun safeVaultStatus(part: UIMessagePart): String {
     if (part !is UIMessagePart.Tool) return "受保护的私密操作"
     val effectiveName = part.directoryPrivateTarget() ?: part.toolName
+    if (effectiveName == VAULT_SEARCH) {
+        val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
+        return if (result == VAULT_UNAVAILABLE) VAULT_UNAVAILABLE else "受保护的私密操作"
+    }
     if (effectiveName == VAULT_SOURCES) {
         val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
         return result?.takeIf { it in safeSourceStatuses } ?: "受保护的私密操作"
@@ -72,6 +115,11 @@ private fun validVaultControlInput(toolName: String, obj: JsonObject): JsonObjec
                 } else obj.keys == setOf("action")
             }
         }
+        VAULT_SEARCH -> obj.takeIf {
+            obj.keys.all { key -> key == "limit" } &&
+                (obj["limit"] == null || (obj["limit"] as? JsonPrimitive)
+                    ?.takeUnless { value -> value.isString }?.content?.toIntOrNull()?.let { limit -> limit in 1..100 } == true)
+        }
         "infoset_vault_read", "infoset_vault_delete" -> obj.takeIf { it.isEmpty() }
         "infoset_vault_recall" -> obj.takeIf {
             obj.keys == setOf("ref") &&
@@ -87,7 +135,8 @@ private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
     val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject ?: return null
     if (toolName != TOOL_DIRECTORY) return validVaultControlInput(toolName, obj)
     val target = directoryPrivateTarget() ?: return null
-    val arguments = obj["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+    if (obj.keys.any { it !in setOf("action", "tool_name", "arguments") }) return null
+    val arguments = if ("arguments" in obj) obj["arguments"] as? JsonObject ?: return null else JsonObject(emptyMap())
     val safeArguments = validVaultControlInput(target, arguments) ?: return null
     return buildJsonObject {
         put("action", "execute")
@@ -105,7 +154,7 @@ private fun JsonObject.controls(key: String, choices: Set<String>, flag: String)
     }
 }
 
-internal fun UIMessage.protectVaultToolProtocol(): UIMessage {
+fun UIMessage.protectVaultToolProtocol(): UIMessage {
     if (parts.none { it is UIMessagePart.Tool && it.isProtectedVaultInvocation() }) return this
     return copy(translation = null, parts = parts.map { part ->
         if (part !is UIMessagePart.Tool || !part.isProtectedVaultInvocation()) return@map part
@@ -116,7 +165,18 @@ internal fun UIMessage.protectVaultToolProtocol(): UIMessage {
         }
         val controls = if (part.isExecuted) null else part.validControlInput()
         val output = if (part.isExecuted) listOf(UIMessagePart.Text(safeVaultStatus(part))) else emptyList()
-        val safeInput = if (part.isExecuted) "{}" else controls?.toString() ?: "null"
+        val safeInput = if (part.isExecuted) {
+            // Keep only the target identity so repeated sealing/export still recognizes a
+            // Directory-wrapped Vault receipt; never retain arguments or opaque refs.
+            if (part.toolName == TOOL_DIRECTORY) {
+                part.directoryPrivateTarget()?.let { target ->
+                    buildJsonObject {
+                        put("action", "execute")
+                        put("tool_name", target)
+                    }.toString()
+                } ?: "null"
+            } else "{}"
+        } else controls?.toString() ?: "null"
         part.copy(input = safeInput, output = output,
             approvalState = state, metadata = null)
     })
