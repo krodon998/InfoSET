@@ -16,6 +16,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
 object MemoryGalaxyToolNames {
     const val MANAGE = "memory_galaxy_manage"
@@ -27,6 +29,7 @@ fun buildMemoryGalaxyTools(
     repository: MemoryGalaxyRepository,
     atoms: AtomicMemoryRepository,
     organizeOnly: Boolean = false,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = MemoryGalaxyToolNames.MANAGE,
@@ -57,9 +60,12 @@ fun buildMemoryGalaxyTools(
         },
         execute = { args ->
             val obj = args.jsonObject
+            val action = obj.string("action")
             val memoryId = assistant.memoryId
             val actorId = assistant.id.toString()
-            when (obj.string("action")) {
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            home?.requireCapability(if (action == "list") DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
+            val output = when (action) {
                 "list" -> {
                     val galaxies = repository.observe(memoryId).first()
                     listOf(
@@ -120,6 +126,16 @@ fun buildMemoryGalaxyTools(
 
                 else -> error("Unsupported galaxy action")
             }
+            if (action != "list") {
+                home?.recordAudit(
+                    action = "MEMORY_GALAXY_" + action.uppercase(),
+                    capability = DaddyCapability.MEMORY_WRITE,
+                    sourceRef = memoryId,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
+            }
+            output
         },
     ),
     Tool(
@@ -142,6 +158,8 @@ fun buildMemoryGalaxyTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            home?.requireCapability(DaddyCapability.MEMORY_WRITE)
             val obj = args.jsonObject
             val memoryId = assistant.memoryId
             val actorId = assistant.id.toString()
@@ -158,6 +176,14 @@ fun buildMemoryGalaxyTools(
                 atomId = atom.id,
                 galaxyIds = requested,
                 actorId = actorId,
+            )
+            home?.recordAudit(
+                action = "MEMORY_GALAXY_ASSIGN",
+                capability = DaddyCapability.MEMORY_WRITE,
+                sourceRef = memoryId,
+                targetRef = atom.id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
             )
             listOf(
                 UIMessagePart.Text(
