@@ -200,6 +200,12 @@ class ChatToolFactory(
             add(windowRemoveTool(assistant.id, conversationId, lazyChatService, daddyHome))
             add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
             add(conversationMessageManageTool(assistant.id, lazyChatService, daddyHome))
+            add(infosetSettingsTool(
+                assistant.id,
+                settingsStore,
+                daddyHome,
+                File(context.noBackupFilesDir, "safe-settings-revisions/" + assistant.id),
+            ))
             add(githubRepositoryBindingsTool(
                 assistant.id.toString(),
                 github,
