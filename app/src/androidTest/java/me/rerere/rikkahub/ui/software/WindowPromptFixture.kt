@@ -21,6 +21,7 @@ internal class WindowPromptFixture : Closeable {
     @Volatile var failure: Throwable? = null
         private set
     @Volatile private var targetWindowId: String? = null
+    @Volatile private var targetMessageId: String? = null
 
     private val worker = thread(isDaemon = true, name = "window-prompt-fixture") {
         try {
@@ -66,7 +67,7 @@ internal class WindowPromptFixture : Closeable {
             it.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
         }.toSet()
         if (request && result == null) {
-            require(setOf("window_timeline_visibility", "conversation_search", "conversation_read").all { it in offered }) {
+            require(setOf("window_timeline_visibility", "conversation_search", "conversation_read", "conversation_message_manage").all { it in offered }) {
                 "Narration did not offer complete window/message read tools: $offered"
             }
         }
@@ -89,8 +90,22 @@ internal class WindowPromptFixture : Closeable {
                     put("limit", 20)
                 }
             }
-            "messages" in result -> {
-                check(result.getValue("messages").jsonArray.any { "fixtureworklog" in it.toString() })
+            "title" in result && "messages" in result -> {
+                val message = result.getValue("messages").jsonArray
+                    .map { it.jsonObject }
+                    .single { "fixtureworklog" in it.toString() }
+                val id = message.getValue("message_id").jsonPrimitive.content
+                targetMessageId = id
+                "conversation_message_manage" to buildJsonObject {
+                    put("action", "inspect")
+                    put("conversation_id", requireNotNull(targetWindowId))
+                    put("message_id", id)
+                }
+            }
+            "conversation_id" in result && "messages" in result -> {
+                check(result.getValue("messages").jsonArray.single().jsonObject["message_id"] ==
+                    JsonPrimitive(requireNotNull(targetMessageId)))
+                check("fixtureworklog" in result.toString())
                 "window_timeline_visibility" to buildJsonObject {
                     put("action", "hide")
                     put("windowIds", JsonArray(listOf(JsonPrimitive(requireNotNull(targetWindowId)))))
@@ -112,6 +127,7 @@ internal class WindowPromptFixture : Closeable {
                 put("tool_calls", buildJsonArray { add(buildJsonObject {
                     val callId = when (call.first) {
                         "conversation_read" -> "fixture-read"
+                        "conversation_message_manage" -> "fixture-inspect"
                         "window_timeline_visibility" -> if (result == null) "fixture-search" else "fixture-hide"
                         else -> "fixture-tool"
                     }
