@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Search01
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -44,11 +48,12 @@ import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.toLocalDate
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 @Composable
-private fun ReaderBar(title: String) {
+private fun ReaderBar(title: String, onSearch: (() -> Unit)? = null) {
     val nav = LocalNavController.current
     TopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -56,6 +61,9 @@ private fun ReaderBar(title: String) {
         actions = {
             if (nav.backStackSnapshot().any { it is Screen.Chat }) {
                 TextButton(onClick = nav::returnToCurrentChat) { Text("回到当前聊天") }
+            }
+            if (onSearch != null) IconButton(onClick = onSearch) {
+                Icon(HugeIcons.Search01, contentDescription = "搜索消息")
             }
         },
         colors = CustomColors.topBarColors,
@@ -69,13 +77,19 @@ fun WindowPreviewPage(assistantId: String) {
     val windows by remember(assistantId) {
         repository.getConversationsOfAssistant(Uuid.parse(assistantId))
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    Scaffold(topBar = { ReaderBar("按窗预览") }) { padding ->
+    Scaffold(topBar = { ReaderBar("查看所有窗口", onSearch = { nav.navigate(Screen.MessageSearch) }) }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
             if (windows.isEmpty()) item { Text("暂无聊天窗口") }
             items(windows, key = { it.id.toString() }) { window ->
                 val title = window.title.ifBlank { "未命名窗口" }
                 Surface(onClick = { nav.navigate(Screen.HistoryReader(window.id.toString(), title)) }) {
-                    Text(title, Modifier.fillMaxWidth().padding(16.dp))
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        if (window.createAt != java.time.Instant.EPOCH) {
+                            Text(window.createAt.toLocalDate(), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
         }

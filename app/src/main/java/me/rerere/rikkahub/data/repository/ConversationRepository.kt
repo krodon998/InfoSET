@@ -434,6 +434,18 @@ class ConversationRepository(
         ChatTimelineWindow(conversationEntityToConversation(metadata, page.nodes), page.oldestNodeId)
     }
 
+    suspend fun sourceClocks(refs: List<String>, owners: Set<Uuid>): Map<String, me.rerere.rikkahub.data.archive.ChatMessageTime> {
+        val allowed = owners.map { it.toString() }.toSet()
+        if (allowed.isEmpty()) return emptyMap()
+        return buildMap {
+            refs.distinct().filter { '#' in it }.groupBy { it.substringBefore('#') }.forEach { (window, group) ->
+                val ids = group.map { it.substringAfter('#') }.toSet()
+                val query = me.rerere.rikkahub.data.db.dao.linkedClockQuery(window, allowed, ids)
+                messageNodeDAO.linkedClocks(query).forEach { put(AtomicMemoryRepository.chatSourceRef(window, it.messageId), it.clock) }
+            }
+        }
+    }
+
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
 
     fun readerPages(window: String, offset: Int) = Pager(

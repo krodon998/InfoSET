@@ -139,7 +139,7 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
             ) {
                 item {
                     HeatmapCard(
-                        requestsPerDay = stats.requestsPerDay,
+                        messagesPerDay = stats.messagesPerDay,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
@@ -251,7 +251,7 @@ private fun runtimeCostLabel(micros: Long): String =
     else "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
 
 @Composable
-private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
+private fun HeatmapCard(messagesPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CustomColors.cardColorsOnSurfaceContainer,
@@ -262,7 +262,7 @@ private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier 
         ) {
             Text(stringResource(R.string.stats_page_heatmap_title), style = MaterialTheme.typography.titleMedium)
 
-            ChatHeatmap(requestsPerDay = requestsPerDay)
+            ChatHeatmap(messagesPerDay = messagesPerDay)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -290,14 +290,14 @@ private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier 
 }
 
 @Composable
-private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
+private fun ChatHeatmap(messagesPerDay: Map<LocalDate, Int>) {
     val today = LocalDate.now()
     val startSunday = today
         .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
         .minusWeeks(52)
 
     val numWeeks = 53
-    val activeCounts = requestsPerDay.values.filter { it > 0 }.sorted()
+    val activeCounts = messagesPerDay.values.filter { it > 0 }.sorted()
     val q1 = activeCounts.getOrElse((activeCounts.size * 0.25).toInt()) { 1 }
     val q2 = activeCounts.getOrElse((activeCounts.size * 0.50).toInt()) { 2 }
     val q3 = activeCounts.getOrElse((activeCounts.size * 0.75).toInt()) { 3 }
@@ -388,7 +388,7 @@ private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
                         for (dow in 0..6) {
                             val date = startSunday.plusDays((weekIdx * 7 + dow).toLong())
                             val isFuture = date.isAfter(today)
-                            val count = if (isFuture) 0 else (requestsPerDay[date] ?: 0)
+                            val count = if (isFuture) 0 else (messagesPerDay[date] ?: 0)
                             val alpha = when {
                                 isFuture -> -1f
                                 count == 0 -> 0f

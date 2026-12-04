@@ -45,7 +45,6 @@ import me.rerere.hugeicons.stroke.ChartColumn
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.Folder01
-import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -108,16 +107,10 @@ fun ChatSettingsPage(assistantId: String) {
             item {
                 CardGroup {
                     item(
-                        onClick = { navController.navigate(Screen.MessageSearch) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Search01) },
-                        trailingContent = { TrailingArrow() },
-                        headlineContent = { Text("查找聊天记录") },
-                    )
-                    item(
                         onClick = { navController.navigate(Screen.WindowPreview(assistant.id.toString())) },
                         leadingContent = { CardGroupIcon(HugeIcons.Folder01) },
                         trailingContent = { TrailingArrow() },
-                        headlineContent = { Text("按窗预览") },
+                        headlineContent = { Text("查看所有窗口") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.Favorite) },

@@ -32,6 +32,7 @@ import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import java.time.Instant
+import me.rerere.rikkahub.data.archive.sourceClock
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.uuid.Uuid
@@ -268,7 +269,8 @@ private fun UIMessage.matchesArchiveFilters(
     if (!exactPhrase.isNullOrBlank() && !text.contains(exactPhrase, ignoreCase = true)) return false
     if (!person.isNullOrBlank() && !text.contains(person, ignoreCase = true)) return false
     if (!topic.isNullOrBlank() && !text.contains(topic, ignoreCase = true)) return false
-    val date = LocalDate.parse(createdAt.date.toString())
+    if (fromDate == null && toDate == null) return true
+    val date = sourceClock().day() ?: return false
     if (fromDate != null && date.isBefore(fromDate)) return false
     if (toDate != null && date.isAfter(toDate)) return false
     return true
@@ -288,7 +290,8 @@ private data class ArchiveHit(
                 put("kind", "CONVERSATION_ARCHIVE")
                 put("conversation_id", conversation.id.toString())
                 put("message_id", message.id.toString())
-                put("date", message.createdAt.date.toString())
+                put("message_time", message.sourceClock().evidence())
+                message.sourceClock().day()?.let { put("date", it.toString()) }
             })
             put("title", conversation.title.ifBlank { "Untitled" })
             put("role", message.role.name)
@@ -298,7 +301,8 @@ private data class ArchiveHit(
                     add(buildJsonObject {
                         put("message_id", nearby.id.toString())
                         put("role", nearby.role.name)
-                        put("date", nearby.createdAt.date.toString())
+                        put("message_time", nearby.sourceClock().evidence())
+                        nearby.sourceClock().day()?.let { put("date", it.toString()) }
                         put("text", nearby.toText().take(ACTIVE_RECALL_CONTEXT_CHARS))
                     })
                 }

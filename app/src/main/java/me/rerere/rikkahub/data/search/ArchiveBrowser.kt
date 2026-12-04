@@ -9,7 +9,8 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.data.archive.displayTime
-import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.sourceClock
+import kotlinx.datetime.toJavaLocalDate
 import me.rerere.rikkahub.data.archive.ArchiveMessageTarget
 import me.rerere.rikkahub.data.archive.ArchiveProvenance
 import me.rerere.rikkahub.data.archive.archiveProvenance
@@ -52,8 +53,7 @@ fun Conversation.projectArchive(
         node.messages.forEachIndexed messageLoop@ { branchIndex, raw ->
             if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL) return@messageLoop
             val message = raw.forOrdinaryChat()
-            if (date != null && (message.createdAt.date != date ||
-                    (message.archiveOrigin != null && message.archiveOrigin?.sourceTimeEpochMillis == null))) return@messageLoop
+            if (date != null && raw.sourceClock().day() != date.toJavaLocalDate()) return@messageLoop
             when (kind) {
                 ArchiveBrowseKind.MESSAGE -> add(
                     message.result(

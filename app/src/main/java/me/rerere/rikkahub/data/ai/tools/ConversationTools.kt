@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.archive.sourceClock
 import me.rerere.rikkahub.data.model.joinCandidates
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -108,7 +109,10 @@ private fun conversationSearchTool(search: suspend (query: String) -> List<Messa
                     put("conversation_id", result.conversationId)
                     put("title", result.title.ifBlank { "Untitled" })
                     put("snippet", result.snippet)
-                    put("date", result.updateAt.toLocalDate())
+                    result.messageTime?.let { clock ->
+                        put("message_time", clock.evidence())
+                        clock.day()?.let { put("date", it.toString()) }
+                    }
                 })
             }
         }
@@ -176,7 +180,8 @@ fun createMemoryConversationTools(
                         add(buildJsonObject {
                             put("position", offset + index)
                             put("role", message.role.name)
-                            put("date", message.createdAt.date.toString())
+                            put("message_time", message.sourceClock().evidence())
+                            message.sourceClock().day()?.let { put("date", it.toString()) }
                             put("text", message.toText().take(READ_MESSAGE_LENGTH))
                         })
                     }

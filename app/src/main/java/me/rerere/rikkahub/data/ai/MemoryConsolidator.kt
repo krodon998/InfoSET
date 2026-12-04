@@ -15,6 +15,8 @@ import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.runAgent
+import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.sourceClock
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
@@ -326,7 +328,8 @@ class MemoryConsolidator(
             buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, organizeOnly = true)
         val organized = groups.flatMapIndexed { index, group ->
             val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
-            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}" }
+            val clocks = conversationRepo.sourceClocks(group.filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE }.mapNotNull { it.sourceRef }, assistantIds)
+            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}" }
             runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 buildMemoryOrganizationPrompt(fullReview),
@@ -568,17 +571,18 @@ internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(userLength: Int, a
         val message = indexed.value.forOrdinaryChat()
         val maxLength = if (message.role == MessageRole.USER) userLength else assistantLength
         val text = message.toText().trim().let { if (it.length > maxLength) it.take(maxLength) + "..." else it }
+        val sourceTime = indexed.value.archiveOrigin?.let { " message_time=" + indexed.value.sourceClock().evidence() }.orEmpty()
         val notices = message.parts.asSequence().flatMap { it.structuredNotices() }.toList()
         val lifeEvents = notices
             .mapNotNull { it.infoSetMemoryCandidateText() }
-            .map { "[${message.role.name} #$position message_id=${message.id} life_event]: $it" }
+            .map { "[${message.role.name} #$position message_id=${message.id}$sourceTime life_event]: $it" }
         val questionnaireAnswers = notices
             .mapNotNull { it.infoSetQuestionnaireMemoryCandidateText() }
-            .map { "[${message.role.name} #$position message_id=${message.id} questionnaire_answer]: $it" }
+            .map { "[${message.role.name} #$position message_id=${message.id}$sourceTime questionnaire_answer]: $it" }
         val memoryWrites = message.getTools().mapNotNull { tool ->
             tool.memoryWritePath()?.let { "[assistant updated memory: ${tool.toolName} $it]" }
         }
-        listOfNotNull("[${message.role.name} #$position message_id=${message.id}]: $text".takeIf { text.isNotEmpty() }) +
+        listOfNotNull("[${message.role.name} #$position message_id=${message.id}$sourceTime]: $text".takeIf { text.isNotEmpty() }) +
             lifeEvents +
             questionnaireAnswers +
             memoryWrites

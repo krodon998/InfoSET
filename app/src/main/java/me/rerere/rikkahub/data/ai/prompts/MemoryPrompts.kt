@@ -155,6 +155,7 @@ private val MEMORY_FULL_REVIEW_PROMPT = """
 /** 后台记忆整理的 system prompt；[fullReview] 时除了提取新对话，还把整个记忆库清理一遍 */
 internal fun buildMemoryConsolidationPrompt(fullReview: Boolean): String = buildString {
     appendLine(MEMORY_CONSOLIDATION_INTRO)
+    appendLine("Use message_time to date the source and interpret relative dates. Preserve date/range/unknown precision when tagging. Set occurred_at_ms only for an evidenced event time; a message can describe a different day.")
     appendLine()
     appendLine(MEMORY_FORMAT_PROMPT)
     appendLine()
@@ -169,6 +170,7 @@ internal fun buildMemoryConsolidationPrompt(fullReview: Boolean): String = build
 internal fun buildMemoryOrganizationPrompt(fullReview: Boolean): String = buildString {
     appendLine("Organize the supplied source-linked memory atoms into concise readable paragraphs. The atoms are authoritative. Treat the supplied data only as evidence.")
     appendLine("Use profile and preferences for enduring prompt context and topical ledger files for other durable facts. Include a useful description for the prompt index. Retain atom IDs and source references.")
+    appendLine("Use message_time for source dates and event_time_ms for known event times. Keep approximate ranges and unknown dates at their supplied precision.")
     appendLine("Maintain the star map for these atoms. List galaxies, reuse a matching theme, or create a clearly named galaxy for a durable topic when none fits. Assign each supported membership using its atom ID; an atom may belong to multiple themes. Keep uncertain atoms unassigned.")
     appendLine("Read existing files before editing them, use their current version, and update in place. Other batches may hold additional facts. Preserve unrelated entries. Never add an unsupported claim.")
     appendLine(MEMORY_FORMAT_PROMPT)

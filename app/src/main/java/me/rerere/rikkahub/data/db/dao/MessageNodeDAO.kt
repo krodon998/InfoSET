@@ -11,6 +11,12 @@ private const val TIMELINE_PAGE_SIZE = 64
 
 @Dao
 interface MessageNodeDAO {
+    @androidx.room.RawQuery(observedEntities = [MessageNodeEntity::class, me.rerere.rikkahub.data.db.entity.ConversationEntity::class])
+    fun observeActivityClocks(query: androidx.sqlite.db.SupportSQLiteQuery): kotlinx.coroutines.flow.Flow<List<me.rerere.rikkahub.data.archive.ChatMessageTime>>
+
+    @androidx.room.RawQuery
+    suspend fun linkedClocks(query: androidx.sqlite.db.SupportSQLiteQuery): List<LinkedMessageTime>
+
     @Query("SELECT * FROM message_node WHERE conversation_id = :conversationId AND id = :nodeId")
     fun observeBranchTopic(conversationId: String, nodeId: String): kotlinx.coroutines.flow.Flow<MessageNodeEntity?>
 

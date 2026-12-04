@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.archive.archiveProvenance
+import me.rerere.rikkahub.data.archive.sourceClock
+import me.rerere.rikkahub.data.archive.ChatMessageTime
 import me.rerere.rikkahub.data.archive.displayTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
@@ -30,6 +32,7 @@ data class MessageSearchResult(
     val selectedBranch: Boolean = true,
     val assistantId: String? = null,
     val displayTime: String = "原文未标时间",
+    val messageTime: ChatMessageTime? = null,
 )
 
 enum class MessageSearchSort(val orderBy: String) {
@@ -228,6 +231,7 @@ class MessageFtsManager(private val database: AppDatabase) {
                         assistantId = it.getString(8),
                         updateAt = Instant.ofEpochMilli(it.getLong(4)),
                         snippet = it.getString(5),
+                        messageTime = nodeMessages.getOrNull(rawBranchIndex)?.sourceClock(),
                         displayTime = nodeMessages.getOrNull(rawBranchIndex)?.archiveProvenance(it.getString(2))
                             ?.displayTime() ?: "原文未标时间",
                         branchIndex = branchIndex,
