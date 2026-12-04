@@ -44,6 +44,7 @@ enum class DaddyCapability(val label: String, val description: String) {
     GITHUB_DIRECT_MAIN("直接写 main", "对指定仓库 main 直接写入"),
     BACKGROUND_WAKE("后台唤醒", "接收 heartbeat 并运行白名单活动"),
     ACTIVITY_JOURNAL_WRITE("写活动账本", "记录真实活动、结果与产出"),
+    FAVORITES_WRITE("维护收藏", "添加、移除、导入与恢复当前助手的收藏"),
 }
 
 enum class ActivityCategory(val label: String) {
