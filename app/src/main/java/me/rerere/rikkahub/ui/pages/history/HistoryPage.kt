@@ -57,6 +57,8 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -69,7 +71,7 @@ import kotlin.uuid.Uuid
 fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     val navController = LocalNavController.current
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     // null 表示不在多选状态
@@ -244,10 +246,11 @@ internal fun HistorySelectionBar(
     selectedCount: Int,
     onExit: () -> Unit,
     onDelete: () -> Unit,
+    windowActions: @Composable () -> Unit = {},
     timelineActions: @Composable () -> Unit = {},
 ) {
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     Surface(
         modifier = Modifier
             .navigationBarsPadding()
@@ -273,6 +276,7 @@ internal fun HistorySelectionBar(
                 }
             }
             Spacer(Modifier.weight(1f))
+            windowActions()
             timelineActions()
             Button(
                 onClick = onDelete,
@@ -306,7 +310,7 @@ internal fun ConversationItem(
     onLongClick: () -> Unit = {},
 ) {
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     val shape = if (software) RoundedCornerShape(16.dp) else RoundedCornerShape(25)
     val branch = conversation.config?.forkOrigin != null
     val displayTitle = if (branch && (
