@@ -224,11 +224,23 @@ internal fun infosetSettingsTool(
             validatePatch(settings, patch)
             val current = assistant(settings)
             fun bool(key: String, fallback: Boolean) =
-                patch[key]?.jsonPrimitive?.booleanOrNull ?: fallback
+                patch[key]?.let { value ->
+                    value.jsonPrimitive.booleanOrNull ?: error("$key must be a boolean")
+                } ?: fallback
             fun int(key: String, fallback: Int) =
-                patch[key]?.jsonPrimitive?.intOrNull ?: fallback
+                patch[key]?.let { value ->
+                    value.jsonPrimitive.intOrNull ?: error("$key must be an integer")
+                } ?: fallback
+            fun float(key: String, fallback: Float) =
+                patch[key]?.let { value ->
+                    value.jsonPrimitive.floatOrNull ?: error("$key must be a number")
+                } ?: fallback
             fun string(key: String, fallback: String) =
-                patch[key]?.jsonPrimitive?.contentOrNull ?: fallback
+                patch[key]?.let { value ->
+                    val primitive = value.jsonPrimitive
+                    require(primitive.isString) { "$key must be a string" }
+                    primitive.content
+                } ?: fallback
 
             val updatedAssistant = current.copy(
                 name = string("assistant.name", current.name),
@@ -262,7 +274,7 @@ internal fun infosetSettingsTool(
                 } else current.maxTokens,
                 enableWebSearch = bool("assistant.enableWebSearch", current.enableWebSearch),
                 useGradientBackground = bool("assistant.useGradientBackground", current.useGradientBackground),
-                backgroundOpacity = patch["assistant.backgroundOpacity"]?.jsonPrimitive?.floatOrNull ?: current.backgroundOpacity,
+                backgroundOpacity = float("assistant.backgroundOpacity", current.backgroundOpacity),
                 enableTimeReminder = bool("assistant.enableTimeReminder", current.enableTimeReminder),
                 timeReminderIntervalMinutes = int("assistant.timeReminderIntervalMinutes", current.timeReminderIntervalMinutes),
                 allowConversationSystemPrompt = bool(
@@ -279,8 +291,10 @@ internal fun infosetSettingsTool(
                 enableAutoTitle = bool("app.enableAutoTitle", settings.enableAutoTitle),
                 enableSuggestion = bool("app.enableSuggestion", settings.enableSuggestion),
                 enableAutoCompress = bool("app.enableAutoCompress", settings.enableAutoCompress),
-                autoCompressThreshold = patch["app.autoCompressThreshold"]?.jsonPrimitive?.floatOrNull
-                    ?: settings.autoCompressThreshold,
+                autoCompressThreshold = float(
+                    "app.autoCompressThreshold",
+                    settings.autoCompressThreshold,
+                ),
                 autoCompressTokenThreshold = int(
                     "app.autoCompressTokenThreshold",
                     settings.autoCompressTokenThreshold,

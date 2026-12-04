@@ -362,8 +362,10 @@ class ChatToolFactory(
         val authorizedTools = if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools
         // Keep only tiny, immediate interaction capabilities directly visible to the Provider.
         // The complete authorized registry remains local and is searched/described/executed through Tool Directory.
-        val directNames = (enabledLocalTools + questionnaireTools + joinTools)
-            .mapTo(linkedSetOf()) { it.name }
+        val directNames = (
+            enabledLocalTools.filterNot { it.name.startsWith("mailbox_") } +
+                questionnaireTools + joinTools
+        ).mapTo(linkedSetOf()) { it.name }
         val directTools = authorizedTools.filter { it.name in directNames }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }
         val directory = toolDirectoryTool(hiddenTools, model)

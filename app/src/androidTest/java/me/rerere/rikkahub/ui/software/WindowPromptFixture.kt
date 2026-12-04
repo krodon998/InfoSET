@@ -82,6 +82,10 @@ internal class WindowPromptFixture : Closeable {
                 "conversation_search",
                 "conversation_read",
                 "conversation_message_manage",
+                "mailbox_write_letter",
+                "mailbox_open_letter",
+                "mailbox_query",
+                "mailbox_export_opened",
             )
             require(hidden.none { it in offered }) {
                 "Hidden InfoSET tools leaked into Provider schema: ${offered.intersect(hidden)}"

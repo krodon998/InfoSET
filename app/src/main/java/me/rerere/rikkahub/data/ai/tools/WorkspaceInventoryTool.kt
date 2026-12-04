@@ -167,6 +167,8 @@ internal fun workspaceInventoryTool(
             for (file in files) {
                 try {
                     entries += repository.digestFile(workspaceId, file.path).toInventoryEntry()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (_: Throwable) {
                     skipped++
                 }

@@ -294,9 +294,13 @@ class WorkspaceRepository(
         while (pending.isNotEmpty() && results.size < limit) {
             val directory = pending.removeFirst()
             if (!visited.add(directory)) continue
-            val entries = runCatching {
+            val entries = try {
                 backend.listFiles(WorkspaceStorageArea.FILES, directory)
-            }.getOrElse { emptyList() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
             for (entry in entries) {
                 if (results.size >= limit) break
                 val relative = entry.path.trimStart('/')
@@ -309,7 +313,13 @@ class WorkspaceRepository(
                     results += WorkspaceTextSearchMatch(relative, null, null, true)
                     if (results.size >= limit) break
                 }
-                val text = runCatching { backend.readText(relative) }.getOrNull() ?: continue
+                val text = try {
+                    backend.readText(relative)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    continue
+                }
                 text.lineSequence().forEachIndexed { index, line ->
                     if (results.size >= limit) return@forEachIndexed
                     if (line.contains(needle, ignoreCase = true)) {
@@ -351,9 +361,9 @@ class WorkspaceRepository(
             val directory = pending.removeFirst()
             if (!visited.add(directory)) continue
             directories++
-            val entries = runCatching {
-                backend.listFiles(WorkspaceStorageArea.FILES, directory)
-            }.getOrElse { emptyList() }
+            // Inventory is an integrity primitive: an unreadable directory must not silently
+            // become a valid partial fingerprint.
+            val entries = backend.listFiles(WorkspaceStorageArea.FILES, directory)
             for (entry in entries) {
                 if (entry.isDirectory) {
                     pending.addLast(entry.path.trimStart('/'))
