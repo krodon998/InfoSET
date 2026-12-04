@@ -105,7 +105,15 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
                         m.inputModalities.forEach { add(it.name) }
                     })
                     put("builtInTools", buildJsonArray {
-                        m.tools.forEach { add(it.name) }
+                        m.tools.forEach { tool ->
+                            add(
+                                when (tool) {
+                                    me.rerere.ai.provider.BuiltInTools.Search -> "search"
+                                    me.rerere.ai.provider.BuiltInTools.UrlContext -> "url_context"
+                                    me.rerere.ai.provider.BuiltInTools.ImageGeneration -> "image_generation"
+                                }
+                            )
+                        }
                     })
                     put("contextLength", m.contextLength)
                     put("maxOutputTokens", m.maxOutputTokens)
