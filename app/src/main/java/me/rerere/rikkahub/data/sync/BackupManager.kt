@@ -34,6 +34,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /** Shared archive format and restore lifecycle for local, WebDAV and S3 backups. */
+internal data class BackupContentFingerprint(
+    val appId: String,
+    val bytes: Long,
+    val sha256: String,
+)
+
 class BackupManager(
     private val context: Context,
     private val database: AppDatabase,
@@ -122,6 +128,56 @@ class BackupManager(
             staging.deleteRecursively()
         }
     }
+
+    internal suspend fun fingerprintCurrentApp(appId: String): BackupContentFingerprint =
+        withContext(Dispatchers.IO) {
+            val selection = BackupSelection(
+                categories = listOf(BackupCategory.APP_DATA),
+                appIds = listOf(appId),
+            ).validated()
+            val staging = Files.createTempDirectory(context.cacheDir.toPath(), "fingerprint-current-").toFile()
+            try {
+                val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
+                createDatabaseSnapshot(snapshot)
+                val selected = File(staging, "selected.db")
+                SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, selected, selection.appIds)
+                BackupContentFingerprint(appId, selected.length(), digestFile(selected))
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
+
+    internal suspend fun fingerprintSingleAppArchive(archive: File): BackupContentFingerprint =
+        withContext(Dispatchers.IO) {
+            val staging = Files.createTempDirectory(context.cacheDir.toPath(), "fingerprint-archive-").toFile()
+            try {
+                ProtectedBackupArchive.read(
+                    archive,
+                    staging,
+                    backupKeys::read,
+                    requireProtected = true,
+                ) { zip ->
+                    val manifestEntry = requireNotNull(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+                    val manifest = zip.getInputStream(manifestEntry).bufferedReader().use {
+                        json.decodeFromString<InfoSetBackupManifest>(it.readText())
+                    }
+                    val selection = manifest.selection.validated()
+                    require(selection.isSingleAppExport)
+                    val databaseEntry = requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+                    val extracted = File(staging, "selected.db")
+                    zip.getInputStream(databaseEntry).use { input ->
+                        FileOutputStream(extracted).use { output -> input.copyTo(output) }
+                    }
+                    BackupContentFingerprint(
+                        appId = selection.appIds.single(),
+                        bytes = extracted.length(),
+                        sha256 = digestFile(extracted),
+                    )
+                }
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
 
     internal suspend fun inspectSingleApp(archive: File): InfoSetBackupManifest = withContext(Dispatchers.IO) {
         ProtectedBackupArchive.read(archive, context.cacheDir, backupKeys::read, requireProtected = true) { zip ->
@@ -301,6 +357,19 @@ class BackupManager(
         zip.putNextEntry(ZipEntry(name))
         file.inputStream().use { it.copyTo(zip) }
         zip.closeEntry()
+    }
+
+    private fun digestFile(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                digest.update(buffer, 0, size)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {
