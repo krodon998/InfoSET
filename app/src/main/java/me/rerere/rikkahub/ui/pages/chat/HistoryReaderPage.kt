@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -98,6 +99,8 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     var menu by remember { mutableStateOf(false) }
     var selected by rememberSaveable(assistantId) { mutableStateOf(arrayListOf<String>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameTitle by rememberSaveable { mutableStateOf("") }
     val selecting = selected.isNotEmpty()
     fun toggle(id: String) {
         selected = ArrayList(if (id in selected) selected - id else selected + id)
@@ -136,16 +139,30 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
             selectedCount = selected.size,
             onExit = { selected = arrayListOf() },
             onDelete = { if (!changing) confirmDelete = true },
+            deleteLabel = "删除",
+            windowActions = {
+                if (selected.size == 1) {
+                    TextButton(
+                        enabled = !changing,
+                        onClick = {
+                            val id = selected.single()
+                            val target = windows.firstOrNull { it.id.toString() == id } ?: return@TextButton
+                            renameId = id
+                            renameTitle = target.title.ifBlank { "未命名窗口" }
+                        },
+                    ) { Text("重命名") }
+                }
+            },
             timelineActions = {
                 val canHide = selected.any { it !in hidden }
                 val canRestore = selected.any { it in hidden }
                 Box {
                     TextButton(enabled = !changing, onClick = {
                         if (canHide && canRestore) menu = true else applyVisibility(canHide)
-                    }) { Text(if (canHide && canRestore) "时间线" else if (canHide) "从时间线隐藏" else "恢复到时间线") }
+                    }) { Text(if (canHide && canRestore) "隐藏/恢复" else if (canHide) "隐藏" else "恢复") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("从时间线隐藏") }, onClick = { applyVisibility(true) })
-                        DropdownMenuItem(text = { Text("恢复到时间线") }, onClick = { applyVisibility(false) })
+                        DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
+                        DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
                     }
                 }
             },
@@ -188,6 +205,32 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                 }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        )
+    }
+
+    renameId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { renameId = null },
+            title = { Text("重命名窗口") },
+            text = {
+                OutlinedTextField(
+                    value = renameTitle,
+                    onValueChange = { renameTitle = it },
+                    singleLine = true,
+                    label = { Text("窗口名称") },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameTitle.isNotBlank(),
+                    onClick = {
+                        vm.renameConversation(Uuid.parse(id), renameTitle)
+                        renameId = null
+                        selected = arrayListOf()
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { renameId = null }) { Text("取消") } },
         )
     }
 }
