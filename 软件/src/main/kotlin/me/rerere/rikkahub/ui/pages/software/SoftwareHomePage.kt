@@ -103,7 +103,20 @@ fun SoftwareHomePage(
     val photo by vm.photo.collectAsStateWithLifecycle()
     val video by vm.video.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
-    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null || video != null) }
+    var composing by rememberSaveable {
+        mutableStateOf(draft.isNotEmpty() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty())
+    }
+    var composerCommitInFlight by remember { mutableStateOf(false) }
+    val composerBusy = vm.publishing || vm.draftBusy || vm.scheduleBusy
+    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
+    LaunchedEffect(composerBusy, hasComposerContent) {
+        if (composerBusy && hasComposerContent) {
+            composerCommitInFlight = true
+        } else if (!composerBusy && composerCommitInFlight) {
+            if (!hasComposerContent) composing = false
+            composerCommitInFlight = false
+        }
+    }
     val density = LocalDensity.current
     val showHorizon = !momentsOnly && !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -199,7 +212,6 @@ fun SoftwareHomePage(
                     }
                 },
                 editorTools = {
-                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
                     MomentDraftBox(
                         vm = vm,
                         authorLabel = authorLabel,
@@ -217,7 +229,6 @@ fun SoftwareHomePage(
                     )
                 },
                 scheduleAction = {
-                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
                     MomentScheduleCurrentAction(
                         vm = vm,
                         authorLabel = authorLabel,
