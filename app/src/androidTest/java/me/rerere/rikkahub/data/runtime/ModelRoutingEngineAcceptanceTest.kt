@@ -243,6 +243,40 @@ class ModelRoutingEngineAcceptanceTest {
 
         engine.finishAttempt(requireNotNull(second.attempt).id, succeeded = true)
         engine.finishTask(taskId)
+
+        // Auxiliary work such as automatic compression can abandon an exhausted waiting task.
+        // Starting the same checkpoint again must create a fresh epoch instead of staying stuck
+        // in WAITING_MODEL / all_candidates_exhausted forever.
+        val compressionRef = ref(primaryProvider, chat)
+        setPool(ModelOperation.COMPRESSION, listOf(compressionRef))
+        val compressionTaskId = "routing-compression-retry"
+        val firstCompressionTask = engine.startTask(
+            taskId = compressionTaskId,
+            operation = ModelOperation.COMPRESSION,
+            stepKey = "model:0",
+            checkpointRef = "compression:fixture",
+        )
+        val firstCompression = engine.selectNext(compressionTaskId)
+        engine.finishAttempt(
+            requireNotNull(firstCompression.attempt).id,
+            succeeded = false,
+            failureKind = ModelFailureKind.NETWORK,
+        )
+        val exhausted = engine.selectNext(compressionTaskId)
+        assertEquals(RuntimeExecutionStatus.WAITING_MODEL, exhausted.task.status)
+        assertEquals("all_candidates_exhausted", exhausted.task.waitingReason)
+        engine.failTask(compressionTaskId, "auto_compression_skipped")
+        val retriedTask = engine.startTask(
+            taskId = compressionTaskId,
+            operation = ModelOperation.COMPRESSION,
+            stepKey = "model:0",
+            checkpointRef = "compression:fixture",
+        )
+        assertEquals(firstCompressionTask.attemptEpoch + 1, retriedTask.attemptEpoch)
+        val retried = engine.selectNext(compressionTaskId)
+        assertEquals(chat.id, retried.model?.id)
+        engine.finishAttempt(requireNotNull(retried.attempt).id, succeeded = true)
+        engine.finishTask(compressionTaskId)
     }
 
     @Test
