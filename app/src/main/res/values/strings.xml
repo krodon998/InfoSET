@@ -1996,6 +1996,13 @@
   <string name="workspace_terminal_mounts_unavailable">Mounted folders are unavailable: %1$s. Fix or remove them in the workspace settings.</string>
   <string name="workspace_terminal_start_failed">Failed to start the terminal</string>
   <string name="backup_page_import_from_deepseek">Import from DeepSeek</string>
+  <string name="backup_page_import_from_rikkahub">Import RikkaHub backup</string>
+  <string name="backup_page_import_rikkahub_desc">Select a full RikkaHub backup ZIP, choose chat windows, and import their original message times and chat content. InfoSET reads only the chat database; settings.json, providers, models and assistant settings are ignored.</string>
+  <string name="backup_page_import_rikkahub_preview_title">Choose RikkaHub windows</string>
+  <string name="backup_page_import_rikkahub_preview_summary">Found %1$d windows · %2$d selected</string>
+  <string name="backup_page_import_rikkahub_preview_messages">%1$d messages</string>
+  <string name="backup_page_import_rikkahub_complete">RikkaHub chat import complete</string>
+  <string name="backup_page_import_rikkahub_result_summary">Found %1$d windows / %2$d messages\nAdded: %3$d windows / %4$d messages\nAlready present: %5$d messages\nAttachments: %6$d restored / %7$d reused / %8$d missing</string>
   <string name="backup_page_import_from_chatgpt">Import ChatGPT data export</string>
   <string name="backup_page_import_chatgpt_desc">Select the complete official ZIP. InfoSET finds conversations.json, previews it, and incrementally adds only new conversations, messages, branches, and attachments to Conversation Archive.</string>
   <string name="backup_page_import_chatgpt_preview_title">ChatGPT data export</string>

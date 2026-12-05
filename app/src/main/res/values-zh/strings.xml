@@ -1995,6 +1995,13 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_terminal_mounts_unavailable">已挂载的文件夹不可用：%1$s。请在工作区设置中修复或移除它们。</string>
   <string name="workspace_terminal_start_failed">无法启动终端</string>
   <string name="backup_page_import_from_deepseek">从 DeepSeek 导入</string>
+  <string name="backup_page_import_from_rikkahub">导入 RikkaHub 备份</string>
+  <string name="backup_page_import_rikkahub_desc">选择 RikkaHub 完整备份 ZIP 后先勾选聊天窗口，再按原消息时间导入聊天内容。InfoSET 只读取聊天数据库；settings.json、Provider、模型与助手设置全部忽略。</string>
+  <string name="backup_page_import_rikkahub_preview_title">选择 RikkaHub 窗口</string>
+  <string name="backup_page_import_rikkahub_preview_summary">发现 %1$d 个窗口 · 已选 %2$d 个</string>
+  <string name="backup_page_import_rikkahub_preview_messages">%1$d 条消息</string>
+  <string name="backup_page_import_rikkahub_complete">RikkaHub 聊天导入完成</string>
+  <string name="backup_page_import_rikkahub_result_summary">发现 %1$d 个窗口 / %2$d 条消息\n本次新增：%3$d 个窗口 / %4$d 条消息\n已存在：%5$d 条消息\n附件：恢复 %6$d / 复用 %7$d / 缺失 %8$d</string>
   <string name="backup_page_import_from_chatgpt">导入 ChatGPT 数据导出</string>
   <string name="backup_page_import_chatgpt_desc">直接选择官方完整 ZIP。InfoSET 会自动找到 conversations.json，先预览，再只向原文档案增量补入新窗口、消息、分支和附件。</string>
   <string name="backup_page_import_chatgpt_preview_title">ChatGPT 数据导出</string>
