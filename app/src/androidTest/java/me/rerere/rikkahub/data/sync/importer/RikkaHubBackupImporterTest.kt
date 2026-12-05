@@ -130,12 +130,12 @@ class RikkaHubBackupImporterTest {
     ) {
         db.execSQL(
             "INSERT INTO ConversationEntity (id,title,create_at,update_at,nodes) VALUES (?,?,?,?,?)",
-            arrayOf(id, title, 1L, 2L, "[]"),
+            arrayOf<Any?>(id, title, 1L, 2L, "[]"),
         )
         val message = UIMessage.user(text).copy(id = Uuid.random(), createdAt = time)
         db.execSQL(
             "INSERT INTO message_node (id,conversation_id,node_index,messages,select_index) VALUES (?,?,?,?,?)",
-            arrayOf("node-$id", id, 0, JsonInstant.encodeToString(listOf(message)), 0),
+            arrayOf<Any?>("node-$id", id, 0, JsonInstant.encodeToString(listOf(message)), 0),
         )
     }
 }
