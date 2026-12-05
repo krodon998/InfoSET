@@ -124,6 +124,8 @@ class SoftwareMomentJourneyTest {
         awaitText("合成标题")
         check(runBlocking { mailbox.observeSentByUserTo("synthetic-recipient").first() }.isEmpty())
         compose.onNode(hasText("确认寄出")).performClick()
+        awaitText("已寄出")
+        compose.onNode(hasText("已寄出")).performClick()
         val sentCard = hasText("已寄给 Aire")
         compose.waitUntil(10_000) { compose.onAllNodes(sentCard).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(sentCard).performClick()
@@ -221,12 +223,12 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
             compose.onNodeWithText("写一条").performClick()
             compose.onNodeWithTag("moment.composer.fullscreen").assertExists()
-            compose.onNodeWithText("添加图片").performScrollTo().performClick()
+            compose.onNodeWithText("添加图片").performClick()
             awaitText("选择一张图片")
             awaitText("合成色块.png")
             compose.onNodeWithText("合成色块.png").performClick()
             compose.waitUntil(10_000) { home.photo.value == image.relativePath }
-            compose.onNodeWithText("记下此刻").performScrollTo().performClick()
+            compose.onNodeWithText("记下此刻").performClick()
             compose.waitUntil(10_000) { home.timeline.value?.size == 1 || home.publishFailed }
             check(!home.publishFailed) { "Publishing the readable, selected synthetic image failed" }
             val row = home.timeline.value!!.single()
