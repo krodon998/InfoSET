@@ -122,7 +122,7 @@ class ManagedMomentVideoUiTest {
                 compose.onNodeWithText("更换视频").performScrollTo().performClick()
                 compose.waitForIdle()
                 assertEquals(row.relativePath, home.video.value)
-                compose.onNodeWithText("发布").performScrollTo().performClick()
+                compose.onNodeWithText("记下此刻").performClick()
                 compose.waitUntil(15_000) { home.timeline.value?.size == 1 && !home.publishing }
                 val post = posts.observeTimeline().first().single()
                 compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + post.id)
