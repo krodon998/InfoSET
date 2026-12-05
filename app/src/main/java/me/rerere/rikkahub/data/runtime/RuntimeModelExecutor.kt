@@ -255,6 +255,14 @@ class RuntimeModelExecutor(
         routingEngine.finishTask(taskId)
     }
 
+    /**
+     * End a non-chat auxiliary Runtime task after the caller deliberately skips the work.
+     * A terminal task lets the same checkpoint start a fresh attempt epoch later.
+     */
+    suspend fun abandonTask(taskId: String, reason: String) {
+        routingEngine.failTask(taskId, reason)
+    }
+
     private fun classifyFailure(error: Throwable): ModelFailureKind {
         val message = error.message.orEmpty().lowercase()
         val type = error::class.simpleName.orEmpty().lowercase()
