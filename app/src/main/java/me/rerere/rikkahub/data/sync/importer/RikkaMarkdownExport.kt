@@ -172,7 +172,9 @@ internal fun parseRikkaMarkdown(
     val lines = text.trimStart('\uFEFF').replace("\r\n", "\n").lines()
     require(lines.first().startsWith("# ")) { "文件缺少 RikkaHub 窗口标题" }
     val title = lines.first().removePrefix("# ").trim()
-    val header = Regex("""^\*\*(User|Assistant)\*\* · \*(.+)\*:$""")
+    // Current exports include a per-message timestamp; legacy RikkaHub exports used **User**:/ **Assistant**:.
+    // The export banner is a file export time, never a message timestamp.
+    val header = Regex("""^\*\*(User|Assistant)\*\*(?: · \*(.+)\*)?:$""")
     val formats = listOf(locale, Locale.CHINA, Locale.US, Locale.UK).distinct()
         .map { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(it) } +
         listOf(DateTimeFormatter.ISO_LOCAL_DATE_TIME, DateTimeFormatter.ofPattern("yyyy-M-d H:mm:ss"))
@@ -184,10 +186,12 @@ internal fun parseRikkaMarkdown(
     var legacyIdentityContent: String? = null
     fun finish(end: Int) {
         val match = active ?: return
-        val sourceTime = match.groupValues[2]
-        val localTime = formats.firstNotNullOfOrNull { format ->
-            runCatching { LocalDateTime.parse(sourceTime, format) }.getOrNull()
-        } ?: error("无法识别原始消息时间：$sourceTime。请指定导出的语言地区。")
+        val sourceTime = match.groupValues.getOrNull(2)?.takeIf(String::isNotBlank)
+        val localTime = sourceTime?.let { raw ->
+            formats.firstNotNullOfOrNull { format ->
+                runCatching { LocalDateTime.parse(raw, format) }.getOrNull()
+            } ?: error("无法识别原始消息时间：$raw。请指定导出的语言地区。")
+        }
         val sequence = rows.size + 1L
         val body = lines.subList(start, end).joinToString("\n").trim('\n')
         if (legacyIdentityContent == null) legacyIdentityContent = body
@@ -198,8 +202,8 @@ internal fun parseRikkaMarkdown(
             role = match.groupValues[1].lowercase(Locale.ROOT),
             content = visibleText,
             sourceMessageId = sequence.toString(),
-            occurredAt = localTime.atZone(zone).toInstant().toEpochMilli(),
-            timePrecision = "EXACT",
+            occurredAt = localTime?.atZone(zone)?.toInstant()?.toEpochMilli(),
+            timePrecision = if (localTime == null) "UNKNOWN" else "EXACT",
             sourceTime = sourceTime,
             parentId = rows.lastOrNull()?.sourceMessageId,
             metadata = buildJsonObject {
