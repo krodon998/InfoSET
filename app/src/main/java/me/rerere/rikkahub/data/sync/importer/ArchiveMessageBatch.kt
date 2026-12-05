@@ -44,7 +44,7 @@ internal fun archiveInputWindow(
     rows: List<ArchiveInputMessage>, operationId: String, importedAt: Long,
 ): Conversation {
     require(source.isNotBlank() && window.isNotBlank() && rows.isNotEmpty())
-    val id = archiveKey("infoset/chat-tool/archive", assistantId.toString(), source, window)
+    val id = archiveConversationId(assistantId, source, window)
     val ordered = rows.sortedBy { it.sequence }
     val nodes = ordered.map { row ->
         val role = MessageRole.valueOf(row.role.uppercase())
@@ -87,6 +87,9 @@ internal fun archiveInputWindow(
     return Conversation(id = id, assistantId = assistantId, title = title, messageNodes = nodes,
         createAt = Instant.ofEpochMilli(times.minOrNull() ?: 0L), updateAt = Instant.ofEpochMilli(times.maxOrNull() ?: 0L))
 }
+
+internal fun archiveConversationId(assistantId: Uuid, source: String, window: String): Uuid =
+    archiveKey("infoset/chat-tool/archive", assistantId.toString(), source, window)
 
 private fun archiveKey(vararg fields: String): Uuid {
     val encoded = fields.joinToString("") { it.length.toString() + ":" + it }
