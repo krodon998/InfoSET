@@ -10,7 +10,7 @@
 - 开屏联动：点＝OS、线＝软件、面＝游戏。未启用的模式会同时从转换器手势、提示光效、无障碍动作与「直达模式」候选中消失；开屏 WebView 与原生 RouteActivity 共用同一 `enabledModes`。
 - OS 锁屏中的“打开 Infoset 软件”快捷入口也遵循软件模式开关；软件未启用时不显示。
 - 针对性测试：`InfoOsSettingsTest` 覆盖默认全选、至少一项、关闭直达目标后的迁移；`ConverterJourneyTest` 改为验证 software-only / OS-only / 全模式三组实际入口，并锁死“软件根返回→Activity 结束而非 OS 锁屏”的新语义。
-- 本批提交：`114a76de`、`9c0cbee2`、`81d6629d`、`1f172a4c`、`5a3d0fec`、`9c0122d3`、`8ea9b5a6`、`a0d68b36`、`13d244fd`、`5164abc7`。统一 CI 待触发。
+- 本批提交：`114a76de`、`9c0cbee2`、`81d6629d`、`1f172a4c`、`5a3d0fec`、`9c0122d3`、`8ea9b5a6`、`a0d68b36`、`13d244fd`、`5164abc7`。统一 CI #660（HEAD `c152d4601265e23d354a58e99b459bbaaabace26`）attempt 2 整轮 success；发行分支 Build #661 同一精确 HEAD attempt 2 整轮 success，signed arm64 Preview 已产出。
 
 
 ## 2026-12-05｜Preview #657 真机聊天导入与自动压缩反馈
