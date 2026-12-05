@@ -115,13 +115,18 @@ class ManagedMomentVideoUiTest {
                 }
                 compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
                 compose.onNodeWithText("写一条").performClick()
+                compose.onNodeWithTag("moment.composer.addAttachment").performClick()
+                compose.onNodeWithText("添加附件").assertExists()
                 compose.onNodeWithText("添加视频").performScrollTo().performClick()
                 compose.waitUntil(15_000) { home.video.value != null }
                 val row = requireNotNull(files.getByRelativePath(requireNotNull(home.video.value)))
                 picked = null
+                compose.onNodeWithTag("moment.composer.addAttachment").performClick()
+                compose.onNodeWithText("添加附件").assertExists()
                 compose.onNodeWithText("更换视频").performScrollTo().performClick()
                 compose.waitForIdle()
                 assertEquals(row.relativePath, home.video.value)
+                compose.onNodeWithText("关闭").performClick()
                 compose.onNodeWithText("记下此刻").performClick()
                 compose.waitUntil(15_000) { home.timeline.value?.size == 1 && !home.publishing }
                 val post = posts.observeTimeline().first().single()
