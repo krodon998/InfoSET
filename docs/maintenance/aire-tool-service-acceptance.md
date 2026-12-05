@@ -204,3 +204,13 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 - 新增通用跨 App 动态附件槽 `OBJECT_REF`。当前选择器会直接纳入已打开的信箱信件，以及已有 ObjectReference 源；发布前通过 `ObjectReferenceRepository.resolve` 校验可用性，动态只保存 stable ref，不复制来源正文。来源后续删除、未恢复或受限时详情只显示“附件暂不可用”，不回显缓存标题/摘要。未来共读书、抽奖物件等只需接入同一 ObjectRef resolver / reference source，无需再改 DynamicPost schema。
 - Draft / Scheduled 编辑载入、取消排程转草稿、SavedState 恢复均携带 `OBJECT_REF` 列表；发布、存草稿、排程时与照片/视频/任务一起进入同一 objects membership。Room 仍为 v52，无 schema migration。
 - 针对性测试源码：`SoftwareMomentJourneyTest` 增加全屏 composer 路径与“记下此刻”发布检查；新增 `MomentObjectReferenceTest` 锁定 stable cross-app key 解析与畸形 ref 拒绝。本批仅完成源码与静态结构核对，设备级行为留给最终 Work 验收。
+
+
+## 2026-12-05｜消息隐藏统一语义与 #641 验收修正
+
+- 明确产品语义：单条气泡“隐藏”与“所有窗口”中的窗口隐藏都属于 timeline visibility；区别仅在作用范围。窗口隐藏一次作用于整窗，消息隐藏一次作用于选定消息；两者都保留 Archive、引用关系和模型历史，均与永久删除分离。
+- 聊天消息多选现在与单条操作对齐：多选面板保留导出，并新增“删除所选消息”分流；删除弹层提供“隐藏 / 永久删除”。批量隐藏调用 `ChatService.setMessagesHidden(..., true)`，永久删除继续调用 `deleteMessages`。
+- `Aire-memory` 全产品功能总表同步更新 CHAT-029、CHAT-030，并新增 CHAT-038 记录窗口级隐藏/恢复；同时新增共通规则：以后每批功能/交互/缺陷修复/验收结论都必须回写总功能表，作为软件 / OS / Game 三模式共用能力底账。
+- Actions #641：android 主构建成功；memory instrumentation 实际 110/0/0/0，旧 workflow 仍硬编码 109 导致假红，已改为 110。Runtime routing 4/4 继续全绿。
+- #641 journeys 中确定性测试漂移已修：Mailbox 新 UI 寄出后先进入“已寄出”页签再读卡片；Moment 全屏 composer 测试不再对固定顶部控件调用 `performScrollTo`；Video UI 发布按钮改为“记下此刻”。
+- #641 的 converter 卡住与 assistant-edit Navigation3 scene-key 异常未伴随业务断言失败，前一轮基线同旅程曾绿；本轮不据一次偶发结果改业务代码，下一次完整 CI 复跑确认。
