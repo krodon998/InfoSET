@@ -1,5 +1,17 @@
 # Aire 自维护验收记录
 
+
+## 2026-12-05｜vivo Preview #647 即时 UI 反馈批次
+
+来源：vivo V2507A / Android 16 覆盖安装 Preview #647 后的《改.docx》逐页反馈。当前批次只改现有 Surface 与既有生命周期呈现，不新增第二套 Domain / Service / Repository；Room 继续 v52。
+
+- 此刻全屏 composer：正文空态改为与真实输入同一 BasicTextField decoration，聚焦时不再把占位文字和光标叠在一起；附件区收成单个「+」入口，点后用弹层选择待办、跨 App ObjectRef、图片、视频等既有附件类型，主页面不再铺大框。
+- 草稿／排程：主 composer 只保留同一行的「草稿箱 / 定时发布」两个管理入口；保存当前草稿、保存排程修改和新建排程仍复用既有 VM/Repository，只移入各自管理弹层；重复的底部「定时发布」入口已移除。
+- 此刻状态：双人状态弹层移除冗余「状态与历史」标题，Mood / Moment 改为紧凑输入；固定时长收为「30 分钟 / 1 小时 / 自填时间」同一行，自填继续写回 SharedStateRepository 的 durationMs。
+- 信箱寄信：寄信侧默认先显示「已寄出」，再显示「待寄出」；侧栏直接提供这两个入口，不再新增一层「寄信」菜单。新写未来信编辑页不常驻「保存草稿 / 现在寄出」，完成装信封后才弹出同等优先级的「存草稿 / 现在寄出」，低一级「继续编辑」独立居中；正式发送继续复用 MailboxDraftService，同一 mailbox_letters 正本与 stable letterId 语义不变。
+- 写信标题/正文空态同样改为聚焦时隐藏占位，消除空字段光标与占位叠放造成的错位观感。
+- 针对性 Android journey 已同步调整：验证附件「+」入口、草稿箱/定时发布同排、写信编辑阶段无提前发送/存草稿按钮、装封后决策弹层及已寄出路径。源码提交：`c8649acc`、`4f899d72`、`45087168`、`4293ed05`。本节登记时统一 CI 尚未触发；通过后回填 run 与计数。
+
 对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。Archive 1000 条批量写入由真实 Tool.execute 验证。2026-12-04 本轮将 Provider 可见 Tool 收成按需 Directory：loopback Provider 只直接看到 `infoset_tool_directory` 与少量即时交互 Tool，再实际执行 catalog/search → describe → execute，隐藏的 Context、Routing、Project、Runtime、窗口与消息 Tool 不再直接注入 Provider schema。外部付费 Provider 不用于这组验收；本轮新增源码和测试源码尚未跑新 CI。
 
 批次隐藏／恢复已通过 [#435 的设备测试](https://github.com/krodon998/InfoSET/actions/runs/47164675052/job/144467720255)。新批次将其新增节点的 SHA-256 指纹和条数与导入结果一起提交。回执里的 rollbackInputState 区分内容变化、零新增和旧批次缺少基线。
