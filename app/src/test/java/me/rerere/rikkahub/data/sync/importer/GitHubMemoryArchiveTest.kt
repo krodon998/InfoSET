@@ -4,6 +4,7 @@ import kotlin.uuid.Uuid
 import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.repository.GitHubTextFile
 import org.junit.Assert.*
 import org.junit.Test
@@ -41,11 +42,66 @@ class GitHubMemoryArchiveTest {
 
     @Test fun deepSeekVolumesRetainOfficialOrderAndBeijingTime() {
         val files = listOf(1, 95).map { n ->
-            GitHubTextFile("volume-$n.md", "blob", "# 原窗\n\n## 2026-07-12\n\n### 隐 · 18:35 · #$n\n\n正文")
+            val body = if (n == 1) "> 第一行\n>\n> > 原始引用" else "> 正文"
+            GitHubTextFile("volume-$n.md", "blob", "# 原窗\n\n## 2026-07-12\n\n### 隐 · 18:35 · #$n\n\n$body")
         }
         val result = GitHubArchiveMarkdown.conversation(GitHubArchiveKind.DEEPSEEK, "01", files, assistant)
         assertEquals(listOf(1L, 95L), result.currentMessages.map { it.archiveOrigin!!.sourceOrder })
         assertEquals("2026-07-12T10:35:00Z", result.currentMessages.last().archiveOrigin!!.sourceTime)
+        assertEquals("第一行\n\n> 原始引用", result.currentMessages.first().toText())
+
+        // Rows imported before the parser fix still project without the archive quote envelope.
+        val legacy = result.currentMessages.first().copy(
+            parts = listOf(UIMessagePart.Text("> 第一行\n>\n> > 原始引用"))
+        )
+        assertEquals("第一行\n\n> 原始引用", legacy.normalizeGitHubArchiveMarkdownEnvelope().toText())
+    }
+
+    @Test fun legacyRikkaHubExportWithoutMessageTimestampsKeepsOrderTextAndTools() {
+        val body = """# 🔝Aire3
+
+*Exported on 2026-12-04 20:21:00*
+
+**User**:
+
+原样第一句
+第二行
+
+---
+**Assistant**:
+
+答复正文
+
+**Tool**: `infoset_tool_directory`
+- Call ID: `call-old-1`
+Input:
+```json
+{"action":"list"}
+```
+Output:
+```text
+{"items":["archive"]}
+```
+
+---
+"""
+        val parsed = parseRikkaMarkdown(
+            body,
+            "chat-export-2026-12-04.md",
+            archiveSha256(body.toByteArray()),
+            java.time.ZoneId.of("Asia/Shanghai"),
+            java.util.Locale.CHINA,
+        )
+        assertEquals(listOf("user", "assistant"), parsed.rows.map { it.role })
+        assertEquals(listOf(1L, 2L), parsed.rows.map { it.sequence })
+        assertEquals(listOf(null, null), parsed.rows.map { it.occurredAt })
+        assertEquals(listOf("UNKNOWN", "UNKNOWN"), parsed.rows.map { it.timePrecision })
+        assertEquals("原样第一句\n第二行", parsed.rows.first().content)
+        assertEquals("答复正文", parsed.rows.last().content)
+        val tool = parsed.rows.last().parts.filterIsInstance<UIMessagePart.Tool>().single()
+        assertEquals("infoset_tool_directory", tool.toolName)
+        assertEquals("call-old-1", tool.toolCallId)
+        assertEquals("{\"items\":[\"archive\"]}", tool.output.filterIsInstance<UIMessagePart.Text>().single().text)
     }
 
     @Test fun rikkaMarkdownToolDetailsBecomeStructuredGearParts() {
