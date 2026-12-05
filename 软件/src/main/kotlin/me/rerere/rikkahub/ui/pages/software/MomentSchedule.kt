@@ -35,7 +35,6 @@ internal fun MomentScheduleBox(
     files: FilesManager?,
     hasComposerContent: Boolean,
     onContinue: () -> Unit,
-    showCurrentAction: Boolean = true,
 ) {
     val rows by vm.scheduled.collectAsStateWithLifecycle(initialValue = emptyList())
     val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
@@ -47,17 +46,6 @@ internal fun MomentScheduleBox(
         { open = true },
         enabled = !vm.scheduleBusy && !vm.publishing,
     )
-    if (hasComposerContent && editingScheduledAt != null) {
-        QuietAction(
-            "保存排程修改",
-            { vm.saveScheduledChanges(files) },
-            enabled = !vm.scheduleBusy && !vm.draftBusy && !vm.publishing && !vm.importingVideo,
-        )
-    }
-    if (hasComposerContent && showCurrentAction) {
-        MomentScheduleCurrentAction(vm, authorLabel, files, hasComposerContent = true)
-    }
-    if (vm.scheduleFailed) IText("排程没有保存，请检查时间后重试。", Infoset.type.bodySmall)
 
     if (!open) return
     AlertDialog(
@@ -65,35 +53,49 @@ internal fun MomentScheduleBox(
         onDismissRequest = { if (!vm.scheduleBusy) open = false },
         title = { IText("定时发布", Infoset.type.title) },
         text = {
-            if (rows.isEmpty()) {
-                IText("还没有等待发布的动态。", Infoset.type.body)
-            } else {
-                LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                    items(rows, key = { it.id }) { row ->
-                        Column {
-                            Mono(
-                                row.scheduledAt?.let { "计划 · " + scheduleTime.format(Date(it)) } ?: "计划时间缺失",
-                                micro = true,
-                            )
-                            IText(row.body?.takeIf { it.isNotBlank() } ?: "附件动态", Infoset.type.body, maxLines = 3)
-                            QuietAction("编辑正文与附件", {
-                                vm.loadScheduled(row.id)
-                                open = false
-                                onContinue()
-                            }, enabled = !vm.scheduleBusy && !vm.draftBusy)
-                            QuietAction("修改发布时间", {
-                                pickMomentSchedule(context, row.scheduledAt) { at -> vm.reschedule(row.id, at) }
-                            }, enabled = !vm.scheduleBusy)
-                            QuietAction("转为草稿继续编辑", {
-                                vm.cancelScheduleToDraft(row.id, continueEditing = true)
-                                open = false
-                                onContinue()
-                            }, enabled = !vm.scheduleBusy)
-                            QuietAction("取消排程，留在草稿箱", {
-                                vm.cancelScheduleToDraft(row.id, continueEditing = false)
-                            }, enabled = !vm.scheduleBusy)
-                            QuietAction("现在发布", { vm.publishScheduledNow(row.id) }, enabled = !vm.scheduleBusy)
-                            QuietAction("删除", { vm.deleteScheduled(row.id) }, enabled = !vm.scheduleBusy, color = Infoset.palette.ink3)
+            Column {
+                if (hasComposerContent) {
+                    if (editingScheduledAt != null) {
+                        QuietAction(
+                            "保存排程修改",
+                            { vm.saveScheduledChanges(files) },
+                            enabled = !vm.scheduleBusy && !vm.draftBusy && !vm.publishing && !vm.importingVideo,
+                        )
+                    } else {
+                        MomentScheduleCurrentAction(vm, authorLabel, files, hasComposerContent = true)
+                    }
+                }
+                if (vm.scheduleFailed) IText("排程没有保存，请检查时间后重试。", Infoset.type.bodySmall)
+                if (rows.isEmpty()) {
+                    IText("还没有等待发布的动态。", Infoset.type.body)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                        items(rows, key = { it.id }) { row ->
+                            Column {
+                                Mono(
+                                    row.scheduledAt?.let { "计划 · " + scheduleTime.format(Date(it)) } ?: "计划时间缺失",
+                                    micro = true,
+                                )
+                                IText(row.body?.takeIf { it.isNotBlank() } ?: "附件动态", Infoset.type.body, maxLines = 3)
+                                QuietAction("编辑正文与附件", {
+                                    vm.loadScheduled(row.id)
+                                    open = false
+                                    onContinue()
+                                }, enabled = !vm.scheduleBusy && !vm.draftBusy)
+                                QuietAction("修改发布时间", {
+                                    pickMomentSchedule(context, row.scheduledAt) { at -> vm.reschedule(row.id, at) }
+                                }, enabled = !vm.scheduleBusy)
+                                QuietAction("转为草稿继续编辑", {
+                                    vm.cancelScheduleToDraft(row.id, continueEditing = true)
+                                    open = false
+                                    onContinue()
+                                }, enabled = !vm.scheduleBusy)
+                                QuietAction("取消排程，留在草稿箱", {
+                                    vm.cancelScheduleToDraft(row.id, continueEditing = false)
+                                }, enabled = !vm.scheduleBusy)
+                                QuietAction("现在发布", { vm.publishScheduledNow(row.id) }, enabled = !vm.scheduleBusy)
+                                QuietAction("删除", { vm.deleteScheduled(row.id) }, enabled = !vm.scheduleBusy, color = Infoset.palette.ink3)
+                            }
                         }
                     }
                 }

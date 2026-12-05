@@ -1,8 +1,11 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -363,6 +367,9 @@ private fun SharedStateOverviewDialog(
     var initialDurationMs by rememberSaveable { mutableLongStateOf(DefaultSharedStateDuration) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var customDurationOpen by rememberSaveable { mutableStateOf(false) }
+    var customDurationValue by rememberSaveable { mutableStateOf("1") }
+    var customDurationHours by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         runCatching { repo.snapshot(INFOSET_USER_ACTOR_ID).defaultDurationMs }
@@ -417,36 +424,45 @@ private fun SharedStateOverviewDialog(
     AlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { IText("状态与历史", Infoset.type.title) },
         text = {
             Column(
                 Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 IText("我的状态", Infoset.type.section.copy(fontSize = Infoset.type.section.fontSize * .78f))
-                OutlinedTextField(
+                CompactStateField(
                     value = mood,
                     onValueChange = { mood = it },
+                    placeholder = "Mood · 心情",
                     enabled = !saving,
-                    label = { IText("Mood · 心情", Infoset.type.bodySmall) },
-                    modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                CompactStateField(
                     value = moment,
                     onValueChange = { moment = it },
+                    placeholder = "Moment · 正在做 / 想什么",
                     enabled = !saving,
-                    label = { IText("Moment · 正在做 / 想什么", Infoset.type.bodySmall) },
-                    modifier = Modifier.fillMaxWidth(),
                 )
-                listOf(
-                    listOf(30L * 60_000L to "30 分钟", 60L * 60_000L to "1 小时"),
-                    listOf(4L * 60L * 60_000L to "4 小时", 12L * 60L * 60_000L to "12 小时"),
-                ).forEach { choices ->
-                    Row {
-                        choices.forEach { (value, label) ->
-                            QuietAction(if (durationMs == value) "· $label ·" else label, { durationMs = value }, enabled = !saving)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    QuietAction(
+                        if (durationMs == 30L * 60_000L) "· 30 分钟 ·" else "30 分钟",
+                        { durationMs = 30L * 60_000L },
+                        enabled = !saving,
+                    )
+                    QuietAction(
+                        if (durationMs == 60L * 60_000L) "· 1 小时 ·" else "1 小时",
+                        { durationMs = 60L * 60_000L },
+                        enabled = !saving,
+                    )
+                    QuietAction("自填时间", {
+                        if (durationMs % (60L * 60_000L) == 0L) {
+                            customDurationHours = true
+                            customDurationValue = (durationMs / (60L * 60_000L)).coerceAtLeast(1L).toString()
+                        } else {
+                            customDurationHours = false
+                            customDurationValue = (durationMs / 60_000L).coerceAtLeast(1L).toString()
                         }
-                    }
+                        customDurationOpen = true
+                    }, enabled = !saving)
                 }
                 if (failed) IText("状态没有保存，请重试。", Infoset.type.bodySmall)
 
@@ -482,6 +498,67 @@ private fun SharedStateOverviewDialog(
         },
         confirmButton = { QuietAction("保存", ::save, enabled = !saving) },
         dismissButton = { QuietAction("关闭", onDismiss, enabled = !saving) },
+    )
+
+    if (customDurationOpen) {
+        val amount = customDurationValue.toLongOrNull()
+        val multiplier = if (customDurationHours) 60L * 60_000L else 60_000L
+        val valid = amount != null && amount > 0L && amount <= Long.MAX_VALUE / multiplier
+        AlertDialog(
+            containerColor = Infoset.palette.paper,
+            onDismissRequest = { customDurationOpen = false },
+            title = { IText("自填时间", Infoset.type.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactStateField(
+                        value = customDurationValue,
+                        onValueChange = { customDurationValue = it.filter(Char::isDigit).take(8) },
+                        placeholder = "时长",
+                        enabled = true,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        QuietAction(if (!customDurationHours) "· 分钟 ·" else "分钟", { customDurationHours = false })
+                        QuietAction(if (customDurationHours) "· 小时 ·" else "小时", { customDurationHours = true })
+                    }
+                }
+            },
+            confirmButton = {
+                QuietAction("确定", {
+                    durationMs = requireNotNull(amount) * multiplier
+                    customDurationOpen = false
+                }, enabled = valid)
+            },
+            dismissButton = { QuietAction("取消", { customDurationOpen = false }) },
+        )
+    }
+}
+
+@Composable
+private fun CompactStateField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+) {
+    val p = Infoset.palette
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = Infoset.type.body.copy(color = if (enabled) p.ink else p.ink3),
+        cursorBrush = SolidColor(p.accent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .border(.75.dp, p.line2, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        decorationBox = { field ->
+            androidx.compose.foundation.layout.Box {
+                if (value.isEmpty()) IText(placeholder, Infoset.type.bodySmall, color = p.ink3)
+                field()
+            }
+        },
     )
 }
 
