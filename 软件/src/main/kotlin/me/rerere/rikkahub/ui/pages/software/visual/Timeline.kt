@@ -253,7 +253,6 @@ fun MomentComposerFullScreen(
     hasAttachment: Boolean,
     attachmentPicker: @Composable () -> Unit,
     editorTools: @Composable () -> Unit,
-    scheduleAction: @Composable () -> Unit,
     onBack: () -> Unit,
     statusInset: Dp,
     bottomInset: Dp,
@@ -261,6 +260,18 @@ fun MomentComposerFullScreen(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
+    val bodyInput = remember { MutableInteractionSource() }
+    val bodyFocused by bodyInput.collectIsFocusedAsState()
+    val attachmentsOpen = remember { androidx.compose.runtime.mutableStateOf(false) }
+    val previousHasAttachment = remember { androidx.compose.runtime.mutableStateOf(hasAttachment) }
+
+    androidx.compose.runtime.LaunchedEffect(hasAttachment) {
+        if (attachmentsOpen.value && previousHasAttachment.value != hasAttachment) {
+            attachmentsOpen.value = false
+        }
+        previousHasAttachment.value = hasAttachment
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -291,42 +302,55 @@ fun MomentComposerFullScreen(
                 .padding(horizontal = 22.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 180.dp)) {
-                if (draft.isEmpty()) {
-                    IText("这一刻的想法…", t.section.copy(color = p.ink3))
-                }
-                BasicTextField(
-                    value = draft,
-                    onValueChange = onDraft,
-                    readOnly = publishing,
-                    textStyle = t.bodyLong,
-                    cursorBrush = SolidColor(p.accent),
-                    modifier = fieldModifier.fillMaxWidth().testTag("moment.composer.body"),
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraft,
+                readOnly = publishing,
+                textStyle = t.bodyLong,
+                cursorBrush = SolidColor(p.accent),
+                interactionSource = bodyInput,
+                modifier = fieldModifier.fillMaxWidth().heightIn(min = 180.dp).testTag("moment.composer.body"),
+                decorationBox = { field ->
+                    Box(Modifier.fillMaxWidth()) {
+                        if (draft.isEmpty() && !bodyFocused) {
+                            IText("这一刻的想法…", t.section.copy(color = p.ink3))
+                        }
+                        field()
+                    }
+                },
+            )
+            SectionHead("附件", "ATTACHMENTS · 可选") {
+                QuietAction(
+                    "+",
+                    { attachmentsOpen.value = true },
+                    modifier = Modifier.testTag("moment.composer.addAttachment"),
+                    enabled = !publishing,
                 )
             }
-            SectionHead("附件", "ATTACHMENTS · 可选") 
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .border(.75.dp, p.line2, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IText("+", t.display.copy(color = p.ink3))
-                    attachmentPicker()
-                }
-            }
+            if (hasAttachment) Mono("已添加附件", micro = true)
             editorTools()
             if (failed) IText("没有记下，内容还在这里。", t.label.copy(color = p.signal))
         }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(p.sheet)
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + bottomInset),
-        ) {
-            scheduleAction()
-        }
+        Spacer(Modifier.height(bottomInset))
+    }
+
+    if (attachmentsOpen.value) {
+        androidx.compose.material3.AlertDialog(
+            containerColor = p.paper,
+            onDismissRequest = { attachmentsOpen.value = false },
+            title = { IText("添加附件", t.title) },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    attachmentPicker()
+                }
+            },
+            confirmButton = {
+                QuietAction("关闭", { attachmentsOpen.value = false })
+            },
+        )
     }
 }
 

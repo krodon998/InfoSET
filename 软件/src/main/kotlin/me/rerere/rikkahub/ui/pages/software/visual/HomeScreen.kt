@@ -54,7 +54,6 @@ class HomeComposerState(
     val sharedState: @Composable () -> Unit = {},
     val attachmentPicker: @Composable () -> Unit = {},
     val editorTools: @Composable () -> Unit = {},
-    val scheduleAction: @Composable () -> Unit = {},
     val onClose: () -> Unit = onToggle,
 )
 
@@ -204,7 +203,6 @@ fun InfosetHomeScreen(
                 hasAttachment = composer.hasPhoto,
                 attachmentPicker = composer.attachmentPicker,
                 editorTools = composer.editorTools,
-                scheduleAction = composer.scheduleAction,
                 onBack = composer.onClose,
                 statusInset = statusInset,
                 bottomInset = bottomInset,
