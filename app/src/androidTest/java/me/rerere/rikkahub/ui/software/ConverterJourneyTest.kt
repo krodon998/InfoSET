@@ -305,7 +305,7 @@ class ConverterJourneyTest {
                 val axis = hasTestTag("software.axis.memory")
                 compose.onNode(axis).performClick()
                 val canvas = hasTestTag("memory.galaxy.canvas")
-                awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
+                awaitNode(canvas and hasContentDescription("1颗原子星", substring = true))
                 awaitNode(hasText("游离星 · 1"))
                 runBlocking {
                     val owner = first.id.toString()

@@ -285,15 +285,15 @@ internal fun MemoryStarMap(
                     }
                     .semantics {
                         contentDescription = if (focused == null) {
-                            "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。拖动旋转，双指缩放，点星系进入单星系观察。"
+                            "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。左右拖动旋转；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
                         } else {
-                            "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。拖动旋转，双指缩放，点星查看原文。"
+                            "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。左右拖动旋转；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
                         }
                     }
                     .pointerInput(atoms) {
                         detectTransformGestures { _, pan, gestureZoom, rotation ->
                             yaw += pan.x / 360f + rotation * (PI.toFloat() / 180f) * .35f
-                            pitch = (pitch + pan.y / 420f).coerceIn(-1.15f, 1.15f)
+                            pitch = memoryPitchAfterVerticalDrag(pitch, pan.y)
                             zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
                         }
                     }
@@ -925,3 +925,12 @@ private fun hash01(value: String, salt: Int): Float {
 /** The memory universe always enters a galaxy from the overview before selecting a star. */
 internal fun memoryStarMapShouldOpenGalaxy(focusedGalaxyId: String?, hitGalaxyId: String?): Boolean =
     focusedGalaxyId == null && hitGalaxyId != null
+
+
+/**
+ * Vertical drag is a camera-orbit gesture:
+ * positive screen Y (finger down) raises the viewpoint toward the galaxy's top face;
+ * negative screen Y (finger up) lowers it through edge-on toward the bottom face.
+ */
+internal fun memoryPitchAfterVerticalDrag(currentPitch: Float, dragY: Float): Float =
+    (currentPitch + dragY / 420f).coerceIn(-1.15f, 1.15f)
