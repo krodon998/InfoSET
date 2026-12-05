@@ -1,5 +1,17 @@
 # Aire 自维护验收记录
 
+## 2026-12-05｜模式切换统一入口与开屏联动
+
+来源：vivo #657 真机反馈——在「此间」首页返回会露出 OS 锁屏，随后可解锁进入 OS，形成非预期的跨模式切换。
+
+- `Settings.InfoOsSettings.enabledModes` 新增三模式唯一事实源：伪操作系统 / 软件 / 游戏。旧安装默认三项全选；取消勾选时至少保留一个模式。
+- 「主屏幕与 Dock」最上方新增“模式切换”，三项均为勾选制。若关闭当前 `opening.directMode` 对应模式，直达目标自动迁移到仍启用的模式。
+- 软件模式根页返回不再弹出底层 OS 锁屏；在 `SoftwareHome` 根位置返回会结束当前 Activity，模式切换不再借导航栈副作用完成。
+- 开屏联动：点＝OS、线＝软件、面＝游戏。未启用的模式会同时从转换器手势、提示光效、无障碍动作与「直达模式」候选中消失；开屏 WebView 与原生 RouteActivity 共用同一 `enabledModes`。
+- OS 锁屏中的“打开 Infoset 软件”快捷入口也遵循软件模式开关；软件未启用时不显示。
+- 针对性测试：`InfoOsSettingsTest` 覆盖默认全选、至少一项、关闭直达目标后的迁移；`ConverterJourneyTest` 改为验证 software-only / OS-only / 全模式三组实际入口，并锁死“软件根返回→Activity 结束而非 OS 锁屏”的新语义。
+- 本批提交：`114a76de`、`9c0cbee2`、`81d6629d`、`1f172a4c`、`5a3d0fec`、`9c0122d3`、`8ea9b5a6`、`a0d68b36`、`13d244fd`、`5164abc7`。统一 CI 待触发。
+
 
 ## 2026-12-05｜Preview #657 真机聊天导入与自动压缩反馈
 
@@ -9,7 +21,7 @@
 - 旧版 RikkaHub Markdown：兼容 `*Exported on …*` + `**User**:` / `**Assistant**:` + `---` 的无消息时间格式。导出时间不冒充消息时间，消息以 `UNKNOWN` 时间精度导入；角色、顺序、正文与 `**Tool**` 块保持结构化。新版带 `· *timestamp*:` 的格式继续走 EXACT 时间。
 - 自动压缩：压缩指令明确禁止调用 Tool，因此 COMPRESSION 路由不再把 Tool ability 当候选硬门槛。若所有候选本轮失败并进入 `WAITING_MODEL / all_candidates_exhausted`，自动/中途压缩只跳过本轮并把该辅助 Runtime task 结束为可重新尝试状态，不再把 Runtime 内部等待异常写成聊天红色“自动压缩失败”卡；手动压缩仍保留明确失败反馈。
 - 针对性测试：`GitHubMemoryArchiveTest` 覆盖 C 端容器剥离/真实引用保留、旧 RikkaHub 无时间表头与 Tool 块；现有 4 条 `ModelRoutingEngineAcceptanceTest` 内追加“候选耗尽→结束辅助任务→同 checkpoint 新 epoch 可重试”断言，不增加 runtime acceptance 计数。
-- 本批功能提交：`459e5c85`、`dadc0088`、`5d0e99ee`、`41bf3000`、`faa71992`、`2253217b`、`b3f61e51`、`8e415f97`、`c866acd3`、`f0bd6d38`。统一 CI 待本批收口后触发。
+- 本批功能提交：`459e5c85`、`dadc0088`、`5d0e99ee`、`41bf3000`、`faa71992`、`2253217b`、`b3f61e51`、`8e415f97`、`c866acd3`、`f0bd6d38`。统一 CI #658：android 主 job、memory instrumentation，以及除 `model-picker` 外的 SET journeys 均成功；`model-picker` 在后续分支更新时被取消，整轮因此显示 cancelled，没有对应功能失败。该批与后续模式切换改动合并进入下一轮统一验收。
 
 
 ## 2026-12-05｜vivo Preview #647 即时 UI 反馈批次
