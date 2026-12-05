@@ -1,5 +1,19 @@
 # Aire 自维护验收记录
 
+
+## 2026-12-05｜DeepSeek / RikkaHub ZIP 窗口选择与原始时间导入
+
+来源：#662 前一批已在精确 HEAD `0befc59fcad1e9cd95204d781cb30c44480d4201` 整轮 SUCCESS；本批从该绿基线继续补历史搬家入口，不改已通过的聊天气泡边界实现。
+
+- DeepSeek 官方 v3 ZIP：导入流程改为“选择 ZIP → 扫描窗口 → 默认全选 → 单选/多选/全选 → 确认导入”。只导入勾选窗口的当前分支，继续保留消息 `inserted_at`、思考过程、附件与现有去重语义；备份页和快速入门共用同一窗口选择器。
+- RikkaHub 完整备份 ZIP：新增只读聊天导入器，仅抽取备份中的独立聊天数据库 `rikka_hub.db`；`settings.json` 不解析、不恢复，Provider、模型、助手与 InfoSET 设置均不受导入影响。导入前同样扫描窗口并默认全选，可单选/多选/全选。
+- RikkaHub 时间：从数据库 `message_node.messages` 中反序列化当前选中的 `UIMessage`，使用消息真实 `createdAt` 作为 EXACT 原始时间；旧 schema 仍可从 `ConversationEntity.nodes` 回退读取。
+- 旧 Markdown 衔接：RikkaHub ZIP 的 Archive 窗口身份沿用旧无时间 Markdown 的稳定身份算法，目标是让已用旧 Markdown 导入、时间为 UNKNOWN 的同一窗口在后续 ZIP 导入时合并并升级为 EXACT，而不是再造一份窗口。
+- 附件：RikkaHub ZIP 中可定位的附件按 Archive attachment key 恢复；重复导入优先复用已恢复附件，缺失附件计数保留。源 RikkaHub conversation/node/message ID 写入 provenance metadata。
+- 针对性测试源码：`DeepSeekImporterTest` 新增“扫描两窗口、只导入所选窗口”；`RikkaHubBackupImporterTest` 用合成 ZIP/SQLite 验证窗口选择、真实消息时间、忽略 settings 内容以及旧 Markdown 稳定窗口身份。
+- 本批源码提交：`00d3c87b`、`77db7cbf`、`7de32567`、`d52de318`。本批统一 CI 待触发。
+
+
 ## 2026-12-05｜GitHub Archive 导入消息视觉边界对齐
 
 来源：vivo #661 真机截图。用户反馈的是导入消息在「叙说」里的视觉边界/气泡外观错位，不是消息所属窗口的数据边界。
