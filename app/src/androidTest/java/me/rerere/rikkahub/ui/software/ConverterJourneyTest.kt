@@ -314,7 +314,7 @@ class ConverterJourneyTest {
                     galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
                 }
                 awaitNode(hasText("星系总览 · 1"))
-                compose.onNode(hasText("Fixture galaxy")).performClick()
+                compose.onNode(hasText("Fixture galaxy", substring = true)).performClick()
                 awaitNode(hasText("全部星系"))
                 compose.onNode(canvas).performTouchInput { click(center) }
                 awaitNode(hasText("打开来源"))
