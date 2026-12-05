@@ -10,7 +10,7 @@
 - 此刻状态：双人状态弹层移除冗余「状态与历史」标题，Mood / Moment 改为紧凑输入；固定时长收为「30 分钟 / 1 小时 / 自填时间」同一行，自填继续写回 SharedStateRepository 的 durationMs。
 - 信箱寄信：寄信侧默认先显示「已寄出」，再显示「待寄出」；侧栏直接提供这两个入口，不再新增一层「寄信」菜单。新写未来信编辑页不常驻「保存草稿 / 现在寄出」，完成装信封后才弹出同等优先级的「存草稿 / 现在寄出」，低一级「继续编辑」独立居中；正式发送继续复用 MailboxDraftService，同一 mailbox_letters 正本与 stable letterId 语义不变。
 - 写信标题/正文空态同样改为聚焦时隐藏占位，消除空字段光标与占位叠放造成的错位观感。
-- 针对性 Android journey 已同步调整：验证附件「+」入口、草稿箱/定时发布同排、写信编辑阶段无提前发送/存草稿按钮、装封后决策弹层及已寄出路径。源码提交：`c8649acc`、`4f899d72`、`45087168`、`4293ed05`。统一 CI #650：android 主构建、Room、memory instrumentation 与除 `video-ui` 外全部 SET journeys 已通过；`video-ui` 失败原因为旧旅程仍在主编辑页直接查找“添加视频”，与本批“+ → 添加附件 → 视频”新交互不一致。`dc34d790` 已只更新 `ManagedMomentVideoUiTest`：添加/更换视频均先进入附件弹层，取消更换后关闭弹层再继续发布；随后重跑统一验收。
+- 针对性 Android journey 已同步调整：验证附件「+」入口、草稿箱/定时发布同排、写信编辑阶段无提前发送/存草稿按钮、装封后决策弹层及已寄出路径。源码提交：`c8649acc`、`4f899d72`、`45087168`、`4293ed05`。统一验收最终以 #656 / `2692ea3c9162121a93df6003b15f940e46f0a87c` 为准：android 主 job 成功，Room schema 成功，memory instrumentation 110/110，runtime routing acceptance 4/4，22 个 SET API 35 journeys 全部成功。此前 #650/#652 的 `video-ui` 旧旅程未按“+ → 添加附件 → 视频”新交互进入；#654/#655 又暴露发布成功后 composer 退出与旅程点击之间的竞态，以及一次 branch-os 单轮时序抖动。最终只补测试等待/点击语义，功能代码未因这些 CI 红灯再改；#656 中 `video-ui`、`moment-photo`、`branch-os` 均转绿。
 
 对应完整需求的 40 项。Android 证据来自 [5352e5d 的 memory instrumentation](https://github.com/krodon998/InfoSET/actions/runs/47157277642/job/144442185443)，92 项通过。测试使用生成的历史消息。Archive 1000 条批量写入由真实 Tool.execute 验证。2026-12-04 本轮将 Provider 可见 Tool 收成按需 Directory：loopback Provider 只直接看到 `infoset_tool_directory` 与少量即时交互 Tool，再实际执行 catalog/search → describe → execute，隐藏的 Context、Routing、Project、Runtime、窗口与消息 Tool 不再直接注入 Provider schema。外部付费 Provider 不用于这组验收；本轮新增源码和测试源码尚未跑新 CI。
 
