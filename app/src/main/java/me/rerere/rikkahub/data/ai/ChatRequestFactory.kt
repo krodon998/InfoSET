@@ -27,6 +27,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
 import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
@@ -491,7 +492,9 @@ class ChatRequestFactory(
             ?: assistant.maxTokens ?: turn.model.maxOutputTokens
         val hardBudget = assistant.copy(maxTokens = replyLimit).contextBudgetFor(turn.model)
         val totalBudget = minOf(hardBudget, profile?.contextTokens ?: hardBudget)
-        val modelHistory = messages.map(UIMessage::asModelHistoryVersion).withContinuationHint()
+        val modelHistory = messages
+            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope() }
+            .withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
         val slotEnvironment = ContextSlotEnvironment(
