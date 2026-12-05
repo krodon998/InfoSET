@@ -117,13 +117,13 @@ class ManagedMomentVideoUiTest {
                 compose.onNodeWithText("写一条").performClick()
                 compose.onNodeWithTag("moment.composer.addAttachment").performClick()
                 compose.onNodeWithText("添加附件").assertExists()
-                compose.onNodeWithText("添加视频").performScrollTo().performClick()
+                compose.onNodeWithText("添加视频").performClick()
                 compose.waitUntil(15_000) { home.video.value != null }
                 val row = requireNotNull(files.getByRelativePath(requireNotNull(home.video.value)))
                 picked = null
                 compose.onNodeWithTag("moment.composer.addAttachment").performClick()
                 compose.onNodeWithText("添加附件").assertExists()
-                compose.onNodeWithText("更换视频").performScrollTo().performClick()
+                compose.onNodeWithText("更换视频").performClick()
                 compose.waitForIdle()
                 assertEquals(row.relativePath, home.video.value)
                 compose.onNodeWithText("关闭").performClick()
