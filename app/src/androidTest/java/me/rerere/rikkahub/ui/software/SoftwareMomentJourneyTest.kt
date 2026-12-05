@@ -264,11 +264,15 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithText("记下此刻").performClick()
             compose.waitUntil(10_000) { home.timeline.value?.size == 1 || home.publishFailed }
             check(!home.publishFailed) { "Publishing the readable, selected synthetic image failed" }
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasTestTag("moment.composer.fullscreen"))
+                    .fetchSemanticsNodes().isEmpty()
+            }
             val row = home.timeline.value!!.single()
             assertEquals(image.relativePath, row.objects.single().ref)
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + row.post.id)
             compose.onNodeWithTag("moment:" + row.post.id).performClick()
-            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("照片")).fetchSemanticsNodes().isNotEmpty() }
+            awaitText("管理动态")
             compose.captureJourneyFrame("InfoSET-Moment-photo.png")
             compose.onNodeWithText("管理动态").performScrollTo().performClick()
             compose.onNodeWithText("编辑正文").performClick()
