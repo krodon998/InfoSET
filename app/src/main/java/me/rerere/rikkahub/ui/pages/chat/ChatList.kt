@@ -344,22 +344,30 @@ private fun ChatListNormal(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
                             )
                         }
-                        ChatMessage(
-                            node = node,
-                            model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
-                            assistant = assistant,
-                            loading = false,
-                            lastMessage = false,
-                            readOnly = true,
-                            onFork = {},
-                            onRegenerate = {},
-                            onEdit = {},
-                            onShare = {},
-                            onDelete = {},
-                            onReply = { _, _ -> },
-                            onOpenReplyReference = {},
-                            onUpdate = {},
-                        )
+                        ChatBranchFrame(
+                            node.id,
+                            current.role,
+                            settings.displaySetting.bubbleOpacity,
+                            showControl = false,
+                        ) {
+                            ChatMessage(
+                                node = node,
+                                model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                assistant = assistant,
+                                loading = false,
+                                lastMessage = false,
+                                readOnly = true,
+                                onFork = {},
+                                onRegenerate = {},
+                                onEdit = {},
+                                onShare = {},
+                                onDelete = {},
+                                onReply = { _, _ -> },
+                                onOpenReplyReference = {},
+                                onUpdate = {},
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }
