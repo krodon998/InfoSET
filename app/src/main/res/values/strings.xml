@@ -2005,7 +2005,11 @@
   <string name="backup_page_import_chatgpt_result_summary">Found:\n• %1$d conversations\n• %2$d messages\n• %3$d attachments\n\nAdded this time:\n• %4$d conversations\n• %5$d messages\n• %6$d attachments\n\nAlready present:\n• %7$d messages\n\nAnomalies:\n• %8$d attachments missing\n• %9$d messages without an exact timestamp</string>
   <string name="backup_page_import_chatgpt_details">Details</string>
   <string name="backup_page_import_chatgpt_details_summary">Existing messages skipped: %1$d\nExisting attachments reused: %2$d\nAttachments not included or not restored: %3$d\nMessages with date-only or unknown time: %4$d</string>
-  <string name="backup_page_import_deepseek_desc">Import only the current branch of each chat, including reasoning and attachments, from a DeepSeek export ZIP into the current assistant. Existing conversations are skipped.</string>
+  <string name="backup_page_import_deepseek_desc">Select a DeepSeek export ZIP, choose which chat windows to import, then restore their current branches with original message times, reasoning and attachments. Existing conversations are skipped.</string>
+  <string name="backup_page_import_deepseek_preview_title">Choose DeepSeek windows</string>
+  <string name="backup_page_import_deepseek_preview_summary">Found %1$d windows · %2$d selected</string>
+  <string name="backup_page_import_deepseek_preview_messages">%1$d messages</string>
+  <string name="backup_page_import_selected">Import selected</string>
   <string name="backup_page_import_deepseek_read_error">Unable to read the DeepSeek export file</string>
   <string name="backup_page_import_deepseek_complete">DeepSeek import complete</string>
   <string name="backup_page_import_deepseek_summary">Conversations imported: %1$d\nExisting conversations skipped: %2$d\nEmpty conversations skipped: %3$d\nAttachments missing from the export or unable to be imported: %4$d. Their file names have been kept as placeholders.</string>
@@ -2047,7 +2051,7 @@
   <string name="quick_start_page_deepseek_export_desc">Open the DeepSeek website in a browser and sign in, go to Settings → Data management, choose to export all chats, and save the downloaded ZIP file. No need to unzip it.</string>
   <string name="quick_start_page_deepseek_open_web">Open DeepSeek website</string>
   <string name="quick_start_page_deepseek_import_title">Import into InfoSET</string>
-  <string name="quick_start_page_deepseek_import_desc">Choose the ZIP from the previous step. For each chat, the currently shown branch is imported, including reasoning and attachments, into the current assistant \"%1$s\". Chats that were already imported are skipped, so importing again is safe.</string>
+  <string name="quick_start_page_deepseek_import_desc">Choose the ZIP from the previous step, select the chat windows you want, then import their current branches with original message times, reasoning and attachments into the current assistant \"%1$s\". Chats that were already imported are skipped.</string>
   <string name="quick_start_page_deepseek_importing">Importing…</string>
   <string name="quick_start_page_deepseek_import_another">Import another ZIP</string>
   <string name="quick_start_page_deepseek_pick_zip">Choose ZIP file</string>

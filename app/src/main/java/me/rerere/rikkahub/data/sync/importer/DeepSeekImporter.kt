@@ -35,9 +35,38 @@ import kotlin.time.Instant as KotlinInstant
 object DeepSeekImporter {
     private const val MAX_ENTRY_SIZE = 64 * 1024 * 1024
 
+    fun scan(file: File): DeepSeekImportScan = ZipFile(file).use { zip ->
+        validateArchive(zip)
+        DeepSeekImportScan(
+            windows = sessionEntries(zip).map { entry ->
+                val session = zip.readObject(entry.name)
+                val sessionId = session["id"].text?.takeIf { it.isNotBlank() }
+                    ?: error("DeepSeek session has no id: ${entry.name}")
+                if (selectedSessionIds != null && sessionId !in selectedSessionIds) return@forEach
+                val rawMessages = session["messages"] as? JsonArray
+                    ?: error("DeepSeek session has no messages: ${entry.name}")
+                val messages = rawMessages.map { element ->
+                    element as? JsonObject ?: error("Invalid DeepSeek message")
+                }.associateBy { it["id"].text ?: error("DeepSeek message has no id") }
+                require(messages.size == rawMessages.size) { "Duplicate DeepSeek message id" }
+                DeepSeekImportWindow(
+                    sourceConversationId = sessionId,
+                    title = session["title"].text?.takeIf { it.isNotBlank() } ?: "DeepSeek",
+                    messages = if (messages.isEmpty()) 0 else currentBranch(
+                        messages,
+                        session["current_message_id"].text,
+                    ).size,
+                    createdAt = session["inserted_at"].text,
+                    updatedAt = session["updated_at"].text,
+                )
+            },
+        )
+    }
+
     suspend fun importStreaming(
         file: File,
         assistantId: Uuid,
+        selectedSessionIds: Set<String>? = null,
         shouldImportConversation: suspend (Uuid) -> Boolean = { true },
         saveAttachment: suspend (DeepSeekAttachment) -> String? = { null },
         formatMissingAttachment: (
@@ -50,17 +79,8 @@ object DeepSeekImporter {
         var empty = 0
         var missingAttachments = 0
         ZipFile(file).use { zip ->
-            val manifest = zip.readObject("manifest.json")
-            require((manifest["export_format_version"] as? JsonPrimitive)?.intOrNull == 3) {
-                "Unsupported DeepSeek export format (expected version 3)"
-            }
-            val entries = zip.entries().asSequence().filter {
-                !it.isDirectory && it.name.startsWith("chat_sessions/") &&
-                    it.name.removePrefix("chat_sessions/").let { name -> '/' !in name && name.endsWith(".json") }
-            }.toList()
-            require(entries.isNotEmpty()) { "No chat sessions found in DeepSeek export" }
-
-            entries.forEach { entry ->
+            validateArchive(zip)
+            sessionEntries(zip).forEach { entry ->
                 currentCoroutineContext().ensureActive()
                 val session = zip.readObject(entry.name)
                 val sessionId = session["id"].text?.takeIf { it.isNotBlank() }
@@ -207,6 +227,19 @@ object DeepSeekImporter {
         return DeepSeekImportResult(imported, existing, empty, missingAttachments)
     }
 
+    private fun validateArchive(zip: ZipFile) {
+        val manifest = zip.readObject("manifest.json")
+        require((manifest["export_format_version"] as? JsonPrimitive)?.intOrNull == 3) {
+            "Unsupported DeepSeek export format (expected version 3)"
+        }
+        require(sessionEntries(zip).isNotEmpty()) { "No chat sessions found in DeepSeek export" }
+    }
+
+    private fun sessionEntries(zip: ZipFile): List<ZipEntry> = zip.entries().asSequence().filter {
+        !it.isDirectory && it.name.startsWith("chat_sessions/") &&
+            it.name.removePrefix("chat_sessions/").let { name -> '/' !in name && name.endsWith(".json") }
+    }.sortedBy { it.name }.toList()
+
     /** Follow only the selected message's ancestry; never guess another branch. */
     private fun currentBranch(messages: Map<String, JsonObject>, currentId: String?): List<String> {
         if (currentId == null) return emptyList()
@@ -263,3 +296,19 @@ data class DeepSeekImportResult(
     val skippedEmptyConversations: Int,
     val missingAttachments: Int,
 )
+
+
+data class DeepSeekImportWindow(
+    val sourceConversationId: String,
+    val title: String,
+    val messages: Int,
+    val createdAt: String?,
+    val updatedAt: String?,
+)
+
+data class DeepSeekImportScan(
+    val windows: List<DeepSeekImportWindow>,
+) {
+    val conversations: Int get() = windows.size
+    val messages: Int get() = windows.sumOf(DeepSeekImportWindow::messages)
+}

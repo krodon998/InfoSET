@@ -20,8 +20,7 @@ class DeepSeekMigrator(
     private val conversationRepository: ConversationRepository,
     private val filesManager: FilesManager,
 ) {
-    suspend fun import(uri: Uri): DeepSeekImportResult = withContext(Dispatchers.IO) {
-        // ZipFile 需要随机读取，先把文档复制成临时文件
+    suspend fun stage(uri: Uri): StagedDeepSeekExport = withContext(Dispatchers.IO) {
         val tempFile = File.createTempFile("temp_deepseek_", ".zip", context.cacheDir)
         try {
             requireNotNull(context.contentResolver.openInputStream(uri)) {
@@ -29,17 +28,43 @@ class DeepSeekMigrator(
             }.use { input ->
                 tempFile.outputStream().use { output -> input.copyTo(output) }
             }
-            import(tempFile)
-        } finally {
+            StagedDeepSeekExport(tempFile, DeepSeekImporter.scan(tempFile))
+        } catch (error: Throwable) {
             tempFile.delete()
+            throw error
         }
     }
 
-    suspend fun import(file: File): DeepSeekImportResult = withContext(Dispatchers.IO) {
+    fun discard(staged: StagedDeepSeekExport) {
+        staged.file.delete()
+    }
+
+    suspend fun import(
+        staged: StagedDeepSeekExport,
+        selectedSessionIds: Set<String>,
+    ): DeepSeekImportResult {
+        require(selectedSessionIds.isNotEmpty()) { "请至少选择一个 DeepSeek 窗口" }
+        return try {
+            import(staged.file, selectedSessionIds)
+        } finally {
+            staged.file.delete()
+        }
+    }
+
+    suspend fun import(uri: Uri): DeepSeekImportResult {
+        val staged = stage(uri)
+        return import(staged, staged.scan.windows.mapTo(linkedSetOf()) { it.sourceConversationId })
+    }
+
+    suspend fun import(
+        file: File,
+        selectedSessionIds: Set<String>? = null,
+    ): DeepSeekImportResult = withContext(Dispatchers.IO) {
         val currentSettings = settingsStore.awaitLoaded()
         DeepSeekImporter.importStreaming(
             file = file,
             assistantId = currentSettings.assistantId,
+            selectedSessionIds = selectedSessionIds,
             shouldImportConversation = { !conversationRepository.existsConversationById(it) },
             formatMissingAttachment = { name ->
                 context.getString(R.string.backup_page_import_deepseek_missing_attachment, name)
@@ -58,3 +83,8 @@ class DeepSeekMigrator(
         )
     }
 }
+
+data class StagedDeepSeekExport(
+    internal val file: File,
+    val scan: DeepSeekImportScan,
+)
