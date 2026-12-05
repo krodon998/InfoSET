@@ -686,9 +686,13 @@ fun InfoOsSettingsPage(
                 }
 
                 InfoOsSettingSection.OPENING_SCENE -> item {
-                    OpeningSceneSettings(prefs = info.opening, update = { transform ->
-                        updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
-                    })
+                    OpeningSceneSettings(
+                        prefs = info.opening,
+                        enabledModes = info.effectiveModes(),
+                        update = { transform ->
+                            updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
+                        },
+                    )
                 }
 
                 InfoOsSettingSection.FONT -> item {
