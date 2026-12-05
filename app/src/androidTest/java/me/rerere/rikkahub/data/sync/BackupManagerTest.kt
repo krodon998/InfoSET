@@ -33,6 +33,7 @@ import me.rerere.rikkahub.data.db.entity.MAILBOX_DRAFT_SOURCE
 import me.rerere.rikkahub.data.db.entity.MailboxEnvelopeMetadata
 import me.rerere.rikkahub.data.db.entity.MailboxLetterLifecycle
 import me.rerere.rikkahub.data.db.entity.MailboxSourceDescriptor
+import me.rerere.rikkahub.data.db.entity.mailboxEnvelope
 import me.rerere.rikkahub.data.db.entity.mailboxLifecycle
 import me.rerere.rikkahub.data.db.entity.mailboxSentAt
 import me.rerere.rikkahub.data.db.entity.mailboxSourceRef
