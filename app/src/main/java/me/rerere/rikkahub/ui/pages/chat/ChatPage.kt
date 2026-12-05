@@ -709,6 +709,13 @@ private fun ChatPageContent(
                         lifecycleTarget = it
                     }
                 },
+                onHideSelected = { messages ->
+                    if (loadingJob != null) {
+                        vm.showDeleteBlockedWhileGeneratingError()
+                    } else {
+                        vm.hideMessages(messages)
+                    }
+                },
                 onDeleteSelected = { messages ->
                     if (loadingJob != null) {
                         vm.showDeleteBlockedWhileGeneratingError()
