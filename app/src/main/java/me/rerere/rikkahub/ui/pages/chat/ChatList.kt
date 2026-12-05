@@ -107,6 +107,7 @@ fun ChatList(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
+    onHideSelected: (List<UIMessage>) -> Unit = {},
     onDeleteSelected: (List<UIMessage>) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
@@ -143,6 +144,7 @@ fun ChatList(
         onCorrectText = onCorrectText,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
+        onHideSelected = onHideSelected,
         onDeleteSelected = onDeleteSelected,
         onRestoreHidden = onRestoreHidden,
         onReply = onReply,
@@ -203,6 +205,7 @@ private fun ChatListNormal(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)?,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onHideSelected: (List<UIMessage>) -> Unit,
     onDeleteSelected: (List<UIMessage>) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
@@ -614,6 +617,10 @@ private fun ChatListNormal(
                 conversation = conversation,
                 selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
                     .map { it.currentMessage },
+                onHide = { messages ->
+                    onHideSelected(messages)
+                    selectedItems.clear()
+                },
                 onDelete = { messages ->
                     onDeleteSelected(messages)
                     selectedItems.clear()
