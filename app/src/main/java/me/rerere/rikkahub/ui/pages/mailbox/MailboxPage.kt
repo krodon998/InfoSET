@@ -1,10 +1,13 @@
 package me.rerere.rikkahub.ui.pages.mailbox
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -157,11 +160,18 @@ fun MailboxPage(
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var section by rememberSaveable { mutableStateOf(MailboxSection.Ready) }
     var sending by rememberSaveable(outgoingRecipientId) { mutableStateOf(false) }
+    var outgoingPane by rememberSaveable(outgoingRecipientId) { mutableStateOf(OutgoingMailboxPane.Sent) }
     var writing by rememberSaveable(outgoingRecipientId) { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
-    fun openSection(target: MailboxSection, sent: Boolean = false) {
-        sending = sent
+    fun openSection(target: MailboxSection) {
+        sending = false
         section = target
+        if (drawer.currentValue == DrawerValue.Open) scope.launch { drawer.close() }
+    }
+    fun openOutgoing(target: OutgoingMailboxPane) {
+        sending = true
+        outgoingPane = target
+        section = MailboxSection.Ready
         if (drawer.currentValue == DrawerValue.Open) scope.launch { drawer.close() }
     }
     var searchOpen by remember { mutableStateOf(false) }
@@ -232,7 +242,16 @@ fun MailboxPage(
                                 openSection(MailboxSection.Archive)
                             }
                             if (outgoingRecipientId != null) {
-                                MailboxDrawerItem("寄信", Glyph.Pen, sending) { openSection(MailboxSection.Ready, sent = true) }
+                                MailboxDrawerItem(
+                                    "已寄出",
+                                    Glyph.Pen,
+                                    sending && outgoingPane == OutgoingMailboxPane.Sent,
+                                ) { openOutgoing(OutgoingMailboxPane.Sent) }
+                                MailboxDrawerItem(
+                                    "待寄出",
+                                    Glyph.Seal,
+                                    sending && outgoingPane == OutgoingMailboxPane.Drafts,
+                                ) { openOutgoing(OutgoingMailboxPane.Drafts) }
                             }
                             Spacer(Modifier.height(8.dp))
                             HorizontalDivider(color = palette.line)
@@ -264,14 +283,26 @@ fun MailboxPage(
                 onOpen = onOpenLetter,
                 onBack = { nav.popBackStack() },
                 sentPane = outgoingRecipientId?.let { recipient ->
-                    { key(recipient) { OutgoingLetters(dao, drafts, recipient) } }
+                    {
+                        key(recipient) {
+                            OutgoingLetters(
+                                dao = dao,
+                                drafts = drafts,
+                                recipientId = recipient,
+                                pane = outgoingPane,
+                                onPane = { outgoingPane = it },
+                            )
+                        }
+                    }
                 },
                 statusInset = statusInset,
                 bottomInset = navInset,
                 onSearch = { searchOpen = true },
                 internalNotice = internalReadyNotice,
                 sending = sending,
-                onSelectSent = { openSection(MailboxSection.Ready, it) },
+                onSelectSent = { showSent ->
+                    if (showSent) openOutgoing(outgoingPane) else openSection(MailboxSection.Ready)
+                },
                 onMenu = { scope.launch { drawer.open() } },
                 onWrite = outgoingRecipientId?.let { { writing = true } },
             )
@@ -317,21 +348,28 @@ private fun OutgoingLetters(
     dao: MailboxLetterDAO,
     drafts: MailboxDraftService,
     recipientId: String,
+    pane: OutgoingMailboxPane,
+    onPane: (OutgoingMailboxPane) -> Unit,
 ) {
-    var pane by rememberSaveable(recipientId) { mutableStateOf(OutgoingMailboxPane.Drafts) }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            QuietAction("待寄出", { pane = OutgoingMailboxPane.Drafts },
-                color = if (pane == OutgoingMailboxPane.Drafts) Infoset.palette.accent else Infoset.palette.ink2)
-            QuietAction("已寄出", { pane = OutgoingMailboxPane.Sent },
-                color = if (pane == OutgoingMailboxPane.Sent) Infoset.palette.accent else Infoset.palette.ink2)
+            QuietAction(
+                "已寄出",
+                { onPane(OutgoingMailboxPane.Sent) },
+                color = if (pane == OutgoingMailboxPane.Sent) Infoset.palette.accent else Infoset.palette.ink2,
+            )
+            QuietAction(
+                "待寄出",
+                { onPane(OutgoingMailboxPane.Drafts) },
+                color = if (pane == OutgoingMailboxPane.Drafts) Infoset.palette.accent else Infoset.palette.ink2,
+            )
         }
         when (pane) {
-            OutgoingMailboxPane.Drafts -> DraftLetters(drafts, recipientId)
             OutgoingMailboxPane.Sent -> SentLetters(dao, recipientId)
+            OutgoingMailboxPane.Drafts -> DraftLetters(drafts, recipientId)
         }
     }
 }
@@ -576,17 +614,60 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
     var date by rememberSaveable(recipientId) { mutableStateOf(LocalDate.now(zone).plusDays(1)) }
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
     var sealing by rememberSaveable(recipientId) { mutableStateOf(false) }
+    var decisionOpen by rememberSaveable(recipientId) { mutableStateOf(false) }
     val recipient = LocalSettings.current.assistants.firstOrNull { it.id.toString() == recipientId }?.name?.ifBlank { "Aire" } ?: "Aire"
     val palette = Infoset.palette
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    val back = { if (!saving) { if (sealing) sealing = false else onDismiss() } }
+
+    fun commit(send: Boolean) {
+        if (saving || body.isBlank()) return
+        saving = true
+        failed = false
+        scope.launch {
+            try {
+                val draft = service.createDraft(
+                    actorId = INFOSET_USER_ACTOR_ID,
+                    recipientId = recipientId,
+                    title = title,
+                    body = body,
+                    executionSource = "UI",
+                )
+                if (send) {
+                    service.sendLater(
+                        INFOSET_USER_ACTOR_ID,
+                        draft.id,
+                        date.atStartOfDay(zone).toInstant().toEpochMilli(),
+                        executionSource = "UI",
+                    )
+                }
+                onDismiss()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    val back = {
+        if (!saving) {
+            when {
+                decisionOpen -> decisionOpen = false
+                sealing -> sealing = false
+                else -> onDismiss()
+            }
+        }
+    }
+
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(palette.base).systemBarsPadding().imePadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundBack(back, if (sealing) "返回编辑" else "返回信箱")
                 IText(if (sealing) "装信封" else "写信", Infoset.type.section, Modifier.weight(1f))
-                QuietAction(if (sealing) "确认寄出" else "装信封", {
+                QuietAction(if (sealing) "完成" else "装信封", {
                     if (!saving && body.isNotBlank()) {
                         if (!date.isAfter(LocalDate.now(zone))) {
                             failed = true
@@ -594,113 +675,81 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
                         } else if (!sealing) {
                             sealing = true
                         } else {
-                            saving = true
-                            scope.launch {
-                                try {
-                                    val draft = service.createDraft(
-                                        actorId = INFOSET_USER_ACTOR_ID,
-                                        recipientId = recipientId,
-                                        title = title,
-                                        body = body,
-                                        executionSource = "UI",
-                                    )
-                                    service.sendLater(
-                                        INFOSET_USER_ACTOR_ID,
-                                        draft.id,
-                                        date.atStartOfDay(zone).toInstant().toEpochMilli(),
-                                        executionSource = "UI",
-                                    )
-                                    onDismiss()
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    failed = true
-                                } finally {
-                                    saving = false
-                                }
-                            }
+                            decisionOpen = true
                         }
                     }
                 }, enabled = !saving && body.isNotBlank(), color = palette.accent)
             }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 IText("收件人 · $recipient", Infoset.type.label)
-                if (!sealing) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuietAction("保存草稿", {
-                            if (!saving && body.isNotBlank()) {
-                                saving = true
-                                scope.launch {
-                                    try {
-                                        service.createDraft(
-                                            actorId = INFOSET_USER_ACTOR_ID,
-                                            recipientId = recipientId,
-                                            title = title,
-                                            body = body,
-                                            executionSource = "UI",
-                                        )
-                                        onDismiss()
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        failed = true
-                                    } finally {
-                                        saving = false
-                                    }
-                                }
-                            }
-                        }, enabled = !saving && body.isNotBlank(), color = palette.accent)
-                        QuietAction("现在寄出", {
-                            if (!saving && body.isNotBlank()) {
-                                saving = true
-                                scope.launch {
-                                    try {
-                                        val draft = service.createDraft(
-                                            actorId = INFOSET_USER_ACTOR_ID,
-                                            recipientId = recipientId,
-                                            title = title,
-                                            body = body,
-                                            executionSource = "UI",
-                                        )
-                                        service.sendNow(
-                                            INFOSET_USER_ACTOR_ID,
-                                            draft.id,
-                                            executionSource = "UI",
-                                        )
-                                        onDismiss()
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        failed = true
-                                    } finally {
-                                        saving = false
-                                    }
-                                }
-                            }
-                        }, enabled = !saving && body.isNotBlank())
-                    }
-                }
                 if (sealing) {
                     IText("可拆信日 · $date", Infoset.type.bodySmall)
                     Ornament(Modifier.fillMaxWidth().height(160.dp)) {
                         val pad = 5.dp.toPx()
-                        envelope(Rect(pad, pad, size.width - pad, size.height - pad), EnvelopeLook(tone = SealTone.Sealed, printed = true),
-                            palette, archivePaper(palette))
+                        envelope(
+                            Rect(pad, pad, size.width - pad, size.height - pad),
+                            EnvelopeLook(tone = SealTone.Sealed, printed = true),
+                            palette,
+                            archivePaper(palette),
+                        )
                     }
                     if (title.isNotBlank()) IText(title, Infoset.type.title)
                     IText("寄出后正文和可拆信日固定。", Infoset.type.bodySmall)
                 } else {
                     QuietAction("可拆信日 · $date", { calendarOpen = true }, color = palette.accent)
-                    Column(Modifier.fillMaxWidth().background(palette.paper).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().background(palette.paper).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         LetterTextField(title, { title = it }, "标题", singleLine = true)
                         LetterTextField(body, { body = it }, "正文", singleLine = false)
                     }
                 }
-                if (failed) IText("未寄出，请检查可拆信日后重试。", Infoset.type.bodySmall)
+                if (failed) IText("未保存，请检查可拆信日后重试。", Infoset.type.bodySmall)
             }
         }
     }
+
+    if (decisionOpen) {
+        Dialog(onDismissRequest = { if (!saving) decisionOpen = false }) {
+            Surface(
+                modifier = Modifier.widthIn(max = 320.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = palette.paper,
+                tonalElevation = 0.dp,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    IText("装好信封", Infoset.type.title)
+                    IText("这封信接下来怎么处理？", Infoset.type.bodySmall)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        QuietAction("存草稿", {
+                            decisionOpen = false
+                            commit(send = false)
+                        }, enabled = !saving)
+                        QuietAction("现在寄出", {
+                            decisionOpen = false
+                            commit(send = true)
+                        }, enabled = !saving, color = palette.accent)
+                    }
+                    QuietAction("继续编辑", {
+                        decisionOpen = false
+                        sealing = false
+                    }, enabled = !saving, color = palette.ink2)
+                }
+            }
+        }
+    }
+
     if (calendarOpen) {
         val tomorrow = LocalDate.now(zone).plusDays(1)
         val allowedDates = remember(tomorrow) {
@@ -724,23 +773,38 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
                 }, enabled = picker.selectedDateMillis?.let(allowedDates::isSelectableDate) == true)
             },
             dismissButton = { QuietAction("取消", { calendarOpen = false }) },
-        ) { DatePicker(state = picker, showModeToggle = false, colors = DatePickerDefaults.colors(containerColor = palette.paper)) }
+        ) {
+            DatePicker(
+                state = picker,
+                showModeToggle = false,
+                colors = DatePickerDefaults.colors(containerColor = palette.paper),
+            )
+        }
     }
 }
 
 @Composable
 private fun LetterTextField(value: String, update: (String) -> Unit, label: String, singleLine: Boolean) {
     val style = if (singleLine) Infoset.type.title else Infoset.type.body
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     BasicTextField(
-        value = value, onValueChange = update, singleLine = singleLine,
-        modifier = Modifier.fillMaxWidth().heightIn(min = if (singleLine) 48.dp else 180.dp)
+        value = value,
+        onValueChange = update,
+        singleLine = singleLine,
+        interactionSource = interaction,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (singleLine) 48.dp else 180.dp)
             .semantics { contentDescription = label },
         textStyle = style.copy(color = Infoset.palette.ink),
         cursorBrush = SolidColor(Infoset.palette.accent),
-        decorationBox = { field -> Box {
-            if (value.isEmpty()) IText(label, style, color = Infoset.palette.ink2)
-            field()
-        } },
+        decorationBox = { field ->
+            Box {
+                if (value.isEmpty() && !focused) IText(label, style, color = Infoset.palette.ink2)
+                field()
+            }
+        },
     )
 }
 
