@@ -417,6 +417,11 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
                 click(hasText("恢复"))
                 compose.waitUntil(10_000) { projectedWork() == 1 }
+                closeWindowsToChat()
+                val importedFrame = hasTestTag("chat.node.${extra.messageNodes.single().id}")
+                awaitNode(importedFrame)
+                compose.onNode(hasText("fixtureworklog") and hasAnyAncestor(importedFrame)).assertIsDisplayed()
+                openWindows()
                 click(hasText(old.title))
                 fun bubble(message: UIMessage) = hasTestTag("chat.bubble") and
                     hasAnyAncestor(hasTestTag("history.message.${message.id}"))
