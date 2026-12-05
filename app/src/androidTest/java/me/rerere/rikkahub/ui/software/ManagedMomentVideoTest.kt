@@ -129,6 +129,10 @@ class ManagedMomentVideoUiTest {
                 compose.onNodeWithText("关闭").performClick()
                 compose.onNodeWithText("记下此刻").performClick()
                 compose.waitUntil(15_000) { home.timeline.value?.size == 1 && !home.publishing }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("moment.composer.fullscreen"))
+                        .fetchSemanticsNodes().isEmpty()
+                }
                 val post = posts.observeTimeline().first().single()
                 compose.onNodeWithTag("software.timeline").performScrollToKey("post:" + post.id)
                 compose.onNodeWithTag("moment:" + post.id).performClick()
