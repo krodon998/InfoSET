@@ -93,6 +93,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
@@ -154,8 +155,11 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    readOnly: Boolean = false,
 ) {
-    val message = node.currentMessage.forOrdinaryChat(keepPendingApproval = true)
+    val message = node.currentMessage
+        .forOrdinaryChat(keepPendingApproval = true)
+        .normalizeGitHubArchiveMarkdownEnvelope()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
@@ -187,6 +191,7 @@ fun ChatMessage(
     )
     var actionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var previewTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
+    var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var reactionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -211,9 +216,9 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onBubbleLongPress = { actionTarget = it },
-                onBubbleDoubleClick = { previewTarget = it },
-                onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
+                onBubbleLongPress = if (readOnly) null else ({ target -> actionTarget = target }),
+                onBubbleDoubleClick = if (readOnly) null else ({ target -> previewTarget = target }),
+                onBubbleSwipeReply = if (readOnly) null else ({ target -> onReply(target.partIndex, target.segmentIndex) }),
             )
 
             message.translation?.let { translation ->
@@ -256,7 +261,11 @@ fun ChatMessage(
             onReact = { reactionTarget = target },
             onMultiSelect = onShare,
             onTranslate = onTranslate?.let { { showTranslateDialog = true } },
-            onEdit = onEdit,
+            onEdit = {
+                if (!loading && onCorrectText != null && target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
+                    directEditTarget = target
+                } else onEdit()
+            },
             onDelete = onDelete,
             onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
             onDismissRequest = { actionTarget = null },
@@ -273,6 +282,10 @@ fun ChatMessage(
         )
     }
 
+    directEditTarget?.let { target ->
+        ChatMessageCopySheet(message = message, target = target, onCorrectText = onCorrectText,
+            editImmediately = true, onDismissRequest = { directEditTarget = null })
+    }
     previewTarget?.let { target ->
         ChatMessageCopySheet(
             message = message,
@@ -435,9 +448,9 @@ private fun MessagePartsBlock(
     loading: Boolean,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
-    onBubbleLongPress: (MessageBubbleTarget) -> Unit,
-    onBubbleDoubleClick: (MessageBubbleTarget) -> Unit,
-    onBubbleSwipeReply: (MessageBubbleTarget) -> Unit,
+    onBubbleLongPress: ((MessageBubbleTarget) -> Unit)?,
+    onBubbleDoubleClick: ((MessageBubbleTarget) -> Unit)?,
+    onBubbleSwipeReply: ((MessageBubbleTarget) -> Unit)?,
 ) {
     val role = message.role
     val parts = message.parts
@@ -542,7 +555,7 @@ private fun MessagePartsBlock(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
                                         onQuestionnaireLongPress = {
-                                            onBubbleLongPress(MessageBubbleTarget(parts.indexOf(step.tool).takeIf { it >= 0 }))
+                                            onBubbleLongPress?.invoke(MessageBubbleTarget(parts.indexOf(step.tool).takeIf { it >= 0 }))
                                         },
                                         loading = loading && !step.tool.isExecuted,
                                         assistant = assistant,
@@ -582,9 +595,9 @@ private fun MessagePartsBlock(
                                     role = role,
                                     forkAnchor = block.index == forkPart,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                    onLongClick = { onBubbleLongPress(bubbleTarget) },
-                                    onDoubleClick = { onBubbleDoubleClick(bubbleTarget) },
-                                    onSwipeReply = { onBubbleSwipeReply(bubbleTarget) },
+                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
+                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
+                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
                                     // 用户气泡不占满整行，和助手的回复错开
                                     modifier = Modifier
                                         .padding(start = 24.dp)
@@ -622,9 +635,9 @@ private fun MessagePartsBlock(
                                                     role = role,
                                                     forkAnchor = block.index == forkPart && segment == segments.last(),
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    onLongClick = { onBubbleLongPress(segmentTarget) },
-                                                    onDoubleClick = { onBubbleDoubleClick(segmentTarget) },
-                                                    onSwipeReply = { onBubbleSwipeReply(segmentTarget) },
+                                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(segmentTarget) } },
+                                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(segmentTarget) } },
+                                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(segmentTarget) } },
                                                     modifier = Modifier
                                                         .animateContentSize()
                                                         .semantics {
@@ -847,10 +860,11 @@ internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit
  * 消息气泡：大圆角，靠头像一侧的顶角收紧；可点击时按下其余圆角也跟着收紧
  */
 @Composable
-private fun ChatMessageBubble(
+internal fun ChatMessageBubble(
     role: MessageRole,
     forkAnchor: Boolean = false,
     color: Color,
+    showBubble: Boolean = role == MessageRole.USER || forkAnchor || LocalSettings.current.displaySetting.showAssistantBubble,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -867,9 +881,7 @@ private fun ChatMessageBubble(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
-    val user = role == MessageRole.USER
     val corner = lerp(restingBubbleCorner(), if (paper) 6.dp else BubblePressedCorner, pressProgress)
-    val showBubble = user || forkAnchor || LocalSettings.current.displaySetting.showAssistantBubble
     val shape = if (showBubble) chatBubbleShape(role, corner) else RectangleShape
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {

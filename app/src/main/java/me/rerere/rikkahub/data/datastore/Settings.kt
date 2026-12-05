@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.OpeningPreferences
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -99,6 +100,8 @@ data class Settings(
     val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,
+    val graphEdgeStyles: Map<String, Map<String, GraphEdgeStyle>> = emptyMap(),
+    val timelineHiddenWindows: Map<String, Set<String>> = emptyMap(),
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
@@ -139,6 +142,13 @@ data class HabitatSetting(
 )
 
 @Serializable
+enum class InfoSetMode {
+    OS,
+    SOFTWARE,
+    GAME,
+}
+
+@Serializable
 data class InfoOsSettings(
     val decorativeAvatarUri: String = "",
     val automaticUpdates: AutomaticUpdates = AutomaticUpdates.WIFI_ONLY,
@@ -146,6 +156,8 @@ data class InfoOsSettings(
     val lightAppearanceMinutes: Int = 7 * 60,
     val darkAppearanceMinutes: Int = 22 * 60,
     val boldText: Boolean = false,
+    /** Presentation modes available from the converter/opening. Old installs default to all three. */
+    val enabledModes: Set<InfoSetMode> = InfoSetMode.entries.toSet(),
     val homeGrid: HomeGrid = HomeGrid.FOUR_BY_SEVEN,
     val armillaryExpanded: Boolean = false,
     val layoutLocked: Boolean = false,
@@ -185,6 +197,46 @@ data class InfoOsSettings(
     val appLocalSearchStates: List<AppLocalSearchState> = emptyList(),
     val opening: OpeningPreferences = OpeningPreferences(),
 )
+
+
+fun InfoOsSettings.effectiveModes(): Set<InfoSetMode> =
+    enabledModes.ifEmpty { InfoSetMode.entries.toSet() }
+
+fun OpeningDestination.infoSetMode(): InfoSetMode = when (this) {
+    OpeningDestination.OS -> InfoSetMode.OS
+    OpeningDestination.SOFTWARE -> InfoSetMode.SOFTWARE
+    OpeningDestination.WORLD -> InfoSetMode.GAME
+}
+
+fun InfoSetMode.openingDestination(): OpeningDestination = when (this) {
+    InfoSetMode.OS -> OpeningDestination.OS
+    InfoSetMode.SOFTWARE -> OpeningDestination.SOFTWARE
+    InfoSetMode.GAME -> OpeningDestination.WORLD
+}
+
+fun Set<InfoSetMode>.defaultOpeningDestination(): OpeningDestination = when {
+    InfoSetMode.SOFTWARE in this -> OpeningDestination.SOFTWARE
+    InfoSetMode.OS in this -> OpeningDestination.OS
+    else -> OpeningDestination.WORLD
+}
+
+/**
+ * Mode availability is one persisted fact shared by Home & Dock settings and the opening converter.
+ * The final enabled mode cannot be removed.
+ */
+fun InfoOsSettings.withModeEnabled(mode: InfoSetMode, enabled: Boolean): InfoOsSettings {
+    val current = effectiveModes()
+    val next = if (enabled) current + mode else current - mode
+    if (next.isEmpty() || next == current) return this
+    val nextOpening = opening.directMode?.let { destination ->
+        if (destination.infoSetMode() !in next) {
+            opening.copy(directMode = next.defaultOpeningDestination())
+        } else {
+            opening
+        }
+    } ?: opening
+    return copy(enabledModes = next, opening = nextOpening)
+}
 
 @Serializable
 data class AppLocalSearchState(
@@ -342,7 +394,7 @@ data class DisplaySetting(
     val userAvatar: Avatar = Avatar.Dummy,
     val userNickname: String = "",
     val showUserAvatar: Boolean = true,
-    val showAssistantBubble: Boolean = false,
+    val showAssistantBubble: Boolean = true,
     val splitAssistantBubbleByParagraph: Boolean = false,
     val enableAssistantMessageBreaks: Boolean = true,
     val messageBreakMaxSegments: Int = 3,

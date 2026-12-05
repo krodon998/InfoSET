@@ -13,6 +13,7 @@ import androidx.room.Index
         Index(value = ["memory_id", "updated_at"]),
     ],
 )
+@kotlinx.serialization.Serializable
 data class MemoryGalaxyEntity(
     val id: String,
     @ColumnInfo("memory_id")
@@ -51,6 +52,7 @@ data class MemoryGalaxyEntity(
         Index(value = ["atom_id"]),
     ],
 )
+@kotlinx.serialization.Serializable
 data class MemoryGalaxyMembershipEntity(
     @ColumnInfo("galaxy_id")
     val galaxyId: String,

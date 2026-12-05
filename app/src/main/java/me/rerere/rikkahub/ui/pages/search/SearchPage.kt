@@ -63,11 +63,11 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.navigateToChatPage
-import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.Screen
 import org.koin.androidx.compose.koinViewModel
-import kotlin.uuid.Uuid
 import me.rerere.rikkahub.ui.context.LocalSettings
 
 @Composable
@@ -75,13 +75,13 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
     val navController = LocalNavController.current
     val context = LocalContext.current
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     val focusRequester = remember { FocusRequester() }
     var showRebuildDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     LaunchedEffect(vm.searchMode) {
-        if (vm.searchMode == ArchiveSearchMode.TEXT) focusRequester.requestFocus()
+        if (vm.searchMode == ArchiveSearchMode.TEXT && vm.searchQuery.isBlank()) focusRequester.requestFocus()
     }
 
     if (showRebuildDialog) {
@@ -313,13 +313,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                 SearchResultItem(
                                     result = result,
                                     onClick = {
-                                        navigateToChatPage(
-                                            navController,
-                                            chatId = Uuid.parse(result.conversationId),
-                                            nodeId = Uuid.parse(result.nodeId),
-                                            messageId = Uuid.parse(result.messageId),
-                                            partId = result.partId?.let { Uuid.parse(it) },
-                                        )
+                                        navController.navigate(Screen.HistoryReader(
+                                            result.conversationId, result.title, result.nodeId, result.messageId, result.partId,
+                                        ))
                                     }
                                 )
                             }
@@ -339,13 +335,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                 ArchiveResultItem(
                                     result = result,
                                     onClick = {
-                                        navigateToChatPage(
-                                            navController,
-                                            chatId = Uuid.parse(result.conversationId),
-                                            nodeId = Uuid.parse(result.nodeId),
-                                            messageId = Uuid.parse(result.messageId),
-                                            partId = result.partId?.let { Uuid.parse(it) },
-                                        )
+                                        navController.navigate(Screen.HistoryReader(
+                                            result.conversationId, result.title, result.nodeId, result.messageId, result.partId,
+                                        ))
                                     },
                                 )
                             }
@@ -457,7 +449,7 @@ private fun SearchResultItem(
     SearchCard(
         title = searchWindowTitle(result.title, result.assistantId),
         preview = snippetText.toString(),
-        time = result.updateAt.toLocalDateTime(),
+        time = result.displayTime,
         version = archiveVersionLabel(result.branchIndex, result.branchCount, result.selectedBranch),
         onClick = onClick,
     )
@@ -493,7 +485,7 @@ private fun SearchCard(
     onClick: () -> Unit,
 ) {
     val software = LocalSoftwareSurface.current
-    val palette = Infoset.palette
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     Surface(
         onClick = onClick,
         color = if (software) palette.paper else CustomColors.listItemColors.containerColor,

@@ -11,7 +11,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity]
+    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity, fix/aire-settings-hierarchy]
   workflow_dispatch:
     inputs:
       tests_only:
@@ -297,9 +297,46 @@ jobs:
         id: prepare_device_tests
         run: ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --no-daemon
 
-      - name: Run memory migration and restore tests
+      - name: Prepare memory instrumentation emulator script
         if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
-        timeout-minutes: 15
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/run-memory-instrumentation.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -u
+          cd "$GITHUB_WORKSPACE"
+          preview=app/build/outputs/software-preview
+          connected=app/build/outputs/androidTest-results/connected
+          reports=app/build/reports/androidTests/connected
+          mkdir -p "$preview/memory-suite-xml" "$preview/memory-suite-report" \
+                   "$preview/runtime-routing-xml" "$preview/runtime-routing-report"
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 1800000
+
+          rm -rf "$connected" "$reports"
+          adb logcat -c
+          timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+          if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/memory-suite-xml"/; fi
+          if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/memory-suite-report"/; fi
+          timeout 15s adb logcat -d -s TestRunner:I > "$preview/suite-steps.txt" || true
+
+          rm -rf "$connected" "$reports"
+          adb logcat -c
+          timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest || touch "$RUNNER_TEMP/runtime-routing-failed"
+          if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/runtime-routing-xml"/; fi
+          if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/runtime-routing-report"/; fi
+          timeout 15s adb logcat -d -v time > "$preview/runtime-routing-logcat.txt" || true
+          grep -F "RUNTIME_ROUTING_EVIDENCE" "$preview/runtime-routing-logcat.txt" > "$preview/runtime-routing-evidence.txt" || true
+
+          test ! -e "$RUNNER_TEMP/memory-suite-failed"
+          test ! -e "$RUNNER_TEMP/runtime-routing-failed"
+          BASH
+          chmod +x "$RUNNER_TEMP/run-memory-instrumentation.sh"
+
+      - name: Run memory migration, restore and runtime routing tests
+        if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
+        timeout-minutes: 20
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -312,14 +349,7 @@ jobs:
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none -feature -Vulkan
-          script: |
-            mkdir -p app/build/outputs/software-preview
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
-            adb shell settings put system screen_off_timeout 1800000
-            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
-            timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
-            test ! -e "$RUNNER_TEMP/memory-suite-failed"
+          script: bash "$RUNNER_TEMP/run-memory-instrumentation.sh"
 
       - name: Verify memory instrumentation result
         if: always()
@@ -328,7 +358,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
-          reports = list(Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"))
+          reports = list(Path("app/build/outputs/software-preview/memory-suite-xml").rglob("TEST-*.xml"))
           if not reports:
               raise SystemExit("memory instrumentation produced no XML report")
 
@@ -336,7 +366,14 @@ jobs:
           vault_cases = {case.get("name", "").split("[")[0] for case in cases
                          if case.get("classname", "").endswith(".MessageFtsManagerTest")}
           if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
-                  "manualRebuildUsesCanonicalPublicText"} <= vault_cases:
+                  "manualRebuildUsesCanonicalPublicText",
+                  "bulkToolImportsThousandHistoricalMessagesAndKeepsEarlierBatchesInOrder",
+                  "segmentEditsShareLedgerAndRestoreSourceLinksAcrossRestart",
+                  "activeRecallHonorsGrantsAndPersistsOnlyActuallySelectedAtoms",
+                  "chatMergeRestoresAtomProvenanceRelationsAndManualMemberships",
+                  "chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart",
+                  "moveSelectedArchiveNodesPreservesSearchAndReplayAcrossRestart",
+                  "chatArchiveToolEnforcesGrantsAndReportsThousandRowsOnReplay"} <= vault_cases:
               raise SystemExit("vault search regression cases were not executed")
 
           export_cases = {case.get("name", "").split("[")[0] for case in cases
@@ -359,9 +396,57 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 91, "failures": 0, "errors": 0, "skipped": 0}:
+          if not any(c.get("name") == "historicalImportKeepsClocksAndRollsBackOnlyUnchangedNewObjects" for c in cases):
+              raise SystemExit("historical import rollback case was not executed")
+          if totals != {"tests": 110, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
+
+      - name: Verify runtime routing acceptance result
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = list(Path("app/build/outputs/software-preview/runtime-routing-xml").rglob("TEST-*.xml"))
+          if not reports:
+              raise SystemExit("runtime routing acceptance produced no XML report")
+
+          cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
+          class_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".ModelRoutingEngineAcceptanceTest")
+          }
+          expected_cases = {
+              "allTwelveOperationsRouteThroughActualEngineAndPersistEvidence",
+              "capabilityModalityProviderAvailabilityAndFailureFallbackUseLiveFacts",
+              "requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded",
+              "toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork",
+          }
+          if class_cases != expected_cases:
+              raise SystemExit(f"runtime routing acceptance cases mismatch: {sorted(class_cases)}")
+
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in reports:
+              root = ElementTree.parse(report).getroot()
+              for key in totals:
+                  totals[key] += int(root.attrib.get(key, 0))
+
+          print("runtime routing acceptance:", ", ".join(f"{key}={value}" for key, value in totals.items()))
+          if totals != {"tests": 4, "failures": 0, "errors": 0, "skipped": 0}:
+              raise SystemExit("runtime routing acceptance did not execute the complete green suite")
+          PY
+
+          evidence=app/build/outputs/software-preview/runtime-routing-evidence.txt
+          test -s "$evidence"
+          for operation in CHAT MEMORY MEMORY_EXTRACT MEMORY_ORGANIZE MEMORY_EMBED TOOL_REASONING BACKGROUND TRANSLATION COMPRESSION OCR TITLE SUGGESTION; do
+            grep -F "RUNTIME_ROUTING_EVIDENCE operation=$operation " "$evidence" >/dev/null
+          done
+          grep -F "provider_disabled" "$evidence" >/dev/null
+          grep -F "capability_mismatch" "$evidence" >/dev/null
+          grep -F "already_failed_this_step" "$evidence" >/dev/null
 
       - name: Upload instrumentation reports
         if: always()
@@ -386,7 +471,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, github-mcp]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, github-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -399,7 +484,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library'
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &

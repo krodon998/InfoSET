@@ -136,6 +136,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    val memoryModel = rememberModelListState(modelId = settings.memoryModelId, providers = settings.providers, type = ModelType.CHAT)
     val translateModel = rememberModelListState(
         modelId = settings.translateModeId,
         providers = settings.providers,
@@ -208,6 +209,23 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
             }
         }
         item {
+            CardGroup {
+                formItem(headlineContent = { Text("记忆默认模型") }, supportingContent = { Text("提取与整理都优先使用各自的步骤池，其次使用共用记忆池；两者均未设置时使用此模型。") }) {
+                    ModelField(model = memoryModel.currentModel, onClick = { memoryModel.open() },
+                        placeholder = stringResource(R.string.setting_model_page_memory_model_follow_fast),
+                        onClear = { vm.updateSettings { it.copy(memoryModelId = null) } })
+                }
+                if (memoryModel.currentModel != null) item(
+                    headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+                    trailingContent = {
+                        ReasoningButton(reasoningLevel = settings.memoryModelReasoningLevel,
+                            levels = memoryModel.currentModel?.supportedReasoningLevels().orEmpty(),
+                            onUpdateReasoningLevel = { level -> vm.updateSettings { it.copy(memoryModelReasoningLevel = level) } })
+                    },
+                )
+            }
+        }
+        item {
             val containerColor = MaterialTheme.colorScheme.secondaryContainer
             val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             CardGroup {
@@ -234,6 +252,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
     ModelListSheet(state = chatModel) {
         vm.updateSettings { latest -> latest.copy(chatModelId = it.id) }
     }
+    ModelListSheet(state = memoryModel) { model -> vm.updateSettings { it.copy(memoryModelId = model.id) } }
     ModelListSheet(state = fastModel) {
         vm.updateSettings { latest -> latest.copy(fastModelId = it.id) }
     }

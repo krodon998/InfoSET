@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
@@ -20,6 +21,7 @@ enum class DaddyCapability(val label: String, val description: String) {
     PRIVATE_VAULT_READ("阅读私密记录", "允许在受保护阅读页使用独立 Vault 授权"),
     PRIVATE_VAULT_ORGANIZE("整理私密记录", "独立授权 Aire 维护选中条目的私密标题与分类"),
     PRIVATE_VAULT_APPEND("追加私密记录", "允许 Aire 使用独立 Vault 授权新增加密记录"),
+    PRIVATE_VAULT_DELETE("删除私密记录", "仅在独立单条 OAuth 授权后永久删除当前选中的私密记录"),
     ARCHIVE_READ("读取聊天原文", "读取获准范围内的 Conversation Archive"),
     ARCHIVE_APPEND("追加聊天记录", "新增导入记录与工具事件"),
     ARCHIVE_EDIT_VERSIONED("版本化编辑原文", "创建可回溯的新 revision"),
@@ -30,6 +32,10 @@ enum class DaddyCapability(val label: String, val description: String) {
     MEMORY_WRITE("维护稳定记忆", "确认、编辑、休眠、置顶或关联原子"),
     CONTEXT_TUNE("调整 Context Composer", "调整各层预算与召回参数"),
     MODEL_SWITCH("切换模型", "选择 Provider、模型与 reasoning effort"),
+    REMOTE_SOURCE_READ("读取远程来源", "从已绑定的 WebDAV 或 NAS 目录发现和读取导入文件"),
+    DOMAIN_SNAPSHOT("创建应用快照", "创建和检查单一应用的本机数据快照"),
+    DOMAIN_TRANSFER("传递应用快照", "将单应用备份导出为加密附件或从本次对话接收快照"),
+    DOMAIN_RESTORE("恢复应用快照", "在下一次启动时将指定应用的数据恢复到选中的快照"),
     TOOL_EXECUTE("使用工具", "使用获准工具、MCP 与工作区"),
     SETTINGS_WRITE("修改设置", "修改获准的软件设置"),
     CODE_WORKSPACE_WRITE("修改代码工作区", "修改 InfoSET 或获准仓库代码"),
@@ -39,6 +45,7 @@ enum class DaddyCapability(val label: String, val description: String) {
     GITHUB_DIRECT_MAIN("直接写 main", "对指定仓库 main 直接写入"),
     BACKGROUND_WAKE("后台唤醒", "接收 heartbeat 并运行白名单活动"),
     ACTIVITY_JOURNAL_WRITE("写活动账本", "记录真实活动、结果与产出"),
+    FAVORITES_WRITE("维护收藏", "添加、移除、导入与恢复当前助手的收藏"),
 }
 
 enum class ActivityCategory(val label: String) {
@@ -224,6 +231,17 @@ class DaddyHomeRepository(
         repository = repository,
     )
 
+    internal suspend fun recordArchiveVisibility(
+        operationId: String, owner: String, batchId: String, hidden: Boolean, result: String, scopeDetail: String? = null,
+    ) = dao.upsertAuditEvent(ActorAuditEventEntity(
+        id = operationId, actorId = DADDY_ACTOR_ID,
+        action = if (hidden) "archive_batch_hide" else "archive_batch_restore",
+        capability = DaddyCapability.ARCHIVE_TOMBSTONE.name, executionSource = "CHAT_TOOL",
+        sourceRef = owner, targetRef = batchId, result = result, detail = scopeDetail, occurredAt = System.currentTimeMillis(),
+    ))
+
+    internal suspend fun windowRemovalReceipts(owner: String) = dao.windowRemovalReceipts(owner, DADDY_ACTOR_ID)
+
     suspend fun recordAudit(
         action: String,
         capability: DaddyCapability? = null,
@@ -282,6 +300,23 @@ class DaddyHomeRepository(
             createdAt = now,
             updatedAt = now,
         ).also { dao.upsertActivity(it) }
+    }
+
+    suspend fun startAssistantActivity(
+        assistantId: String,
+        category: ActivityCategory,
+        title: String,
+        summary: String? = null,
+    ): ActivityJournalEntity {
+        require(assistantId.isNotBlank())
+        return startActivity(
+            category = category,
+            title = title,
+            summary = summary,
+            executionSource = "CHAT_TOOL",
+            relatedKind = "assistant",
+            relatedRef = assistantId,
+        )
     }
 
     suspend fun recordInstantActivity(
@@ -343,12 +378,69 @@ class DaddyHomeRepository(
         ).also { dao.upsertActivity(it) }
     }
 
+    suspend fun finishAssistantActivity(
+        assistantId: String,
+        id: String,
+        result: ActivityResult,
+        activeDurationMs: Long? = null,
+        waitingDurationMs: Long = 0,
+        summary: String? = null,
+        failureReason: String? = null,
+    ): ActivityJournalEntity {
+        requireCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val current = requireNotNull(dao.getActivity(id)) { "Unknown activity $id" }
+        require(
+            current.actorId == DADDY_ACTOR_ID &&
+                current.relatedKind == "assistant" &&
+                current.relatedRef == assistantId
+        ) { "Activity belongs to another assistant or system task" }
+        require(current.endedAt == null && current.result == ActivityResult.RUNNING.name) {
+            "Activity is already finished"
+        }
+        return finishActivity(
+            id = id,
+            result = result,
+            activeDurationMs = activeDurationMs,
+            waitingDurationMs = waitingDurationMs,
+            summary = summary,
+            failureReason = failureReason,
+        )
+    }
+
     fun observeActivities(
         range: ActivityRange,
         actorId: String = DADDY_ACTOR_ID,
     ): Flow<List<ActivityJournalEntity>> = dao.observeActivities(actorId, range.fromInclusive, range.toExclusive)
 
+    fun observeAssistantActivities(
+        assistantId: String,
+        range: ActivityRange,
+    ): Flow<List<ActivityJournalEntity>> {
+        require(assistantId.isNotBlank()) { "assistantId must not be blank" }
+        return observeActivities(range).map { rows ->
+            rows.filter {
+                it.relatedKind == "assistant" && it.relatedRef == assistantId
+            }
+        }
+    }
+
     fun observeActivity(id: String): Flow<ActivityJournalEntity?> = dao.observeActivity(id)
+
+    suspend fun deleteAssistantActivity(assistantId: String, id: String): Boolean {
+        requireCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val deleted = dao.deleteAssistantActivity(id, DADDY_ACTOR_ID, assistantId) == 1
+        if (deleted) {
+            recordAudit(
+                action = "DELETE_ACTIVITY_JOURNAL_ROW",
+                capability = DaddyCapability.ACTIVITY_JOURNAL_WRITE,
+                sourceRef = assistantId,
+                targetRef = id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
+        }
+        return deleted
+    }
 
     fun observeSummary(
         range: ActivityRange,

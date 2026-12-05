@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.ai.tools
 
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -18,6 +17,7 @@ import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.MaintenanceIncidentStatuses
 
 fun buildHabitatMaintenanceTools(
+    actorId: String,
     repository: CrossAppOperationRepository,
     home: DaddyHomeRepository,
 ): List<Tool> = listOf(
@@ -39,10 +39,12 @@ fun buildHabitatMaintenanceTools(
             )
         },
         execute = { args ->
+            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
-            when (obj["action"]?.jsonPrimitive?.contentOrNull) {
+            val action = obj["action"]?.jsonPrimitive?.contentOrNull
+            val output = when (action) {
                 "list" -> {
-                    val rows = repository.observeIncidents().first()
+                    val rows = repository.listActorIncidents(actorId)
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("status", "ok")
                         put("incidents", buildJsonArray {
@@ -62,8 +64,7 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "diagnose_pending" -> {
-                    check(home.hasCapability(DaddyCapability.TOOL_EXECUTE)) { "Tool execution capability is not granted" }
-                    val result = repository.reconcileRestoredIncidents()
+                    val result = repository.reconcileRestoredIncidents(actorId = actorId)
                     if (home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
                         runCatching {
                             home.recordInstantActivity(
@@ -82,10 +83,9 @@ fun buildHabitatMaintenanceTools(
                     }.toString()))
                 }
                 "verify_resolved" -> {
-                    check(home.hasCapability(DaddyCapability.TOOL_EXECUTE)) { "Tool execution capability is not granted" }
                     val id = obj["incident_id"]?.jsonPrimitive?.contentOrNull?.trim()
                         ?.takeIf { it.isNotEmpty() } ?: error("incident_id is required")
-                    val resolved = repository.verifyIncidentResolved(id)
+                    val resolved = repository.verifyIncidentResolved(id, requestingActorId = actorId)
                     if (home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
                         runCatching {
                             home.recordInstantActivity(
@@ -110,6 +110,15 @@ fun buildHabitatMaintenanceTools(
                 }
                 else -> error("Unsupported maintenance action")
             }
+            if (action != "list") {
+                home.recordAudit(
+                    action = "HABITAT_MAINTENANCE_" + action.orEmpty().uppercase(),
+                    capability = DaddyCapability.TOOL_EXECUTE,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
+            }
+            output
         },
     )
 )

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,13 +12,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +37,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -234,6 +240,117 @@ fun MomentComposer(
             else Mono("${draft.length} 字", Modifier.weight(1f), micro = true)
             PrimaryCapsule(if (publishing) "发布中…" else "发布", onPublish, enabled = (hasPhoto || draft.isNotBlank()) && !publishing)
         }
+    }
+}
+
+@Composable
+fun MomentComposerFullScreen(
+    draft: String,
+    onDraft: (String) -> Unit,
+    publishing: Boolean,
+    failed: Boolean,
+    onPublish: () -> Unit,
+    hasAttachment: Boolean,
+    attachmentPicker: @Composable () -> Unit,
+    editorTools: @Composable () -> Unit,
+    onBack: () -> Unit,
+    statusInset: Dp,
+    bottomInset: Dp,
+    fieldModifier: Modifier = Modifier,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val bodyInput = remember { MutableInteractionSource() }
+    val bodyFocused by bodyInput.collectIsFocusedAsState()
+    val attachmentsOpen = remember { androidx.compose.runtime.mutableStateOf(false) }
+    val previousHasAttachment = remember { androidx.compose.runtime.mutableStateOf(hasAttachment) }
+
+    androidx.compose.runtime.LaunchedEffect(hasAttachment) {
+        if (attachmentsOpen.value && previousHasAttachment.value != hasAttachment) {
+            attachmentsOpen.value = false
+        }
+        previousHasAttachment.value = hasAttachment
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(p.base)
+            .paperGrain(.045f, p.night)
+            .testTag("moment.composer.fullscreen")
+            .padding(top = statusInset),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundBack(onBack, label = "返回此刻")
+            Spacer(Modifier.weight(1f))
+            QuietAction(
+                if (publishing) "记下中…" else "记下此刻",
+                onPublish,
+                enabled = !publishing && (draft.isNotBlank() || hasAttachment),
+                color = p.accent,
+                leading = { GlyphIcon(Glyph.Pen, p.accent, size = 15.dp) },
+            )
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraft,
+                readOnly = publishing,
+                textStyle = t.bodyLong,
+                cursorBrush = SolidColor(p.accent),
+                interactionSource = bodyInput,
+                modifier = fieldModifier.fillMaxWidth().heightIn(min = 180.dp).testTag("moment.composer.body"),
+                decorationBox = { field ->
+                    Box(Modifier.fillMaxWidth()) {
+                        if (draft.isEmpty() && !bodyFocused) {
+                            IText("这一刻的想法…", t.section.copy(color = p.ink3))
+                        }
+                        field()
+                    }
+                },
+            )
+            SectionHead("附件", "ATTACHMENTS · 可选") {
+                QuietAction(
+                    "+",
+                    { attachmentsOpen.value = true },
+                    modifier = Modifier.testTag("moment.composer.addAttachment"),
+                    enabled = !publishing,
+                )
+            }
+            if (hasAttachment) Mono("已添加附件", micro = true)
+            editorTools()
+            if (failed) IText("没有记下，内容还在这里。", t.label.copy(color = p.signal))
+        }
+        Spacer(Modifier.height(bottomInset))
+    }
+
+    if (attachmentsOpen.value) {
+        androidx.compose.material3.AlertDialog(
+            containerColor = p.paper,
+            onDismissRequest = { attachmentsOpen.value = false },
+            title = { IText("添加附件", t.title) },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    attachmentPicker()
+                }
+            },
+            confirmButton = {
+                QuietAction("关闭", { attachmentsOpen.value = false })
+            },
+        )
     }
 }
 

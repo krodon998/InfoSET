@@ -1995,6 +1995,13 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_terminal_mounts_unavailable">已挂载的文件夹不可用：%1$s。请在工作区设置中修复或移除它们。</string>
   <string name="workspace_terminal_start_failed">无法启动终端</string>
   <string name="backup_page_import_from_deepseek">从 DeepSeek 导入</string>
+  <string name="backup_page_import_from_rikkahub">导入 RikkaHub 备份</string>
+  <string name="backup_page_import_rikkahub_desc">选择 RikkaHub 完整备份 ZIP 后先勾选聊天窗口，再按原消息时间导入聊天内容。InfoSET 只读取聊天数据库；settings.json、Provider、模型与助手设置全部忽略。</string>
+  <string name="backup_page_import_rikkahub_preview_title">选择 RikkaHub 窗口</string>
+  <string name="backup_page_import_rikkahub_preview_summary">发现 %1$d 个窗口 · 已选 %2$d 个</string>
+  <string name="backup_page_import_rikkahub_preview_messages">%1$d 条消息</string>
+  <string name="backup_page_import_rikkahub_complete">RikkaHub 聊天导入完成</string>
+  <string name="backup_page_import_rikkahub_result_summary">发现 %1$d 个窗口 / %2$d 条消息\n本次新增：%3$d 个窗口 / %4$d 条消息\n已存在：%5$d 条消息\n附件：恢复 %6$d / 复用 %7$d / 缺失 %8$d</string>
   <string name="backup_page_import_from_chatgpt">导入 ChatGPT 数据导出</string>
   <string name="backup_page_import_chatgpt_desc">直接选择官方完整 ZIP。InfoSET 会自动找到 conversations.json，先预览，再只向原文档案增量补入新窗口、消息、分支和附件。</string>
   <string name="backup_page_import_chatgpt_preview_title">ChatGPT 数据导出</string>
@@ -2004,7 +2011,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="backup_page_import_chatgpt_result_summary">发现：\n• %1$d 个窗口\n• %2$d 条消息\n• %3$d 个附件\n\n本次新增：\n• %4$d 个窗口\n• %5$d 条消息\n• %6$d 个附件\n\n已存在：\n• %7$d 条消息\n\n异常：\n• %8$d 个附件缺失\n• %9$d 条消息没有精确时间</string>
   <string name="backup_page_import_chatgpt_details">查看详情</string>
   <string name="backup_page_import_chatgpt_details_summary">跳过已存在消息：%1$d\n复用已存在附件：%2$d\n原附件未包含／未恢复：%3$d\n仅日期或时间未知消息：%4$d</string>
-  <string name="backup_page_import_deepseek_desc">仅将 DeepSeek 导出 ZIP 中每个聊天的当前分支导入当前助手，包括思考过程和附件。已存在的会话会跳过。</string>
+  <string name="backup_page_import_deepseek_desc">选择 DeepSeek 导出 ZIP 后先勾选要导入的聊天窗口，再按原消息时间导入其当前分支、思考过程与附件；已存在的会话会跳过。</string>
+  <string name="backup_page_import_deepseek_preview_title">选择 DeepSeek 窗口</string>
+  <string name="backup_page_import_deepseek_preview_summary">发现 %1$d 个窗口 · 已选 %2$d 个</string>
+  <string name="backup_page_import_deepseek_preview_messages">%1$d 条消息</string>
+  <string name="backup_page_import_selected">导入所选窗口</string>
   <string name="backup_page_import_deepseek_read_error">无法读取 DeepSeek 导出文件</string>
   <string name="backup_page_import_deepseek_complete">DeepSeek 导入完成</string>
   <string name="backup_page_import_deepseek_summary">已导入 %1$d 个会话\n跳过 %2$d 个已存在会话\n跳过 %3$d 个空会话\n%4$d 个附件未包含在导出包中或无法导入，已保留文件名提示。</string>
@@ -2046,7 +2057,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="quick_start_page_deepseek_export_desc">在浏览器打开 DeepSeek 网页版并登录，进入「设置 → 数据管理」，选择导出全部对话，保存下载到的 ZIP 文件，不需要解压。</string>
   <string name="quick_start_page_deepseek_open_web">打开 DeepSeek 网页版</string>
   <string name="quick_start_page_deepseek_import_title">导入到 InfoSET</string>
-  <string name="quick_start_page_deepseek_import_desc">选择刚才的 ZIP。每个会话导入当前显示的那条分支，包括思考过程和附件，会放进当前助手「%1$s」。导入过的会话会自动跳过，可以放心重复导入。</string>
+  <string name="quick_start_page_deepseek_import_desc">选择刚才的 ZIP，勾选要迁移的聊天窗口，再按原消息时间把当前分支、思考过程和附件导入当前助手「%1$s」；已经导入的会话会自动跳过。</string>
   <string name="quick_start_page_deepseek_importing">正在导入…</string>
   <string name="quick_start_page_deepseek_import_another">再导入一个 ZIP</string>
   <string name="quick_start_page_deepseek_pick_zip">选择 ZIP 文件</string>

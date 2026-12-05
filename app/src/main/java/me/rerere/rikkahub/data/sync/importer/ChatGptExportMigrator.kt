@@ -38,17 +38,18 @@ class ChatGptExportMigrator(
         staged.file.delete()
     }
 
-    suspend fun import(staged: StagedChatGptExport): ChatGptImportResult = withContext(Dispatchers.IO) {
-        val settings = settingsStore.awaitLoaded()
-        val localConversationIds = staged.scan.sourceConversationIds.map(ChatGptExportImporter::localConversationId)
-        val attachmentUrls = conversationRepository.archiveAttachmentUrls(localConversationIds).toMutableMap()
+    suspend fun import(staged: StagedChatGptExport, owner: kotlin.uuid.Uuid? = null): ChatGptImportResult = withContext(Dispatchers.IO) {
         val createdFileIds = mutableListOf<Long>()
         val resolvedThisRun = linkedSetOf<String>()
         val reusedThisRun = linkedSetOf<String>()
         try {
+            val settings = settingsStore.awaitLoaded()
+            val assistantId = owner ?: settings.assistantId
+            val localConversationIds = staged.scan.sourceConversationIds.map(ChatGptExportImporter::localConversationId)
+            val attachmentUrls = conversationRepository.archiveAttachmentUrls(localConversationIds, assistantId).toMutableMap()
             val batch = ChatGptExportImporter.parse(
                 file = staged.file,
-                assistantId = settings.assistantId,
+                assistantId = assistantId,
                 attachmentResolver = ArchiveAttachmentResolver { descriptor, readBytes ->
                     attachmentUrls[descriptor.sourceKey]?.also {
                         reusedThisRun += descriptor.sourceKey

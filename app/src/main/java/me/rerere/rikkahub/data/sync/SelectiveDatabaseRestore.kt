@@ -1,19 +1,25 @@
 package me.rerere.rikkahub.data.sync
 
 import android.content.Context
+import android.database.Cursor
+import java.io.DataOutputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.db.fts.MESSAGE_FTS_PENDING_TABLE
 import java.io.File
 import me.rerere.rikkahub.data.db.migrations.migrateMessagesElement
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.repository.decodeMessageNodePayload
+import me.rerere.rikkahub.data.repository.encodeMessageNodePayload
 import me.rerere.rikkahub.data.vault.forOrdinaryExport
 import me.rerere.rikkahub.utils.JsonInstant
 
@@ -31,23 +37,139 @@ internal object SelectiveDatabaseRestore {
         merge(context, working, source, selectedAppIds)
         open(context, working).use { db ->
             if (InfoSetBackupApp.CHAT.appId in selectedAppIds) {
-                rewriteExportColumn(db, "message_node", "messages") { raw ->
-                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(raw)
-                    JsonInstant.encodeToString(messages.map { it.forOrdinaryExport() })
-                }
-                rewriteExportColumn(db, "ConversationEntity", "nodes", "nodes <> '[]'") { raw ->
-                    val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->
-                        val fields = element.jsonObject
-                        val messages = migrateMessagesElement(fields.getValue("messages"))
-                        val node = JsonInstant.decodeFromJsonElement<MessageNode>(JsonObject(fields + ("messages" to messages)))
-                        node.copy(messages = node.messages.map { it.forOrdinaryExport() })
-                    }
-                    JsonInstant.encodeToString(nodes)
-                }
+                projectChatForExport(db)
             }
             // A fresh compact file also excludes bytes from rows replaced above.
             DatabaseBackup.createSnapshot(db, destination)
         }
+    }
+
+    /** Sanitize the detached full backup as well; retain canonical non-chat tables and
+     * let Room recreate the derived message index when the restored database opens. */
+    fun exportWholeDatabase(context: Context, source: File, destination: File): Int {
+        return open(context, source).use { db ->
+            val version = db.query("PRAGMA user_version").use { cursor ->
+                check(cursor.moveToFirst())
+                cursor.getInt(0)
+            }
+            projectChatForExport(db)
+            db.execSQL("DROP TABLE IF EXISTS message_fts")
+            db.execSQL("DROP TABLE IF EXISTS message_fts_rowid")
+            db.execSQL("DROP TABLE IF EXISTS $MESSAGE_FTS_PENDING_TABLE")
+            DatabaseBackup.createSnapshot(db, destination)
+            version
+        }
+    }
+
+    fun snapshotSchemaVersion(context: Context, source: File): Int =
+        open(context, source).use { db ->
+            db.query("PRAGMA user_version").use { cursor ->
+                check(cursor.moveToFirst())
+                cursor.getInt(0)
+            }
+        }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
+        db.query("PRAGMA table_info(${quoted(table)})").use { cursor ->
+            val index = cursor.getColumnIndexOrThrow("name")
+            var found = false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(index).equals(column, ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+
+    private fun projectChatForExport(db: SQLiteDatabase) {
+        if (hasColumn(db, "message_node", "messages")) {
+            rewriteExportColumn(db, "message_node", "messages") { raw ->
+                val payload = decodeMessageNodePayload(raw)
+                val messages = payload.messages.map { it.forOrdinaryExport() }
+                if (JsonInstant.parseToJsonElement(raw) is JsonArray) {
+                    JsonInstant.encodeToString(messages)
+                } else {
+                    encodeMessageNodePayload(messages, payload.reactions)
+                }
+            }
+        }
+        if (hasColumn(db, "ConversationEntity", "nodes")) {
+            rewriteExportColumn(db, "ConversationEntity", "nodes", "nodes <> '[]'") { raw ->
+                val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->
+                    val fields = element.jsonObject
+                    val messages = migrateMessagesElement(fields.getValue("messages"))
+                    val node = JsonInstant.decodeFromJsonElement<MessageNode>(JsonObject(fields + ("messages" to messages)))
+                    node.copy(messages = node.messages.map { it.forOrdinaryExport() })
+                }
+                JsonInstant.encodeToString(nodes)
+            }
+        }
+    }
+
+    /** Fingerprint the selected logical rows, excluding SQLite headers, page layout,
+     * derived FTS and sequence counters. Both sides use the same framed encoding. */
+    fun fingerprint(context: Context, file: File, appId: String): BackupContentFingerprint {
+        val app = InfoSetBackupApp.requireKnown(listOf(appId)).single()
+        val tables = (app.tables + listOf("object_reference_edge", "object_source_state")).distinct().sorted()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        val sink = object : OutputStream() {
+            override fun write(value: Int) {
+                digest.update(value.toByte())
+                bytes++
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                digest.update(buffer, offset, length)
+                bytes += length
+            }
+        }
+        val config = SQLiteConfiguration.configure(context,
+            SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY))
+        SQLiteDatabase.openDatabase(config, null) { error("Invalid selected app database") }.use { db ->
+            DataOutputStream(sink).use { out ->
+                fun writeBytes(value: ByteArray) {
+                    out.writeInt(value.size)
+                    out.write(value)
+                }
+                fun writeText(value: String) = writeBytes(value.toByteArray(Charsets.UTF_8))
+                writeText("infoset-app-content-v1")
+                writeText(app.appId)
+                out.writeInt(tables.size)
+                for (table in tables) {
+                    writeText(table)
+                    val columns = db.query("SELECT * FROM ${quoted(table)} LIMIT 0").use {
+                        it.columnNames.sorted()
+                    }
+                    require(columns.isNotEmpty())
+                    out.writeInt(columns.size)
+                    columns.forEach(::writeText)
+                    val selected = columns.joinToString(",") { quoted(it) }
+                    val order = columns.joinToString(",") {
+                        "typeof(${quoted(it)}), ${quoted(it)} COLLATE BINARY"
+                    }
+                    db.query("SELECT $selected FROM ${quoted(table)} ORDER BY $order").use { cursor ->
+                        while (cursor.moveToNext()) {
+                            out.writeByte(1)
+                            for (index in columns.indices) {
+                                val type = cursor.getType(index)
+                                out.writeByte(type)
+                                when (type) {
+                                    Cursor.FIELD_TYPE_NULL -> Unit
+                                    Cursor.FIELD_TYPE_INTEGER -> out.writeLong(cursor.getLong(index))
+                                    Cursor.FIELD_TYPE_FLOAT -> out.writeLong(cursor.getDouble(index).toBits())
+                                    Cursor.FIELD_TYPE_STRING -> writeText(cursor.getString(index))
+                                    Cursor.FIELD_TYPE_BLOB -> writeBytes(cursor.getBlob(index))
+                                    else -> error("Unsupported SQLite value type")
+                                }
+                            }
+                        }
+                        out.writeByte(0)
+                    }
+                }
+            }
+        }
+        return BackupContentFingerprint(app.appId, bytes, digest.digest().joinToString("") { "%02x".format(it) })
     }
 
     private fun rewriteExportColumn(

@@ -5,6 +5,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.ai.tools.HistoricalPostInput
+import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.HistoricalImportService
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
@@ -37,6 +41,70 @@ class DynamicPostDAOTest {
 
     @After
     fun tearDown() = database.close()
+
+    @Test
+    fun historicalImportKeepsClocksAndRollsBackOnlyUnchangedNewObjects() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = java.io.File(context.noBackupFilesDir, "test-import-" + java.util.UUID.randomUUID())
+        val service = HistoricalImportService(database, dir)
+        val assistant = Assistant(name = "合成作者")
+        val actor = assistant.id.toString()
+        val input = HistoricalPostInput("id-1", "old/location", "合成作者", "动态原文", 12500, 12000)
+        fun scannedAt(location: String) = me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(
+            """{"collection":"fixture","posts":[{"externalId":"id-1","sourceRef":"$location","author":"合成作者","body":"动态原文","publishedAt":12500,"originalCreatedAt":12000}]}""",
+            assistant,
+        ).posts.single()
+        assertEquals(input.toPost("fixture", assistant), scannedAt("old/location"))
+        val post = input.toPost("fixture", assistant)
+        val letter = MailboxLetterEntity("letter-1", "未拆信", null, null, "合成信件正文", null,
+            13000, 12000, null, "monthly_life_letters", """{"contentHash":"fixture","path":"old/mail.md"}""")
+        try {
+            fun richPost(path: String, ref: String) = me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(
+                """{"collection":"fixture","posts":[{"externalId":"rich","sourceRef":"$path","author":"旧作者","body":"","publishedAt":11000,"objects":[{"kind":"TASK","ref":"$ref","label":"旧待办"}]}]}""",
+                assistant,
+            )
+            val rich = richPost("old/path", "task-1")
+            val richId = rich.posts.single().id
+            val imported = service.apply(actor, rich.posts, emptyList(), rich.objects)
+            val relocated = richPost("new/path", "task-1")
+            assertEquals(1, service.apply(actor, relocated.posts, emptyList(), relocated.objects).duplicates)
+            assertEquals("task-1", dao.getObjects(richId).single().ref)
+            val changed = richPost("new/path", "task-2")
+            assertTrue(runCatching { service.apply(actor, changed.posts, emptyList(), changed.objects) }.isFailure)
+            assertEquals(1, service.rollback(actor, imported.operationId))
+            assertTrue(dao.getObjects(richId).isEmpty())
+            val batch = service.apply(actor, listOf(post), listOf(letter))
+            assertEquals(listOf(letter.id), service.listImportedLetters(actor, batch.operationId))
+            val corrected = service.editLetter(actor, batch.operationId, letter.id, "更正标题", 11000, 14000, null, null)
+            assertTrue(database.mailboxLetterDao().openedForExport(listOf(letter.id), actor, 15000).isEmpty())
+            assertTrue(runCatching { service.undoLetterEdit("other", corrected) }.isFailure)
+            assertEquals(14000L, database.mailboxLetterDao().historicalMetadata(letter.id, letter.source)?.unlockAt)
+            service.undoLetterEdit(actor, corrected)
+            service.undoLetterEdit(actor, corrected)
+            assertEquals(13000L, database.mailboxLetterDao().historicalMetadata(letter.id, letter.source)?.unlockAt)
+            val moved = scannedAt("moved/location")
+            val renamed = letter.copy(id = "renamed", sourceRef = """{"contentHash":"fixture","path":"new/mail.md"}""")
+            val replay = service.apply(actor, listOf(moved), listOf(renamed))
+            assertEquals(2, batch.inserted)
+            assertEquals(2, replay.duplicates)
+            assertEquals(0, service.rollback(actor, replay.operationId))
+            assertEquals(post, dao.getPost(post.id))
+            assertNull(database.mailboxLetterDao().open(letter.id, 12999))
+            assertTrue(runCatching { service.rollback("another-assistant", batch.operationId) }.isFailure)
+            assertEquals(2, service.rollback(actor, batch.operationId))
+            assertEquals(0, service.rollback(actor, batch.operationId))
+            assertNull(dao.getPost(post.id))
+            assertNull(database.mailboxLetterDao().getReferenceAvailability(letter.id))
+            val restored = service.apply(actor, listOf(post), listOf(letter))
+            val opened = requireNotNull(database.mailboxLetterDao().open(letter.id, 13001))
+            assertEquals(12000L, opened.writtenAt)
+            assertEquals(13000L, opened.unlockAt)
+            assertTrue(runCatching { service.rollback(actor, restored.operationId) }.isFailure)
+            assertEquals(post, dao.getPost(post.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     @Test
     fun photoReferenceSurvivesDatabaseReopenAndAuthorArchive() = runBlocking {

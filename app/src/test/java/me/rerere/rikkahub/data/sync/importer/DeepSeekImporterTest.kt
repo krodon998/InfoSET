@@ -91,6 +91,44 @@ class DeepSeekImporterTest {
     }
 
     @Test
+    fun `scan lists windows and selected import only restores requested sessions`() = runBlocking {
+        val backup = temporaryFolder.newFile()
+        ZipOutputStream(backup.outputStream()).use { zip ->
+            val entries = mapOf(
+                "manifest.json" to """{"export_format_version":3}""",
+                "chat_sessions/a.json" to session(message(1, null, "USER", "A"), 1)
+                    .replace("\"id\":\"s\"", "\"id\":\"a\"")
+                    .replace("\"title\":\"Test session\"", "\"title\":\"Window A\""),
+                "chat_sessions/b.json" to session(message(1, null, "USER", "B"), 1)
+                    .replace("\"id\":\"s\"", "\"id\":\"b\"")
+                    .replace("\"title\":\"Test session\"", "\"title\":\"Window B\""),
+            )
+            entries.forEach { (path, content) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(content.encodeToByteArray())
+                zip.closeEntry()
+            }
+        }
+
+        val scan = DeepSeekImporter.scan(backup)
+        assertEquals(listOf("a", "b"), scan.windows.map { it.sourceConversationId })
+        assertEquals(listOf("Window A", "Window B"), scan.windows.map { it.title })
+        assertEquals(2, scan.conversations)
+        assertEquals(2, scan.messages)
+
+        val conversations = mutableListOf<Conversation>()
+        val result = DeepSeekImporter.importStreaming(
+            backup,
+            Uuid.random(),
+            selectedSessionIds = setOf("b"),
+            onConversation = { conversations += it },
+        )
+        assertEquals(DeepSeekImportResult(1, 0, 0, 0), result)
+        assertEquals(listOf("Window B"), conversations.map { it.title })
+        assertEquals(listOf("B"), conversations.single().currentMessages.map { it.toText() })
+    }
+
+    @Test
     fun `imports only the current branch without alternatives or other continuations`() = runBlocking {
         val backup = archive(session(
             listOf(

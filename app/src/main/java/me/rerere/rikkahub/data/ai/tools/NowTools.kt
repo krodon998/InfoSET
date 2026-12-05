@@ -12,6 +12,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
 object NowToolNames {
     const val POST = "infoset_now_post"
@@ -27,6 +29,7 @@ object NowToolNames {
 fun buildNowTools(
     assistant: Assistant,
     repository: DynamicPostRepository,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = NowToolNames.POST,
@@ -56,10 +59,12 @@ fun buildNowTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.string("action")
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
-            val post = when (obj.string("action")) {
+            val post = when (action) {
                 "publish" -> repository.publishNow(
                     authorId = actorId,
                     authorLabel = actorLabel,
@@ -128,6 +133,14 @@ fun buildNowTools(
                 )
                 else -> error("Unsupported now post action")
             }
+            home?.recordAudit(
+                action = "NOW_POST_" + action.uppercase(),
+                capability = DaddyCapability.TOOL_EXECUTE,
+                sourceRef = actorId,
+                targetRef = post.id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
             listOf(
                 UIMessagePart.Text(
                     buildJsonObject {
@@ -165,10 +178,12 @@ fun buildNowTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.string("action")
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
-            when (obj.string("action")) {
+            val output = when (action) {
                 "reaction" -> {
                     val postId = obj.string("post_id")
                     repository.setReaction(
@@ -221,6 +236,15 @@ fun buildNowTools(
                 }
                 else -> error("Unsupported now interaction action")
             }
+            home?.recordAudit(
+                action = "NOW_INTERACT_" + action.uppercase(),
+                capability = DaddyCapability.TOOL_EXECUTE,
+                sourceRef = actorId,
+                targetRef = obj.optionalString("post_id"),
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
+            output
         },
     ),
 )

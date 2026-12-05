@@ -101,16 +101,19 @@ internal fun MemoryStarMap(
         ObservationSurface {
         val p = Infoset.palette
         val t = Infoset.type
+        val graphSettings by koinInject<me.rerere.rikkahub.data.datastore.SettingsStore>().settingsFlow.collectAsStateWithLifecycle()
+        val edgeStyles = graphSettings.graphEdgeStyles[memoryId].orEmpty()
         val galaxyRepository = koinInject<MemoryGalaxyRepository>()
         val libraryGalaxies by remember(galaxyRepository, memoryId) {
             galaxyRepository.observe(memoryId)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
         var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
-        val orderedGalaxies = remember(libraryGalaxies) {
-            libraryGalaxies.sortedWith(compareBy({ it.createdAt }, { it.id }))
+        val focused = libraryGalaxies.firstOrNull { it.id == focusedId }
+        val multiGalaxyOverview = focused == null
+        val groups = remember(atoms, libraryGalaxies, focused) {
+            me.rerere.rikkahub.data.repository.projectMemoryStars(atoms, libraryGalaxies, focused?.id)
         }
-        val focused = orderedGalaxies.firstOrNull { it.id == focusedId }
-        val galaxies = focused?.let { listOf(it) } ?: orderedGalaxies
+        val galaxies = groups.galaxies
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -125,45 +128,14 @@ internal fun MemoryStarMap(
         val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
 
-        val projected = remember(atoms, galaxies, focused, widthPx, heightPx, yaw, pitch, zoom) {
+        val projected = remember(groups, widthPx, heightPx, yaw, pitch, zoom) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
-            } else if (galaxies.isEmpty()) {
-                val ordered = atoms.sortedWith(
-                    compareBy<MemoryAtom> { memoryVisualTime(it) }
-                        .thenBy { it.id }
-                )
-                val firstTime = ordered.firstOrNull()?.let(::memoryVisualTime) ?: 0L
-                val lastTime = ordered.lastOrNull()?.let(::memoryVisualTime) ?: firstTime
-                val coreId = ordered.firstOrNull()?.id
-                ordered.mapIndexed { index, atom ->
-                    projectMemoryAtom(
-                        atom = atom,
-                        index = index,
-                        count = ordered.size,
-                        firstTime = firstTime,
-                        lastTime = lastTime,
-                        coreId = coreId,
-                        origin = GalaxyWorldPoint(0f, 0f, 0f),
-                        localScale = 1f,
-                        galaxyId = null,
-                        colorKey = null,
-                        width = widthPx.toFloat(),
-                        height = heightPx.toFloat(),
-                        yaw = yaw,
-                        pitch = pitch,
-                        zoom = zoom,
-                    )
-                }.sortedBy { it.depth }
             } else {
-                val atomsById = atoms.associateBy { it.id }
-                val assignedIds = galaxies.flatMapTo(hashSetOf()) { it.atomIds }
-                val freeAtoms = if (focused == null) atoms.filter { it.id !in assignedIds } else emptyList()
+                val freeAtoms = groups.unassigned
                 buildList {
                     galaxies.forEachIndexed { galaxyIndex, galaxy ->
-                        val members = galaxy.atomIds
-                            .mapNotNull(atomsById::get)
-                            .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
+                        val members = groups.members.getValue(galaxy.id)
                         if (members.isEmpty()) return@forEachIndexed
 
                         val firstTime = memoryVisualTime(members.first())
@@ -193,9 +165,7 @@ internal fun MemoryStarMap(
                         }
                     }
 
-                    freeAtoms
-                        .sortedWith(compareBy<MemoryAtom> { memoryVisualTime(it) }.thenBy { it.id })
-                        .forEachIndexed { index, atom ->
+                    freeAtoms.forEachIndexed { index, atom ->
                             add(
                                 projectUnassignedAtom(
                                     atom = atom,
@@ -314,12 +284,16 @@ internal fun MemoryStarMap(
                         heightPx = it.height
                     }
                     .semantics {
-                        contentDescription = "真实原子记忆星图，共${atoms.size}颗星。拖动旋转，双指缩放，点星查看原文。"
+                        contentDescription = if (focused == null) {
+                            "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。左右拖动旋转；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
+                        } else {
+                            "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。左右拖动旋转；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
+                        }
                     }
                     .pointerInput(atoms) {
                         detectTransformGestures { _, pan, gestureZoom, rotation ->
                             yaw += pan.x / 360f + rotation * (PI.toFloat() / 180f) * .35f
-                            pitch = (pitch + pan.y / 420f).coerceIn(-1.15f, 1.15f)
+                            pitch = memoryPitchAfterVerticalDrag(pitch, pan.y)
                             zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
                         }
                     }
@@ -330,8 +304,8 @@ internal fun MemoryStarMap(
                                 .asReversed()
                                 .filter { star -> (star.center - chartPoint).getDistance() <= maxOf(18f, star.radius * 2.2f) }
                                 .minByOrNull { star -> (star.center - chartPoint).getDistance() }
-                            if (focused == null && galaxies.size > 1 && hit?.galaxyId != null) {
-                                changeGalaxy(hit.galaxyId)
+                            if (memoryStarMapShouldOpenGalaxy(focused?.id, hit?.galaxyId)) {
+                                changeGalaxy(hit?.galaxyId)
                             } else {
                                 selectedGalaxy = hit?.galaxyId
                                 selectedId = hit?.atom?.id
@@ -347,43 +321,123 @@ internal fun MemoryStarMap(
                 }) {
                     if (size.minDimension <= 0f) return@Canvas
                     val center = Offset(size.width / 2f, size.height / 2f)
+                    val fieldRadius = min(size.width, size.height) * .46f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            listOf(p.accent.copy(alpha = .08f), p.accent.copy(alpha = 0f)),
+                            listOf(
+                                p.accent.copy(alpha = if (multiGalaxyOverview) .095f else .12f),
+                                p.steel.copy(alpha = .025f),
+                                p.accent.copy(alpha = 0f),
+                            ),
                             center = center,
-                            radius = min(size.width, size.height) * .46f,
+                            radius = fieldRadius,
                         ),
-                        radius = min(size.width, size.height) * .46f,
+                        radius = fieldRadius,
                         center = center,
                     )
+                    if (multiGalaxyOverview) {
+                        listOf(.34f, .60f, .86f).forEachIndexed { index, fraction ->
+                            drawCircle(
+                                color = p.lineFaint.copy(alpha = .42f - index * .08f),
+                                radius = fieldRadius * fraction,
+                                center = center,
+                                style = Stroke(.58.dp.toPx()),
+                            )
+                        }
+                        drawLine(p.lineFaint.copy(alpha = .38f), Offset(center.x, 0f), Offset(center.x, size.height), .55.dp.toPx())
+                        drawLine(p.lineFaint.copy(alpha = .28f), Offset(0f, center.y), Offset(size.width, center.y), .55.dp.toPx())
+                    }
                     // Diffuse spiral arms describe the coordinate field. Only real atoms
                     // receive point sprites and hit targets.
-                    fun drawArms(origin: GalaxyWorldPoint, extent: Float, tint: Color) {
+                    fun drawArms(galaxyKey: String, origin: GalaxyWorldPoint, extent: Float, tint: Color) {
                         val nucleus = projectGalaxyPoint(origin.x, origin.y, origin.z, size.width,
                             size.height, yaw, pitch, zoom).first
-                        val glow = (size.minDimension * extent * zoom * .32f).coerceAtLeast(1f)
-                        drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = .17f),
-                            tint.copy(alpha = .045f), tint.copy(alpha = 0f)), nucleus, glow), glow, nucleus)
+                        val glow = (size.minDimension * extent * zoom * if (multiGalaxyOverview) .38f else .44f)
+                            .coerceAtLeast(1f)
+                        drawCircle(
+                            Brush.radialGradient(
+                                listOf(
+                                    tint.copy(alpha = if (multiGalaxyOverview) .21f else .27f),
+                                    tint.copy(alpha = .055f),
+                                    tint.copy(alpha = 0f),
+                                ),
+                                nucleus,
+                                glow,
+                            ),
+                            glow,
+                            nucleus,
+                        )
                         repeat(2) { arm ->
                             val path = Path()
-                            for (step in 0..72) {
-                                val t = step / 72f
+                            for (step in 0..80) {
+                                val t = step / 80f
                                 val angle = t * ARM_TURN + arm * PI.toFloat()
                                 val r = spiralRadius(t) * extent
                                 val point = projectGalaxyPoint(origin.x + cos(angle) * r, origin.y,
                                     origin.z + sin(angle) * r, size.width, size.height, yaw, pitch, zoom).first
                                 if (step == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
                             }
-                            drawPath(path, tint.copy(alpha = .045f), style = Stroke(glow * .09f))
-                            drawPath(path, tint.copy(alpha = .12f), style = Stroke(.7.dp.toPx()))
+                            drawPath(
+                                path,
+                                tint.copy(alpha = if (multiGalaxyOverview) .048f else .068f),
+                                style = Stroke(glow * if (multiGalaxyOverview) .075f else .095f),
+                            )
+                            drawPath(
+                                path,
+                                tint.copy(alpha = if (multiGalaxyOverview) .16f else .23f),
+                                style = Stroke(if (multiGalaxyOverview) .72.dp.toPx() else .92.dp.toPx()),
+                            )
                         }
-                    }
-                    if (galaxies.isEmpty() && atoms.isNotEmpty()) {
-                        drawArms(GalaxyWorldPoint(0f, 0f, 0f), 1f, p.accent)
+                        val dustCount = if (multiGalaxyOverview) 38 else 68
+                        repeat(dustCount) { dustIndex ->
+                            val t = (dustIndex + .5f) / dustCount
+                            val branch = (dustIndex and 1) * PI.toFloat()
+                            val jitter = hashSigned("$galaxyKey:$dustIndex", 0x42A7D31) * .26f
+                            val radialJitter = 1f + hashSigned("$galaxyKey:$dustIndex", 0x19C6A13) * .16f
+                            val angle = t * ARM_TURN + branch + jitter
+                            val r = spiralRadius(t) * extent * radialJitter
+                            val yJitter = hashSigned("$galaxyKey:$dustIndex", 0x5B82E49) * extent * .08f
+                            val point = projectGalaxyPoint(
+                                origin.x + cos(angle) * r,
+                                origin.y + yJitter,
+                                origin.z + sin(angle) * r,
+                                size.width,
+                                size.height,
+                                yaw,
+                                pitch,
+                                zoom,
+                            ).first
+                            val dustRadius = (if (dustIndex % 7 == 0) 1.05f else .58f).dp.toPx()
+                            drawCircle(
+                                tint.copy(alpha = if (multiGalaxyOverview) .23f else .34f),
+                                dustRadius,
+                                point,
+                            )
+                        }
+                        val core = (glow * if (multiGalaxyOverview) .085f else .072f).coerceAtLeast(2.dp.toPx())
+                        drawCircle(
+                            Brush.radialGradient(
+                                listOf(Color.White.copy(alpha = .92f), tint.copy(alpha = .82f), tint.copy(alpha = 0f)),
+                                center = nucleus - Offset(core * .28f, core * .30f),
+                                radius = core * 1.7f,
+                            ),
+                            core,
+                            nucleus,
+                        )
+                        drawCircle(
+                            tint.copy(alpha = if (multiGalaxyOverview) .55f else .72f),
+                            core * 1.45f,
+                            nucleus,
+                            style = Stroke(.7.dp.toPx()),
+                        )
                     }
                     galaxies.forEachIndexed { index, galaxy ->
-                        drawArms(galaxyWorldCenter(galaxy.id, index, galaxies.size),
-                            galaxyLocalScale(galaxies.size), galaxyColor(galaxy.colorKey, galaxy.id))
+                        drawArms(
+                            galaxy.id,
+                            galaxyWorldCenter(galaxy.id, index, galaxies.size),
+                            galaxyLocalScale(galaxies.size),
+                            galaxyColor(galaxy.colorKey, galaxy.id),
+                        )
                     }
 
                     val byAtom = projected.groupBy { it.atom.id }
@@ -414,11 +468,20 @@ internal fun MemoryStarMap(
                                 } else {
                                     galaxyColor(star.colorKey, star.galaxyId)
                                 }
+                                val style = edgeStyles[me.rerere.rikkahub.data.datastore.graphEdgeKey(star.atom.id, target.atom.id)]
+                                val weight = style?.weight ?: .5f
+                                val lineColor = if (style?.pinned == true) p.gold else relationColor
+                                val overviewFactor = if (multiGalaxyOverview) .62f else 1f
                                 drawLine(
-                                    color = relationColor.copy(alpha = .20f),
+                                    color = lineColor.copy(
+                                        alpha = (if (style?.pinned == true) .8f else .08f + .24f * weight) * overviewFactor
+                                    ),
                                     start = star.center,
                                     end = target.center,
-                                    strokeWidth = 1.dp.toPx(),
+                                    strokeWidth = (
+                                        (.5f + weight + if (style?.pinned == true) 1f else 0f) *
+                                            if (multiGalaxyOverview) .82f else 1f
+                                        ).dp.toPx(),
                                 )
                             }
                         }
@@ -442,27 +505,51 @@ internal fun MemoryStarMap(
                         } else {
                             p.accent
                         }
-                        val halo = star.radius * if (selectedStar) 5f else 3.8f
+                        val displayRadius = star.radius * if (multiGalaxyOverview) .82f else 1.06f
+                        val halo = displayRadius * if (selectedStar) 5f else if (multiGalaxyOverview) 3.2f else 4.1f
                         drawCircle(
                             brush = Brush.radialGradient(
-                                listOf(color.copy(alpha = if (selectedStar) .34f else .16f), color.copy(alpha = 0f)),
+                                listOf(
+                                    color.copy(alpha = if (selectedStar) .34f else if (multiGalaxyOverview) .13f else .19f),
+                                    color.copy(alpha = 0f),
+                                ),
                                 center = star.center,
                                 radius = halo,
                             ),
                             radius = halo,
                             center = star.center,
                         )
-                        drawCircle(color.copy(alpha = alpha), star.radius, star.center)
-                        drawCircle(Color.White.copy(alpha = alpha * .83f), star.radius * .42f, star.center)
+                        drawCircle(
+                            Brush.radialGradient(
+                                listOf(
+                                    Color.White.copy(alpha = alpha * .92f),
+                                    color.copy(alpha = alpha),
+                                    p.ink.copy(alpha = alpha * .62f),
+                                ),
+                                center = star.center - Offset(displayRadius * .34f, displayRadius * .38f),
+                                radius = displayRadius * 1.65f,
+                            ),
+                            displayRadius,
+                            star.center,
+                        )
+                        drawCircle(
+                            color.copy(alpha = alpha * .55f),
+                            displayRadius + .55.dp.toPx(),
+                            star.center,
+                            style = Stroke(.55.dp.toPx()),
+                        )
                         if (selectedStar) {
                             drawCircle(
                                 color = p.gold.copy(alpha = .78f),
-                                radius = star.radius + 5.dp.toPx(),
+                                radius = displayRadius + 5.dp.toPx(),
                                 center = star.center,
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
                             )
                         }
                     }
+                }
+                if (galaxies.isEmpty() && atoms.isNotEmpty() && selected == null) {
+                    IText("游离星 · ${atoms.size}", t.label, Modifier.align(Alignment.BottomStart).padding(16.dp))
                 }
                 if (galaxies.isNotEmpty() && selected == null) {
                     Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState())
@@ -471,10 +558,14 @@ internal fun MemoryStarMap(
                             QuietAction("全部星系", { changeGalaxy(null) })
                             IText(focused.name, t.label, Modifier.align(Alignment.CenterVertically))
                         } else {
+                            IText("星系总览 · ${galaxies.size}", t.label, Modifier.align(Alignment.CenterVertically))
                             galaxies.forEach { galaxy ->
-                                QuietAction(galaxy.name, { changeGalaxy(galaxy.id) },
+                                QuietAction(
+                                    galaxy.name + " · " + groups.members[galaxy.id].orEmpty().size,
+                                    { changeGalaxy(galaxy.id) },
                                     modifier = Modifier.background(p.sheet, RoundedCornerShape(14.dp)),
-                                    color = galaxyColor(galaxy.colorKey, galaxy.id))
+                                    color = galaxyColor(galaxy.colorKey, galaxy.id),
+                                )
                             }
                         }
                     }
@@ -829,3 +920,17 @@ private fun hash01(value: String, salt: Int): Float {
     x = x xor (x ushr 16)
     return (x ushr 1).toFloat() / Int.MAX_VALUE.toFloat()
 }
+
+
+/** The memory universe always enters a galaxy from the overview before selecting a star. */
+internal fun memoryStarMapShouldOpenGalaxy(focusedGalaxyId: String?, hitGalaxyId: String?): Boolean =
+    focusedGalaxyId == null && hitGalaxyId != null
+
+
+/**
+ * Vertical drag is a camera-orbit gesture:
+ * positive screen Y (finger down) raises the viewpoint toward the galaxy's top face;
+ * negative screen Y (finger up) lowers it through edge-on toward the bottom face.
+ */
+internal fun memoryPitchAfterVerticalDrag(currentPitch: Float, dragY: Float): Float =
+    (currentPitch + dragY / 420f).coerceIn(-1.15f, 1.15f)

@@ -26,6 +26,10 @@ import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
+import me.rerere.rikkahub.data.sync.importer.StagedDeepSeekExport
+import me.rerere.rikkahub.data.sync.importer.RikkaHubBackupMigrator
+import me.rerere.rikkahub.data.sync.importer.RikkaHubImportResult
+import me.rerere.rikkahub.data.sync.importer.StagedRikkaHubExport
 import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
 import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.data.sync.importer.StagedChatGptExport
@@ -44,8 +48,11 @@ class BackupVM(
     private val filesManager: FilesManager,
     private val deepSeekMigrator: DeepSeekMigrator,
     private val chatGptExportMigrator: ChatGptExportMigrator,
+    private val rikkaHubBackupMigrator: RikkaHubBackupMigrator,
 ) : ViewModel() {
     private var stagedChatGptExport: StagedChatGptExport? = null
+    private var stagedDeepSeekExport: StagedDeepSeekExport? = null
+    private var stagedRikkaHubExport: StagedRikkaHubExport? = null
     val settings = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -195,6 +202,38 @@ class BackupVM(
 
     suspend fun restoreFromDeepSeek(uri: Uri): DeepSeekImportResult = deepSeekMigrator.import(uri)
 
+    suspend fun scanDeepSeekExport(uri: Uri): StagedDeepSeekExport {
+        stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+        return deepSeekMigrator.stage(uri).also { stagedDeepSeekExport = it }
+    }
+
+    suspend fun importScannedDeepSeekExport(selectedSessionIds: Set<String>): DeepSeekImportResult {
+        val staged = checkNotNull(stagedDeepSeekExport) { "请先选择 DeepSeek 数据导出 ZIP" }
+        stagedDeepSeekExport = null
+        return deepSeekMigrator.import(staged, selectedSessionIds)
+    }
+
+    fun discardScannedDeepSeekExport() {
+        stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+        stagedDeepSeekExport = null
+    }
+
+    suspend fun scanRikkaHubExport(uri: Uri): StagedRikkaHubExport {
+        stagedRikkaHubExport?.let(rikkaHubBackupMigrator::discard)
+        return rikkaHubBackupMigrator.stage(uri).also { stagedRikkaHubExport = it }
+    }
+
+    suspend fun importScannedRikkaHubExport(selectedConversationIds: Set<String>): RikkaHubImportResult {
+        val staged = checkNotNull(stagedRikkaHubExport) { "请先选择 RikkaHub 备份 ZIP" }
+        stagedRikkaHubExport = null
+        return rikkaHubBackupMigrator.import(staged, selectedConversationIds)
+    }
+
+    fun discardScannedRikkaHubExport() {
+        stagedRikkaHubExport?.let(rikkaHubBackupMigrator::discard)
+        stagedRikkaHubExport = null
+    }
+
     suspend fun scanChatGptExport(uri: Uri): StagedChatGptExport {
         stagedChatGptExport?.let(chatGptExportMigrator::discard)
         return chatGptExportMigrator.stage(uri).also { stagedChatGptExport = it }
@@ -212,6 +251,8 @@ class BackupVM(
     }
 
     override fun onCleared() {
+        discardScannedDeepSeekExport()
+        discardScannedRikkaHubExport()
         discardScannedChatGptExport()
         super.onCleared()
     }

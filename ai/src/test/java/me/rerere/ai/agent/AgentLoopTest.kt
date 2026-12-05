@@ -424,6 +424,39 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `vault metadata refs reach only the next live provider step and never durable messages`() = runTest {
+        val ref = "31bb7f3c-310e-4bb7-8ceb-c72d5d23b16b"
+        val args = """{"action":"execute","tool_name":"infoset_vault_search","arguments":{}}"""
+        val directory = tool("infoset_tool_directory") {
+            listOf(UIMessagePart.Text("""{"count":1,"matches":[{"ref":"$ref","kind":"journal"}]}"""))
+        }
+        provider.stream { toolCall("lookup", directory.name, args); finish() }
+        provider.stream { text("ok"); finish() }
+        val events = runToEnd(request(tools = listOf(directory)))
+        assertTrue(provider.requests.last().messages.last().tool("lookup").outputText().contains(ref))
+        assertFalse(events.toString().contains(ref))
+        assertFalse(hooks.prepared.toString().contains(ref))
+        assertFalse(events.finished().message.toString().contains(ref))
+    }
+
+    @Test
+    fun `directory vault rejects malformed args and shields failed outputs`() = runTest {
+        val marker = "synthetic-private-error"
+        var calls = 0
+        val directory = tool("infoset_tool_directory") { calls++; error(marker) }
+        provider.stream {
+            toolCall("invalid", directory.name, """{"action":"execute","tool_name":"infoset_vault_read","arguments":"$marker"}""")
+            toolCall("valid", directory.name, """{"action":"execute","tool_name":"infoset_vault_read","arguments":{}}""")
+            finish()
+        }
+        provider.stream { text("ok"); finish() }
+        val events = runToEnd(request(tools = listOf(directory)))
+        assertEquals(1, calls)
+        assertFalse(events.toString().contains(marker))
+        assertFalse(provider.requests.toString().contains(marker))
+    }
+
+    @Test
     fun `a tool returning nothing still counts as executed and does not run again`() = runTest {
         var runs = 0
         val tools = listOf(tool("silent") {

@@ -22,6 +22,8 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
+import me.rerere.rikkahub.data.repository.MailboxDraftService
+import me.rerere.rikkahub.data.repository.MailboxRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
 import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
@@ -42,6 +44,7 @@ import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
+import me.rerere.rikkahub.data.sync.importer.RikkaHubBackupMigrator
 import me.rerere.workspace.ProotShellRunner
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
@@ -57,6 +60,9 @@ import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
+    single { me.rerere.rikkahub.data.repository.HistoricalImportService(get(), File(get<android.content.Context>().noBackupFilesDir, "historical-imports")) }
+    single { MailboxRepository(get<AppDatabase>().mailboxLetterDao()) }
+    single { MailboxDraftService(get(), get(), get(), get()) }
     single { me.rerere.rikkahub.data.repository.MomentTaskReferences(get(), get(), get()) }
     single { TaskRepository(get<AppDatabase>().taskDao()) }
     single {
@@ -231,5 +237,8 @@ val repositoryModule = module {
     }
     single {
         ChatGptExportMigrator(get(), get(), get(), get())
+    }
+    single {
+        RikkaHubBackupMigrator(get(), get(), get(), get())
     }
 }

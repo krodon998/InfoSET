@@ -4,6 +4,10 @@ import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.shouldShowOpening
+import me.rerere.rikkahub.data.datastore.InfoSetMode
+import me.rerere.rikkahub.data.datastore.defaultOpeningDestination
+import me.rerere.rikkahub.data.datastore.effectiveModes
+import me.rerere.rikkahub.data.datastore.infoSetMode
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -403,6 +407,7 @@ class RouteActivity : ComponentActivity() {
             Screen.Chat(id = primaryChatId)
         }
 
+        val enabledModes = settings.infoOsSettings.effectiveModes()
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
@@ -455,6 +460,15 @@ class RouteActivity : ComponentActivity() {
             axis = SetAxis.CHAT
         }
         fun returnFromAxisRoot(): Boolean {
+            if (axis == SetAxis.HOME &&
+                axisOrigin == null &&
+                backStack.lastOrNull() == Screen.SoftwareHome
+            ) {
+                // Software root back exits the activity. It must never expose the OS lock screen
+                // beneath the software shell as an accidental mode switch.
+                this@RouteActivity.finish()
+                return true
+            }
             val atRoot = if (axis == SetAxis.HOME) axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
                 else backStack.size == 2
             if (atRoot) returnFromAxis()
@@ -572,11 +586,13 @@ class RouteActivity : ComponentActivity() {
                                     mutableStateOf(showOpeningOnLaunch)
                                 }
                                 var openingEntry by rememberSaveable { mutableStateOf(0) }
-                                val directMode = settings.infoOsSettings.opening.directMode ?: OpeningDestination.SOFTWARE
-                                var directWorld by rememberSaveable(openingFrequency, directMode) {
+                                val directMode = settings.infoOsSettings.opening.directMode
+                                    ?.takeIf { it.infoSetMode() in enabledModes }
+                                    ?: enabledModes.defaultOpeningDestination()
+                                var directWorld by rememberSaveable(openingFrequency, directMode, enabledModes) {
                                     mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.WORLD)
                                 }
-                                var requestSoftware by rememberSaveable(openingFrequency) {
+                                var requestSoftware by rememberSaveable(openingFrequency, directMode, enabledModes) {
                                     mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.SOFTWARE)
                                 }
                                 LaunchedEffect(opening, openingFrequency, today) {
@@ -643,14 +659,19 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         }
                                         key(openingEntry) {
-                                            ConverterOpening(config, startInWorld = directWorld, onChoose = { software ->
+                                            ConverterOpening(
+                                                config = config,
+                                                startInWorld = directWorld,
+                                                enabledModes = enabledModes,
+                                                onChoose = { software ->
                                                 if (opening || directWorld) {
                                                     directWorld = false
                                                     holdHorizon = software
                                                     requestSoftware = software
                                                     opening = false
                                                 }
-                                            })
+                                            },
+                                            )
                                         }
                                     }
                                 }
@@ -899,6 +920,12 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.WindowPreview> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId)
+                            }
+                            entry<Screen.HistoryReader> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.HistoryReaderPage(key)
+                            }
                             entry<Screen.ChatSettings> { key ->
                                 ChatSettingsPage(assistantId = key.assistantId)
                             }
@@ -1409,6 +1436,13 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ChatSettings(val assistantId: String) : Screen
+
+    @Serializable
+    data class WindowPreview(val assistantId: String) : Screen
+
+    @Serializable
+    data class HistoryReader(val conversationId: String, val title: String,
+        val nodeId: String? = null, val messageId: String? = null, val partId: String? = null) : Screen
 
     @Serializable
     data class ShareHandler(val text: String, val streamUri: String? = null) : Screen

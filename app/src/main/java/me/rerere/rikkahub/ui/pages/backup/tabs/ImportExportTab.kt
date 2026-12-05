@@ -31,12 +31,17 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.BackupCategory
 import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
+import me.rerere.rikkahub.data.sync.importer.DeepSeekImportScan
+import me.rerere.rikkahub.data.sync.importer.RikkaHubImportResult
+import me.rerere.rikkahub.data.sync.importer.RikkaHubImportScan
 import me.rerere.rikkahub.data.sync.importer.ArchiveImportScan
 import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.backup.components.BackupActionIcon
+import me.rerere.rikkahub.ui.pages.backup.components.DeepSeekWindowSelectionDialog
+import me.rerere.rikkahub.ui.pages.backup.components.RikkaHubWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
 import java.io.File
 import java.io.FileInputStream
@@ -58,6 +63,11 @@ fun ImportExportTab(
     var isRestoring by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
+    var deepSeekImportPreview by remember { mutableStateOf<DeepSeekImportScan?>(null) }
+    var selectedDeepSeekWindowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var rikkaHubImportPreview by remember { mutableStateOf<RikkaHubImportScan?>(null) }
+    var selectedRikkaHubWindowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var rikkaHubImportResult by remember { mutableStateOf<RikkaHubImportResult?>(null) }
     var chatGptImportPreview by remember { mutableStateOf<ArchiveImportScan?>(null) }
     var chatGptImportResult by remember { mutableStateOf<ChatGptImportResult?>(null) }
     var showChatGptDetails by remember { mutableStateOf(false) }
@@ -148,7 +158,17 @@ fun ImportExportTab(
                         }
 
                         "deepseek" -> {
-                            deepSeekImportResult = vm.restoreFromDeepSeek(sourceUri)
+                            val staged = vm.scanDeepSeekExport(sourceUri)
+                            deepSeekImportPreview = staged.scan
+                            selectedDeepSeekWindowIds =
+                                staged.scan.windows.mapTo(linkedSetOf()) { it.sourceConversationId }
+                        }
+
+                        "rikkahub" -> {
+                            val staged = vm.scanRikkaHubExport(sourceUri)
+                            rikkaHubImportPreview = staged.scan
+                            selectedRikkaHubWindowIds =
+                                staged.scan.windows.mapTo(linkedSetOf()) { it.sourceConversationId }
                         }
 
                         "chatgpt" -> {
@@ -174,7 +194,7 @@ fun ImportExportTab(
                         }
                     }
 
-                    if (importType != "deepseek" && importType != "chatgpt") {
+                    if (importType != "deepseek" && importType != "rikkahub" && importType != "chatgpt") {
                         toaster.show(
                             context.getString(R.string.backup_page_restore_success),
                             type = ToastType.Success
@@ -299,6 +319,20 @@ fun ImportExportTab(
             item(
                 onClick = if (!isRestoring) {
                     {
+                        importType = "rikkahub"
+                        openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
+                    }
+                } else null,
+                headlineContent = { Text(stringResource(R.string.backup_page_import_from_rikkahub)) },
+                supportingContent = { Text(stringResource(R.string.backup_page_import_rikkahub_desc)) },
+                leadingContent = {
+                    BackupActionIcon(HugeIcons.FileImport, loading = isRestoring && importType == "rikkahub")
+                },
+            )
+
+            item(
+                onClick = if (!isRestoring) {
+                    {
                         importType = "chatbox"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
                     }
@@ -324,6 +358,93 @@ fun ImportExportTab(
                 },
             )
         }
+    }
+
+    rikkaHubImportPreview?.let { preview ->
+        RikkaHubWindowSelectionDialog(
+            scan = preview,
+            selectedIds = selectedRikkaHubWindowIds,
+            onSelectedIdsChange = { selectedRikkaHubWindowIds = it },
+            onDismiss = {
+                vm.discardScannedRikkaHubExport()
+                rikkaHubImportPreview = null
+                selectedRikkaHubWindowIds = emptySet()
+            },
+            onConfirm = {
+                val selected = selectedRikkaHubWindowIds
+                rikkaHubImportPreview = null
+                selectedRikkaHubWindowIds = emptySet()
+                scope.launch {
+                    isRestoring = true
+                    runCatching { vm.importScannedRikkaHubExport(selected) }
+                        .onSuccess { rikkaHubImportResult = it }
+                        .onFailure { error ->
+                            toaster.show(
+                                context.getString(R.string.backup_page_restore_failed, error.message ?: ""),
+                                type = ToastType.Error,
+                            )
+                        }
+                    isRestoring = false
+                }
+            },
+        )
+    }
+
+    rikkaHubImportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = { rikkaHubImportResult = null },
+            title = { Text(stringResource(R.string.backup_page_import_rikkahub_complete)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.backup_page_import_rikkahub_result_summary,
+                        result.discovered.conversations,
+                        result.discovered.messages,
+                        result.newConversations,
+                        result.newMessages,
+                        result.existingMessages,
+                        result.newAttachments,
+                        result.existingAttachments,
+                        result.missingAttachments,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { rikkaHubImportResult = null }) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+        )
+    }
+
+    deepSeekImportPreview?.let { preview ->
+        DeepSeekWindowSelectionDialog(
+            scan = preview,
+            selectedIds = selectedDeepSeekWindowIds,
+            onSelectedIdsChange = { selectedDeepSeekWindowIds = it },
+            onDismiss = {
+                vm.discardScannedDeepSeekExport()
+                deepSeekImportPreview = null
+                selectedDeepSeekWindowIds = emptySet()
+            },
+            onConfirm = {
+                val selected = selectedDeepSeekWindowIds
+                deepSeekImportPreview = null
+                selectedDeepSeekWindowIds = emptySet()
+                scope.launch {
+                    isRestoring = true
+                    runCatching { vm.importScannedDeepSeekExport(selected) }
+                        .onSuccess { deepSeekImportResult = it }
+                        .onFailure { error ->
+                            toaster.show(
+                                context.getString(R.string.backup_page_restore_failed, error.message ?: ""),
+                                type = ToastType.Error,
+                            )
+                        }
+                    isRestoring = false
+                }
+            },
+        )
     }
 
     deepSeekImportResult?.let { result ->

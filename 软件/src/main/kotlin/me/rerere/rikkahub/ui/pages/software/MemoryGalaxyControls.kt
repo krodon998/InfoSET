@@ -72,7 +72,7 @@ internal fun MemoryGalaxyHeader(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (galaxies.isEmpty()) {
-                        IText("还没有星系。现有原子都是游离星。", Infoset.type.bodySmall)
+                        IText("忆脉整理时会按主题建立星系、归入记忆。也可以在这里手动调整。", Infoset.type.bodySmall)
                     } else {
                         galaxies.forEach { galaxy ->
                             QuietAction(
@@ -207,7 +207,7 @@ internal fun MemoryGalaxyMembershipEditor(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (galaxies.isEmpty()) {
-                        IText("还没有星系。先从星图上方创建一个。", Infoset.type.bodySmall)
+                        IText("等待忆脉整理归类，也可以在「管理星系」中建立星系。", Infoset.type.bodySmall)
                     } else {
                         galaxies.forEach { galaxy ->
                             val selected = galaxy.id in draft

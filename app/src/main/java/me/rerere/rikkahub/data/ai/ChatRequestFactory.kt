@@ -27,6 +27,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
 import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
@@ -65,6 +66,9 @@ import me.rerere.rikkahub.data.model.ProjectContext
 import me.rerere.rikkahub.data.model.ResolvedStyleProfile
 import me.rerere.rikkahub.data.model.StyleProfileResolver
 import me.rerere.rikkahub.data.model.asContextText
+import me.rerere.ai.provider.effectivePricing
+import me.rerere.rikkahub.data.runtime.affordableOutput
+import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.rikkahub.data.model.contextBudgetFor
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -142,7 +146,7 @@ class ChatRequestFactory(
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
-    suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
+    suspend fun createContext(settings: Settings, conversation: Conversation, runtimeTaskId: String? = null): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
         val model = settings.getChatModelOf(conversation)
@@ -168,14 +172,15 @@ class ChatRequestFactory(
                 messages = listOf(UIMessage.user("已归档旁支的参考摘要：\n" + conversationRepository.joinSummary(join).first()).copy(isSynthetic = true)),
             )
         }
-        val archiveRecall = if (assistant.enableMemory && recallQuery != null && recallQuery.toText().isNotBlank()) {
+        val recallPrefs = assistant.recallPolicy.current
+        val archiveRecall = if (recallPrefs.includeArchive && assistant.enableMemory && recallQuery != null && recallQuery.toText().isNotBlank()) {
             archiveRawRecallEngine.recall(
                 query = recallQuery.toText(),
                 assistantId = assistant.id,
                 currentConversationId = conversation.id,
                 currentProjectId = projectContext?.projectId,
                 excludedMessageIds = conversation.currentMessages.hotHistoryMessageIds(),
-            )
+            ).take(recallPrefs.topK ?: Int.MAX_VALUE)
         } else {
             emptyList()
         }
@@ -184,9 +189,9 @@ class ChatRequestFactory(
             atomicMemoryRepository.importMarkdownFiles(memoryId, legacyMemories)
             atoms = atomicMemoryRepository.getAtoms(memoryId)
         }
-        val passiveSurface = recallQuery?.takeIf { atoms.isNotEmpty() && it.toText().isNotBlank() }?.let { cue ->
+        val passiveSurface = recallQuery?.takeIf { recallPrefs.includeAtoms && atoms.isNotEmpty() && it.toText().isNotBlank() }?.let { cue ->
             val atomicBudget = (
-                assistant.contextRecallTokenBudget / 2 -
+                recallPrefs.budget(assistant.contextRecallTokenBudget) / 2 -
                     ContextComposer.estimateTextTokens(buildAtomicMemoryPrompt(""))
                 ).coerceAtLeast(0)
             atomicMemoryRepository.passiveSurface(
@@ -194,7 +199,10 @@ class ChatRequestFactory(
                 query = cue.toText(),
                 tokenBudget = atomicBudget,
                 conversationId = conversation.id.toString(),
-                traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}",
+                traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}" +
+                    if (assistant.recallPolicy.revision == "initial") "" else ":${assistant.recallPolicy.revision}:$atomicBudget",
+                scopeKeys = setOfNotNull("assistant:" + assistant.id, projectContext?.projectId?.let { "project:$it" }),
+                topK = recallPrefs.topK ?: Int.MAX_VALUE, threshold = recallPrefs.threshold, weights = recallPrefs.weights,
             )
         }
         val configuredSharedState = conversation.config?.currentSharedState
@@ -224,6 +232,7 @@ class ChatRequestFactory(
                 assistant = assistant,
                 model = model,
                 conversationId = conversation.id,
+                runtimeTaskId = runtimeTaskId,
                 hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
                 workspaceCwd = conversation.workspaceCwd,
             ),
@@ -285,6 +294,7 @@ class ChatRequestFactory(
                     usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
                     preferredCandidate = ModelCandidateRef(turn.providerSetting.id, turn.model.id),
                     requiredAbilities = turn.toolRequirements(messages),
+                    initialProfile = TaskRequestProfile.suggested(turn.recallQuery),
                     requiredInputModalities = if (messages.any { message ->
                             message.parts.any { it is UIMessagePart.Image }
                         }
@@ -295,10 +305,28 @@ class ChatRequestFactory(
                     .toIntOrNull()
                     ?: routedStepIndex
                 routedAttemptId = prepared.attempt.id
-                activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
+                activeTurn = turn.withModel(prepared.model, prepared.providerSetting,
+                    conversationRepository.projectContext(turn.conversationId, turn.assistant.id))
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
-                val step = buildStep(activeTurn, messages, processingStatus)
+                val profile = runtimeModelExecutor.effectiveRequestProfile(prepared.execution)
+                val assembled = buildStep(activeTurn, messages, processingStatus, profile)
+                val budget = profile?.costBudgetMicros
+                val step = if (budget == null) assembled else {
+                    val facts = runtimeModelExecutor.taskDetail(runtimeTaskId)
+                    check(facts?.attempts.orEmpty().none { it.id != prepared.attempt.id && it.estimatedCostMicros == null }) {
+                        "本任务已有未计价请求，无法核定剩余预算"
+                    }
+                    val remaining = budget - (facts?.estimatedCostMicros ?: 0L)
+                    val params = assembled.params
+                    check(params.customBody.none { it.key.lowercase() in setOf("model", "max_tokens", "max_completion_tokens", "max_output_tokens") }) {
+                        "自定义请求参数覆盖模型或输出上限，无法执行费用预算"
+                    }
+                    val output = affordableOutput(prepared.model.effectivePricing(), remaining,
+                        params.contextBlocks.sumOf { it.estimatedTokens.toLong() },
+                        params.maxTokens ?: prepared.model.maxOutputTokens ?: prepared.model.contextLength)
+                    assembled.copy(params = params.copy(maxTokens = output))
+                }
                 runtimeModelExecutor.annotateAttempt(
                     attemptId = prepared.attempt.id,
                     params = step.params,
@@ -429,7 +457,9 @@ class ChatRequestFactory(
             checkpointRef = runtimeCheckpointRef,
             usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
             preferredCandidate = preferred,
-            requiredAbilities = turn.toolRequirements(compressionMessages),
+            // Compression is a summary-only request and explicitly forbids tool calls.
+            // Do not exclude otherwise valid chat models merely because the live conversation exposes tools.
+            requiredAbilities = emptySet(),
             request = { prepared ->
                 val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
                 val (requestMessages, params) = buildStep(
@@ -457,10 +487,16 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
+        profile: TaskRequestProfile? = null,
     ): StepRequest {
         val assistant = turn.assistant
-        val totalBudget = assistant.contextBudgetFor(turn.model)
-        val modelHistory = messages.map(UIMessage::asModelHistoryVersion).withContinuationHint()
+        val replyLimit = profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
+            ?: assistant.maxTokens ?: turn.model.maxOutputTokens
+        val hardBudget = assistant.copy(maxTokens = replyLimit).contextBudgetFor(turn.model)
+        val totalBudget = minOf(hardBudget, profile?.contextTokens ?: hardBudget)
+        val modelHistory = messages
+            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope() }
+            .withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
         val slotEnvironment = ContextSlotEnvironment(
@@ -473,7 +509,7 @@ class ChatRequestFactory(
             activeToolNames = activeToolNames,
             memoryRecallHappened = turn.archiveRecall.isNotEmpty() || turn.passiveSurface?.injectedContent?.isNotBlank() == true,
         )
-        val effectiveSlots = turn.settings.contextConfiguration.effectiveSlots(slotEnvironment)
+        val effectiveSlots = settingsStore.awaitLoaded().contextConfiguration.effectiveSlots(slotEnvironment)
         val resolvedSlots = turn.settings.contextConfiguration.resolvedSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
@@ -797,7 +833,7 @@ class ChatRequestFactory(
             items = customSlotItems,
         )
 
-        val longTermText = if (assistant.enableMemory) buildLongTermMemorySummary(turn.memories) else ""
+        val longTermText = if (assistant.enableMemory) buildLongTermMemorySummary(turn.memories.filter { assistant.recallPolicy.current.includeSegments || !it.isMemorySegment }, assistant.id.toString(), turn.conversationId.toString(), turn.projectContext?.projectId) else ""
         val longTermSummary = ContextLayer(
             kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
             source = "memory_listing",
@@ -903,14 +939,24 @@ class ChatRequestFactory(
                 }
             }
         }
+        val recallLimit = minOf(assistant.recallPolicy.current.budget(assistant.contextRecallTokenBudget), profile?.recallTokens ?: Int.MAX_VALUE)
         val retrievedEvidence = ContextLayer(
             kind = ContextLayerKind.RETRIEVED_EVIDENCE,
             source = "archive_and_memory_recall",
             selectionReason = "mechanical recall → rank → budget; verbatim archive retained",
             enabled = retrievedItems.isNotEmpty(),
-            tokenBudget = assistant.contextRecallTokenBudget,
-            items = retrievedItems,
-        ).configured("retrieved_memory")
+            tokenBudget = recallLimit,
+            items = retrievedItems.map { item ->
+                val preferred = when (assistant.recallPolicy.current.evidencePreference) {
+                    me.rerere.rikkahub.data.model.EvidencePreference.RAW -> item.contentKind == ContextContentKind.RAW
+                    me.rerere.rikkahub.data.model.EvidencePreference.SUMMARY -> item.contentKind == ContextContentKind.SUMMARY
+                    me.rerere.rikkahub.data.model.EvidencePreference.BALANCED -> false
+                }
+                if (preferred) item.copy(priority = item.priority + 120) else item
+            },
+        ).configured("retrieved_memory").let { layer ->
+            layer.copy(tokenBudget = minOf(layer.tokenBudget ?: recallLimit, recallLimit))
+        }
 
         val usedToolNames = activeToolNames
         val toolItems = turn.toolRegistry.tools.mapIndexed { index, tool ->
@@ -957,7 +1003,9 @@ class ChatRequestFactory(
             enabled = toolItems.isNotEmpty(),
             tokenBudget = (totalBudget / 4).coerceIn(2_000, 16_000),
             items = toolItems,
-        ).configured("tool_contract")
+        ).configured("tool_contract").let { layer ->
+            if (profile?.toolTokens == null) layer else layer.copy(tokenBudget = minOf(profile.toolTokens, layer.tokenBudget ?: Int.MAX_VALUE))
+        }
 
         val timeReminder = if (assistant.enableTimeReminder) {
             applyTimeReminder(modelHistory, assistant.timeReminderIntervalMinutes)
@@ -1041,9 +1089,9 @@ class ChatRequestFactory(
             temperature = assistant.temperature,
             topP = assistant.topP,
             // 旧 Assistant maxTokens 先兼容；新设置从 Provider/Model 高级页覆盖
-            maxTokens = assistant.maxTokens ?: turn.model.maxOutputTokens,
+            maxTokens = replyLimit,
             tools = selectedTools,
-            reasoningLevel = turn.model.coerceReasoningLevel(assistant.reasoningLevel),
+            reasoningLevel = turn.model.coerceReasoningLevel(profile?.reasoning ?: assistant.reasoningLevel),
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
                 addAll(turn.model.customHeaders)
@@ -1144,7 +1192,7 @@ private fun ChatTurnContext.toolRequirements(messages: List<UIMessage>): Set<Mod
     return if (usesTools) setOf(ModelAbility.TOOL) else emptySet()
 }
 
-private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting) = ChatTurnContext(
+private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSetting, projectContext: ProjectContext? = this.projectContext) = ChatTurnContext(
     settings = settings,
     assistant = assistant,
     model = model,
@@ -1212,6 +1260,38 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     val category = when {
         tool.name == "get_screen_time" && SCREEN_TIME_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == QuestionnaireToolNames.PRESENT && QUESTIONNAIRE_CUES.any(normalizedQuery::contains) -> 1f
+        tool.name == "window_remove" && listOf("删除窗口", "删窗口", "删掉窗口", "删除旧窗口", "恢复窗口", "删除这些窗口").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_batch" && listOf("批量修改记忆","批量调整记忆","批量改记忆").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_exchange" && listOf("导出记忆","导入记忆原子","搬记忆原子").any(normalizedQuery::contains) -> 1f
+        tool.name == "discover_history_sources" && listOf("导入", "搬进", "搬过来", "旧信", "未来信", "以前的聊天", "以前写的", "信息来源", "旧动态", "历史文件").any(normalizedQuery::contains) -> 1f
+        tool.name == "github_project_files" && listOf("整理仓库", "重整仓库", "仓库重新整理", "仓库文件", "分支文件", "github 文件", "文件去重", "更新索引").any(normalizedQuery::contains) -> 1f
+        tool.name == "webdav_historical_import" && listOf("webdav", "nas", "网盘", "远程目录").any(normalizedQuery::contains) -> 1f
+        tool.name == "workspace_historical_import" && "工作区" in normalizedQuery &&
+            listOf("导入", "搬", "找", "旧", "历史").any(normalizedQuery::contains) -> 1f
+        tool.name == "mailbox_query" && listOf("收件箱", "已寄", "以前寄", "可拆", "到期的信", "我寄的信").any(normalizedQuery::contains) -> 1f
+        tool.name == "activity_journal" && listOf("活动账本", "活动日志", "自主活动", "心跳间隔", "活动额度").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_graph_edge" && listOf("星系关系", "星图关系", "图谱关系", "连线", "关系权重", "置顶关系", "节点证据").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_galaxy_transfer" && listOf("合并星系", "拆分星系", "星系拆分", "星系合并", "重新分组").any(normalizedQuery::contains) -> 1f
+        tool.name == "project_context" && listOf("项目映射", "项目文件", "项目指令", "项目状态", "项目范围", "项目任务").any(normalizedQuery::contains) -> 1f
+        tool.name == "model_routing" && listOf("模型路由", "备用模型", "主模型", "模型池", "压缩模型", "翻译模型", "后台模型", "fallback").any(normalizedQuery::contains) -> 1f
+        tool.name == "domain_snapshot" && listOf("快照", "备份信箱", "恢复备份", "备份聊天", "备份记忆").any(normalizedQuery::contains) -> 1f
+        tool.name == "infoset_shared_state" && listOf("当前心情", "以往心情", "心情记录", "历史状态", "此刻状态").any(normalizedQuery::contains) -> 1f
+        tool.name == "task_runtime_profile" && listOf("工作模式", "工作配置", "日常模式", "最强的脑子", "别烧太多钱",
+            "上下文", "推理程度", "本次任务", "模型池", "工作预算", "省钱模式", "deep work").any(normalizedQuery::contains) -> 1f
+        tool.name == "window_timeline_visibility" && (
+            listOf("隐藏", "藏起来", "收起来", "恢复", "重新显示", "放回来", "放回", "显示回来").any(normalizedQuery::contains) &&
+                listOf("时间线", "窗口", "聊天", "消息", "记录").any(normalizedQuery::contains)
+            ) -> 1f
+        tool.name == "memory_segment" && listOf("记忆段落", "成段记忆", "段落来源", "memory segment").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_split" && listOf("拆分原子", "拆分记忆", "撤销拆分", "split atom").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_merge" && listOf("合并原子", "合并记忆", "撤销合并", "merge atom").any(normalizedQuery::contains) -> 1f
+        tool.name == "memory_atom_revision" && listOf("记忆历史版本", "撤销记忆编辑", "atom revision").any(normalizedQuery::contains) -> 1f
+        tool.name == "archive_source_purge" && listOf("清除整个来源", "按来源永久删除", "撤销来源清除", "purge archive source").any(normalizedQuery::contains) -> 1f
+        tool.name == "archive_purge" && listOf("永久删除", "永久清除", "撤销清除", "purge archive").any(normalizedQuery::contains) -> 1f
+        tool.name == "archive_source_visibility" && listOf("按来源隐藏", "隐藏来源", "恢复来源", "hide archive source", "restore archive source").any(normalizedQuery::contains) -> 1f
+        tool.name == "archive_relocate" && listOf("跨窗口", "迁移窗口", "移动原文", "move archive").any(normalizedQuery::contains) -> 1f
+        tool.name == "archive_rebuild_search" && listOf("重建搜索索引", "重建全文索引", "rebuild search index").any(normalizedQuery::contains) -> 1f
+        tool.name in ARCHIVE_IMPORT_TOOLS && ARCHIVE_IMPORT_CUES.any(normalizedQuery::contains) -> 1f
         tool.name == ContextWorkbenchToolNames.MANAGE && CONTEXT_TOOL_CUES.any(normalizedQuery::contains) -> 1f
         tool.name.startsWith("workspace_") && (projectActive || PROJECT_TOOL_CUES.any(normalizedQuery::contains)) -> 0.8f
         (tool.name.contains("search") || tool.name.contains("web")) && SEARCH_TOOL_CUES.any(normalizedQuery::contains) -> 0.8f
@@ -1222,6 +1302,8 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
     return maxOf(lexical, category).coerceIn(0f, 1f)
 }
 
+private val ARCHIVE_IMPORT_TOOLS = setOf("archive_bulk_patch", "archive_batch_rollback", "archive_batch_visibility", "archive_import_receipt", "archive_bulk_insert", "memory_import_github_archive")
+private val ARCHIVE_IMPORT_CUES = listOf("导入", "批次结果", "导入回执", "隐藏批次", "恢复批次", "修正原文", "修改历史消息", "调整顺序", "拆分批次", "合并批次", "撤销导入", "回滚批次", "rollback", "import receipt", "搬进", "插到", "插入", "旧窗口", "旧聊天", "历史聊天", "import archive")
 private val SCREEN_TIME_CUES = listOf("屏幕时间", "屏幕使用", "应用使用时长", "亮屏时间", "螢幕時間", "螢幕使用", "screen time")
 private val QUESTIONNAIRE_CUES = listOf("问卷", "問卷", "选择卡", "選擇卡", "选项卡片", "单选题", "多选题", "questionnaire", "poll")
 private val PROJECT_TOOL_CUES = listOf("file", "code", "repo", "project", "文件", "代码", "项目", "仓库")

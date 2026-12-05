@@ -1,8 +1,5 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.paging.compose.LazyPagingItems
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -87,6 +85,7 @@ private const val ScrollBottomKey = "ScrollBottomKey"
 
 @Composable
 fun ChatList(
+    archive: LazyPagingItems<MessageNode>? = null,
     innerPadding: PaddingValues,
     conversation: Conversation,
     assistant: Assistant,
@@ -108,6 +107,7 @@ fun ChatList(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
+    onHideSelected: (List<UIMessage>) -> Unit = {},
     onDeleteSelected: (List<UIMessage>) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
@@ -124,6 +124,7 @@ fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
     ChatListNormal(
+        archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
         conversation = conversation,
@@ -143,6 +144,7 @@ fun ChatList(
         onCorrectText = onCorrectText,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
+        onHideSelected = onHideSelected,
         onDeleteSelected = onDeleteSelected,
         onRestoreHidden = onRestoreHidden,
         onReply = onReply,
@@ -183,6 +185,7 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
 
 @Composable
 private fun ChatListNormal(
+    archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
     conversation: Conversation,
@@ -202,6 +205,7 @@ private fun ChatListNormal(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)?,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onHideSelected: (List<UIMessage>) -> Unit,
     onDeleteSelected: (List<UIMessage>) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
@@ -222,7 +226,6 @@ private fun ChatListNormal(
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
     var isRecentScroll by remember { mutableStateOf(false) }
-    val conversationUpdated by rememberUpdatedState(conversation)
     val density = LocalDensity.current
     val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
 
@@ -286,7 +289,7 @@ private fun ChatListNormal(
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
                     if (!state.isScrollInProgress && loadingState) {
                         if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
+                            state.requestScrollToItem(state.layoutInfo.totalItemsCount - 1)
                             // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
                         }
                     }
@@ -306,8 +309,6 @@ private fun ChatListNormal(
             }
         }
 
-        val river = LocalSoftwareSurface.current
-        val riverColor = MaterialTheme.colorScheme.outlineVariant
         val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
@@ -321,13 +322,55 @@ private fun ChatListNormal(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("chat.timeline")
-                    .then(if (river) Modifier.drawBehind {
-                        val x = 8.dp.toPx()
-                        drawLine(riverColor, Offset(x, 0f), Offset(x, size.height), .75.dp.toPx())
-                    } else Modifier)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
+            if (archive != null) {
+                val count = archive.itemCount
+                items(count, key = { index -> "archive-" + archive.peek(count - index - 1)?.id }) { index ->
+                    val archiveIndex = count - index - 1
+                    archive[archiveIndex]?.let { node ->
+                        val current = node.currentMessage
+                        val previousTime = if (index == 0) null
+                            else archive.peek(archiveIndex + 1)?.currentMessage?.createdAt
+                        if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                            Text(
+                                text = formatChatTimelineTime(current),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                            )
+                        }
+                        ChatBranchFrame(
+                            node.id,
+                            current.role,
+                            settings.displaySetting.bubbleOpacity,
+                            showControl = false,
+                        ) {
+                            ChatMessage(
+                                node = node,
+                                model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                assistant = assistant,
+                                loading = false,
+                                lastMessage = false,
+                                readOnly = true,
+                                onFork = {},
+                                onRegenerate = {},
+                                onEdit = {},
+                                onShare = {},
+                                onDelete = {},
+                                onReply = { _, _ -> },
+                                onOpenReplyReference = {},
+                                onUpdate = {},
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+            }
             itemsIndexed(
                 items = conversation.messageNodes,
                 key = { _, item -> item.id },
@@ -347,6 +390,11 @@ private fun ChatListNormal(
                         .asReversed()
                         .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
                         ?.currentMessage?.createdAt
+                        ?: if (index == 0 && archive != null && archive.itemCount > 0) {
+                            archive.peek(0)?.currentMessage?.createdAt
+                        } else {
+                            null
+                        }
                     if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                         Text(
                             text = formatChatTimelineTime(current),
@@ -553,7 +601,9 @@ private fun ChatListNormal(
             // 完成选择
             ChatSelectionToolbar(
                 state = selectionState,
-                allIds = conversation.messageNodes.map { it.id },
+                allIds = conversation.messageNodes.filter { node ->
+                    !node.currentMessage.isHiddenFromTimeline && !node.currentMessage.isPermanentlyDeleted
+                }.map { it.id },
                 onConfirm = {
                     selectionState.selecting = false
                     if (conversation.messageNodes.any { it.id in selectedItems }) {
@@ -575,6 +625,10 @@ private fun ChatListNormal(
                 conversation = conversation,
                 selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
                     .map { it.currentMessage },
+                onHide = { messages ->
+                    onHideSelected(messages)
+                    selectedItems.clear()
+                },
                 onDelete = { messages ->
                     onDeleteSelected(messages)
                     selectedItems.clear()

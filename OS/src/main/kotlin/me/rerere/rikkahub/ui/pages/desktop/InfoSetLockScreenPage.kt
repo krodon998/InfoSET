@@ -76,7 +76,9 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Camera01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.InfoOsSettings
+import me.rerere.rikkahub.data.datastore.InfoSetMode
 import me.rerere.rikkahub.data.datastore.RequirePasscode
+import me.rerere.rikkahub.data.datastore.effectiveModes
 import me.rerere.rikkahub.ui.pages.setting.hashPasscode
 import me.rerere.rikkahub.utils.getActivity
 import coil3.compose.AsyncImage
@@ -407,12 +409,14 @@ fun InfoSetLockScreenPage(
                     )
                 }
 
-                TextButton(
-                    onClick = { requestUnlock(software = true) },
-                    enabled = pendingSoftware != true,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("打开 Infoset 软件", color = LockInk)
+                if (InfoSetMode.SOFTWARE in infoOsSettings.effectiveModes()) {
+                    TextButton(
+                        onClick = { requestUnlock(software = true) },
+                        enabled = pendingSoftware != true,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("打开 Infoset 软件", color = LockInk)
+                    }
                 }
 
                 LockShortcutButton(

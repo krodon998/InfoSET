@@ -8,6 +8,9 @@ const reduce =
   params.get("reduce") === "1" ||
   matchMedia("(prefers-reduced-motion:reduce)").matches;
 const nativeHost = params.get("native") === "1";
+const allowPoint = params.get("allowPoint") !== "0";
+const allowLine = params.get("allowLine") !== "0";
+const allowFace = params.get("allowFace") !== "0";
 const darkHome = params.get("palette") === "night";
 // Mirrors 软件/.../visual/Tokens.kt (DayPalette / NightPalette). The final landing frame must be
 // pixel-compatible with the native 此间 hero so the WebView can be removed without a jump.
@@ -1413,8 +1416,13 @@ function software(t) {
 function notifyHost(destination) {
   if (nativeHost) location.assign("/enter/" + destination);
 }
+function routeEnabled(which) {
+  return (which === "point" && allowPoint) ||
+    (which === "line" && allowLine) ||
+    (which === "face" && allowFace);
+}
 function begin(which, id) {
-  if (phase !== "inspect") return;
+  if (phase !== "inspect" || !routeEnabled(which)) return;
   chosen = id ?? 4;
   if (which === "line") chosenEdge = id ?? 4;
   if (which === "face") chosenFace = id ?? drawn[0]?.i ?? 0;
@@ -1594,14 +1602,14 @@ function hintPass() {
   const pts = V.map(project);
   // 1 · point: warm pulse at the tip
   const tipA = Math.sin(pi * clamp(h / 1.1)) * fade;
-  if (tipA > 0.01) {
+  if (allowPoint && tipA > 0.01) {
     const [x, y] = pts[4];
     softHalo(x, y, 10 + 16 * tipA, "255,241,210", 0.55 * tipA);
     softHalo(x, y, 3 + 3 * tipA, "255,255,255", 0.9 * tipA);
   }
   // 2 · line: a bead of light runs along the most visible edge from the tip
   const u = clamp((h - 1.25) / 1.25);
-  if (u > 0 && u < 1) {
+  if (allowLine && u > 0 && u < 1) {
     const visible = new Set(drawn.flatMap((f) => F[f.i]));
     const edge =
       [4, 5, 6, 7].map((i) => E[i]).find(([a, b]) => visible.has(a) && visible.has(b)) || E[4];
@@ -1616,7 +1624,7 @@ function hintPass() {
   }
   // 3 · face: a sheen sweeps across one visible face
   const v = clamp((h - 2.75) / 1.3);
-  if (v > 0 && v < 1 && drawn.length) {
+  if (allowFace && v > 0 && v < 1 && drawn.length) {
     const face = drawn.reduce((m, f) => (polyArea(f.p) > polyArea(m.p) ? f : m), drawn[0]);
     pen.save();
     polygon(face.p);
@@ -1716,7 +1724,7 @@ function contactMove(e) {
   if (!drag.type && len > 5) {
     lastTap = null;
     drag.type =
-      edge && Math.abs(dx * edge.ax + dy * edge.ay) > len * 0.83
+      allowLine && edge && Math.abs(dx * edge.ax + dy * edge.ay) > len * 0.83
         ? "edge"
         : "orbit";
   }
@@ -1757,8 +1765,8 @@ function contactUp(e) {
     const { vertex, face } = drag.geo,
       ms = e.timeStamp,
       p = [e.clientX, e.clientY];
-    if (vertex !== null) begin("point", vertex);
-    else if (face !== undefined) {
+    if (vertex !== null && allowPoint) begin("point", vertex);
+    else if (face !== undefined && allowFace) {
       if (
         lastTap &&
         ms - lastTap.ms < 420 &&
@@ -1885,7 +1893,10 @@ async function loadGift() {
     if (id !== loadId) return;
     console.error("Converter scene unavailable", error);
     announce.textContent = "三维场景载入失败";
-    if (nativeHost) notifyHost("point");
+    if (nativeHost) {
+      if (allowLine) notifyHost("line");
+      else if (allowPoint) notifyHost("point");
+    }
   }
 }
 

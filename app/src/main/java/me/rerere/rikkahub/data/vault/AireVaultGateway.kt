@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -30,6 +31,8 @@ internal object AireVaultGateway {
     private const val CONSENT = "https://aire-private-vault-personal-20261028.icika.chatgpt.site/oauth/authorize"
     private const val READ = "$BASE/read"
     private const val ARCHIVE = "$BASE/archive"
+    private const val DELETE = "$BASE/delete"
+    private const val LIST = "$BASE/list"
     private const val CALLBACK = "http://127.0.0.1:52135/infoset/vault"
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(25, TimeUnit.SECONDS).build()
@@ -54,6 +57,53 @@ internal object AireVaultGateway {
     val grants: kotlinx.coroutines.flow.StateFlow<VaultReadingGrant?> get() = current
 
     fun forget() { current.value = null }
+
+    data class MetadataEntry(
+        val ref: PrivateVaultRef,
+        val sourceTag: String,
+        val title: String?,
+        val category: String?,
+    )
+
+    class ListGrant internal constructor(
+        val expiresAt: Long,
+        private val bearer: String,
+    ) {
+        suspend fun list(limit: Int = 100): List<MetadataEntry> {
+            check(System.currentTimeMillis() < expiresAt)
+            val body = buildJsonObject { put("limit", limit.coerceIn(1, 100)) }
+            val request = Request.Builder().url(LIST).header("Authorization", "Bearer $bearer")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val result = requestJson(request)
+            check(System.currentTimeMillis() < expiresAt)
+            return result.getValue("entries").jsonArray.map { row ->
+                val obj = row.jsonObject
+                MetadataEntry(
+                    ref = PrivateVaultRef(UUID.fromString(obj.getValue("id").jsonPrimitive.content)),
+                    sourceTag = obj.getValue("source_tag").jsonPrimitive.content,
+                    title = obj["title"]?.jsonPrimitive?.contentOrNull,
+                    category = obj["category"]?.jsonPrimitive?.contentOrNull,
+                )
+            }
+        }
+    }
+
+    class DeleteGrant internal constructor(
+        val ref: PrivateVaultRef,
+        val expiresAt: Long,
+        private val bearer: String,
+    ) {
+        suspend fun delete(allowed: suspend () -> Boolean): Boolean {
+            check(allowed() && System.currentTimeMillis() < expiresAt)
+            val body = buildJsonObject { put("id", ref.id.toString()) }
+            val request = Request.Builder().url(DELETE).header("Authorization", "Bearer $bearer")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val result = requestJson(request)
+            check(allowed() && System.currentTimeMillis() < expiresAt)
+            return result["ok"]?.jsonPrimitive?.content == "true" &&
+                result["id"]?.jsonPrimitive?.content == ref.id.toString()
+        }
+    }
 
     class AppendGrant internal constructor(val expiresAt: Long, private val bearer: String) {
         suspend fun append(kind: VaultRecordKind, text: String, allowed: suspend () -> Boolean): PrivateVaultRef {
@@ -86,6 +136,18 @@ internal object AireVaultGateway {
         return AppendGrant(expiry(token), token.string("access_token"))
     }
 
+    suspend fun authorizeList(context: Context): ListGrant {
+        val token = authorizeScope(context, "list", LIST)
+        return ListGrant(expiry(token), token.string("access_token"))
+    }
+
+    suspend fun authorizeDelete(context: Context, ref: PrivateVaultRef): DeleteGrant {
+        val token = authorizeScope(context, "delete", DELETE, ref)
+        val granted = PrivateVaultRef(UUID.fromString(token.string("entry_id")))
+        check(granted == ref) { "Delete grant selected a different record" }
+        return DeleteGrant(granted, expiry(token), token.string("access_token"))
+    }
+
     suspend fun authorizeMetadata(context: Context): VaultMetadataGrant {
         val url = "$BASE/metadata"
         val token = authorizeScope(context, "organize", url)
@@ -111,6 +173,10 @@ internal object AireVaultGateway {
                     patch.forEach { (key, value) -> put(key, value) }
                 }
                 check(invoke("revise", params)["ok"]?.jsonPrimitive?.content == "true")
+            }
+            override suspend fun rollback(version: String) {
+                val params = buildJsonObject { put("version", version) }
+                check(invoke("rollback", params)["ok"]?.jsonPrimitive?.content == "true")
             }
         }
     }

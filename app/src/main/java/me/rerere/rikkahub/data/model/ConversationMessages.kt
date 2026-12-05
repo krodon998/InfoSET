@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.model
 
+import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
@@ -68,6 +70,54 @@ internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
     return if (found) copy(messageNodes = nodes) else null
 }
 
+internal sealed interface ArchiveVisibilityScope {
+    data object Batch : ArchiveVisibilityScope
+    data object Window : ArchiveVisibilityScope
+    data class Group(val name: String) : ArchiveVisibilityScope
+    data class AssistantSource(val name: String) : ArchiveVisibilityScope
+    data class Source(val name: String) : ArchiveVisibilityScope
+    data class Message(val id: Uuid) : ArchiveVisibilityScope
+}
+
+/** Restore only messages hidden by the requested scope. */
+internal fun Conversation.setArchiveBatchHidden(
+    batchId: String, hidden: Boolean, scope: ArchiveVisibilityScope = ArchiveVisibilityScope.Batch,
+): Conversation {
+    require(batchId.isNotBlank())
+    val marker = when (scope) {
+        ArchiveVisibilityScope.Batch -> batchId
+        ArchiveVisibilityScope.Window -> "window:$id"
+        is ArchiveVisibilityScope.Group -> "group:${scope.name}"
+        is ArchiveVisibilityScope.AssistantSource -> "assistant-source:$assistantId:${scope.name}"
+        is ArchiveVisibilityScope.Source -> "source:$id:${scope.name}"
+        is ArchiveVisibilityScope.Message -> "message:${scope.id}"
+    }
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            val origin = message.archiveOrigin
+            val selected = when (scope) {
+                ArchiveVisibilityScope.Batch -> (origin?.metadata?.get("batch") as? JsonPrimitive)?.content == batchId
+                ArchiveVisibilityScope.Window -> origin != null
+                is ArchiveVisibilityScope.Group -> (origin?.metadata?.get("maintenanceGroup") as? JsonPrimitive)?.content == scope.name
+                is ArchiveVisibilityScope.AssistantSource -> origin?.source == scope.name
+                is ArchiveVisibilityScope.Source -> origin?.source == scope.name
+                is ArchiveVisibilityScope.Message -> message.id == scope.id
+            }
+            val lifecycle = message.annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()
+            when {
+                origin == null -> message
+                hidden && lifecycle == null && selected ->
+                    message.withLifecycleState(MessageLifecycleState.HIDDEN, marker)
+                !hidden && lifecycle?.state == MessageLifecycleState.HIDDEN &&
+                    lifecycle.hiddenByArchiveBatch == marker -> message.withLifecycleState(null)
+                else -> message
+            }
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (nodes == messageNodes) this else copy(messageNodes = nodes)
+}
+
 /** Restore a previously hidden message to the ordinary timeline. */
 internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
     var found = false
@@ -86,48 +136,39 @@ internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
  * Permanently clear one message's user content while preserving its stable messageId and branch position.
  * Reply snapshots in the same Conversation are invalidated immediately so cached excerpts cannot reveal deleted text.
  */
-internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
-    val targetNodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
-    if (targetNodeIndex == -1) return null
+internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? = deleteMessages(listOf(messageId))
 
-    val nodes = messageNodes.mapIndexed { nodeIndex, node ->
-        node.copy(
-            messages = node.messages.map { message ->
-                when {
-                    message.id == messageId -> message.asPermanentDeleteTombstone()
-                    nodeIndex > targetNodeIndex && message.isContextCheckpoint ->
-                        message.asPermanentDeleteTombstone()
-                    else -> message.invalidateReplySnapshot(messageId)
-                }
-            },
-            reactions = node.reactions.filterNot { it.messageId == messageId },
-        )
-    }
-    return copy(
-        messageNodes = nodes,
-        chatSuggestions = emptyList(),
-    )
-}
-
-/** Apply the single-message tombstone lifecycle to a selected set in one conversation mutation. */
 internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversation? {
-    var updated = this
-    var changed = false
-    messageIds.distinct().forEach { messageId ->
-        updated.deleteMessage(messageId)?.let { next ->
-            updated = next
-            changed = true
+    val requested = messageIds.toHashSet()
+    if (requested.isEmpty()) return null
+    val targets = mutableSetOf<Uuid>()
+    var first = Int.MAX_VALUE
+    messageNodes.forEachIndexed { index, node ->
+        node.messages.forEach { message ->
+            if (message.id in requested) {
+                targets.add(message.id)
+                first = minOf(first, index)
+            }
         }
     }
-    return updated.takeIf { changed }
+    if (targets.isEmpty()) return null
+    val nodes = messageNodes.mapIndexed { index, node ->
+        node.copy(messages = node.messages.map { message ->
+            if (message.id in targets || (index > first && message.isContextCheckpoint))
+                message.asPermanentDeleteTombstone()
+            else message.invalidateReplySnapshots(targets)
+        }, reactions = node.reactions.filterNot { it.messageId in targets })
+    }
+    return copy(messageNodes = nodes, chatSuggestions = emptyList())
 }
 
 /** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
 internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
+    val targets = setOf(targetMessageId)
     var changed = false
     val nodes = messageNodes.map { node ->
         val messages = node.messages.map { message ->
-            val updated = message.invalidateReplySnapshot(targetMessageId)
+            val updated = message.invalidateReplySnapshots(targets)
             if (updated !== message) changed = true
             updated
         }
@@ -136,10 +177,10 @@ internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conve
     return if (changed) copy(messageNodes = nodes) else this
 }
 
-private fun UIMessage.invalidateReplySnapshot(targetMessageId: Uuid): UIMessage {
+private fun UIMessage.invalidateReplySnapshots(targets: Set<Uuid>): UIMessage {
     var changed = false
     val next = annotations.map { annotation ->
-        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId == targetMessageId) {
+        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId in targets) {
             if (annotation.previewSnapshot == DELETED_REPLY_PREVIEW) {
                 annotation
             } else {

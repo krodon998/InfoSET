@@ -58,8 +58,10 @@ fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHom
                 )
             },
             execute = { args ->
+                daddyHome.requireCapability(DaddyCapability.TOOL_EXECUTE)
                 val obj = args.jsonObject
-                when (obj.string("action")) {
+                val action = obj.string("action")
+                val output = when (action) {
                     "list" -> toolResult(buildJsonObject {
                         put("status", "ok")
                         put("objects", buildJsonArray {
@@ -121,6 +123,15 @@ fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHom
                     }
                     else -> error("Unsupported Habitat room action")
                 }
+                if (action != "list") {
+                    daddyHome.recordAudit(
+                        action = "HABITAT_ROOM_" + action.uppercase(),
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        result = "SUCCEEDED",
+                        executionSource = "CHAT_TOOL",
+                    )
+                }
+                output
             },
         )
     )

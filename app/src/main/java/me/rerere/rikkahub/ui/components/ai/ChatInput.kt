@@ -298,9 +298,10 @@ fun ChatInput(
                             ActionIconButton(onClick = onMoreClick) {
                                 Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
                             }
-                        }
-                        ActionIconButton(onClick = onStickersClick) {
-                            Icon(HugeIcons.Smile, contentDescription = "表情包")
+                        } else {
+                            ActionIconButton(onClick = onStickersClick) {
+                                Icon(HugeIcons.Smile, contentDescription = "表情包")
+                            }
                         }
                         SendButton(
                             loading = loading,
@@ -953,10 +954,10 @@ private fun TextInputRow(
             FullScreenEditor(
                 textState = state.textContent,
                 placeholder = stringResource(R.string.chat_input_placeholder),
-                onStickersClick = {
+                onStickersClick = if (LocalSoftwareSurface.current) null else ({
                     isFullScreen = false
                     onStickersClick()
-                },
+                }),
                 onMoreClick = {
                     isFullScreen = false
                     onMoreClick()

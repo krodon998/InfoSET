@@ -203,7 +203,7 @@ class AssistantDetailVM(
                     assistants = settings.assistants.map {
                         if (it.id == assistant.id) {
                             replaced = it
-                            assistant
+                            assistant.copy(recallPolicy = it.recallPolicy)
                         } else {
                             it
                         }

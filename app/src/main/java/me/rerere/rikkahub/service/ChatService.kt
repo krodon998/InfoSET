@@ -77,6 +77,8 @@ import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.editMessage
 import me.rerere.rikkahub.data.model.editMessageAsBranch
+import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.model.hideMessage
 import me.rerere.rikkahub.data.model.restoreHiddenMessage
 import me.rerere.rikkahub.data.model.fillModelSnapshots
@@ -976,7 +978,7 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            val turn = requestFactory.createContext(settings, conversation, runtimeTaskId)
             session.activeRequestModel.value = ActiveChatRequestModel(
                 modelId = turn.model.id.toString(),
                 modelDisplayName = turn.model.displayName,
@@ -1107,6 +1109,9 @@ class ChatService(
             }
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
+            if (e is UserStoppedGeneration) withContext(NonCancellable) {
+                activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it, cancelled = true) }
+            }
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
         } catch (e: ToolUnavailableException) {
@@ -1140,6 +1145,7 @@ class ChatService(
             }
             return TurnResult.Waiting(waiting)
         } catch (e: InvalidMcpServerNamesException) {
+            activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             session.inbox.pause()
             addError(
                 error = IllegalStateException(
@@ -1149,6 +1155,7 @@ class ChatService(
             )
             return TurnResult.Failed
         } catch (e: Exception) {
+            activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
@@ -1158,6 +1165,7 @@ class ChatService(
             Logging.log(TAG, e.stackTraceToString())
             return TurnResult.Failed
         } catch (e: OutOfMemoryError) {
+            activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             // 组装请求体时一次性分配上百 MB（多张大图的 base64）会 OOM。它不是 Exception，
             // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
             // 抛出后那块大分配已随栈展开释放，可以继续运行
@@ -1343,9 +1351,24 @@ class ChatService(
                 clearSuggestions = false,
             ) { result ->
                 result.onFailure { e ->
-                    Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
-                    // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
-                    addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+                    if (e is RuntimeExecutionWaitingException &&
+                        e.execution.operation == ModelOperation.COMPRESSION
+                    ) {
+                        Log.w(
+                            TAG,
+                            "Auto compression skipped (${e.execution.status}/${e.execution.waitingReason})",
+                        )
+                        appScope.launch {
+                            runtimeModelExecutor.abandonTask(
+                                e.execution.taskId,
+                                "auto_compression_skipped:${e.execution.waitingReason}",
+                            )
+                        }
+                    } else {
+                        Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
+                        // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
+                        addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+                    }
                 }
             }
         }
@@ -1425,8 +1448,21 @@ class ChatService(
             true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.w(TAG, "Mid-turn compression failed (${e.javaClass.simpleName})")
-            addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+            if (e is RuntimeExecutionWaitingException &&
+                e.execution.operation == ModelOperation.COMPRESSION
+            ) {
+                Log.w(
+                    TAG,
+                    "Mid-turn compression skipped (${e.execution.status}/${e.execution.waitingReason})",
+                )
+                runtimeModelExecutor.abandonTask(
+                    e.execution.taskId,
+                    "mid_turn_compression_skipped:${e.execution.waitingReason}",
+                )
+            } else {
+                Log.w(TAG, "Mid-turn compression failed (${e.javaClass.simpleName})")
+                addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+            }
             false
         } finally {
             session.processingStatus.value = null
@@ -1498,6 +1534,23 @@ class ChatService(
                 session.flush()
             },
         )
+    }
+
+    internal suspend fun replaceProjectContext(
+        conversationId: Uuid,
+        actor: Uuid,
+        expected: me.rerere.rikkahub.data.model.ProjectContext?,
+        replacement: me.rerere.rikkahub.data.model.ProjectContext?,
+    ) = withLoadedSession(conversationId, createIfMissing = false) { session ->
+        val settings = settingsStore.awaitLoaded()
+        check(session.updateMetadata(
+            transform = { current ->
+                check(current.assistantId == actor && current.config?.projectContext == expected) { "项目已变动，请重新读取" }
+                val bound = if (current.config == null) current.bindConfig(settings) else current
+                bound.copy(config = requireNotNull(bound.config).copy(projectContext = replacement))
+            },
+            persist = conversationRepo::updateConversationConfig,
+        ))
     }
 
     // ---- 聊天页配置 ----
@@ -1720,13 +1773,55 @@ class ChatService(
      * 删除会话：停掉生成后在会话的写锁内删库，内存换成一个还没落过库的新会话。
      * 还停在这个会话上的页面看到的是空会话，之后再发消息会新建记录，不会写回已删除的那条。
      */
-    suspend fun deleteConversation(conversationId: Uuid) {
+    private val removedWindowStore by lazy {
+        me.rerere.rikkahub.data.archive.WindowRemovalStore(java.io.File(context.noBackupFilesDir, "removed-windows"))
+    }
+
+    internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
+        require(ids.isNotEmpty() && ids.distinct().size == ids.size)
+        conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource)
+        val previous = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
+        require(ids.containsAll(previous))
+        val remaining = ids.filterNot { it in previous }
+        require(remaining.all { conversationRepo.belongsToAssistant(it, owner) }) { "窗口或所属助手已变化" }
+        for (id in remaining) deleteConversationInternal(id, owner, batch, executionSource)
+        return remaining.size
+    }
+
+    internal suspend fun restoreSelectedWindows(owner: Uuid, batch: java.util.UUID): Int {
+        val ids = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
+        return sessionManager.withClosedArchiveWindows(ids) {
+            conversationRepo.restoreSelectedWindows(owner, batch, removedWindowStore)
+        }
+    }
+
+    internal suspend fun finalizeSelectedWindows(owner: Uuid, batch: java.util.UUID): Pair<Int, Int> =
+        conversationRepo.finalizeRemovedWindows(owner, batch, removedWindowStore)
+
+    suspend fun deleteConversation(conversationId: Uuid) =
+        deleteConversationInternal(conversationId, null, null, "UI")
+
+    private suspend fun deleteConversationInternal(conversationId: Uuid, owner: Uuid?, batch: java.util.UUID?, source: String) {
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
         session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
-            conversationRepo.getConversationById(conversationId)?.let { conversationRepo.deleteConversation(it) }
+            conversationRepo.getConversationById(conversationId)?.let { window ->
+                if (batch != null) {
+                    check(window.assistantId == owner)
+                    conversationRepo.removeSelectedWindow(window.assistantId, conversationId, batch, removedWindowStore, source)
+                } else conversationRepo.deleteConversation(window)
+                val owner = window.assistantId.toString()
+                settingsStore.update { settings ->
+                    val hidden = settings.timelineHiddenWindows[owner].orEmpty()
+                    if (batch != null || conversationId.toString() !in hidden) settings else {
+                        val remaining = hidden - conversationId.toString()
+                        settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) settings.timelineHiddenWindows - owner
+                            else settings.timelineHiddenWindows + (owner to remaining))
+                    }
+                }
+            }
             // 数据库那份不知道只在内存里出现过的附件
-            previous?.let { filesManager.deleteChatFiles(it.files) }
+            if (batch == null) previous?.let { filesManager.deleteChatFiles(it.files) }
         }
         sessionManager.removeIfIdle(session)
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除
@@ -1947,21 +2042,126 @@ class ChatService(
         }
     }
 
+    private val archiveSnapshots by lazy {
+        me.rerere.rikkahub.data.archive.ArchiveSnapshotStore(java.io.File(context.noBackupFilesDir, "archive-rollback"))
+    }
+
+    internal suspend fun relocateArchiveNodes(
+        owner: Uuid, batch: String, destination: String, selected: Set<String>?, undo: String?,
+    ): String {
+        val windows = listOf(batch, destination).map {
+            val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, it))
+            require(receipt.action == "archive_bulk_insert")
+            Uuid.parse(requireNotNull(receipt.targetRef))
+        }.toSet()
+        require(windows.size == 2)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.relocateArchiveNodes(owner, batch, destination, selected, undo, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun purgeArchiveSource(owner: Uuid, source: String?, undo: String?): String {
+        val windows = conversationRepo.sourcePurgeWindows(owner, source, undo)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.purgeArchiveSource(owner, source, undo, windows, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun finalizeArchiveSourcePurge(owner: Uuid, operationId: String): Int {
+        val windows = conversationRepo.sourcePurgeWindows(owner, null, operationId)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.finalizeArchiveSourcePurge(owner, operationId, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun finalizeArchivePurge(owner: Uuid, operationId: String): Int {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, operationId))
+        require(receipt.action == "archive_purge")
+        val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withClosedArchiveWindows(setOf(windowId)) {
+            conversationRepo.finalizeArchivePurge(owner, operationId, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun purgeArchive(owner: Uuid, reference: String, scope: String, messageId: Uuid?): String {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, reference))
+        val id = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withClosedArchiveWindows(setOf(id)) {
+            conversationRepo.purgeArchive(owner, id, reference, scope, messageId, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun changeArchivePatch(
+        owner: Uuid, reference: String, changes: List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>?,
+    ): String {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, reference))
+        val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withSession(windowId) { session ->
+            session.changeUnloadedArchive {
+                conversationRepo.changeArchivePatch(owner, windowId, reference, changes, archiveSnapshots)
+            }
+        }
+    }
+
+    internal suspend fun changeArchiveRollback(owner: Uuid, batchId: String, restore: Boolean): String {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, batchId)?.takeIf {
+            it.action == "archive_bulk_insert"
+        })
+        val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
+        return sessionManager.withSession(windowId) { session ->
+            session.changeUnloadedArchive { conversationRepo.changeArchiveRollback(owner, batchId, restore, archiveSnapshots) }
+        }
+    }
+
+    internal suspend fun setArchiveSourceHidden(owner: Uuid, source: String, hidden: Boolean): String {
+        val windows = conversationRepo.sourceVisibilityWindows(owner, source, hidden)
+        return sessionManager.withClosedArchiveWindows(windows) {
+            conversationRepo.changeSourceVisibility(owner, source, hidden, windows, archiveSnapshots)
+        }
+    }
+
+    internal suspend fun setArchiveBatchHidden(assistantId: Uuid, batchId: String, hidden: Boolean, scope: ArchiveVisibilityScope) {
+        val receipt = requireNotNull(conversationRepo.archiveImportReceipt(assistantId, batchId)?.takeIf {
+            it.action == "archive_bulk_insert" && it.result == "SUCCEEDED"
+        }) {
+            "Archive import not found"
+        }
+        val id = Uuid.parse(requireNotNull(receipt.targetRef))
+        withLoadedSession(id, createIfMissing = false) { session ->
+            session.update { latest ->
+                check(latest.assistantId == assistantId)
+                latest.setArchiveBatchHidden(batchId, hidden, scope)
+            }
+            session.flush()
+        }
+    }
+
     suspend fun hideMessage(
         conversationId: Uuid,
         messageId: Uuid,
     ) {
-        mutate(conversationId) { conversation ->
-            conversation.hideMessage(messageId) ?: throw NotFoundException("Message not found")
-        }
+        setMessagesHidden(conversationId, listOf(messageId), hidden = true)
     }
 
     suspend fun restoreHiddenMessage(
         conversationId: Uuid,
         messageId: Uuid,
     ) {
-        mutate(conversationId) { conversation ->
-            conversation.restoreHiddenMessage(messageId) ?: throw NotFoundException("Message not found")
+        setMessagesHidden(conversationId, listOf(messageId), hidden = false)
+    }
+
+    suspend fun setMessagesHidden(
+        conversationId: Uuid,
+        messageIds: Collection<Uuid>,
+        hidden: Boolean,
+    ) {
+        val targets = messageIds.distinct()
+        if (targets.isEmpty()) return
+        mutate(conversationId) { initial ->
+            targets.fold(initial) { conversation, messageId ->
+                (if (hidden) conversation.hideMessage(messageId) else conversation.restoreHiddenMessage(messageId))
+                    ?: throw NotFoundException("Message not found: $messageId")
+            }
         }
     }
 
@@ -2036,12 +2236,14 @@ class ChatService(
             }
     }
 
+    private class UserStoppedGeneration : CancellationException("Generation stopped by user")
+
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {
             session.inbox.pause()
-            session.cancelJobs()
+            session.cancelJobs(UserStoppedGeneration())
         }
         if (jobs.isEmpty()) return
         jobs.forEach { it.join() }

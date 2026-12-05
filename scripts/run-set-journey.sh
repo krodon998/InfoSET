@@ -9,13 +9,14 @@ case "$1" in
   settings-two) class=SoftwareVisualSettingsTest; method=settingsTwo ;;
   settings-three) class=SoftwareVisualSettingsTest; method=settingsThree ;;
   axis) class=ConverterJourneyTest; method=setAxisRetainsChatDraftAndHidesForKeyboardAndDetail ;;
-  converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
+  converter) class=ConverterJourneyTest; method=converterModeAvailabilityAndRootBackFollowExplicitModePolicy ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
   video-ui) class=ManagedMomentVideoUiTest; method=pickerCancelPublishAndOpenPlayer ;;
   moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
   context-recall) class=ChatTimelineJourneyTest; method=switchProviderRecallArchiveAndOpenOriginal ;;
+  history-management) class=ChatTimelineJourneyTest; method=readPagedWindowAndDeleteSelectedWindows ;;
   archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
   assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;

@@ -1,11 +1,14 @@
 package me.rerere.rikkahub.data.archive
 
+import me.rerere.rikkahub.utils.toLocalDateTime
+import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 
 /**
  * Stable origin metadata for one message in the future unified timeline.
@@ -46,6 +49,43 @@ data class ArchiveMessageTarget(
 val UIMessage.archiveOrigin: UIMessageAnnotation.ArchiveOrigin?
     get() = annotations.filterIsInstance<UIMessageAnnotation.ArchiveOrigin>().lastOrNull()
 
+/**
+ * C 端精选原文用 Markdown blockquote 包住每条消息正文。这个 '>' 是归档容器，不属于原消息。
+ * 只在整段所有非空行都带容器前缀时剥掉一层；真正的嵌套引用（'> > 原文'）会保留成 '> 原文'。
+ */
+internal fun unwrapGitHubArchiveQuoteEnvelope(text: String): String {
+    val normalized = text.replace("\r\n", "\n")
+    val lines = normalized.split('\n')
+    val nonBlank = lines.filter(String::isNotBlank)
+    if (nonBlank.isEmpty() || nonBlank.any { !it.startsWith(">") }) return text
+    return lines.joinToString("\n") { line ->
+        when {
+            line == ">" -> ""
+            line.startsWith("> ") -> line.drop(2)
+            line.startsWith(">") -> line.drop(1)
+            else -> line
+        }
+    }
+}
+
+/**
+ * Backward-compatible projection for C 端 GitHub archive rows imported before the envelope fix.
+ * Stored provenance/raw archive stays untouched; UI and model history see the original message body.
+ */
+fun UIMessage.normalizeGitHubArchiveMarkdownEnvelope(): UIMessage {
+    val origin = archiveOrigin ?: return this
+    if (origin.source != "github" || origin.frontend != "DeepSeek") return this
+    val normalizedParts = parts.map { part ->
+        if (part is UIMessagePart.Text) {
+            val text = unwrapGitHubArchiveQuoteEnvelope(part.text)
+            if (text == part.text) part else part.copy(text = text)
+        } else {
+            part
+        }
+    }
+    return if (normalizedParts == parts) this else copy(parts = normalizedParts)
+}
+
 fun UIMessage.archiveProvenance(localConversationId: String): ArchiveProvenance {
     val origin = archiveOrigin
     return if (origin == null) {
@@ -79,4 +119,33 @@ fun UIMessage.archiveProvenance(localConversationId: String): ArchiveProvenance 
             sourceTime = origin.sourceTime,
         )
     }
+}
+
+fun ArchiveProvenance.displayTime(): String = when (timePrecision) {
+    ArchiveTimePrecision.EXACT -> messageTimeEpochMillis?.let { Instant.ofEpochMilli(it).toLocalDateTime() }
+    ArchiveTimePrecision.DATE, ArchiveTimePrecision.RANGE -> sourceTime
+    ArchiveTimePrecision.WINDOW_ANCHOR -> sourceTime?.let { "窗口起点 · $it" }
+    ArchiveTimePrecision.UNKNOWN -> null
+} ?: "原文未标时间"
+
+
+/** A relocation must not leave a known source-graph edge across two local windows.
+ * Node identities are scoped to the original source and conversation, never to the file path. */
+internal fun requireArchiveRelocationClosed(
+    moved: List<UIMessageAnnotation.ArchiveOrigin>,
+    remaining: List<UIMessageAnnotation.ArchiveOrigin>,
+) {
+    fun UIMessageAnnotation.ArchiveOrigin.key(node: String = sourceNodeId) =
+        Triple(source, sourceConversationId, node)
+    val selected = moved.mapTo(hashSetOf()) { it.key() }
+    val retained = remaining.mapTo(hashSetOf()) { it.key() }
+    require(selected.intersect(retained).isEmpty()) { "Source node spans the relocation boundary" }
+    require(moved.all { origin ->
+        (origin.sourceParentNodeId?.let { origin.key(it) in selected } ?: true) &&
+            origin.sourceChildNodeIds.none { origin.key(it) in retained }
+    }) { "Relocation must include the connected source nodes" }
+    require(remaining.none { origin ->
+        origin.sourceParentNodeId?.let { origin.key(it) in selected } == true ||
+            origin.sourceChildNodeIds.any { origin.key(it) in selected }
+    }) { "Relocation would strand a source graph edge" }
 }

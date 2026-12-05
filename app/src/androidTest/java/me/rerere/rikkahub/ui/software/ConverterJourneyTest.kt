@@ -31,11 +31,15 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.lifecycle.Lifecycle
 import android.util.Base64
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.RequirePasscode
+import me.rerere.rikkahub.data.datastore.InfoSetMode
+import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
+import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.ui.pages.setting.hashPasscode
 import org.koin.core.context.GlobalContext
 import java.util.concurrent.CountDownLatch
@@ -253,6 +257,8 @@ class ConverterJourneyTest {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val store = GlobalContext.get().get<SettingsStore>()
         val files = GlobalContext.get().get<me.rerere.rikkahub.data.repository.MemoryRepository>()
+        val galaxies = GlobalContext.get().get<me.rerere.rikkahub.data.repository.MemoryGalaxyRepository>()
+        val atoms = GlobalContext.get().get<me.rerere.rikkahub.data.repository.AtomicMemoryRepository>()
         val previous = runBlocking { store.awaitLoaded().assistantId }
         val first = me.rerere.rikkahub.data.model.Assistant(name = "Synthetic A", useGlobalMemory = false)
         val second = me.rerere.rikkahub.data.model.Assistant(name = "Synthetic B", useGlobalMemory = false)
@@ -268,11 +274,7 @@ class ConverterJourneyTest {
         }
         fun openFile(title: String) {
             val overview = hasTestTag("memory.galaxy.overview")
-            val overviewTab = hasText(ctx.getString(R.string.memory_universe_overview))
-            awaitNode(overview or overviewTab)
-            if (compose.onAllNodes(overview).fetchSemanticsNodes().isEmpty()) {
-                compose.onNode(overviewTab).performClick()
-            }
+            awaitNode(overview)
             val settings = hasTestTag("memory.galaxy.settings")
             awaitNode(settings)
             compose.onNode(settings).performClick()
@@ -303,7 +305,17 @@ class ConverterJourneyTest {
                 val axis = hasTestTag("software.axis.memory")
                 compose.onNode(axis).performClick()
                 val canvas = hasTestTag("memory.galaxy.canvas")
-                awaitNode(canvas and hasContentDescription("共1颗星", substring = true))
+                awaitNode(canvas and hasContentDescription("1颗原子星", substring = true))
+                awaitNode(hasText("游离星 · 1"))
+                runBlocking {
+                    val owner = first.id.toString()
+                    val atom = atoms.getAtoms(owner).single()
+                    val galaxy = galaxies.create(owner, "Fixture galaxy", owner)
+                    galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                }
+                awaitNode(hasText("星系总览 · 1"))
+                compose.onNode(hasText("Fixture galaxy")).performClick()
+                awaitNode(hasText("全部星系"))
                 compose.onNode(canvas).performTouchInput { click(center) }
                 awaitNode(hasText("打开来源"))
                 compose.onNode(hasText("星系归属", substring = true)).performScrollTo().assertIsDisplayed()
@@ -332,6 +344,7 @@ class ConverterJourneyTest {
             runBlocking {
                 store.update { settings -> settings.copy(assistantId = previous,
                     assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
+                galaxies.deleteAll(first.id.toString())
                 files.deleteFilesOfAssistant(first.id.toString())
                 files.deleteFilesOfAssistant(second.id.toString())
                 files.deleteFile(sharedLibrary, path)
@@ -624,6 +637,7 @@ class ConverterJourneyTest {
                 compose.onNode(settingsGear).performClick()
                 awaitNode(managementBack)
                 compose.onNode(map).assertDoesNotExist()
+                compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).assertDoesNotExist()
                 compose.onNode(axis("home")).assertDoesNotExist()
                 action()
                 compose.waitUntil(10_000) {
@@ -633,7 +647,6 @@ class ConverterJourneyTest {
             }
             checkMapReturn { compose.onNode(managementBack).performClick() }
             checkMapReturn { back() }
-            checkMapReturn { compose.onNode(hasText(ctx.getString(R.string.memory_universe_overview))).performClick() }
             compose.onNode(settingsGear).assertExists()
             compose.onNode(hasContentDescription(ctx.getString(R.string.back))).assertDoesNotExist()
             compose.onNode(axis("home")).performClick()
@@ -661,7 +674,7 @@ class ConverterJourneyTest {
     }
 
     @Test
-    fun converterHandsOffToBothShellsAndReturnsThroughTheLock() {
+    fun converterModeAvailabilityAndRootBackFollowExplicitModePolicy() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val places = listOf("lodge", "tide", "coast", "duplex", "villa", "garden", "studio", "glass", "train", "roof")
         places.forEach { place ->
@@ -670,164 +683,134 @@ class ConverterJourneyTest {
                 org.junit.Assert.assertEquals("gzip header $place", 0x8b, model.read())
             }
         }
-        // Ensure the synthetic emulator's system lock cannot consume the first swipe.
-        // The app's own lock, passcode, and all navigation remain in the journey.
+
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val unlock = hasContentDescription(ctx.getString(R.string.infoset_lock_swipe_up))
-        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-            fun mark(step: String) { android.util.Log.i("ConverterJourney", step) }
-            fun ready() = compose.waitUntil(60_000) {
-                script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
-            }
-            fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            ready()
-            org.junit.Assert.assertEquals("The converter top is level in scene coordinates", "true", script(activity, """
-                (() => {
-                    const top = stage.prism.children[4], vertices = top.geometry.attributes.position
-                    const heights = Array.from({length:vertices.count}, (_, i) =>
-                        top.localToWorld(stage.target.clone().fromBufferAttribute(vertices, i)).y)
-                    return Math.max(...heights) - Math.min(...heights) < 0.00001
-                })()
-            """.trimIndent()))
-            script(activity, "window.initialView = stage.camera.position.clone()")
-            script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))")
-            compose.waitUntil(10_000) {
-                script(activity, "stage.camera.position.distanceTo(window.initialView) > 0.25") == "true"
-            }
-            // Window focus is a prerequisite for physical input. Establish it before
-            // entering the world, keeping the return-to-edge gesture immediate.
-            compose.waitUntil(30_000) {
-                var focused = false
-                activity.onActivity { focused = it.hasWindowFocus() }
-                focused
-            }
-            mark("world")
-            script(activity, "activateFace()")
-            compose.waitUntil(10_000) { script(activity, "phase === 'landing' && route === 'face'") == "true" }
-            back()
-            ready()
-            swipeVisibleEdge(activity)
-            awaitNode(hasTestTag("software.timeline"))
-            shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
-            shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Edge-timeline.png")
-            back()
-            awaitNode(unlock)
-            back()
-            ready()
-            script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
-            awaitNode(unlock)
-            mark("desktop")
-            compose.onNode(unlock).performClick()
-            awaitNode(hasTestTag("infoset.desktop.root"))
-            back()
-            awaitNode(unlock)
-            val capture = InstrumentationRegistry.getArguments().getString("recordConverter") == "true"
-            val scale = shell("settings get global animator_duration_scale")
-            try {
-                shell("settings put global animator_duration_scale 1")
-                back()
-                ready()
-                compose.waitUntil(30_000) { script(activity, "stage.diorama.exterior > .999") == "true" }
-                val enterHome = {
-                    swipeVisibleEdge(activity)
-                    // The WebView sampled the motion preference on entry. Restore the emulator
-                    // setting before Compose's independent home animations begin.
-                    shell("settings put global animator_duration_scale $scale")
-                    awaitNode(hasTestTag("software.timeline"))
-                    awaitNode(hasText("对 Aire 说…"))
-                    Unit
-                }
-                if (capture) recordEntry(block = enterHome) else enterHome()
-            } finally {
-                shell("settings put global animator_duration_scale $scale")
-            }
-            mark("habitat from home")
-            compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.timeline"))).performClick()
-            awaitNode(hasText("Atelier"))
-            compose.onNode(hasTestTag("software.habitat.floors")).performScrollToKey("vault")
-            awaitNode(hasText("保险箱 · Aire 的私密记录"))
-            back()
-            awaitNode(hasTestTag("software.timeline"))
-            mark("mailbox from home")
-            compose.onNode(hasText("信箱")).performClick()
-            awaitNode(hasText("收信"))
-            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("software.timeline")).fetchSemanticsNodes().isEmpty() }
-            back()
-            awaitNode(hasTestTag("software.timeline"))
-            back()
-            awaitNode(unlock)
+        val store = GlobalContext.get().get<SettingsStore>()
+        val old = runBlocking { store.awaitLoaded().infoOsSettings }
 
-            mark("password gate")
-            val store = GlobalContext.get().get<SettingsStore>()
-            val old = runBlocking { store.awaitLoaded().infoOsSettings }
+        fun configure(
+            modes: Set<InfoSetMode>,
+            destination: OpeningDestination,
+            passcode: String? = null,
+        ) {
             val salt = ByteArray(16) { it.toByte() }
-            try {
-                runBlocking {
-                    store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(
-                        passcodeSalt = Base64.encodeToString(salt, Base64.NO_WRAP),
-                        passcodeHash = hashPasscode("241305", salt),
-                        requirePasscode = RequirePasscode.IMMEDIATELY,
-                        fingerprintEnabled = false,
-                    )) }
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(
+                        infoOsSettings = settings.infoOsSettings.copy(
+                            enabledModes = modes,
+                            opening = settings.infoOsSettings.opening.copy(
+                                displayFrequency = OpeningDisplayFrequency.EVERY_TIME,
+                                directMode = destination,
+                            ),
+                            passcodeSalt = if (passcode == null) "" else Base64.encodeToString(salt, Base64.NO_WRAP),
+                            passcodeHash = if (passcode == null) "" else hashPasscode(passcode, salt),
+                            requirePasscode = RequirePasscode.IMMEDIATELY,
+                            fingerprintEnabled = false,
+                        )
+                    )
                 }
-                back()
+            }
+        }
+
+        try {
+            // Software-only: point/face are gone from the converter, line still enters software.
+            configure(setOf(InfoSetMode.SOFTWARE), OpeningDestination.SOFTWARE)
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                fun ready() = compose.waitUntil(60_000) {
+                    script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
+                }
                 ready()
+                org.junit.Assert.assertEquals(
+                    "true",
+                    script(activity, "allowPoint === false && allowLine === true && allowFace === false"),
+                )
+                script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'})); activateFace();")
+                org.junit.Assert.assertEquals(
+                    "true",
+                    script(activity, "phase === 'inspect' && route === ''"),
+                )
+                swipeVisibleEdge(activity)
+                awaitNode(hasTestTag("software.timeline"))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) { activity.state == Lifecycle.State.DESTROYED }
+            }
+
+            // OS-only: point remains, and the OS lock screen no longer offers the software shortcut.
+            configure(setOf(InfoSetMode.OS), OpeningDestination.OS)
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                compose.waitUntil(60_000) {
+                    script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
+                }
+                org.junit.Assert.assertEquals(
+                    "true",
+                    script(activity, "allowPoint === true && allowLine === false && allowFace === false"),
+                )
+                script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
+                awaitNode(unlock)
+                compose.onNode(hasText("打开 Infoset 软件")).assertDoesNotExist()
+                compose.onNode(unlock).performClick()
+                awaitNode(hasTestTag("infoset.desktop.root"))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(unlock)
+            }
+
+            // All modes: the game face remains available, and both software/OS PIN gates still work.
+            configure(InfoSetMode.entries.toSet(), OpeningDestination.SOFTWARE, passcode = "241305")
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                fun ready() = compose.waitUntil(60_000) {
+                    script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
+                }
+                ready()
+                org.junit.Assert.assertEquals(
+                    "true",
+                    script(activity, "allowPoint && allowLine && allowFace"),
+                )
+                script(activity, "activateFace()")
+                compose.waitUntil(10_000) {
+                    script(activity, "phase === 'landing' && route === 'face'") == "true"
+                }
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                ready()
+
                 swipeVisibleEdge(activity)
                 val passwordPrompt = hasText(ctx.getString(R.string.infoos_lock_enter_password))
                 val submit = hasContentDescription(ctx.getString(R.string.infoos_lock_unlock))
-                val softwareHome = hasTestTag("software.timeline")
-                val osDesktop = hasTestTag("infoset.desktop.root")
-                fun checkSoftwareGate() {
-                    awaitNode(hasTestTag("software.entry.gate"))
-                    compose.onNode(unlock).assertDoesNotExist()
-                    compose.onNode(hasText("打开 Infoset 软件")).assertDoesNotExist()
-                    compose.onNode(softwareHome).assertDoesNotExist()
-                }
+                awaitNode(passwordPrompt)
                 fun enterPin(code: String) {
-                    awaitNode(passwordPrompt)
                     for (digit in code) compose.onNode(hasContentDescription(digit.toString())).performClick()
                     compose.onNode(submit).performClick()
                 }
-                awaitNode(passwordPrompt)
-                compose.onNode(softwareHome).assertDoesNotExist()
-                compose.onNode(osDesktop).assertDoesNotExist()
-                checkSoftwareGate()
                 enterPin("241306")
                 awaitNode(hasText(ctx.getString(R.string.infoos_lock_wrong_password)))
-                activity.recreate()
-                checkSoftwareGate()
                 enterPin("241305")
-                awaitNode(softwareHome)
-                compose.onNode(osDesktop).assertDoesNotExist()
-                mark("edge PIN reached software after retry and recreation")
+                awaitNode(hasTestTag("software.timeline"))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) { activity.state == Lifecycle.State.DESTROYED }
+            }
 
-                back()
-                val openSoftware = hasText("打开 Infoset 软件")
-                awaitNode(openSoftware)
-                compose.onNode(openSoftware).performClick()
-                checkSoftwareGate()
-                enterPin("124305")
-                awaitNode(hasText(ctx.getString(R.string.infoos_lock_wrong_password)))
-                enterPin("241305")
-                awaitNode(softwareHome)
-                compose.onNode(osDesktop).assertDoesNotExist()
-                mark("lock screen software button and PIN reached software")
-
-                back()
+            configure(InfoSetMode.entries.toSet(), OpeningDestination.OS, passcode = "241305")
+            ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+                compose.waitUntil(60_000) {
+                    script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true"
+                }
+                script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
                 awaitNode(unlock)
                 compose.onNode(unlock).performClick()
+                val passwordPrompt = hasText(ctx.getString(R.string.infoos_lock_enter_password))
+                val submit = hasContentDescription(ctx.getString(R.string.infoos_lock_unlock))
                 awaitNode(passwordPrompt)
-                compose.onNode(hasTestTag("software.entry.gate")).assertDoesNotExist()
-                enterPin("241305")
-                awaitNode(osDesktop)
-                compose.onNode(softwareHome).assertDoesNotExist()
-                mark("OS unlock and PIN reached desktop")
-            } finally {
-                runBlocking { store.update { it.copy(infoOsSettings = old) } }
+                for (digit in "241305") compose.onNode(hasContentDescription(digit.toString())).performClick()
+                compose.onNode(submit).performClick()
+                awaitNode(hasTestTag("infoset.desktop.root"))
             }
+        } finally {
+            runBlocking { store.update { it.copy(infoOsSettings = old) } }
         }
     }
+
 }

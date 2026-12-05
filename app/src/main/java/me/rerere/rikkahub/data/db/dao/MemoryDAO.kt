@@ -17,6 +17,9 @@ interface MemoryDAO {
     @Query("SELECT * FROM memory_file WHERE assistant_id = :assistantId AND path = :path")
     suspend fun getFile(assistantId: String, path: String): MemoryFileEntity?
 
+    @Query("SELECT * FROM memory_file WHERE assistant_id = :assistantId AND path GLOB '/segments/*' AND path > :after ORDER BY path LIMIT :limit")
+    suspend fun segmentPage(assistantId: String, after: String, limit: Int): List<MemoryFileEntity>
+
     @Upsert
     suspend fun upsertFile(file: MemoryFileEntity)
 

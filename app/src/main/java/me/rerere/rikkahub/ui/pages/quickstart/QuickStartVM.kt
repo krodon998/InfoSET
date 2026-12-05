@@ -16,7 +16,9 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
+import me.rerere.rikkahub.data.sync.importer.DeepSeekImportScan
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
+import me.rerere.rikkahub.data.sync.importer.StagedDeepSeekExport
 import me.rerere.rikkahub.utils.UiState
 
 private const val TAG = "QuickStartVM"
@@ -34,8 +36,11 @@ class QuickStartVM(
                 ?: Settings(init = true, providers = emptyList()),
         )
 
+    private var stagedDeepSeekExport: StagedDeepSeekExport? = null
     private val _deepSeekImport = MutableStateFlow<UiState<DeepSeekImportResult>>(UiState.Idle)
     val deepSeekImport: StateFlow<UiState<DeepSeekImportResult>> = _deepSeekImport.asStateFlow()
+    private val _deepSeekPreview = MutableStateFlow<DeepSeekImportScan?>(null)
+    val deepSeekPreview: StateFlow<DeepSeekImportScan?> = _deepSeekPreview.asStateFlow()
 
     /**
      * 设置默认聊天模型。快速模型和翻译模型还没有可用的模型时一并设成它，
@@ -53,11 +58,38 @@ class QuickStartVM(
         }
     }
 
-    fun importDeepSeek(uri: Uri) {
+    fun scanDeepSeek(uri: Uri) {
         if (_deepSeekImport.value is UiState.Loading) return
         viewModelScope.launch {
             _deepSeekImport.value = UiState.Loading
-            _deepSeekImport.value = runCatching { deepSeekMigrator.import(uri) }.fold(
+            stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+            stagedDeepSeekExport = null
+            _deepSeekPreview.value = null
+            runCatching { deepSeekMigrator.stage(uri) }.fold(
+                onSuccess = { staged ->
+                    stagedDeepSeekExport = staged
+                    _deepSeekPreview.value = staged.scan
+                    _deepSeekImport.value = UiState.Idle
+                },
+                onFailure = {
+                    if (it is CancellationException) throw it
+                    Log.e(TAG, "scanDeepSeek failed", it)
+                    _deepSeekImport.value = UiState.Error(it)
+                },
+            )
+        }
+    }
+
+    fun importDeepSeek(selectedSessionIds: Set<String>) {
+        if (_deepSeekImport.value is UiState.Loading) return
+        val staged = stagedDeepSeekExport ?: return
+        stagedDeepSeekExport = null
+        _deepSeekPreview.value = null
+        viewModelScope.launch {
+            _deepSeekImport.value = UiState.Loading
+            _deepSeekImport.value = runCatching {
+                deepSeekMigrator.import(staged, selectedSessionIds)
+            }.fold(
                 onSuccess = { UiState.Success(it) },
                 onFailure = {
                     if (it is CancellationException) throw it
@@ -66,5 +98,18 @@ class QuickStartVM(
                 },
             )
         }
+    }
+
+    fun discardDeepSeekScan() {
+        stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+        stagedDeepSeekExport = null
+        _deepSeekPreview.value = null
+        if (_deepSeekImport.value !is UiState.Loading) _deepSeekImport.value = UiState.Idle
+    }
+
+    override fun onCleared() {
+        stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+        stagedDeepSeekExport = null
+        super.onCleared()
     }
 }

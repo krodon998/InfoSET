@@ -32,6 +32,12 @@ interface SharedStateDAO {
     )
     fun observeHistory(actorId: String, limit: Int = 100): Flow<List<SharedStateEventEntity>>
 
+    @Query("SELECT * FROM shared_state_event WHERE id = :id AND actor_id = :actorId LIMIT 1")
+    suspend fun getOwned(actorId: String, id: String): SharedStateEventEntity?
+
+    @Query("DELETE FROM shared_state_event WHERE id = :id AND actor_id = :actorId")
+    suspend fun deleteOwned(actorId: String, id: String): Int
+
     @Query(
         "SELECT duration_ms FROM shared_state_event WHERE actor_id = :actorId " +
             "ORDER BY updated_at DESC LIMIT 1"

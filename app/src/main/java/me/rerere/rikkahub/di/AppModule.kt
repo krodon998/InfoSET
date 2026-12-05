@@ -43,7 +43,7 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -115,6 +115,12 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            chatGptMigrator = get(),
+            filesManager = get(),
+            sourceHttpClient = get(),
+            backupManager = get(),
+            database = get(),
+            lazyChatService = lazy { get() },
             runtimeModels = get(),
             github = get(),
             daddyHome = get(),
@@ -122,8 +128,10 @@ val appModule = module {
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             memoryGalaxyRepository = get(),
+            mailboxDraftService = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
+            favoriteRepository = get(),
             habitatRoomRepository = get(),
             objectReferenceRepository = get(),
             crossAppOperationRepository = get(),

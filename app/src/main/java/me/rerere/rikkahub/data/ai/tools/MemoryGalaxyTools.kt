@@ -16,6 +16,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
 object MemoryGalaxyToolNames {
     const val MANAGE = "memory_galaxy_manage"
@@ -26,26 +28,27 @@ fun buildMemoryGalaxyTools(
     assistant: Assistant,
     repository: MemoryGalaxyRepository,
     atoms: AtomicMemoryRepository,
-    allowStructureChanges: Boolean = true,
+    organizeOnly: Boolean = false,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = MemoryGalaxyToolNames.MANAGE,
-        description = if (allowStructureChanges) {
+        description = if (!organizeOnly) {
             """
                 Manage real InfoSET memory galaxies for your own current memory library.
                 Galaxies classify MemoryAtoms without changing atom text. Actions: list, create, update, delete.
                 Deleting a galaxy only removes its memberships; the MemoryAtoms remain intact.
             """.trimIndent().replace("\n", " ")
         } else {
-            "List existing InfoSET memory galaxies. Background consolidation may inspect structure but cannot create, rename, or delete galaxies."
+            "List existing galaxies or create one for a durable theme in the current memory library."
         },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
                     put(
                         "action",
-                        if (allowStructureChanges) enumSchema("list", "create", "update", "delete")
-                        else enumSchema("list")
+                        if (!organizeOnly) enumSchema("list", "create", "update", "delete")
+                        else enumSchema("list", "create")
                     )
                     put("galaxy_id", stringSchema("Existing galaxy id for update/delete."))
                     put("name", stringSchema("Galaxy display name."))
@@ -57,9 +60,12 @@ fun buildMemoryGalaxyTools(
         },
         execute = { args ->
             val obj = args.jsonObject
+            val action = obj.string("action")
             val memoryId = assistant.memoryId
             val actorId = assistant.id.toString()
-            when (obj.string("action")) {
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            home?.requireCapability(if (action == "list") DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
+            val output = when (action) {
                 "list" -> {
                     val galaxies = repository.observe(memoryId).first()
                     listOf(
@@ -83,10 +89,11 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "create" -> {
-                    check(allowStructureChanges) { "background memory organization cannot create galaxies" }
-                    val galaxy = repository.create(
+                    val name = obj.string("name").trim()
+                    val existing = repository.observe(memoryId).first().firstOrNull { it.name.equals(name, ignoreCase = true) }
+                    val galaxy = existing ?: repository.create(
                         memoryId = memoryId,
-                        name = obj.string("name"),
+                        name = name,
                         description = obj.optionalString("description"),
                         colorKey = obj.optionalString("color_key"),
                         actorId = actorId,
@@ -95,7 +102,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "update" -> {
-                    check(allowStructureChanges) { "background memory organization cannot update galaxies" }
+                    check(!organizeOnly) { "background memory organization cannot update galaxies" }
                     val galaxyId = obj.string("galaxy_id")
                     val existing = repository.observe(memoryId).first().firstOrNull { it.id == galaxyId }
                         ?: error("galaxy is not in your current memory library")
@@ -109,7 +116,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "delete" -> {
-                    check(allowStructureChanges) { "background memory organization cannot delete galaxies" }
+                    check(!organizeOnly) { "background memory organization cannot delete galaxies" }
                     val galaxyId = obj.string("galaxy_id")
                     val existing = repository.observe(memoryId).first().firstOrNull { it.id == galaxyId }
                         ?: error("galaxy is not in your current memory library")
@@ -119,11 +126,21 @@ fun buildMemoryGalaxyTools(
 
                 else -> error("Unsupported galaxy action")
             }
+            if (action != "list") {
+                home?.recordAudit(
+                    action = "MEMORY_GALAXY_" + action.uppercase(),
+                    capability = DaddyCapability.MEMORY_WRITE,
+                    sourceRef = memoryId,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
+            }
+            output
         },
     ),
     Tool(
         name = MemoryGalaxyToolNames.ASSIGN,
-        description = """
+        description = if (organizeOnly) "Add galaxy memberships for a supplied atom. Existing memberships are preserved." else """
             Replace one MemoryAtom's galaxy memberships in your own current memory library.
             One atom may belong to zero, one, or many galaxies. Passing an empty galaxy_ids array
             makes the atom an unassigned/free star. This never edits or deletes the atom itself.
@@ -141,6 +158,8 @@ fun buildMemoryGalaxyTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            home?.requireCapability(DaddyCapability.MEMORY_WRITE)
             val obj = args.jsonObject
             val memoryId = assistant.memoryId
             val actorId = assistant.id.toString()
@@ -151,10 +170,20 @@ fun buildMemoryGalaxyTools(
             val allowed = repository.observe(memoryId).first().associateBy { it.id }
             val invalid = requested - allowed.keys
             require(invalid.isEmpty()) { "galaxy_ids contain galaxies outside your current memory library" }
-            repository.setAtomMemberships(
+            if (organizeOnly) {
+                requested.forEach { repository.addAtomToGalaxy(atomId, it, actorId) }
+            } else repository.setAtomMemberships(
                 atomId = atom.id,
                 galaxyIds = requested,
                 actorId = actorId,
+            )
+            home?.recordAudit(
+                action = "MEMORY_GALAXY_ASSIGN",
+                capability = DaddyCapability.MEMORY_WRITE,
+                sourceRef = memoryId,
+                targetRef = atom.id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
             )
             listOf(
                 UIMessagePart.Text(

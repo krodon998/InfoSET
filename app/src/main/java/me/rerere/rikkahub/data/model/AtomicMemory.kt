@@ -51,6 +51,8 @@ enum class MemoryRecallFilterReason {
     DORMANT_WEAK_CUE,
     DIVERSITY_LIMIT,
     BUDGET_EXCEEDED,
+    TOP_K_LIMIT,
+    BELOW_THRESHOLD,
 }
 
 enum class MemoryAccessMode {
@@ -71,6 +73,7 @@ data class MemoryRecallFilters(
     val occurredFrom: Long? = null,
     val occurredTo: Long? = null,
     val sourceRef: String? = null,
+    val conversationRef: String? = null,
 )
 
 data class MemoryRecallCandidate(

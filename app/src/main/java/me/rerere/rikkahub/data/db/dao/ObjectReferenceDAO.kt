@@ -11,6 +11,15 @@ import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
 
 @Dao
 interface ObjectReferenceDAO {
+    @Query("SELECT * FROM object_reference_edge WHERE owner_actor_id = :library AND owner_app_id = 'infoset.memory' " +
+        "AND owner_object_type = 'memory_atom' AND slot_key = 'recall_scope' ORDER BY owner_object_id")
+    suspend fun atomRecallScopes(library: String): List<ObjectReferenceEdgeEntity>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE
+        (source_app_id = :app AND source_object_id = :id) OR (owner_app_id = :app AND owner_object_id = :id))
+        OR EXISTS(SELECT 1 FROM object_source_state WHERE source_app_id = :app AND source_object_id = :id)""")
+    suspend fun referencesImportedObject(app: String, id: String): Boolean
+
     @Query("SELECT * FROM object_reference_edge ORDER BY created_at DESC, id")
     fun observeAllEdges(): Flow<List<ObjectReferenceEdgeEntity>>
 
@@ -86,6 +95,13 @@ interface ObjectReferenceDAO {
             "ORDER BY created_at DESC, id"
     )
     suspend fun getActorEdges(ownerActorId: String): List<ObjectReferenceEdgeEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE source_app_id = 'infoset.chat' AND source_object_id IN (:refs))")
+    suspend fun referencesArchiveBatch(refs: List<String>): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE source_app_id = 'infoset.memory' " +
+        "AND source_object_type = 'memory_atom' AND source_object_id IN (:ids))")
+    suspend fun referencesMemoryAtoms(ids: List<String>): Boolean
 
     @Query("SELECT * FROM object_reference_edge WHERE id = :id LIMIT 1")
     suspend fun getEdge(id: String): ObjectReferenceEdgeEntity?

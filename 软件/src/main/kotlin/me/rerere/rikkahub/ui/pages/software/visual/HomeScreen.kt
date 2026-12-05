@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,8 @@ class HomeComposerState(
     val archive: @Composable () -> Unit = {},
     val sharedState: @Composable () -> Unit = {},
     val attachmentPicker: @Composable () -> Unit = {},
+    val editorTools: @Composable () -> Unit = {},
+    val onClose: () -> Unit = onToggle,
 )
 
 @Composable
@@ -78,6 +81,7 @@ fun InfosetHomeScreen(
     life: @Composable () -> Unit = {},
 ) {
     val cardSource = if (momentsOnly) ObjectSource.MOMENT else ObjectSource.TIMELINE
+    BackHandler(enabled = composer.composing) { composer.onClose() }
     val p = Infoset.palette
     val t = Infoset.type
     Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
@@ -110,20 +114,20 @@ fun InfosetHomeScreen(
             }
             item(key = "composer") {
                 Column(
-                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp).graphicsLayer { alpha = window(reveal, .2f, 1f) },
+                    Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                        .padding(start = 22.dp, end = 22.dp, top = if (momentsOnly) 12.dp else 26.dp)
+                        .graphicsLayer { alpha = window(reveal, .2f, 1f) },
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    SectionHead("此刻", "MOMENT · 两个人各自的此刻") {
+                    SectionHead("此刻", "MOMENT · 两个人各自的此刻", script = "Moment") {
                         QuietAction(
                             label = if (composer.composing) "收起" else if (composer.draft.isEmpty()) "写一条" else "继续写",
                             onClick = composer.onToggle,
+                            leading = { GlyphIcon(Glyph.Pen, p.accent, size = 15.dp) },
                         )
                     }
                     composer.sharedState()
                     composer.archive()
-                    if (composer.composing) {
-                        MomentComposer(composer.draft, composer.onDraft, composer.publishing, composer.failed, composer.onPublish, fieldModifier = composerField, hasPhoto = composer.hasPhoto, attachmentPicker = composer.attachmentPicker)
-                    }
                 }
             }
             if (moments.isNullOrEmpty()) {
@@ -188,6 +192,22 @@ fun InfosetHomeScreen(
         if (showHorizon) {
             HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset))
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomInset).background(p.base))
+        }
+        if (composer.composing) {
+            MomentComposerFullScreen(
+                draft = composer.draft,
+                onDraft = composer.onDraft,
+                publishing = composer.publishing,
+                failed = composer.failed,
+                onPublish = composer.onPublish,
+                hasAttachment = composer.hasPhoto,
+                attachmentPicker = composer.attachmentPicker,
+                editorTools = composer.editorTools,
+                onBack = composer.onClose,
+                statusInset = statusInset,
+                bottomInset = bottomInset,
+                fieldModifier = composerField,
+            )
         }
     }
 }

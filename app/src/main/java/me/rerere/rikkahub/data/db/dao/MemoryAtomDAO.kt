@@ -20,6 +20,9 @@ interface MemoryAtomDAO {
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     suspend fun getAtoms(memoryId: String): List<MemoryAtomEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM memory_atom WHERE source_kind = 'CHAT' AND source_ref IN (:refs))")
+    suspend fun referencesArchiveBatch(refs: List<String>): Boolean
+
     @Query("SELECT * FROM memory_atom WHERE id = :id")
     suspend fun getAtom(id: String): MemoryAtomEntity?
 
@@ -158,6 +161,10 @@ interface MemoryAtomDAO {
 
     @Query("SELECT * FROM memory_recall_trace WHERE id = :traceId")
     suspend fun getTrace(traceId: String): MemoryRecallTraceEntity?
+
+    @Query("DELETE FROM memory_recall_trace WHERE id = :traceId AND memory_id = :memoryId")
+    suspend fun deleteTrace(memoryId: String, traceId: String): Int
+
 
     @Query("SELECT * FROM memory_recall_candidate WHERE trace_id = :traceId ORDER BY rank, atom_id")
     suspend fun getCandidates(traceId: String): List<MemoryRecallCandidateEntity>
