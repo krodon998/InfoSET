@@ -457,7 +457,9 @@ class ChatRequestFactory(
             checkpointRef = runtimeCheckpointRef,
             usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
             preferredCandidate = preferred,
-            requiredAbilities = turn.toolRequirements(compressionMessages),
+            // Compression is a summary-only request and explicitly forbids tool calls.
+            // Do not exclude otherwise valid chat models merely because the live conversation exposes tools.
+            requiredAbilities = emptySet(),
             request = { prepared ->
                 val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
                 val (requestMessages, params) = buildStep(
