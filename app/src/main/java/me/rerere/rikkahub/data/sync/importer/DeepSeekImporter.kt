@@ -42,7 +42,6 @@ object DeepSeekImporter {
                 val session = zip.readObject(entry.name)
                 val sessionId = session["id"].text?.takeIf { it.isNotBlank() }
                     ?: error("DeepSeek session has no id: ${entry.name}")
-                if (selectedSessionIds != null && sessionId !in selectedSessionIds) return@forEach
                 val rawMessages = session["messages"] as? JsonArray
                     ?: error("DeepSeek session has no messages: ${entry.name}")
                 val messages = rawMessages.map { element ->
@@ -85,6 +84,7 @@ object DeepSeekImporter {
                 val session = zip.readObject(entry.name)
                 val sessionId = session["id"].text?.takeIf { it.isNotBlank() }
                     ?: error("DeepSeek session has no id: ${entry.name}")
+                if (selectedSessionIds != null && sessionId !in selectedSessionIds) return@forEach
                 val rawMessages = session["messages"] as? JsonArray
                     ?: error("DeepSeek session has no messages: ${entry.name}")
                 val messages = rawMessages.map { element ->
