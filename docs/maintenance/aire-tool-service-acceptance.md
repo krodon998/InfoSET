@@ -1,5 +1,14 @@
 # Aire 自维护验收记录
 
+## 2026-12-05｜GitHub Archive 导入消息视觉边界对齐
+
+来源：vivo #661 真机截图。用户反馈的是导入消息在「叙说」里的视觉边界/气泡外观错位，不是消息所属窗口的数据边界。
+
+- 根因：`ChatList` 的 imported archive 分支直接渲染 `ChatMessage`，而实时消息统一经过 `ChatBranchFrame`。因此 Archive 消息缺少实时消息的 16dp 横向框架与统一节点外壳，视觉上会比正常气泡向两侧撑开；Archive 消息之间也缺少实时时间线的 12dp 节点间距。
+- 修复：imported archive 消息现在同样经过 `ChatBranchFrame(nodeId, role, bubbleOpacity, showControl=false)`，并补齐 12dp 节点间距；保持 readOnly，原文、窗口归属、时间、ArchiveOrigin/provenance 均不改。
+- 针对性验收：`ChatTimelineJourneyTest.readPagedWindowAndDeleteSelectedWindows` 新增断言，恢复到统一时间线的 imported message 必须出现在 `chat.node.<nodeId>` 实时框架下，防止以后重新裸画 Archive 气泡。
+- 本批提交：`ead59ca6`、`94ac184d`。统一 CI 待触发。
+
 ## 2026-12-05｜模式切换统一入口与开屏联动
 
 来源：vivo #657 真机反馈——在「此间」首页返回会露出 OS 锁屏，随后可解锁进入 OS，形成非预期的跨模式切换。
