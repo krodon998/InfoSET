@@ -8,6 +8,7 @@ import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.provider.MediaStore
+import java.io.File
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -55,11 +56,13 @@ import org.junit.Test
 class SoftwareMomentJourneyTest {
     private val compose = createComposeRule()
     private var mailboxFixtureDb: AppDatabase? = null
+    private var mailboxFixtureHistoryDir: File? = null
 
     @get:Rule val resources: org.junit.rules.RuleChain = org.junit.rules.RuleChain
         .outerRule(object : org.junit.rules.ExternalResource() {
             override fun after() {
                 mailboxFixtureDb?.close()
+                mailboxFixtureHistoryDir?.deleteRecursively()
             }
         })
         .around(compose)
@@ -83,6 +86,21 @@ class SoftwareMomentJourneyTest {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         mailboxFixtureDb = db
         val mailbox = db.mailboxLetterDao()
+        val historyDir = File(context.cacheDir, "mailbox-journey-" + System.nanoTime()).apply { mkdirs() }
+        mailboxFixtureHistoryDir = historyDir
+        val mailboxHome = me.rerere.rikkahub.data.repository.DaddyHomeRepository(db.daddyHomeDao())
+        val mailboxScheduler = me.rerere.rikkahub.data.repository.RecoverySchedulerRepository(
+            database = db,
+            dao = db.recoveryScheduleDao(),
+            dynamicPostDao = db.dynamicPostDao(),
+            mailboxLetterDao = mailbox,
+        )
+        val mailboxDrafts = me.rerere.rikkahub.data.repository.MailboxDraftService(
+            me.rerere.rikkahub.data.repository.MailboxRepository(mailbox),
+            me.rerere.rikkahub.data.repository.HistoricalImportService(db, historyDir),
+            mailboxHome,
+            mailboxScheduler,
+        )
         val arrival = System.currentTimeMillis() - 1000
         val fixture = me.rerere.rikkahub.data.db.entity.MailboxLetterEntity(
             id = java.util.UUID.randomUUID().toString(), title = "合成收件标题", summary = "合成的封存摘要",
@@ -100,7 +118,9 @@ class SoftwareMomentJourneyTest {
                     me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage(route.id, dao = mailbox)
                 } else me.rerere.rikkahub.ui.pages.mailbox.MailboxPage(
                     onOpenLetter = { nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(it)) },
-                    dao = mailbox, outgoingRecipientId = "synthetic-recipient",
+                    dao = mailbox,
+                    drafts = mailboxDrafts,
+                    outgoingRecipientId = "synthetic-recipient",
                 )
             }
         }
@@ -208,8 +228,10 @@ class SoftwareMomentJourneyTest {
         }
         val image = runBlocking { files.saveManagedFromBytes(FileFolders.MOMENT_IMAGES, bytes, "合成色块.png", "image/png") }
         var detail: MomentDetailVM? = null
+        val active = mutableStateOf(true)
         try {
             compose.setJourneyContent {
+                if (!active.value) return@setJourneyContent
                 var selected by rememberSaveable { mutableStateOf<String?>(null) }
                 CompositionLocalProvider(LocalMomentFiles provides files) {
                     val id = selected
@@ -252,6 +274,8 @@ class SoftwareMomentJourneyTest {
             assertEquals(row.objects.single(), runBlocking { posts.observeObjects(row.post.id).first().single() })
             compose.onNodeWithContentDescription("返回此间").performClick()
         } finally {
+            compose.runOnIdle { active.value = false }
+            compose.waitForIdle()
             runBlocking { files.delete(image.id) }
             home.viewModelScope.cancel()
             detail?.viewModelScope?.cancel()
