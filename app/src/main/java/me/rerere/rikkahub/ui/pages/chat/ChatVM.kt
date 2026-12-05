@@ -437,6 +437,12 @@ class ChatVM(
         }
     }
 
+    fun hideMessages(messages: List<UIMessage>) {
+        viewModelScope.launch {
+            chatService.setMessagesHidden(_conversationId, messages.map { it.id }, hidden = true)
+        }
+    }
+
     fun permanentlyDeleteMessage(message: UIMessage) {
         viewModelScope.launch {
             chatService.deleteMessage(_conversationId, message)
