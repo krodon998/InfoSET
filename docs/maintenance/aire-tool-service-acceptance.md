@@ -9,8 +9,8 @@
 - 关系语义保持：MemoryRelation 才绘制关系线；同一 atom 的多星系成员位置继续用金色 tie 区分 membership，不伪造 relation。
 - 针对性测试：新增 MemoryStarMapHierarchyTest，锁死“总览命中星系先进入 galaxy，已在 galaxy 内才允许选星”。
 - 源码提交：`fdd79678`。此前 #663 的 DeepSeek 选择性导入编译失败已在 `23871520` 修复，#664 正在对该修复 HEAD 单独复验；本视觉批次统一 CI 待触发。
-
-
+- 2026-12-06 手势补充：MemoryStarMap 纵向拖动语义固定为“下拖看顶面、上拖经侧面翻向底面”，左右拖动继续负责旋转，双指继续缩放；实现提取为 `memoryPitchAfterVerticalDrag`，并补方向与上下限单测。
+- #665 attempt 2 的唯一红点实际为 `ConverterJourneyTest.memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle` 第 308 行仍等待旧 accessibility 文案“共1颗星”；新总览语义已改成“1颗原子星”，`8cc1b611` 同步更新旅程断言。其他 android / memory instrumentation / wanxiang / axis / vivo-long 等 jobs 均通过。
 
 ## 2026-12-05｜DeepSeek / RikkaHub ZIP 窗口选择与原始时间导入
 
