@@ -1351,9 +1351,24 @@ class ChatService(
                 clearSuggestions = false,
             ) { result ->
                 result.onFailure { e ->
-                    Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
-                    // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
-                    addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+                    if (e is RuntimeExecutionWaitingException &&
+                        e.execution.operation == ModelOperation.COMPRESSION
+                    ) {
+                        Log.w(
+                            TAG,
+                            "Auto compression skipped (${e.execution.status}/${e.execution.waitingReason})",
+                        )
+                        appScope.launch {
+                            runtimeModelExecutor.abandonTask(
+                                e.execution.taskId,
+                                "auto_compression_skipped:${e.execution.waitingReason}",
+                            )
+                        }
+                    } else {
+                        Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
+                        // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
+                        addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+                    }
                 }
             }
         }
@@ -1433,8 +1448,21 @@ class ChatService(
             true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.w(TAG, "Mid-turn compression failed (${e.javaClass.simpleName})")
-            addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+            if (e is RuntimeExecutionWaitingException &&
+                e.execution.operation == ModelOperation.COMPRESSION
+            ) {
+                Log.w(
+                    TAG,
+                    "Mid-turn compression skipped (${e.execution.status}/${e.execution.waitingReason})",
+                )
+                runtimeModelExecutor.abandonTask(
+                    e.execution.taskId,
+                    "mid_turn_compression_skipped:${e.execution.waitingReason}",
+                )
+            } else {
+                Log.w(TAG, "Mid-turn compression failed (${e.javaClass.simpleName})")
+                addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+            }
             false
         } finally {
             session.processingStatus.value = null
