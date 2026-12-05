@@ -93,6 +93,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
@@ -156,7 +157,9 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     readOnly: Boolean = false,
 ) {
-    val message = node.currentMessage.forOrdinaryChat(keepPendingApproval = true)
+    val message = node.currentMessage
+        .forOrdinaryChat(keepPendingApproval = true)
+        .normalizeGitHubArchiveMarkdownEnvelope()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
