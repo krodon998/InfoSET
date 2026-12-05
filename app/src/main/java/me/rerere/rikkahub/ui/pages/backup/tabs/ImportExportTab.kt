@@ -31,12 +31,14 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.BackupCategory
 import me.rerere.rikkahub.data.sync.InfoSetBackupApp
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
+import me.rerere.rikkahub.data.sync.importer.DeepSeekImportScan
 import me.rerere.rikkahub.data.sync.importer.ArchiveImportScan
 import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.backup.components.BackupActionIcon
+import me.rerere.rikkahub.ui.pages.backup.components.DeepSeekWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
 import java.io.File
 import java.io.FileInputStream
@@ -58,6 +60,8 @@ fun ImportExportTab(
     var isRestoring by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
+    var deepSeekImportPreview by remember { mutableStateOf<DeepSeekImportScan?>(null) }
+    var selectedDeepSeekWindowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var chatGptImportPreview by remember { mutableStateOf<ArchiveImportScan?>(null) }
     var chatGptImportResult by remember { mutableStateOf<ChatGptImportResult?>(null) }
     var showChatGptDetails by remember { mutableStateOf(false) }
@@ -148,7 +152,10 @@ fun ImportExportTab(
                         }
 
                         "deepseek" -> {
-                            deepSeekImportResult = vm.restoreFromDeepSeek(sourceUri)
+                            val staged = vm.scanDeepSeekExport(sourceUri)
+                            deepSeekImportPreview = staged.scan
+                            selectedDeepSeekWindowIds =
+                                staged.scan.windows.mapTo(linkedSetOf()) { it.sourceConversationId }
                         }
 
                         "chatgpt" -> {
@@ -324,6 +331,36 @@ fun ImportExportTab(
                 },
             )
         }
+    }
+
+    deepSeekImportPreview?.let { preview ->
+        DeepSeekWindowSelectionDialog(
+            scan = preview,
+            selectedIds = selectedDeepSeekWindowIds,
+            onSelectedIdsChange = { selectedDeepSeekWindowIds = it },
+            onDismiss = {
+                vm.discardScannedDeepSeekExport()
+                deepSeekImportPreview = null
+                selectedDeepSeekWindowIds = emptySet()
+            },
+            onConfirm = {
+                val selected = selectedDeepSeekWindowIds
+                deepSeekImportPreview = null
+                selectedDeepSeekWindowIds = emptySet()
+                scope.launch {
+                    isRestoring = true
+                    runCatching { vm.importScannedDeepSeekExport(selected) }
+                        .onSuccess { deepSeekImportResult = it }
+                        .onFailure { error ->
+                            toaster.show(
+                                context.getString(R.string.backup_page_restore_failed, error.message ?: ""),
+                                type = ToastType.Error,
+                            )
+                        }
+                    isRestoring = false
+                }
+            },
+        )
     }
 
     deepSeekImportResult?.let { result ->

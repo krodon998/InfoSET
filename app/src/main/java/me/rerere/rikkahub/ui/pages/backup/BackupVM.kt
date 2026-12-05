@@ -26,6 +26,7 @@ import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
+import me.rerere.rikkahub.data.sync.importer.StagedDeepSeekExport
 import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
 import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.data.sync.importer.StagedChatGptExport
@@ -46,6 +47,7 @@ class BackupVM(
     private val chatGptExportMigrator: ChatGptExportMigrator,
 ) : ViewModel() {
     private var stagedChatGptExport: StagedChatGptExport? = null
+    private var stagedDeepSeekExport: StagedDeepSeekExport? = null
     val settings = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -195,6 +197,22 @@ class BackupVM(
 
     suspend fun restoreFromDeepSeek(uri: Uri): DeepSeekImportResult = deepSeekMigrator.import(uri)
 
+    suspend fun scanDeepSeekExport(uri: Uri): StagedDeepSeekExport {
+        stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+        return deepSeekMigrator.stage(uri).also { stagedDeepSeekExport = it }
+    }
+
+    suspend fun importScannedDeepSeekExport(selectedSessionIds: Set<String>): DeepSeekImportResult {
+        val staged = checkNotNull(stagedDeepSeekExport) { "请先选择 DeepSeek 数据导出 ZIP" }
+        stagedDeepSeekExport = null
+        return deepSeekMigrator.import(staged, selectedSessionIds)
+    }
+
+    fun discardScannedDeepSeekExport() {
+        stagedDeepSeekExport?.let(deepSeekMigrator::discard)
+        stagedDeepSeekExport = null
+    }
+
     suspend fun scanChatGptExport(uri: Uri): StagedChatGptExport {
         stagedChatGptExport?.let(chatGptExportMigrator::discard)
         return chatGptExportMigrator.stage(uri).also { stagedChatGptExport = it }
@@ -212,6 +230,7 @@ class BackupVM(
     }
 
     override fun onCleared() {
+        discardScannedDeepSeekExport()
         discardScannedChatGptExport()
         super.onCleared()
     }
