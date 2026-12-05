@@ -1,6 +1,17 @@
 # Aire 自维护验收记录
 
 
+## 2026-12-05｜Preview #657 真机聊天导入与自动压缩反馈
+
+来源：vivo V2507A / Android 16 覆盖安装 #657 后的聊天时间线截图与现场导入反馈。
+
+- DeepSeek C 端精选原文：GitHub 档案中的每条正文使用 Markdown `>` 作为归档容器。旧实现把容器字符也写进消息，导致整个气泡被 Markdown 渲染为 blockquote，左侧出现贯穿全文的竖线。现改为只剥归档容器的一层 `>`；原文真实嵌套引用 `> >` 保留为 `>`。新导入直接规范化，旧已导入消息在 UI 与 Provider model history 投影时也即时规范化，无需删除重导；Archive provenance / 原始来源文件不改。
+- 旧版 RikkaHub Markdown：兼容 `*Exported on …*` + `**User**:` / `**Assistant**:` + `---` 的无消息时间格式。导出时间不冒充消息时间，消息以 `UNKNOWN` 时间精度导入；角色、顺序、正文与 `**Tool**` 块保持结构化。新版带 `· *timestamp*:` 的格式继续走 EXACT 时间。
+- 自动压缩：压缩指令明确禁止调用 Tool，因此 COMPRESSION 路由不再把 Tool ability 当候选硬门槛。若所有候选本轮失败并进入 `WAITING_MODEL / all_candidates_exhausted`，自动/中途压缩只跳过本轮并把该辅助 Runtime task 结束为可重新尝试状态，不再把 Runtime 内部等待异常写成聊天红色“自动压缩失败”卡；手动压缩仍保留明确失败反馈。
+- 针对性测试：`GitHubMemoryArchiveTest` 覆盖 C 端容器剥离/真实引用保留、旧 RikkaHub 无时间表头与 Tool 块；现有 4 条 `ModelRoutingEngineAcceptanceTest` 内追加“候选耗尽→结束辅助任务→同 checkpoint 新 epoch 可重试”断言，不增加 runtime acceptance 计数。
+- 本批功能提交：`459e5c85`、`dadc0088`、`5d0e99ee`、`41bf3000`、`faa71992`、`2253217b`、`b3f61e51`、`8e415f97`、`c866acd3`、`f0bd6d38`。统一 CI 待本批收口后触发。
+
+
 ## 2026-12-05｜vivo Preview #647 即时 UI 反馈批次
 
 来源：vivo V2507A / Android 16 覆盖安装 Preview #647 后的《改.docx》逐页反馈。当前批次只改现有 Surface 与既有生命周期呈现，不新增第二套 Domain / Service / Repository；Room 继续 v52。
