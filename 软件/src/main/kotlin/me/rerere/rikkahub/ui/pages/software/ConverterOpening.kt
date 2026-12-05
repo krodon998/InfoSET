@@ -33,13 +33,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import me.rerere.rikkahub.data.opening.OpeningEnvironment
 import me.rerere.rikkahub.data.opening.OpeningSceneConfig
+import me.rerere.rikkahub.data.datastore.InfoSetMode
 import java.io.ByteArrayInputStream
 
 private const val openingHost = "opening.infoset.invalid"
 /** Renders packaged artwork. Only the native lock screen can grant access to either shell. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun ConverterOpening(config: OpeningSceneConfig, startInWorld: Boolean = false, onChoose: (software: Boolean) -> Unit) {
+fun ConverterOpening(
+    config: OpeningSceneConfig,
+    startInWorld: Boolean = false,
+    enabledModes: Set<InfoSetMode> = InfoSetMode.entries.toSet(),
+    onChoose: (software: Boolean) -> Unit,
+) {
     // The native surface and HTML share the resolved scene's atmospheric fog colour.
     val ground = when (config.environment) {
         OpeningEnvironment.CLEAR_DAY -> "#c6d9e3"
@@ -54,6 +60,10 @@ fun ConverterOpening(config: OpeningSceneConfig, startInWorld: Boolean = false, 
     val place = Regex.escape(config.scene)
     val assetPath = Regex("""/(?:index\.html|maps\.json|opening-loader\.js|opening\.js|scene3d\.min\.js|scenes/$place\.webp|models/$place\.bin)""")
     val choose by rememberUpdatedState(onChoose)
+    val modes = enabledModes.ifEmpty { InfoSetMode.entries.toSet() }
+    val allowOs = InfoSetMode.OS in modes
+    val allowSoftware = InfoSetMode.SOFTWARE in modes
+    val allowGame = InfoSetMode.GAME in modes
     val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
     val density = LocalDensity.current
     val statusInset = WindowInsets.statusBars.getTop(density) / density.density
@@ -86,14 +96,14 @@ fun ConverterOpening(config: OpeningSceneConfig, startInWorld: Boolean = false, 
     }
     AndroidView(
         modifier = Modifier.fillMaxSize().background(Color(groundArgb)).navigationBarsPadding().semantics {
-            customActions = listOf(
-                CustomAccessibilityAction("进入 InfoOS 锁屏") { choose(false); true },
-                CustomAccessibilityAction("进入 Infoset 软件") { choose(true); true },
-                CustomAccessibilityAction("观察设定世界") {
+            customActions = buildList {
+                if (allowOs) add(CustomAccessibilityAction("进入 InfoOS 锁屏") { choose(false); true })
+                if (allowSoftware) add(CustomAccessibilityAction("进入 Infoset 软件") { choose(true); true })
+                if (allowGame) add(CustomAccessibilityAction("观察设定世界") {
                     renderer?.evaluateJavascript("activateFace()", null)
                     true
-                },
-            )
+                })
+            }
         },
         factory = { context ->
             WebView(context).apply {
@@ -135,15 +145,18 @@ fun ConverterOpening(config: OpeningSceneConfig, startInWorld: Boolean = false, 
                         val uri = request.url
                         if (request.isForMainFrame && uri.scheme == "https" && uri.authority == openingHost) {
                             when (uri.path) {
-                                "/enter/point" -> choose(false)
-                                "/enter/line" -> choose(true)
+                                "/enter/point" -> if (allowOs) choose(false)
+                                "/enter/line" -> if (allowSoftware) choose(true)
                             }
                         }
                         return true
                     }
 
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                        choose(false)
+                        when {
+                            allowSoftware -> choose(true)
+                            allowOs -> choose(false)
+                        }
                         return true
                     }
                 }
@@ -155,6 +168,9 @@ fun ConverterOpening(config: OpeningSceneConfig, startInWorld: Boolean = false, 
                     .appendQueryParameter("timeOfDay", config.timeOfDay)
                     .appendQueryParameter("palette", if (dark) "night" else "day")
                     .appendQueryParameter("statusInset", statusInset.toString())
+                    .appendQueryParameter("allowPoint", if (allowOs) "1" else "0")
+                    .appendQueryParameter("allowLine", if (allowSoftware) "1" else "0")
+                    .appendQueryParameter("allowFace", if (allowGame) "1" else "0")
                     .appendQueryParameter("native", "1").appendQueryParameter("reduce", if (reduced) "1" else "0").build().toString())
             }
         },
