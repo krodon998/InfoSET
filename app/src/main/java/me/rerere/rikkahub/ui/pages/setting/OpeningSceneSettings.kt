@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import me.rerere.rikkahub.data.opening.*
+import me.rerere.rikkahub.data.datastore.InfoSetMode
+import me.rerere.rikkahub.data.datastore.infoSetMode
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import org.koin.compose.koinInject
@@ -43,12 +45,16 @@ private val destinations = mapOf(OpeningDestination.SOFTWARE to "软件 · 此�
 internal fun OpeningSceneSettings(
     prefs: OpeningPreferences,
     update: ((OpeningPreferences) -> OpeningPreferences) -> Unit,
+    enabledModes: Set<InfoSetMode> = InfoSetMode.entries.toSet(),
     resolver: OpeningSceneResolver = koinInject(),
 ) {
     var preview by remember { mutableStateOf<OpeningSceneConfig?>(null) }
     var editingFrequency by remember { mutableStateOf(false) }
     var confirmNever by remember { mutableStateOf(false) }
     var editingDestination by remember { mutableStateOf(false) }
+    val availableDestinations = remember(enabledModes) {
+        destinations.filterKeys { it.infoSetMode() in enabledModes }
+    }
     Column {
         val catalog = resolver.catalog
         val selected = catalog.preferred(prefs.scene.id)
@@ -77,7 +83,9 @@ internal fun OpeningSceneSettings(
             )
             item(onClick = { editingDestination = true }, headlineContent = { Text("直达模式") },
                 supportingContent = { Text("跳过开屏时进入") },
-                trailingContent = { Text(destinations[prefs.directMode] ?: "选择模式") })
+                trailingContent = {
+                    Text(availableDestinations[prefs.directMode] ?: availableDestinations.values.firstOrNull() ?: "选择模式")
+                })
         }
         CardGroup { item(onClick = { preview = resolver.resolve(prefs) }, headlineContent = { Text("预览开屏") }) }
     }
@@ -94,7 +102,7 @@ internal fun OpeningSceneSettings(
         )
     }
     if (confirmNever || editingDestination) {
-        OpeningPicker("直达模式", destinations, prefs.directMode, { target ->
+        OpeningPicker("直达模式", availableDestinations, prefs.directMode, { target ->
             val bindNever = confirmNever
             update { it.copy(directMode = target, displayFrequency = if (bindNever) OpeningDisplayFrequency.NEVER else it.displayFrequency) }
         }) { confirmNever = false; editingDestination = false }
@@ -108,7 +116,7 @@ internal fun OpeningSceneSettings(
                         "${resolver.catalog.preferred(result.scene).name}（${sourceLabels[result.sceneSource]}）",
                         "${OpeningOptions.weather[result.weather]} · ${OpeningOptions.times[result.timeOfDay]}（${sourceLabels[result.weatherSource]}）",
                     ).joinToString(" · "), modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-                    ConverterOpening(result) { preview = null }
+                    ConverterOpening(result, enabledModes = enabledModes) { preview = null }
                 }
             }
         }
