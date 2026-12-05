@@ -18,6 +18,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withStablePartIds
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.archive.unwrapGitHubArchiveQuoteEnvelope
 import me.rerere.rikkahub.data.repository.GitHubTextFile
 
 internal enum class GitHubArchiveKind(val folder: String, val frontend: String) {
@@ -59,6 +60,7 @@ internal object GitHubArchiveMarkdown {
             val entry = active ?: return
             var body = lines.subList(start, end).joinToString("\n").trim('\n')
             if (separator) body = body.removeSuffix("\n---").trimEnd('\n')
+            if (kind == GitHubArchiveKind.DEEPSEEK) body = unwrapGitHubArchiveQuoteEnvelope(body)
             entries += entry.copy(body = body)
             active = null
         }
