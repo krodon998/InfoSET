@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -202,6 +203,7 @@ fun AssistantMemoryPage(
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),
                         onOpenMarkdownSource = { sourceMemoryId, path ->
+                            Log.i("MemorySource", "navigate memoryId=$sourceMemoryId path=$path vmMemoryId=${vm.memoryId}")
                             navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                         },
                         onOpenChatSource = { conversationId, messageId ->
