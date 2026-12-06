@@ -107,6 +107,9 @@ import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
@@ -170,10 +173,17 @@ fun ChatInput(
         bottomEnd = corners.bottomEnd,
         bottomStart = corners.bottomStart,
     )
+    val chatCandidates = settings.resolveModelCandidates(ModelOperation.CHAT).mapTo(linkedSetOf()) { it.ref }
+    val currentChatRef = chatModel?.let { model ->
+        settings.providers.firstOrNull { provider -> provider.models.any { it.id == model.id } }
+            ?.let { provider -> ModelCandidateRef(provider.id, model.id) }
+    }
+    val chatModelInPool = chatModel == null || (currentChatRef != null && currentChatRef in chatCandidates)
     val modelListState = rememberModelListState(
         modelId = chatModel?.id,
         providers = settings.providers,
         type = ModelType.CHAT,
+        allowedCandidates = chatCandidates,
     )
     val reasoningChoices = chatModel?.supportedReasoningLevels() ?: listOf(ReasoningLevel.OFF)
     fun sendMessage() {
@@ -312,6 +322,14 @@ fun ChatInput(
                         if (loading) {
                             KeepScreenOn()
                         }
+                    }
+                    if (!chatModelInPool) {
+                        Text(
+                            text = "当前模型不在 Chat 模型范围内，请从模型调度的 Chat 候选池中选择。",
+                            modifier = Modifier.padding(horizontal = 8.dp, bottom = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                     if (runningBackgroundTasks > 0) {
                         Row(
