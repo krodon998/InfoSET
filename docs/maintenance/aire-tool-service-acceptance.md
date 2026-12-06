@@ -1,5 +1,15 @@
 # Aire 自维护验收记录
 
+## 2026-12-06｜ChatGPT 最新编号分片导出兼容
+
+- 真机反馈：ChatGPT 官方最新 ZIP 导入报 `ChatGPT export does not contain conversations.json`；DeepSeek 与 RikkaHub 同批真机导入正常。
+- 根因：现有 `ChatGptExportImporter` 只识别单个 `conversations.json`；OpenAI 当前大账号导出会拆成 `conversations-000.json`、`conversations-001.json` 等编号文件。
+- 实现：保留旧单文件兼容；当单文件不存在时，识别严格编号的 `conversations-<数字>.json` / `conversations_<数字>.json`，按数字顺序逐片流式解析；`shared_conversations.json`、`sectioned_conversations.json` 等旁支 JSON 不进入正文解析。
+- 防重：若异常 ZIP 同时含单文件与编号分片，优先单个 canonical `conversations.json`，避免整批对话重复导入。
+- 测试：新增编号文件乱序写入、数字顺序读取、旁支 JSON 隔离、双窗口合并扫描；旧 `conversations.json` 用例继续保留。
+- 源码提交：`91d24781`、`d68a71c5`、`4ebe59de`、`828796f2`。统一 CI 待跑。
+
+
 ## 2026-12-06｜记忆之宇横向观察、窗口全选切换与聊天设置清理
 
 - 记忆之宇：纵向仍为下拖看顶面、上拖看底面；横向现固定为右拖看左面、左拖看右面。实现提取 `memoryYawAfterHorizontalDrag`，并补正负方向单测；语义文案同步描述四向观察。
