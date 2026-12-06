@@ -520,38 +520,6 @@ object ChatGptExportImporter : ConversationArchiveImporter {
         return getInputStream(entry).use { LimitedInputStream(it, limit).readBytes() }
     }
 
-data class ChatGptImportWindow(
-    val sourceConversationId: String,
-    val title: String,
-    val messages: Int,
-    val attachments: Int,
-    val messagesWithoutExactTimestamp: Int,
-    val createdAt: String?,
-    val updatedAt: String?,
-)
-
-data class ChatGptImportScan(
-    val windows: List<ChatGptImportWindow>,
-) {
-    val conversations: Int get() = windows.size
-    val messages: Int get() = windows.sumOf(ChatGptImportWindow::messages)
-    val attachments: Int get() = windows.sumOf(ChatGptImportWindow::attachments)
-    val messagesWithoutExactTimestamp: Int get() = windows.sumOf(ChatGptImportWindow::messagesWithoutExactTimestamp)
-    val sourceConversationIds: List<String> get() = windows.map(ChatGptImportWindow::sourceConversationId)
-
-    fun selected(ids: Set<String>?): ChatGptImportScan =
-        if (ids == null) this else ChatGptImportScan(windows.filter { it.sourceConversationId in ids })
-
-    fun asArchiveImportScan(): ArchiveImportScan = ArchiveImportScan(
-        sourceId = ChatGptExportImporter.sourceId,
-        conversations = conversations,
-        messages = messages,
-        attachments = attachments,
-        messagesWithoutExactTimestamp = messagesWithoutExactTimestamp,
-        sourceConversationIds = sourceConversationIds,
-    )
-}
-
     private data class SourceNode(
         val id: String,
         val parentId: String?,
@@ -623,3 +591,36 @@ data class ChatGptImportScan(
     private val DATE_REGEX = Regex("\\d{4}-\\d{2}-\\d{2}")
     private val UNKNOWN_LOCAL_TIME = LocalDateTime(1970, 1, 1, 0, 0)
 }
+
+data class ChatGptImportWindow(
+    val sourceConversationId: String,
+    val title: String,
+    val messages: Int,
+    val attachments: Int,
+    val messagesWithoutExactTimestamp: Int,
+    val createdAt: String?,
+    val updatedAt: String?,
+)
+
+data class ChatGptImportScan(
+    val windows: List<ChatGptImportWindow>,
+) {
+    val conversations: Int get() = windows.size
+    val messages: Int get() = windows.sumOf(ChatGptImportWindow::messages)
+    val attachments: Int get() = windows.sumOf(ChatGptImportWindow::attachments)
+    val messagesWithoutExactTimestamp: Int get() = windows.sumOf(ChatGptImportWindow::messagesWithoutExactTimestamp)
+    val sourceConversationIds: List<String> get() = windows.map(ChatGptImportWindow::sourceConversationId)
+
+    fun selected(ids: Set<String>?): ChatGptImportScan =
+        if (ids == null) this else ChatGptImportScan(windows.filter { it.sourceConversationId in ids })
+
+    fun asArchiveImportScan(): ArchiveImportScan = ArchiveImportScan(
+        sourceId = ChatGptExportImporter.sourceId,
+        conversations = conversations,
+        messages = messages,
+        attachments = attachments,
+        messagesWithoutExactTimestamp = messagesWithoutExactTimestamp,
+        sourceConversationIds = sourceConversationIds,
+    )
+}
+
