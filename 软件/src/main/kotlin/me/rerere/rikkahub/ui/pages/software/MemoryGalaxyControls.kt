@@ -56,7 +56,7 @@ internal fun MemoryGalaxyHeader(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Mono("PRIMARY GALAXIES · ${primaryGalaxies.size}/6 · 游离星 $unassigned", micro = true)
+        Mono("主题星系 · ${primaryGalaxies.size}/6 · 游离星 $unassigned", micro = true)
         QuietAction("管理星系", { managerOpen = true })
     }
 
@@ -87,7 +87,6 @@ internal fun MemoryGalaxyHeader(
                             )
                         }
                     }
-                    QuietAction("＋ 新建星系", { openEditor(null) })
                 }
             },
             confirmButton = { QuietAction("关闭", { managerOpen = false }) },
@@ -98,16 +97,10 @@ internal fun MemoryGalaxyHeader(
         AlertDialog(
             onDismissRequest = { editorOpen = false },
             containerColor = Infoset.palette.paper,
-            title = { IText(if (editingId == null) "新建星系" else "编辑星系", Infoset.type.title) },
+            title = { IText("编辑星系", Infoset.type.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { IText("名称", Infoset.type.bodySmall) },
-                        singleLine = true,
-                    )
+                    IText(name, Infoset.type.title)
                     OutlinedTextField(
                         value = description,
                         onValueChange = { description = it },
@@ -123,19 +116,6 @@ internal fun MemoryGalaxyHeader(
                         label = { IText("颜色标记（可空）", Infoset.type.bodySmall) },
                         singleLine = true,
                     )
-                    editingId?.let { galaxyId ->
-                        QuietAction(
-                            "删除这个星系",
-                            {
-                                scope.launch {
-                                    runCatching { repository.delete(galaxyId) }
-                                        .onSuccess { editorOpen = false }
-                                        .onFailure { failed = true }
-                                }
-                            },
-                            color = Infoset.palette.signal,
-                        )
-                    }
                     if (failed) IText("没有保存，请重试。", Infoset.type.bodySmall)
                 }
             },
@@ -143,33 +123,24 @@ internal fun MemoryGalaxyHeader(
                 QuietAction(
                     "保存",
                     {
-                        val currentId = editingId
-                        scope.launch {
-                            runCatching {
-                                if (currentId == null) {
-                                    repository.create(
-                                        memoryId = memoryId,
-                                        name = name,
-                                        description = description,
-                                        colorKey = colorKey,
-                                        actorId = INFOSET_USER_ACTOR_ID,
-                                    )
-                                } else {
+                        editingId?.let { currentId ->
+                            scope.launch {
+                                runCatching {
                                     repository.update(
                                         galaxyId = currentId,
                                         name = name,
                                         description = description,
                                         colorKey = colorKey,
                                     )
+                                }.onSuccess {
+                                    editorOpen = false
+                                }.onFailure {
+                                    failed = true
                                 }
-                            }.onSuccess {
-                                editorOpen = false
-                            }.onFailure {
-                                failed = true
                             }
                         }
                     },
-                    enabled = name.isNotBlank(),
+                    enabled = editingId != null,
                 )
             },
             dismissButton = { QuietAction("取消", { editorOpen = false }) },

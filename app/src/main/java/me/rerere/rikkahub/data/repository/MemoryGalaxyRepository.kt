@@ -154,6 +154,9 @@ class MemoryGalaxyRepository(
         val current = requireNotNull(dao.getGalaxy(galaxyId)) { "galaxy not found" }
         val normalizedName = name.trim()
         require(normalizedName.isNotEmpty()) { "galaxy name must not be blank" }
+        if (isPrimaryMemoryGalaxyName(current.name)) {
+            require(normalizedName == current.name) { "primary memory galaxy names are fixed" }
+        }
         val updated = current.copy(
             name = normalizedName,
             description = description.normalized(),
@@ -165,8 +168,11 @@ class MemoryGalaxyRepository(
         return updated.toModel(atomIds)
     }
 
-    suspend fun delete(galaxyId: String): Boolean =
-        dao.deleteGalaxy(galaxyId) == 1
+    suspend fun delete(galaxyId: String): Boolean {
+        val current = requireNotNull(dao.getGalaxy(galaxyId)) { "galaxy not found" }
+        require(!isPrimaryMemoryGalaxyName(current.name)) { "primary memory galaxies cannot be deleted" }
+        return dao.deleteGalaxy(galaxyId) == 1
+    }
 
     suspend fun setAtomMemberships(
         atomId: String,
