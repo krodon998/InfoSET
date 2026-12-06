@@ -201,8 +201,8 @@ fun AssistantMemoryPage(
                         memoryId = vm.memoryId,
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),
-                        onOpenMarkdownSource = { path ->
-                            navController.navigate(Screen.MemoryFile(vm.memoryId, path))
+                        onOpenMarkdownSource = { sourceMemoryId, path ->
+                            navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                         },
                         onOpenChatSource = { conversationId, messageId ->
                             scope.launch {
