@@ -20,14 +20,21 @@ internal data class RoutingChange(val actor: Uuid, val operation: ModelOperation
 
 internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHomeRepository, directory: File) = Tool(
     name = "model_routing",
-    description = "检查各任务类型可用模型、配置主模型和备用顺序、恢复继承默认值或撤销。Read operation first to obtain policyVersion and model keys. Set ordered model keys to use first/next for new tasks. Credentials are never returned.",
+    description = "检查各任务类型可用模型、配置授权候选与主/备用顺序、恢复继承默认值或撤销。read/export 返回 configuredPool 只读快照；set 只用 order 定义完整授权池与顺序；import 只用 importPool。Credentials are never returned.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content !in setOf("read","export") },
     parameters = { InputSchema.Obj(buildJsonObject {
         put("operation", buildJsonObject { put("type", "string"); put("enum", JsonArray(ModelOperation.entries.map { JsonPrimitive(it.name) })) })
         put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("read","export","import","set","inherit","rollback").map(::JsonPrimitive))) })
         put("policyVersion", buildJsonObject { put("type","integer") })
-        put("order", buildJsonObject { put("type","array"); put("items", buildJsonObject { put("type","string") }) })
-        put("configuredPool", buildJsonObject { put("type", buildJsonArray { add("object"); add("null") }) })
+        put("order", buildJsonObject {
+            put("type","array")
+            put("description", "action=set only. Complete ordered authorized candidate pool; this may add or remove candidates.")
+            put("items", buildJsonObject { put("type","string") })
+        })
+        put("importPool", buildJsonObject {
+            put("type", buildJsonArray { add("object"); add("null") })
+            put("description", "action=import only. Imported pool document. configuredPool in results is read-only.")
+        })
         put("receipt", buildJsonObject { put("type","string") })
     }, listOf("operation", "action")) },
     execute = { raw -> withContext(Dispatchers.IO) {
@@ -49,7 +56,7 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
                 val old = settings.modelRoutingPolicy.pools.find { it.operation == op }
                 val next = when (action) {
                     "import" -> {
-                        val value = args.getValue("configuredPool")
+                        val value = args.getValue("importPool")
                         if (value == JsonNull) settings.withoutOperationModelPool(op) else {
                             val imported = Json.decodeFromJsonElement(OperationModelPool.serializer(), value)
                             require(imported.operation == op && imported.allowedCandidates.distinct() == imported.allowedCandidates)
@@ -71,8 +78,12 @@ internal fun modelRoutingTool(actor: Uuid, store: SettingsStore, home: DaddyHome
                         val available = settings.providers.filter { it.enabled }.flatMap { p ->
                             p.models.filter { it.supportsOperation(op) }.map { ModelCandidateRef(p.id, it.id) }
                         }.associateBy { "${it.providerId}/${it.modelId}" }
-                        val ordered = args.getValue("order").jsonArray.map { available.getValue(it.jsonPrimitive.content) }
-                        require(ordered.isNotEmpty() && ordered.distinct() == ordered)
+                        val keys = args.getValue("order").jsonArray.map { it.jsonPrimitive.content }
+                        val unknown = keys.filterNot(available::containsKey)
+                        require(unknown.isEmpty()) { "不能添加当前不可用的候选：${unknown.joinToString()}" }
+                        val ordered = keys.map(available::getValue)
+                        require(ordered.isNotEmpty()) { "候选池不能为空" }
+                        require(ordered.distinct() == ordered) { "候选不能重复" }
                         settings.withOrderedPool(op, ordered, ordered)
                     }
                 }

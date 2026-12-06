@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.datastore
 
 import kotlin.uuid.Uuid
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.data.ai.tools.cosine
 import me.rerere.rikkahub.data.ai.tools.rankMemoryStage
 import me.rerere.rikkahub.service.MemorySyncAction
@@ -21,8 +23,21 @@ class MemoryStepsTest {
             listOf("$p/${b.modelId}", "$p/${a.modelId}"))
         assertEquals(listOf(b, a), updated.effectiveModelPool(stage)?.priority)
         assertThrows(IllegalArgumentException::class.java) { updated.rankMemoryStage(stage, emptyList()) }
+        val unauthorized = ModelCandidateRef(p, Uuid.random())
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            updated.rankMemoryStage(stage, listOf("$p/${a.modelId}", "$p/${unauthorized.modelId}"))
+        }
+        assertEquals("不能新增未授权候选，请先添加", error.message)
         assertEquals(listOf(a), updated.withOperationModelPool(stage, listOf(a)).effectiveModelPool(stage)?.priority)
         assertNull(config.effectiveModelPool(ModelOperation.MEMORY_EMBED))
+    }
+
+    @Test fun memoryStageAuthorizationDoesNotRequireNativeToolMetadata() {
+        val plainChat = Model(modelId = "plain-chat", displayName = "Plain chat", type = ModelType.CHAT)
+        assertTrue(plainChat.supportsOperation(ModelOperation.MEMORY_EXTRACT))
+        assertTrue(plainChat.supportsOperation(ModelOperation.MEMORY_ORGANIZE))
+        assertTrue(plainChat.supportsOperation(ModelOperation.MEMORY))
+        assertFalse(plainChat.supportsOperation(ModelOperation.TOOL_REASONING))
     }
 
     @Test fun syncHonorsMidnightBoundariesAndConflicts() {

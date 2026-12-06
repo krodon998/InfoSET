@@ -23,14 +23,16 @@ internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<Strin
     require(stage in memoryStages)
     val pool = requireNotNull(modelRoutingPolicy.pools.find { it.operation == stage }) { "请先为此步骤选择候选模型" }
     val byKey = pool.allowedCandidates.associateBy { "${it.providerId}/${it.modelId}" }
-    require(ordered.distinct().size == ordered.size && ordered.toSet() == byKey.keys) { "排序必须恰好包含本步骤已授权的所有候选" }
+    require(ordered.none { it !in byKey }) { "不能新增未授权候选，请先添加" }
+    require(ordered.distinct().size == ordered.size) { "候选排序不能重复" }
+    require(ordered.size == byKey.size) { "排序必须包含本步骤已授权的全部候选" }
     val priority = ordered.map(byKey::getValue)
     return withOrderedPool(stage, pool.allowedCandidates, priority)
 }
 
 internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(
     name = "memory_stage_models",
-    description = "Inspect and rank memory stage model pools. Read or update GitHub multi-device sync destination, idle hours, enablement and order within the selected categories.",
+    description = "Inspect memory-stage model pools and rank already-authorized candidates. priority only reorders the current authorized pool; add or remove candidates in memory settings or with model_routing action=set. Also reads or updates GitHub multi-device sync settings.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {
         put("sync_directory", buildJsonObject { put("type", "string"); put("description", "Sync folder relative to the authorized repository prefix. Empty restores the default.") })
         put("sync_binding", buildJsonObject { put("type", "string"); put("description", "Existing repository binding ID. Empty restores Aire-memory.") })
@@ -40,7 +42,11 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
         })
         put("sync_order", buildJsonObject { put("type", "array"); put("description", "Rank already selected GitHub sync categories only."); put("items", buildJsonObject { put("type", "string") }) })
         put("stage", buildJsonObject { put("type", "string"); put("enum", buildJsonArray { memoryStages.forEach { add(it.name) } }) })
-        put("priority", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+        put("priority", buildJsonObject {
+            put("type", "array")
+            put("description", "Reorder already-authorized candidates only. It cannot add or remove candidates.")
+            put("items", buildJsonObject { put("type", "string") })
+        })
     }, required = emptyList()) },
     execute = { args ->
         val obj = args.jsonObject

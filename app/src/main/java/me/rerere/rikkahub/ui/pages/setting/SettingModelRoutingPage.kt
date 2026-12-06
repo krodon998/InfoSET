@@ -182,6 +182,12 @@ internal fun ModelPoolSheet(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
+            Text(
+                "勾选决定本步骤授权候选；当前 Provider 可用性只影响运行时，不阻止预先授权。",
+                modifier = Modifier.padding(horizontal = 24.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             LazyColumn(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates")) {
                 options.forEach { (provider, model, ref) ->
                     item("candidate:${provider.id}:${model.id}") {
@@ -190,7 +196,6 @@ internal fun ModelPoolSheet(
                         ListItem(
                             modifier = Modifier.toggleable(
                                 value = checked,
-                                enabled = checked || runtimeStatus.ready,
                                 role = Role.Checkbox,
                                 onValueChange = { value -> selected = if (value) selected + ref else selected - ref },
                             ),
@@ -209,9 +214,6 @@ internal fun ModelPoolSheet(
                             leadingContent = {
                                 Checkbox(
                                     checked = checked,
-                                    // An unavailable candidate cannot be newly authorized here, while
-                                    // an already-selected one remains removable from the frozen policy.
-                                    enabled = checked || runtimeStatus.ready,
                                     onCheckedChange = null,
                                 )
                             },

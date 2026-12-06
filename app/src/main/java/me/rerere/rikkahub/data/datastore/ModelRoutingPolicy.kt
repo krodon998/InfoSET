@@ -56,9 +56,9 @@ data class ResolvedModelCandidate(
 fun Model.supportsOperation(operation: ModelOperation): Boolean = when (operation) {
     ModelOperation.MEMORY_EMBED -> type == ModelType.EMBEDDING
     ModelOperation.OCR -> type == ModelType.CHAT && Modality.IMAGE in inputModalities
-    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY,
-    ModelOperation.TOOL_REASONING,
-    -> type == ModelType.CHAT && ModelAbility.TOOL in abilities
+    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY ->
+        type == ModelType.CHAT
+    ModelOperation.TOOL_REASONING -> type == ModelType.CHAT && ModelAbility.TOOL in abilities
     else -> type == ModelType.CHAT
 }
 

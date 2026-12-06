@@ -252,7 +252,6 @@ class MemoryConsolidator(
                     checkpointRef = taskId,
                     usageTag = usageTag,
                     preferredCandidate = preferredCandidate.takeIf { settings.effectiveModelPool(operation) == null },
-                    requiredAbilities = setOf(ModelAbility.TOOL),
                 )
             }
 
