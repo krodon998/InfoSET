@@ -238,6 +238,10 @@ private fun ChatError.diagnosticText(): String = buildString {
     }
     appendLine("exception: ${error::class.qualifiedName ?: error.javaClass.name}")
     appendLine("message: ${error.message ?: "Unknown error"}")
+    runtimeDiagnostic?.let {
+        appendLine("runtime:")
+        appendLine(it)
+    }
     var cause = error.cause
     var depth = 1
     while (cause != null && depth <= 6) {
