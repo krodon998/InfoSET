@@ -113,6 +113,9 @@ class MemoryGalaxyRepository(
                     description = spec.description,
                     colorKey = spec.colorKey,
                     actorId = actorId,
+                    id = UUID.nameUUIDFromBytes(
+                        "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
+                    ).toString(),
                 )
             }
         }
