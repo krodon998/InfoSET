@@ -987,9 +987,10 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.MemoryFile> { key ->
-                                if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
-                                    MemoryFilePage(memoryId = key.memoryId, path = key.path)
-                                } else Text("记忆来源暂不可用")
+                                // The route already freezes the source library identity. Owner/library changes
+                                // reset the MEMORY stack above, so a transient settings recomposition must not
+                                // turn an otherwise valid source document into an unavailable blank page.
+                                MemoryFilePage(memoryId = key.memoryId, path = key.path)
                             }
 
                             entry<Screen.MemoryRecallInspector> { key ->
