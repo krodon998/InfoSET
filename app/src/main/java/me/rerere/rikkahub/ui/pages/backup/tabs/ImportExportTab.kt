@@ -34,12 +34,13 @@ import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportScan
 import me.rerere.rikkahub.data.sync.importer.RikkaHubImportResult
 import me.rerere.rikkahub.data.sync.importer.RikkaHubImportScan
-import me.rerere.rikkahub.data.sync.importer.ArchiveImportScan
+import me.rerere.rikkahub.data.sync.importer.ChatGptImportScan
 import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.backup.components.BackupActionIcon
+import me.rerere.rikkahub.ui.pages.backup.components.ChatGptWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.DeepSeekWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.RikkaHubWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
@@ -68,7 +69,8 @@ fun ImportExportTab(
     var rikkaHubImportPreview by remember { mutableStateOf<RikkaHubImportScan?>(null) }
     var selectedRikkaHubWindowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var rikkaHubImportResult by remember { mutableStateOf<RikkaHubImportResult?>(null) }
-    var chatGptImportPreview by remember { mutableStateOf<ArchiveImportScan?>(null) }
+    var chatGptImportPreview by remember { mutableStateOf<ChatGptImportScan?>(null) }
+    var selectedChatGptWindowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var chatGptImportResult by remember { mutableStateOf<ChatGptImportResult?>(null) }
     var showChatGptDetails by remember { mutableStateOf(false) }
 
@@ -172,7 +174,10 @@ fun ImportExportTab(
                         }
 
                         "chatgpt" -> {
-                            chatGptImportPreview = vm.scanChatGptExport(sourceUri).scan
+                            val staged = vm.scanChatGptExport(sourceUri)
+                            chatGptImportPreview = staged.scan
+                            selectedChatGptWindowIds =
+                                staged.scan.windows.mapTo(linkedSetOf()) { it.sourceConversationId }
                         }
 
                         "cherry" -> {
@@ -471,51 +476,31 @@ fun ImportExportTab(
     }
 
     chatGptImportPreview?.let { preview ->
-        AlertDialog(
-            onDismissRequest = {
+        ChatGptWindowSelectionDialog(
+            scan = preview,
+            selectedIds = selectedChatGptWindowIds,
+            onSelectedIdsChange = { selectedChatGptWindowIds = it },
+            onDismiss = {
                 vm.discardScannedChatGptExport()
                 chatGptImportPreview = null
+                selectedChatGptWindowIds = emptySet()
             },
-            title = { Text(stringResource(R.string.backup_page_import_chatgpt_preview_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.backup_page_import_chatgpt_preview_summary,
-                        preview.conversations,
-                        preview.messages,
-                        preview.attachments,
-                        preview.messagesWithoutExactTimestamp,
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        chatGptImportPreview = null
-                        scope.launch {
-                            isRestoring = true
-                            runCatching { vm.importScannedChatGptExport() }
-                                .onSuccess { chatGptImportResult = it }
-                                .onFailure { error ->
-                                    toaster.show(
-                                        context.getString(R.string.backup_page_restore_failed, error.message ?: ""),
-                                        type = ToastType.Error,
-                                    )
-                                }
-                            isRestoring = false
+            onConfirm = {
+                val selected = selectedChatGptWindowIds
+                chatGptImportPreview = null
+                selectedChatGptWindowIds = emptySet()
+                scope.launch {
+                    isRestoring = true
+                    runCatching { vm.importScannedChatGptExport(selected) }
+                        .onSuccess { chatGptImportResult = it }
+                        .onFailure { error ->
+                            toaster.show(
+                                context.getString(R.string.backup_page_restore_failed, error.message ?: ""),
+                                type = ToastType.Error,
+                            )
                         }
-                    }
-                ) {
-                    Text(stringResource(R.string.backup_page_import_chatgpt_confirm))
+                    isRestoring = false
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        vm.discardScannedChatGptExport()
-                        chatGptImportPreview = null
-                    }
-                ) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
