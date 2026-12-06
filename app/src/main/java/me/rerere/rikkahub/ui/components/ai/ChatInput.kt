@@ -326,7 +326,7 @@ fun ChatInput(
                     if (!chatModelInPool) {
                         Text(
                             text = "当前模型不在 Chat 模型范围内，请从模型调度的 Chat 候选池中选择。",
-                            modifier = Modifier.padding(horizontal = 8.dp, bottom = 2.dp),
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                         )
