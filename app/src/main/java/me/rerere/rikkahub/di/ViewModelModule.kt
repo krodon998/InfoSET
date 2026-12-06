@@ -80,6 +80,7 @@ val viewModelModule = module {
             filesManager = get(),
             skillManager = get(),
             workspaceRepository = get(),
+            diagnosticCenter = get(),
         )
     }
     viewModel<MemoryFileVM> {
