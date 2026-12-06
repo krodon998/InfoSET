@@ -259,11 +259,11 @@ private fun AtelierFloor(
                 fourStar(Offset(w * .5f, deskY - 22.dp.toPx()), 6.dp.toPx(), Color.White, 1f, glow = p.gold.copy(alpha = .6f))
             }
             // papers on the desk = latest real activities
-            Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 70.dp).fillMaxWidth(.64f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 70.dp).fillMaxWidth(.52f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 if (traces.isEmpty()) {
                     IText("桌上暂时是空的", t.bodySmall.copy(color = p.ink3), Modifier.align(Alignment.CenterHorizontally))
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy((-14).dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy((-9).dp)) {
                         traces.take(3).forEachIndexed { i, tr -> DeskPaper(tr, i, Modifier.weight(1f)) { onOpen(tr.id) } }
                     }
                 }
@@ -327,17 +327,17 @@ private fun DeskPaper(tr: TraceUi, i: Int, modifier: Modifier, onClick: () -> Un
     val tilt = listOf(-4f, 2.5f, -1.5f)[i % 3]
     Column(
         modifier
-            .heightIn(min = 74.dp)
+            .heightIn(min = 58.dp)
             .pressSink(source)
             .focusRing(focused, RoundedCornerShape(3.dp))
             .graphicsTilt(tilt)
             .thickSheet(RoundedCornerShape(3.dp), p, elevation = 4.dp)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Mono(tr.category, micro = true, color = if (tr.running) p.accent else p.ink3)
-        IText(tr.title, t.bodySmall.copy(color = p.ink, fontSize = t.bodySmall.fontSize * .92f), maxLines = 2)
+        IText(tr.title, t.bodySmall.copy(color = p.ink, fontSize = t.bodySmall.fontSize * .82f), maxLines = 2)
         Mono(hm.format(Date(tr.at)) + if (tr.running) " ●" else "", micro = true)
     }
 }
