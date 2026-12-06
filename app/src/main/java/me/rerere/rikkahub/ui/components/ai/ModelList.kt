@@ -129,7 +129,7 @@ class ModelListState internal constructor(
                 model.type == type &&
                     (allowedCandidates == null || ModelCandidateRef(provider.id, model.id) in allowedCandidates.orEmpty())
             }
-            provider.takeIf { models.isNotEmpty() }?.copy(models = models)
+            provider.takeIf { models.isNotEmpty() }?.copyProvider(models = models)
         }
 
     fun open() {
