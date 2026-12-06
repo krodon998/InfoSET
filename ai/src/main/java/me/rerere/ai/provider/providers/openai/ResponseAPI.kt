@@ -264,7 +264,7 @@ class ResponseAPI(
                         put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages).forEach { add(it) }
+                buildMessages(messages, capabilities).forEach { add(it) }
             }
 
             // reasoning
@@ -336,7 +336,10 @@ class ResponseAPI(
         }.mergeCustomBody(params.customBody)
     }
 
-    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
+    internal fun buildMessages(
+        messages: List<UIMessage>,
+        capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
+    ) = buildJsonArray {
         messages
             .filter { message ->
                 message.role != MessageRole.SYSTEM && (
@@ -348,14 +351,17 @@ class ResponseAPI(
             }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantItems(message)
+                    addAssistantItems(message, capabilities)
                 } else {
                     addUserItems(message)
                 }
             }
     }
 
-    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage) {
+    private fun JsonArrayBuilder.addAssistantItems(
+        message: UIMessage,
+        capabilities: ResponseProviderCapabilities,
+    ) {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<UIMessagePart>()
 
@@ -371,18 +377,27 @@ class ResponseAPI(
                                 if (reasoningId != null && !emittedReasoningIds.add(reasoningId)) {
                                     return@forEach
                                 }
-                                // 先输出累积的文本/图片内容
-                                if (contentBuffer.isNotEmpty()) {
-                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
-                                    contentBuffer.clear()
-                                }
-                                // 输出 reasoning item
+                                // Resolve the completed metadata across all parts of this reasoning item.
                                 val reasoningParts = if (reasoningId == null) {
                                     listOf(part)
                                 } else {
                                     group.parts.filterIsInstance<UIMessagePart.Reasoning>().filter {
                                         it.metadataAs<OpenAIReasoningMetadata>()?.reasoningId == reasoningId
                                     }
+                                }
+                                val encryptedContent = reasoningParts.firstNotNullOfOrNull {
+                                    it.metadataAs<OpenAIReasoningMetadata>()?.encryptedContent
+                                        ?.takeIf(String::isNotBlank)
+                                }
+                                // Stateless OpenAI-compatible requests cannot replay arbitrary historical
+                                // reasoning_text as native reasoning. Keep it in local history; only project
+                                // replayable encrypted items, unless this endpoint explicitly supports plaintext.
+                                if (encryptedContent == null && !capabilities.supportsPlaintextReasoningReplay) {
+                                    return@forEach
+                                }
+                                if (contentBuffer.isNotEmpty()) {
+                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
+                                    contentBuffer.clear()
                                 }
                                 add(buildJsonObject {
                                     put("type", "reasoning")
@@ -398,11 +413,10 @@ class ResponseAPI(
                                                 })
                                             }
                                     })
-                                    val encryptedContent = reasoningMetadata?.encryptedContent
                                     val content = reasoningParts
                                         .filter { it.reasoningType == ReasoningType.REASONING_TEXT }
                                         .filter { it.reasoning.isNotEmpty() }
-                                    if (encryptedContent == null && content.isNotEmpty()) {
+                                    if (capabilities.supportsPlaintextReasoningReplay && encryptedContent == null && content.isNotEmpty()) {
                                         put("content", buildJsonArray {
                                             content.forEach {
                                                 add(buildJsonObject {
@@ -798,13 +812,16 @@ internal data class ResponseProviderCapabilities(
         ReasoningLevel,
         String,
     ) -> String? = { level, _ -> level.effort.takeIf { level != ReasoningLevel.AUTO } },
+    // OpenAI stateless reasoning uses encrypted_content; plaintext replay is endpoint-specific.
+    val supportsPlaintextReasoningReplay: Boolean = false,
 )
 
 internal fun resolveResponseProviderCapabilities(host: String): ResponseProviderCapabilities {
     return when (host) {
         "ark.cn-beijing.volces.com" -> ResponseProviderCapabilities(
             supportsReasoningSummary = false,
-            supportEncryptedContent = false
+            supportEncryptedContent = false,
+            supportsPlaintextReasoningReplay = true,
         )
 
         else -> ResponseProviderCapabilities()
