@@ -228,6 +228,7 @@ val dataSourceModule = module {
             worker = get<MemoryConsolidator>(),
             keepAlive = memoryDreamKeepAlive(get<Context>()),
             isAppVisible = { ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+            diagnosticCenter = get(),
         )
     }
 
