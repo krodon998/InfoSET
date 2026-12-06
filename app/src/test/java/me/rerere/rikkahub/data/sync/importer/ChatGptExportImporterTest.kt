@@ -199,6 +199,13 @@ class ChatGptExportImporterTest {
     }
 
     @Test
+    fun `short imported CJK prose drops renderer soft wraps but preserves paragraph breaks`() {
+        assertEquals("我不说，你先说！可恶。", cleanChatGptDisplayText("我不说，你先说！\n可恶。"))
+        assertEquals("第一段\n\n第二段", cleanChatGptDisplayText("第一段\n\n第二段"))
+        assertEquals("- 第一项\n- 第二项", cleanChatGptDisplayText("- 第一项\n- 第二项"))
+    }
+
+    @Test
     fun `ChatGPT renderer tokens are cleaned only for display and keep real urls`() {
         val raw = "前文 memcite 中段 citeturn0search0 站点 urlOpenAIhttps://openai.com/"
         assertEquals("前文  中段  站点 [OpenAI](https://openai.com/)", cleanChatGptDisplayText(raw))
