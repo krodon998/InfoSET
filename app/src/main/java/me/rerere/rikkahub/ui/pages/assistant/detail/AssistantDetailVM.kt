@@ -5,12 +5,14 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -30,6 +32,7 @@ import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import kotlin.uuid.Uuid
 
 private const val TAG = "AssistantDetailVM"
@@ -43,6 +46,7 @@ class AssistantDetailVM(
     private val filesManager: FilesManager,
     private val skillManager: SkillManager,
     private val workspaceRepository: WorkspaceRepository,
+    private val diagnosticCenter: AppDiagnosticCenter,
 ) : ViewModel() {
     private val assistantId = Uuid.parse(id)
 
@@ -51,7 +55,13 @@ class AssistantDetailVM(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            _skills.value = skillManager.listSkills()
+            try {
+                _skills.value = skillManager.listSkills()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnosticCenter.report(error, title = "助手技能读取失败")
+            }
         }
     }
 
@@ -95,9 +105,19 @@ class AssistantDetailVM(
             assistant.flatMapLatest { currentAssistant ->
                 memoryRepository.getFilesFlow(memoryIdOf(currentAssistant)).map { files -> currentAssistant to files }
             }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    diagnosticCenter.report(error, title = "记忆来源同步失败")
+                }
                 .collectLatest { (currentAssistant, files) ->
-                    if (files.isNotEmpty()) {
-                        atomicMemoryRepository.importMarkdownFiles(memoryIdOf(currentAssistant), files)
+                    try {
+                        if (files.isNotEmpty()) {
+                            atomicMemoryRepository.importMarkdownFiles(memoryIdOf(currentAssistant), files)
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        diagnosticCenter.report(error, title = "记忆原子导入失败")
                     }
                 }
         }
@@ -191,27 +211,39 @@ class AssistantDetailVM(
 
     fun updateSettings(transform: (Settings) -> Settings) {
         viewModelScope.launch {
-            settingsStore.update(transform)
+            try {
+                settingsStore.update(transform)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnosticCenter.report(error, title = "助手设置保存失败")
+            }
         }
     }
 
     fun update(assistant: Assistant) {
         viewModelScope.launch {
-            var replaced: Assistant? = null
-            settingsStore.update { settings ->
-                settings.copy(
-                    assistants = settings.assistants.map {
-                        if (it.id == assistant.id) {
-                            replaced = it
-                            assistant.copy(recallPolicy = it.recallPolicy)
-                        } else {
-                            it
-                        }
-                    })
-            }
-            replaced?.let { old ->
-                checkAvatarDelete(old = old, new = assistant) // 删除旧头像
-                checkBackgroundDelete(old = old, new = assistant) // 删除旧背景
+            try {
+                var replaced: Assistant? = null
+                settingsStore.update { settings ->
+                    settings.copy(
+                        assistants = settings.assistants.map {
+                            if (it.id == assistant.id) {
+                                replaced = it
+                                assistant.copy(recallPolicy = it.recallPolicy)
+                            } else {
+                                it
+                            }
+                        })
+                }
+                replaced?.let { old ->
+                    checkAvatarDelete(old = old, new = assistant)
+                    checkBackgroundDelete(old = old, new = assistant)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnosticCenter.report(error, title = "助手保存失败")
             }
         }
     }
@@ -228,38 +260,57 @@ class AssistantDetailVM(
 
     /** 整理所有待整理的对话，并把整个记忆库清理一遍 */
     fun organizeMemory() {
-        memoryConsolidationScheduler.organize(memoryId)
+        runCatching { memoryConsolidationScheduler.organize(memoryId) }
+            .onFailure { diagnosticCenter.report(it, title = "记忆整理启动失败") }
     }
 
     fun deleteMemory(memory: MemoryFile) {
         viewModelScope.launch {
-            memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path)
+            try {
+                memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnosticCenter.report(error, title = "记忆文件删除失败")
+            }
         }
     }
 
     fun deleteMemoryAtom(atom: MemoryAtom) {
         viewModelScope.launch(Dispatchers.IO) {
-            val currentMemoryId = memoryIdOf(assistant.value)
-            if (atom.memoryId != currentMemoryId) return@launch
-            if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
-            atomicMemoryRepository.delete(atom.id)
+            try {
+                val currentMemoryId = memoryIdOf(assistant.value)
+                if (atom.memoryId != currentMemoryId) return@launch
+                if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
+                atomicMemoryRepository.delete(atom.id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnosticCenter.report(error, title = "记忆原子删除失败")
+            }
         }
     }
 
     fun updateMemoryAtom(atom: MemoryAtom) {
         viewModelScope.launch(Dispatchers.IO) {
-            val currentMemoryId = memoryIdOf(assistant.value)
-            if (atom.memoryId != currentMemoryId) return@launch
-            if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
-            val statement = atom.statement.trim()
-            if (statement.isEmpty()) return@launch
-            atomicMemoryRepository.upsert(
-                atom.copy(
-                    statement = statement,
-                    topic = atom.topic?.trim()?.takeIf { it.isNotEmpty() },
-                    updatedAt = System.currentTimeMillis(),
+            try {
+                val currentMemoryId = memoryIdOf(assistant.value)
+                if (atom.memoryId != currentMemoryId) return@launch
+                if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
+                val statement = atom.statement.trim()
+                if (statement.isEmpty()) return@launch
+                atomicMemoryRepository.upsert(
+                    atom.copy(
+                        statement = statement,
+                        topic = atom.topic?.trim()?.takeIf { it.isNotEmpty() },
+                        updatedAt = System.currentTimeMillis(),
+                    )
                 )
-            )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnosticCenter.report(error, title = "记忆原子保存失败")
+            }
         }
     }
 
