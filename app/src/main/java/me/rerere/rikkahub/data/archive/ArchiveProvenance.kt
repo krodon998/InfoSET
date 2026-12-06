@@ -103,10 +103,8 @@ internal fun cleanChatGptDisplayText(text: String): String {
         }
     }
     return CHATGPT_INTERNAL_DISPLAY_TOKEN.replace(withUrls, "")
-        .replace(Regex("""[ 	]+
-"""), "\n")
-        .replace(Regex("""
-{3,}"""), "\n\n")
+        .replace(Regex("[ \\t]+\\n"), "\n")
+        .replace(Regex("\\n{3,}"), "\n\n")
         .trimEnd()
 }
 
