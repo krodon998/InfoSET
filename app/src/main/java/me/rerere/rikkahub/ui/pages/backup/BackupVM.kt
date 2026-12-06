@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -36,6 +37,7 @@ import me.rerere.rikkahub.data.sync.importer.StagedChatGptExport
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.utils.UiState
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import java.io.File
 
 private const val TAG = "BackupVM"
@@ -49,6 +51,7 @@ class BackupVM(
     private val deepSeekMigrator: DeepSeekMigrator,
     private val chatGptExportMigrator: ChatGptExportMigrator,
     private val rikkaHubBackupMigrator: RikkaHubBackupMigrator,
+    private val diagnosticCenter: AppDiagnosticCenter,
 ) : ViewModel() {
     private var stagedChatGptExport: StagedChatGptExport? = null
     private var stagedDeepSeekExport: StagedDeepSeekExport? = null
@@ -71,8 +74,21 @@ class BackupVM(
 
     fun updateSettings(fn: (Settings) -> Settings) {
         viewModelScope.launch {
-            settingsStore.update(fn)
+            runCatching { settingsStore.update(fn) }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    diagnosticCenter.report(error, title = "备份设置保存失败")
+                }
         }
+    }
+
+    private suspend fun <T> diagnose(title: String, block: suspend () -> T): T = try {
+        block()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        diagnosticCenter.report(error, title = title)
+        throw error
     }
 
     fun updateLocalBackupCategories(items: List<BackupCategory>) {
@@ -95,29 +111,31 @@ class BackupVM(
                     )
                 )
             }.onFailure {
+                if (it is CancellationException) throw it
                 webDavBackupItems.emit(UiState.Error(it))
+                diagnosticCenter.report(it, title = "WebDAV 备份列表读取失败")
             }
         }
     }
 
-    suspend fun testWebDav() {
+    suspend fun testWebDav() = diagnose("WebDAV 连接测试失败") {
         webDavSync.testConnection(settings.value.webDavConfig)
     }
 
-    suspend fun backup() {
+    suspend fun backup() = diagnose("WebDAV 备份失败") {
         webDavSync.backup(settings.value.webDavConfig)
         recordBackupTime()
     }
 
-    suspend fun restore(item: WebDavBackupItem) {
+    suspend fun restore(item: WebDavBackupItem) = diagnose("WebDAV 恢复失败") {
         webDavSync.restore(config = settings.value.webDavConfig, item = item)
     }
 
-    suspend fun deleteWebDavBackupFile(item: WebDavBackupItem) {
+    suspend fun deleteWebDavBackupFile(item: WebDavBackupItem) = diagnose("WebDAV 备份删除失败") {
         webDavSync.deleteBackupFile(settings.value.webDavConfig, item)
     }
 
-    suspend fun exportToFile(): File {
+    suspend fun exportToFile(): File = diagnose("本地备份导出失败") {
         val file = webDavSync.prepareBackupFile(
             BackupSelection(
                 categories = localBackupCategories.value,
@@ -125,10 +143,10 @@ class BackupVM(
             )
         )
         recordBackupTime()
-        return file
+        file
     }
 
-    suspend fun restoreFromLocalFile(file: File) {
+    suspend fun restoreFromLocalFile(file: File) = diagnose("本地备份恢复失败") {
         webDavSync.restoreFromLocalFile(
             file,
             BackupSelection(
@@ -200,50 +218,54 @@ class BackupVM(
         )
     }
 
-    suspend fun restoreFromDeepSeek(uri: Uri): DeepSeekImportResult = deepSeekMigrator.import(uri)
+    suspend fun restoreFromDeepSeek(uri: Uri): DeepSeekImportResult =
+        diagnose("DeepSeek 历史导入失败") { deepSeekMigrator.import(uri) }
 
-    suspend fun scanDeepSeekExport(uri: Uri): StagedDeepSeekExport {
+    suspend fun scanDeepSeekExport(uri: Uri): StagedDeepSeekExport = diagnose("DeepSeek 导出扫描失败") {
         stagedDeepSeekExport?.let(deepSeekMigrator::discard)
-        return deepSeekMigrator.stage(uri).also { stagedDeepSeekExport = it }
+        deepSeekMigrator.stage(uri).also { stagedDeepSeekExport = it }
     }
 
-    suspend fun importScannedDeepSeekExport(selectedSessionIds: Set<String>): DeepSeekImportResult {
-        val staged = checkNotNull(stagedDeepSeekExport) { "请先选择 DeepSeek 数据导出 ZIP" }
-        stagedDeepSeekExport = null
-        return deepSeekMigrator.import(staged, selectedSessionIds)
-    }
+    suspend fun importScannedDeepSeekExport(selectedSessionIds: Set<String>): DeepSeekImportResult =
+        diagnose("DeepSeek 历史导入失败") {
+            val staged = checkNotNull(stagedDeepSeekExport) { "请先选择 DeepSeek 数据导出 ZIP" }
+            stagedDeepSeekExport = null
+            deepSeekMigrator.import(staged, selectedSessionIds)
+        }
 
     fun discardScannedDeepSeekExport() {
         stagedDeepSeekExport?.let(deepSeekMigrator::discard)
         stagedDeepSeekExport = null
     }
 
-    suspend fun scanRikkaHubExport(uri: Uri): StagedRikkaHubExport {
+    suspend fun scanRikkaHubExport(uri: Uri): StagedRikkaHubExport = diagnose("RikkaHub 备份扫描失败") {
         stagedRikkaHubExport?.let(rikkaHubBackupMigrator::discard)
-        return rikkaHubBackupMigrator.stage(uri).also { stagedRikkaHubExport = it }
+        rikkaHubBackupMigrator.stage(uri).also { stagedRikkaHubExport = it }
     }
 
-    suspend fun importScannedRikkaHubExport(selectedConversationIds: Set<String>): RikkaHubImportResult {
-        val staged = checkNotNull(stagedRikkaHubExport) { "请先选择 RikkaHub 备份 ZIP" }
-        stagedRikkaHubExport = null
-        return rikkaHubBackupMigrator.import(staged, selectedConversationIds)
-    }
+    suspend fun importScannedRikkaHubExport(selectedConversationIds: Set<String>): RikkaHubImportResult =
+        diagnose("RikkaHub 历史导入失败") {
+            val staged = checkNotNull(stagedRikkaHubExport) { "请先选择 RikkaHub 备份 ZIP" }
+            stagedRikkaHubExport = null
+            rikkaHubBackupMigrator.import(staged, selectedConversationIds)
+        }
 
     fun discardScannedRikkaHubExport() {
         stagedRikkaHubExport?.let(rikkaHubBackupMigrator::discard)
         stagedRikkaHubExport = null
     }
 
-    suspend fun scanChatGptExport(uri: Uri): StagedChatGptExport {
+    suspend fun scanChatGptExport(uri: Uri): StagedChatGptExport = diagnose("ChatGPT 导出扫描失败") {
         stagedChatGptExport?.let(chatGptExportMigrator::discard)
-        return chatGptExportMigrator.stage(uri).also { stagedChatGptExport = it }
+        chatGptExportMigrator.stage(uri).also { stagedChatGptExport = it }
     }
 
-    suspend fun importScannedChatGptExport(selectedConversationIds: Set<String>): ChatGptImportResult {
-        val staged = checkNotNull(stagedChatGptExport) { "请先选择 ChatGPT 数据导出 ZIP" }
-        stagedChatGptExport = null
-        return chatGptExportMigrator.import(staged, selectedConversationIds)
-    }
+    suspend fun importScannedChatGptExport(selectedConversationIds: Set<String>): ChatGptImportResult =
+        diagnose("ChatGPT 历史导入失败") {
+            val staged = checkNotNull(stagedChatGptExport) { "请先选择 ChatGPT 数据导出 ZIP" }
+            stagedChatGptExport = null
+            chatGptExportMigrator.import(staged, selectedConversationIds)
+        }
 
     fun discardScannedChatGptExport() {
         stagedChatGptExport?.let(chatGptExportMigrator::discard)
@@ -286,25 +308,27 @@ class BackupVM(
                     )
                 )
             }.onFailure {
+                if (it is CancellationException) throw it
                 s3BackupItems.emit(UiState.Error(it))
+                diagnosticCenter.report(it, title = "S3 备份列表读取失败")
             }
         }
     }
 
-    suspend fun testS3() {
+    suspend fun testS3() = diagnose("S3 连接测试失败") {
         s3Sync.testS3(settings.value.s3Config)
     }
 
-    suspend fun backupToS3() {
+    suspend fun backupToS3() = diagnose("S3 备份失败") {
         s3Sync.backupToS3(settings.value.s3Config)
         recordBackupTime()
     }
 
-    suspend fun restoreFromS3(item: S3BackupItem) {
+    suspend fun restoreFromS3(item: S3BackupItem) = diagnose("S3 恢复失败") {
         s3Sync.restoreFromS3(config = settings.value.s3Config, item = item)
     }
 
-    suspend fun deleteS3BackupFile(item: S3BackupItem) {
+    suspend fun deleteS3BackupFile(item: S3BackupItem) = diagnose("S3 备份删除失败") {
         s3Sync.deleteS3BackupFile(settings.value.s3Config, item)
     }
 
