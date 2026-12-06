@@ -380,10 +380,11 @@ internal fun MemoryStarMap(
                             Modifier
                                 .pointerInput(atoms, focused?.id) {
                                     detectTransformGestures { _, pan, gestureZoom, rotation ->
-                                        val orbitPan = if (focused == null) pan else -pan
-                                        yaw = memoryYawAfterHorizontalDrag(yaw, orbitPan.x) +
+                                        val orbitX = memoryGalaxyDragComponent(pan.x, focused != null)
+                                        val orbitY = memoryGalaxyDragComponent(pan.y, focused != null)
+                                        yaw = memoryYawAfterHorizontalDrag(yaw, orbitX) +
                                             rotation * (PI.toFloat() / 180f) * .35f
-                                        pitch = memoryPitchAfterVerticalDrag(pitch, orbitPan.y)
+                                        pitch = memoryPitchAfterVerticalDrag(pitch, orbitY)
                                         zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
                                     }
                                 }
@@ -1473,3 +1474,8 @@ internal fun memoryPitchAfterVerticalDrag(currentPitch: Float, dragY: Float): Fl
  */
 internal fun memoryYawAfterHorizontalDrag(currentYaw: Float, dragX: Float): Float =
     currentYaw - dragX / 360f
+
+
+/** Focused-galaxy orbit follows the same perceived drag direction as the overview. */
+internal fun memoryGalaxyDragComponent(drag: Float, focused: Boolean): Float =
+    if (focused) -drag else drag
