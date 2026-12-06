@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.graphics.Paint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.abs
 import kotlin.math.exp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -42,6 +44,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -348,7 +353,12 @@ internal fun MemoryStarMap(
         }
 
         BoxWithConstraints(modifier.background(p.base)) {
-        Column {
+        val skyAlpha by animateFloatAsState(
+            targetValue = if (displayMode == MemoryDisplayMode.SKY) 1f else 0f,
+            animationSpec = tween(if (Infoset.env.reducedMotion) 0 else 320),
+            label = "memory archive sky transition",
+        )
+        Column(Modifier.graphicsLayer { alpha = skyAlpha }) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -365,40 +375,48 @@ internal fun MemoryStarMap(
                             "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
                         }
                     }
-                    .pointerInput(atoms) {
-                        detectTransformGestures { _, pan, gestureZoom, rotation ->
-                            yaw = memoryYawAfterHorizontalDrag(yaw, pan.x) +
-                                rotation * (PI.toFloat() / 180f) * .35f
-                            pitch = memoryPitchAfterVerticalDrag(pitch, pan.y)
-                            zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
-                        }
-                    }
-                    .pointerInput(projected, projectedGalaxies, focused?.id, galaxyEntryScale, galaxyEntryPan) {
-                        detectTapGestures { point ->
-                            val combinedScale = scale * galaxyEntryScale
-                            val combinedPan = pan + galaxyEntryPan
-                            val chartPoint = center + (point - center - combinedPan) / combinedScale
-                            if (focused == null) {
-                                val galaxyHit = projectedGalaxies
-                                    .filter { (it.center - chartPoint).getDistance() <= it.hitRadius }
-                                    .minByOrNull { (it.center - chartPoint).getDistance() }
-                                if (galaxyHit != null) {
-                                    changeGalaxy(galaxyHit.id, galaxyHit.center)
-                                    return@detectTapGestures
+                    .then(
+                        if (displayMode == MemoryDisplayMode.SKY) {
+                            Modifier
+                                .pointerInput(atoms, focused?.id) {
+                                    detectTransformGestures { _, pan, gestureZoom, rotation ->
+                                        val orbitPan = if (focused == null) pan else -pan
+                                        yaw = memoryYawAfterHorizontalDrag(yaw, orbitPan.x) +
+                                            rotation * (PI.toFloat() / 180f) * .35f
+                                        pitch = memoryPitchAfterVerticalDrag(pitch, orbitPan.y)
+                                        zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
+                                    }
                                 }
-                            }
-                            val hit = projected
-                                .asReversed()
-                                .filter { star -> (star.center - chartPoint).getDistance() <= maxOf(18f, star.radius * 2.2f) }
-                                .minByOrNull { star -> (star.center - chartPoint).getDistance() }
-                            if (memoryStarMapShouldOpenGalaxy(focused?.id, hit?.galaxyId)) {
-                                changeGalaxy(hit?.galaxyId, hit?.center)
-                            } else {
-                                selectedGalaxy = hit?.galaxyId
-                                selectedId = hit?.atom?.id
-                            }
-                        }
-                    }
+                                .pointerInput(projected, projectedGalaxies, focused?.id, galaxyEntryScale, galaxyEntryPan) {
+                                    detectTapGestures { point ->
+                                        val combinedScale = scale * galaxyEntryScale
+                                        val combinedPan = pan + galaxyEntryPan
+                                        val chartPoint = center + (point - center - combinedPan) / combinedScale
+                                        if (focused == null) {
+                                            val galaxyHit = projectedGalaxies
+                                                .filter { (it.center - chartPoint).getDistance() <= it.hitRadius }
+                                                .minByOrNull { (it.center - chartPoint).getDistance() }
+                                            if (galaxyHit != null) {
+                                                changeGalaxy(galaxyHit.id, galaxyHit.center)
+                                                return@detectTapGestures
+                                            }
+                                        }
+                                        val hit = projected
+                                            .asReversed()
+                                            .filter { star -> (star.center - chartPoint).getDistance() <= maxOf(18f, star.radius * 2.2f) }
+                                            .minByOrNull { star -> (star.center - chartPoint).getDistance() }
+                                        if (memoryStarMapShouldOpenGalaxy(focused?.id, hit?.galaxyId)) {
+                                            changeGalaxy(hit?.galaxyId, hit?.center)
+                                        } else {
+                                            selectedGalaxy = hit?.galaxyId
+                                            selectedId = hit?.atom?.id
+                                        }
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
             ) {
                 Canvas(Modifier.matchParentSize().graphicsLayer {
                     scaleX = scale * galaxyEntryScale
@@ -791,13 +809,6 @@ internal fun MemoryStarMap(
                         }
                     }
                 }
-                if (focused != null && selected == null) {
-                    RoundBack(
-                        onBack = { changeGalaxy(null) },
-                        label = "返回全部星系",
-                        modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 54.dp),
-                    )
-                }
                 if (atoms.isEmpty() || (focused != null && projected.isEmpty() && widthPx > 0)) {
                     IText("还没有记忆星", t.bodySmall, Modifier.align(androidx.compose.ui.Alignment.Center), color = p.ink2)
                 }
@@ -826,7 +837,11 @@ internal fun MemoryStarMap(
                 }
             }
         }
-        if (displayMode == MemoryDisplayMode.ARCHIVE && selected == null) {
+        AnimatedVisibility(
+            visible = displayMode == MemoryDisplayMode.ARCHIVE && selected == null,
+            enter = fadeIn(tween(if (Infoset.env.reducedMotion) 0 else 320)),
+            exit = fadeOut(tween(if (Infoset.env.reducedMotion) 0 else 220)),
+        ) {
             MemoryArchiveView(
                 atoms = atoms,
                 galaxies = primaryGalaxies,
@@ -839,6 +854,13 @@ internal fun MemoryStarMap(
             )
         }
         if (selected == null) {
+            if (focused != null && displayMode == MemoryDisplayMode.SKY) {
+                RoundBack(
+                    onBack = { changeGalaxy(null) },
+                    label = "返回全部星系",
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp),
+                )
+            }
             MemoryModeSwitch(
                 mode = displayMode,
                 onChange = { next ->
@@ -863,46 +885,51 @@ private fun MemoryModeSwitch(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val archive = mode == MemoryDisplayMode.ARCHIVE
-    val muted = if (archive) Color(0xFF6C7488) else p.ink2
-    Row(
+    val thumbX by animateDpAsState(
+        targetValue = if (mode == MemoryDisplayMode.SKY) 56.dp else 0.dp,
+        animationSpec = tween(if (Infoset.env.reducedMotion) 0 else 220),
+        label = "memory mode thumb",
+    )
+    val shape = RoundedCornerShape(50)
+    Box(
         modifier
-            .background(
-                if (archive) Color(0xFFF0F3FA) else p.paper.copy(alpha = .88f),
-                RoundedCornerShape(50),
-            )
+            .background(p.paper.copy(alpha = .64f), shape)
             .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf(
-            MemoryDisplayMode.ARCHIVE to "档案",
-            MemoryDisplayMode.SKY to "星图",
-        ).forEach { (value, label) ->
-            val active = mode == value
-            Box(
-                Modifier
-                    .background(
-                        if (active) {
-                            if (archive) Color.White else p.accent.copy(alpha = .16f)
-                        } else {
-                            Color.Transparent
-                        },
-                        RoundedCornerShape(50),
+        Box(
+            Modifier
+                .offset(x = thumbX)
+                .width(56.dp)
+                .height(32.dp)
+                .background(p.accent.copy(alpha = .14f), shape),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(
+                MemoryDisplayMode.ARCHIVE to "档案",
+                MemoryDisplayMode.SKY to "星图",
+            ).forEach { (value, label) ->
+                val interaction = remember(value) { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .width(56.dp)
+                        .height(32.dp)
+                        .testTag(if (value == MemoryDisplayMode.ARCHIVE) "memory.mode.archive" else "memory.mode.sky")
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = { onChange(value) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IText(
+                        label,
+                        t.label,
+                        color = if (mode == value) p.accent else p.ink2,
                     )
-                    .testTag(if (value == MemoryDisplayMode.ARCHIVE) "memory.mode.archive" else "memory.mode.sky")
-                    .clickable { onChange(value) }
-                    .padding(horizontal = 13.dp, vertical = 8.dp),
-            ) {
-                IText(
-                    label,
-                    t.label,
-                    color = if (active) {
-                        if (archive) Color(0xFF1D55D6) else p.accent
-                    } else {
-                        muted
-                    },
-                )
+                }
             }
         }
     }
@@ -917,10 +944,11 @@ private fun MemoryArchiveView(
     modifier: Modifier = Modifier,
 ) {
     val t = Infoset.type
-    val paper = Color(0xFFF7F8FC)
-    val ink = Color(0xFF101B36)
-    val ink2 = Color(0xFF667087)
-    val line = Color(0xFFD6DCE9)
+    val p = Infoset.palette
+    val paper = p.base
+    val ink = p.ink
+    val ink2 = p.ink2
+    val line = p.lineFaint
     val free = remember(atoms, primaryGalaxyByAtom) { atoms.filter { it.id !in primaryGalaxyByAtom } }
 
     LazyColumn(
@@ -976,7 +1004,7 @@ private fun MemoryArchiveView(
             items(free, key = { "free-${it.id}" }) { atom ->
                 MemoryArchiveRow(
                     atom = atom,
-                    tint = Color(0xFF7D8AA8),
+                    tint = p.accent.copy(alpha = .82f),
                     ink = ink,
                     ink2 = ink2,
                     line = line,
