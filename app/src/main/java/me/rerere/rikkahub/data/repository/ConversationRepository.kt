@@ -1765,7 +1765,8 @@ internal const val IMPORTED_HISTORY_SQL = """
                              WHERE json_extract(life.value,'$.type') = 'message_lifecycle')
     )
     SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
-    ORDER BY json_extract(origin,'$.sourceTimeEpochMillis') DESC,
-             json_extract(origin,'$.source') DESC, json_extract(origin,'$.sourceConversationId') DESC,
-             json_extract(origin,'$.sourceOrder') DESC, r.id DESC
+    ORDER BY (json_extract(origin,'$.sourceTimeEpochMillis') IS NOT NULL) ASC,
+             json_extract(origin,'$.sourceTimeEpochMillis') ASC,
+             json_extract(origin,'$.source') ASC, json_extract(origin,'$.sourceConversationId') ASC,
+             json_extract(origin,'$.sourceOrder') ASC, r.id ASC
 """
