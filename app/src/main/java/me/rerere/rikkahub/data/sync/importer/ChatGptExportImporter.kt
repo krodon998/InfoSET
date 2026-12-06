@@ -43,12 +43,12 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant as KotlinInstant
 import kotlin.uuid.Uuid
 
-/** Streams official ChatGPT data-export conversations.json directly from the selected ZIP. */
+/** Streams official ChatGPT data-export conversation JSON files directly from the selected ZIP. */
 object ChatGptExportImporter : ConversationArchiveImporter {
     override val sourceId: String = "chatgpt"
 
     private const val CONVERSATIONS_FILE = "conversations.json"
-    private val NUMBERED_CONVERSATIONS_FILE = Regex("""conversations[-_](\\d+)\\.json""")
+    private val NUMBERED_CONVERSATIONS_FILE = Regex("""conversations[-_](\d+)\.json""")
     private const val MAX_CONVERSATIONS_JSON = 768L * 1024 * 1024
     private const val MAX_ATTACHMENT_BYTES = 256L * 1024 * 1024
 
