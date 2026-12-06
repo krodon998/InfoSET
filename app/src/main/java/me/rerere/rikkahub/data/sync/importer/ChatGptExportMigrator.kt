@@ -27,7 +27,7 @@ class ChatGptExportMigrator(
             }.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             }
-            StagedChatGptExport(target, ChatGptExportImporter.scan(target))
+            StagedChatGptExport(target, ChatGptExportImporter.scanWindows(target))
         } catch (error: Throwable) {
             target.delete()
             throw error
@@ -38,18 +38,25 @@ class ChatGptExportMigrator(
         staged.file.delete()
     }
 
-    suspend fun import(staged: StagedChatGptExport, owner: kotlin.uuid.Uuid? = null): ChatGptImportResult = withContext(Dispatchers.IO) {
+    suspend fun import(
+        staged: StagedChatGptExport,
+        selectedConversationIds: Set<String>,
+        owner: kotlin.uuid.Uuid? = null,
+    ): ChatGptImportResult = withContext(Dispatchers.IO) {
+        require(selectedConversationIds.isNotEmpty()) { "请至少选择一个 ChatGPT 窗口" }
         val createdFileIds = mutableListOf<Long>()
         val resolvedThisRun = linkedSetOf<String>()
         val reusedThisRun = linkedSetOf<String>()
         try {
             val settings = settingsStore.awaitLoaded()
             val assistantId = owner ?: settings.assistantId
-            val localConversationIds = staged.scan.sourceConversationIds.map(ChatGptExportImporter::localConversationId)
+            val selectedWindows = staged.scan.windows.filter { it.sourceConversationId in selectedConversationIds }
+            val localConversationIds = selectedWindows.map { ChatGptExportImporter.localConversationId(it.sourceConversationId) }
             val attachmentUrls = conversationRepository.archiveAttachmentUrls(localConversationIds, assistantId).toMutableMap()
             val batch = ChatGptExportImporter.parse(
                 file = staged.file,
                 assistantId = assistantId,
+                selectedConversationIds = selectedConversationIds,
                 attachmentResolver = ArchiveAttachmentResolver { descriptor, readBytes ->
                     attachmentUrls[descriptor.sourceKey]?.also {
                         reusedThisRun += descriptor.sourceKey
@@ -70,7 +77,7 @@ class ChatGptExportMigrator(
             val bound = batch.conversations.map { it.bindConfig(settings) }
             val merged = conversationRepository.mergeArchiveImport(bound)
             ChatGptImportResult(
-                discovered = batch.scan,
+                discovered = staged.scan,
                 newConversations = merged.newConversations,
                 newMessages = merged.newMessages,
                 newAttachments = resolvedThisRun.size,
@@ -91,11 +98,11 @@ class ChatGptExportMigrator(
 
 data class StagedChatGptExport(
     internal val file: File,
-    val scan: ArchiveImportScan,
+    val scan: ChatGptImportScan,
 )
 
 data class ChatGptImportResult(
-    val discovered: ArchiveImportScan,
+    val discovered: ChatGptImportScan,
     val newConversations: Int,
     val newMessages: Int,
     val newAttachments: Int,
