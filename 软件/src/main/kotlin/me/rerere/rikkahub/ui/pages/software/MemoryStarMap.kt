@@ -21,16 +21,22 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.abs
 import kotlin.math.exp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
@@ -99,6 +105,11 @@ private data class ProjectedGalaxy(
     val hitRadius: Float,
 )
 
+private enum class MemoryDisplayMode {
+    ARCHIVE,
+    SKY,
+}
+
 @Composable
 internal fun MemoryStarMap(
     memoryId: String,
@@ -136,6 +147,7 @@ internal fun MemoryStarMap(
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+        var displayMode by rememberSaveable(memoryId) { mutableStateOf(MemoryDisplayMode.SKY) }
         var widthPx by remember { mutableIntStateOf(0) }
         var heightPx by remember { mutableIntStateOf(0) }
         var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -331,7 +343,6 @@ internal fun MemoryStarMap(
         }
 
         BoxWithConstraints(modifier.background(p.base)) {
-        val detailLimit = maxHeight * .53f
         Column {
             Box(
                 Modifier
@@ -573,13 +584,38 @@ internal fun MemoryStarMap(
                         val native = drawContext.canvas.nativeCanvas
                         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = p.ink.toArgb()
-                            textSize = 13.dp.toPx()
-                            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                            textSize = 10.dp.toPx()
+                            typeface = android.graphics.Typeface.create(
+                                android.graphics.Typeface.DEFAULT,
+                                android.graphics.Typeface.BOLD,
+                            )
                         }
                         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = p.ink2.toArgb()
-                            textSize = 9.dp.toPx()
+                            textSize = 8.dp.toPx()
                             typeface = android.graphics.Typeface.MONOSPACE
+                        }
+                        val labelYById = mutableMapOf<String, Float>()
+                        val placed = mutableListOf<Offset>()
+                        val minLabelY = 30.dp.toPx()
+                        val maxLabelY = (size.height - 32.dp.toPx()).coerceAtLeast(minLabelY)
+                        projectedGalaxies.sortedBy { it.center.y }.forEach { marker ->
+                            val side = if (marker.center.x > size.width * .62f) -1f else 1f
+                            val labelX = marker.center.x + side * 72.dp.toPx()
+                            var labelY = (marker.center.y - 12.dp.toPx()).coerceIn(minLabelY, maxLabelY)
+                            var attempts = 0
+                            while (
+                                attempts < 7 &&
+                                placed.any {
+                                    abs(it.x - labelX) < 104.dp.toPx() &&
+                                        abs(it.y - labelY) < 31.dp.toPx()
+                                }
+                            ) {
+                                labelY = (labelY + 29.dp.toPx()).coerceAtMost(maxLabelY)
+                                attempts += 1
+                            }
+                            labelYById[marker.id] = labelY
+                            placed += Offset(labelX, labelY)
                         }
                         projectedGalaxies.forEach { marker ->
                             val galaxy = galaxies.firstOrNull { it.id == marker.id } ?: return@forEach
@@ -587,25 +623,19 @@ internal fun MemoryStarMap(
                             val tint = galaxyColor(galaxy.colorKey, galaxy.id)
                             val flip = marker.center.x > size.width * .62f
                             val side = if (flip) -1f else 1f
-                            val elbow = marker.center + Offset(side * 20.dp.toPx(), -12.dp.toPx())
-                            val end = elbow + Offset(side * 48.dp.toPx(), 0f)
-                            drawLine(
-                                tint.copy(alpha = .48f),
-                                marker.center,
-                                elbow,
-                                .58.dp.toPx(),
+                            val endY = labelYById[marker.id] ?: marker.center.y
+                            val elbow = Offset(
+                                marker.center.x + side * 18.dp.toPx(),
+                                marker.center.y + (endY - marker.center.y) * .62f,
                             )
-                            drawLine(
-                                tint.copy(alpha = .36f),
-                                elbow,
-                                end,
-                                .58.dp.toPx(),
-                            )
+                            val end = Offset(marker.center.x + side * 66.dp.toPx(), endY)
+                            drawLine(tint.copy(alpha = .44f), marker.center, elbow, .52.dp.toPx())
+                            drawLine(tint.copy(alpha = .32f), elbow, end, .52.dp.toPx())
                             val x = end.x + side * 4.dp.toPx()
                             namePaint.textAlign = if (flip) Paint.Align.RIGHT else Paint.Align.LEFT
                             metaPaint.textAlign = namePaint.textAlign
                             native.drawText(galaxy.name, x, end.y - 2.dp.toPx(), namePaint)
-                            native.drawText("${members} ATOMS", x, end.y + 11.dp.toPx(), metaPaint)
+                            native.drawText("${members} ATOMS", x, end.y + 10.dp.toPx(), metaPaint)
                         }
                     }
 
@@ -745,7 +775,6 @@ internal fun MemoryStarMap(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (focused != null) {
-                            QuietAction("← 全部星系", { changeGalaxy(null) })
                             IText(
                                 focused.name + " · " + groups.members[focused.id].orEmpty().size + " 颗",
                                 t.label,
@@ -756,6 +785,13 @@ internal fun MemoryStarMap(
                             Mono("GLOBAL · ${galaxies.size} GALAXIES · ${groups.unassigned.size} FREE", micro = true)
                         }
                     }
+                }
+                if (focused != null && selected == null) {
+                    QuietAction(
+                        "‹ 全部星系",
+                        { changeGalaxy(null) },
+                        Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 54.dp),
+                    )
                 }
                 if (atoms.isEmpty() || (focused != null && projected.isEmpty() && widthPx > 0)) {
                     IText("还没有记忆星", t.bodySmall, Modifier.align(androidx.compose.ui.Alignment.Center), color = p.ink2)
@@ -770,7 +806,7 @@ internal fun MemoryStarMap(
             ) {
                 selected?.let { atom ->
                     AtomDetails(
-                        memoryId = memoryId, atom = atom, modifier = Modifier.heightIn(max = detailLimit),
+                        memoryId = memoryId, atom = atom, modifier = Modifier.fillMaxSize(),
                         onClose = { selectedId = null },
                         onOpenMarkdownSource = onOpenMarkdownSource,
                         onOpenChatSource = onOpenChatSource,
@@ -785,9 +821,202 @@ internal fun MemoryStarMap(
                 }
             }
         }
+        if (displayMode == MemoryDisplayMode.ARCHIVE && selected == null) {
+            MemoryArchiveView(
+                atoms = atoms,
+                galaxies = primaryGalaxies,
+                primaryGalaxyByAtom = primaryGalaxyByAtom,
+                onSelect = { atom, galaxyId ->
+                    selectedGalaxy = galaxyId
+                    selectedId = atom.id
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (selected == null) {
+            MemoryModeSwitch(
+                mode = displayMode,
+                onChange = { next ->
+                    if (next == MemoryDisplayMode.ARCHIVE) changeGalaxy(null)
+                    displayMode = next
+                },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+            )
+        }
         }
         }
     }
+}
+
+@Composable
+private fun MemoryModeSwitch(
+    mode: MemoryDisplayMode,
+    onChange: (MemoryDisplayMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val archive = mode == MemoryDisplayMode.ARCHIVE
+    val muted = if (archive) Color(0xFF6C7488) else p.ink2
+    Row(
+        modifier
+            .background(
+                if (archive) Color(0xFFF0F3FA) else p.paper.copy(alpha = .88f),
+                RoundedCornerShape(50),
+            )
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf(
+            MemoryDisplayMode.ARCHIVE to "档案",
+            MemoryDisplayMode.SKY to "星图",
+        ).forEach { (value, label) ->
+            val active = mode == value
+            Box(
+                Modifier
+                    .background(
+                        if (active) {
+                            if (archive) Color.White else p.accent.copy(alpha = .16f)
+                        } else {
+                            Color.Transparent
+                        },
+                        RoundedCornerShape(50),
+                    )
+                    .clickable { onChange(value) }
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
+            ) {
+                IText(
+                    label,
+                    t.label,
+                    color = if (active) {
+                        if (archive) Color(0xFF1D55D6) else p.accent
+                    } else {
+                        muted
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryArchiveView(
+    atoms: List<MemoryAtom>,
+    galaxies: List<MemoryGalaxy>,
+    primaryGalaxyByAtom: Map<String, String>,
+    onSelect: (MemoryAtom, String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = Infoset.type
+    val paper = Color(0xFFF7F8FC)
+    val ink = Color(0xFF101B36)
+    val ink2 = Color(0xFF667087)
+    val line = Color(0xFFD6DCE9)
+    val free = remember(atoms, primaryGalaxyByAtom) { atoms.filter { it.id !in primaryGalaxyByAtom } }
+
+    LazyColumn(
+        modifier = modifier.background(paper),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 68.dp,
+            bottom = 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item("archive-header") {
+            Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+                IText("记忆档案", t.section, color = ink)
+                Mono("${galaxies.size} GALAXIES · ${atoms.size} ATOMS", color = ink2, micro = true)
+            }
+        }
+
+        galaxies.forEach { galaxy ->
+            val members = atoms.filter { primaryGalaxyByAtom[it.id] == galaxy.id }
+            item("galaxy-${galaxy.id}") {
+                Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IText(galaxy.name, t.title, Modifier.weight(1f), color = ink)
+                        Mono("${members.size} 颗", color = ink2, micro = true)
+                    }
+                    HorizontalDivider(Modifier.padding(top = 8.dp), color = line)
+                }
+            }
+            items(members, key = { "atom-${galaxy.id}-${it.id}" }) { atom ->
+                MemoryArchiveRow(
+                    atom = atom,
+                    tint = galaxyColor(galaxy.colorKey, galaxy.id),
+                    ink = ink,
+                    ink2 = ink2,
+                    line = line,
+                    onClick = { onSelect(atom, galaxy.id) },
+                )
+            }
+        }
+
+        if (free.isNotEmpty()) {
+            item("free-header") {
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IText("游离星", t.title, Modifier.weight(1f), color = ink)
+                        Mono("${free.size} 颗", color = ink2, micro = true)
+                    }
+                    HorizontalDivider(Modifier.padding(top = 8.dp), color = line)
+                }
+            }
+            items(free, key = { "free-${it.id}" }) { atom ->
+                MemoryArchiveRow(
+                    atom = atom,
+                    tint = Color(0xFF7D8AA8),
+                    ink = ink,
+                    ink2 = ink2,
+                    line = line,
+                    onClick = { onSelect(atom, null) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryArchiveRow(
+    atom: MemoryAtom,
+    tint: Color,
+    ink: Color,
+    ink2: Color,
+    line: Color,
+    onClick: () -> Unit,
+) {
+    val t = Infoset.type
+    val zone = remember { ZoneId.systemDefault() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(tint, RoundedCornerShape(50)))
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 10.dp)) {
+            IText(
+                atom.topic?.takeIf(String::isNotBlank)
+                    ?: atom.statement.lineSequence().firstOrNull()?.take(42).orEmpty().ifBlank { "原子记忆" },
+                t.title.copy(fontSize = t.title.fontSize * .90f),
+                color = ink,
+                maxLines = 1,
+            )
+            IText(atom.statement, t.bodySmall, color = ink2, maxLines = 2)
+        }
+        Mono(
+            atom.occurredAt?.let {
+                Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString()
+            } ?: "未知",
+            color = ink2,
+            micro = true,
+        )
+    }
+    HorizontalDivider(color = line.copy(alpha = .72f))
 }
 
 @Composable
@@ -804,49 +1033,55 @@ private fun AtomDetails(
     val p = Infoset.palette
     val t = Infoset.type
     val zone = remember { ZoneId.systemDefault() }
+    val detailScroll = key(atom.id) { rememberScrollState() }
+
     Column(
         modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, p.base.copy(alpha = .96f)),
-                ),
-                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-            )
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .fillMaxSize()
+            .background(p.base)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (atom.state != MemoryAtomState.TOMBSTONED) {
-                MemoryGalaxyMembershipEditor(
-                    memoryId = memoryId,
-                    atom = atom,
-                    modifier = Modifier.weight(1f),
-                    primaryOnly = true,
-                )
-            } else {
-                IText("已删除记忆", t.label, Modifier.weight(1f), color = p.ink2)
-            }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuietAction("‹ 返回", onClose)
+            IText("记忆详情", t.label, Modifier.weight(1f), color = p.ink2, maxLines = 1)
             when {
                 atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED ->
                     QuietAction("编辑", onEdit)
                 atom.sourceKind == "MARKDOWN" && !atom.sourceRef.isNullOrBlank() ->
                     QuietAction("编辑来源", { onOpenMarkdownSource(atom.sourceRef!!) })
-                else -> QuietAction("关闭", onClose)
             }
         }
         HorizontalDivider(color = p.lineFaint)
-        val detailScroll = key(atom.id) { rememberScrollState() }
+
         Column(
-            Modifier.verticalScroll(detailScroll).padding(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            Modifier
+                .weight(1f)
+                .verticalScroll(detailScroll)
+                .padding(vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             IText(
                 atom.topic?.takeIf(String::isNotBlank) ?: "原子记忆",
                 t.title,
                 color = if (atom.pinned) p.gold else p.accent,
-                maxLines = 3,
+                maxLines = 4,
             )
             IText(atom.statement, t.body)
+
+            if (atom.state != MemoryAtomState.TOMBSTONED) {
+                MemoryGalaxyMembershipEditor(
+                    memoryId = memoryId,
+                    atom = atom,
+                    modifier = Modifier.fillMaxWidth(),
+                    primaryOnly = true,
+                )
+            } else {
+                IText("已删除记忆", t.label, color = p.ink2)
+            }
+
             val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
             IText(counters, t.label)
             atom.importance?.let { importance ->
@@ -858,33 +1093,35 @@ private fun AtomDetails(
                     micro = true,
                 )
             } ?: Mono("发生时间未知", micro = true)
+
             atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
                 IText("来源 · $source", t.bodySmall)
             }
             atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
                 IText(excerpt, t.bodySmall)
             }
+        }
 
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                atom.sourceRef
-                    ?.takeIf { atom.sourceKind == "CHAT" && atom.state != MemoryAtomState.TOMBSTONED && it.isNotBlank() }
-                    ?.let { source ->
-                        val conversationId = source.substringBefore('#')
-                        val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
-                        QuietAction("来源消息", { onOpenChatSource(conversationId, messageId) })
-                    }
-                atom.sourceRef
-                    ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
-                    ?.let { sourcePath ->
-                        QuietAction("来源文档", { onOpenMarkdownSource(sourcePath) })
-                    }
-                if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
-                    QuietAction("删除", onDelete, color = p.signal)
+        HorizontalDivider(color = p.lineFaint)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            atom.sourceRef
+                ?.takeIf { atom.sourceKind == "CHAT" && atom.state != MemoryAtomState.TOMBSTONED && it.isNotBlank() }
+                ?.let { source ->
+                    val conversationId = source.substringBefore('#')
+                    val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
+                    QuietAction("来源消息", { onOpenChatSource(conversationId, messageId) })
                 }
+            atom.sourceRef
+                ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
+                ?.let { sourcePath ->
+                    QuietAction("来源文档", { onOpenMarkdownSource(sourcePath) })
+                }
+            if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
+                QuietAction("删除", onDelete, color = p.signal)
             }
         }
     }
