@@ -59,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -124,11 +125,7 @@ internal fun MemoryStarMap(
         }
         val galaxies = groups.galaxies
         val primaryGalaxyByAtom = remember(libraryGalaxies) {
-            buildMap<String, String> {
-                libraryGalaxies.sortedWith(compareBy({ it.createdAt }, { it.id })).forEach { galaxy ->
-                    galaxy.atomIds.forEach { atomId -> putIfAbsent(atomId, galaxy.id) }
-                }
-            }
+            memoryPrimaryGalaxyByAtom(libraryGalaxies)
         }
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
@@ -1143,6 +1140,13 @@ private fun hash01(value: String, salt: Int): Float {
     return (x ushr 1).toFloat() / Int.MAX_VALUE.toFloat()
 }
 
+
+internal fun memoryPrimaryGalaxyByAtom(galaxies: List<MemoryGalaxy>): Map<String, String> =
+    buildMap {
+        galaxies.sortedWith(compareBy({ it.createdAt }, { it.id })).forEach { galaxy ->
+            galaxy.atomIds.forEach { atomId -> putIfAbsent(atomId, galaxy.id) }
+        }
+    }
 
 /** The memory universe always enters a galaxy from the overview before selecting a star. */
 internal fun memoryStarMapShouldOpenGalaxy(focusedGalaxyId: String?, hitGalaxyId: String?): Boolean =
