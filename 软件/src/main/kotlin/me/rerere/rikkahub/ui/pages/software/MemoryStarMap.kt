@@ -414,15 +414,23 @@ internal fun MemoryStarMap(
                     }
                     // Diffuse spiral arms describe the coordinate field. Only real atoms
                     // receive point sprites and hit targets.
-                    fun drawArms(galaxyKey: String, origin: GalaxyWorldPoint, extent: Float, tint: Color) {
-                        val nucleus = projectGalaxyPoint(origin.x, origin.y, origin.z, size.width,
-                            size.height, yaw, pitch, zoom).first
-                        val glow = (size.minDimension * extent * zoom * if (multiGalaxyOverview) .38f else .44f)
-                            .coerceAtLeast(1f)
+                    fun drawArms(
+                        galaxyKey: String,
+                        origin: GalaxyWorldPoint,
+                        extent: Float,
+                        tint: Color,
+                        memberCount: Int,
+                    ) {
+                        val nucleus = projectGalaxyPoint(
+                            origin.x, origin.y, origin.z,
+                            size.width, size.height, yaw, pitch, zoom,
+                        ).first
+                        val glow = (size.minDimension * extent * zoom *
+                            if (multiGalaxyOverview) .38f else .50f).coerceAtLeast(1f)
                         drawCircle(
                             Brush.radialGradient(
                                 listOf(
-                                    tint.copy(alpha = if (multiGalaxyOverview) .21f else .27f),
+                                    tint.copy(alpha = if (multiGalaxyOverview) .20f else .30f),
                                     tint.copy(alpha = .055f),
                                     tint.copy(alpha = 0f),
                                 ),
@@ -432,65 +440,114 @@ internal fun MemoryStarMap(
                             glow,
                             nucleus,
                         )
+
+                        if (!multiGalaxyOverview) {
+                            val timeRail = Path()
+                            for (step in 0..96) {
+                                val angle = step / 96f * PI.toFloat() * 2f
+                                val local = galaxyLocalToWorld(
+                                    galaxyKey,
+                                    origin,
+                                    cos(angle) * extent * .96f,
+                                    0f,
+                                    sin(angle) * extent * .96f,
+                                )
+                                val point = projectGalaxyPoint(
+                                    local.x, local.y, local.z,
+                                    size.width, size.height, yaw, pitch, zoom,
+                                ).first
+                                if (step == 0) timeRail.moveTo(point.x, point.y) else timeRail.lineTo(point.x, point.y)
+                            }
+                            drawPath(
+                                timeRail,
+                                p.gold.copy(alpha = .22f),
+                                style = Stroke(.72.dp.toPx()),
+                            )
+                        }
+
                         repeat(2) { arm ->
                             val path = Path()
-                            for (step in 0..80) {
-                                val t = step / 80f
+                            for (step in 0..96) {
+                                val t = step / 96f
                                 val angle = t * ARM_TURN + arm * PI.toFloat()
                                 val r = spiralRadius(t) * extent
-                                val point = projectGalaxyPoint(origin.x + cos(angle) * r, origin.y,
-                                    origin.z + sin(angle) * r, size.width, size.height, yaw, pitch, zoom).first
+                                val world = galaxyLocalToWorld(
+                                    galaxyKey,
+                                    origin,
+                                    cos(angle) * r,
+                                    0f,
+                                    sin(angle) * r,
+                                )
+                                val point = projectGalaxyPoint(
+                                    world.x, world.y, world.z,
+                                    size.width, size.height, yaw, pitch, zoom,
+                                ).first
                                 if (step == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
                             }
                             drawPath(
                                 path,
-                                tint.copy(alpha = if (multiGalaxyOverview) .048f else .068f),
-                                style = Stroke(glow * if (multiGalaxyOverview) .075f else .095f),
+                                tint.copy(alpha = if (multiGalaxyOverview) .040f else .075f),
+                                style = Stroke(glow * if (multiGalaxyOverview) .065f else .10f),
                             )
                             drawPath(
                                 path,
-                                tint.copy(alpha = if (multiGalaxyOverview) .16f else .23f),
-                                style = Stroke(if (multiGalaxyOverview) .72.dp.toPx() else .92.dp.toPx()),
+                                tint.copy(alpha = if (multiGalaxyOverview) .15f else .25f),
+                                style = Stroke(if (multiGalaxyOverview) .66.dp.toPx() else .88.dp.toPx()),
                             )
                         }
-                        val dustCount = if (multiGalaxyOverview) 38 else 68
+
+                        val dustCount = if (multiGalaxyOverview) {
+                            34
+                        } else {
+                            (128 + memberCount * 3).coerceAtMost(220)
+                        }
                         repeat(dustCount) { dustIndex ->
                             val t = (dustIndex + .5f) / dustCount
                             val branch = (dustIndex and 1) * PI.toFloat()
-                            val jitter = hashSigned("$galaxyKey:$dustIndex", 0x42A7D31) * .26f
-                            val radialJitter = 1f + hashSigned("$galaxyKey:$dustIndex", 0x19C6A13) * .16f
+                            val jitter = hashSigned("$galaxyKey:$dustIndex", 0x42A7D31) * .28f
+                            val radialJitter = 1f + hashSigned("$galaxyKey:$dustIndex", 0x19C6A13) * .18f
                             val angle = t * ARM_TURN + branch + jitter
                             val r = spiralRadius(t) * extent * radialJitter
-                            val yJitter = hashSigned("$galaxyKey:$dustIndex", 0x5B82E49) * extent * .08f
+                            val yJitter = hashSigned("$galaxyKey:$dustIndex", 0x5B82E49) *
+                                extent * if (multiGalaxyOverview) .075f else .045f
+                            val world = galaxyLocalToWorld(
+                                galaxyKey,
+                                origin,
+                                cos(angle) * r,
+                                yJitter,
+                                sin(angle) * r,
+                            )
                             val point = projectGalaxyPoint(
-                                origin.x + cos(angle) * r,
-                                origin.y + yJitter,
-                                origin.z + sin(angle) * r,
-                                size.width,
-                                size.height,
-                                yaw,
-                                pitch,
-                                zoom,
+                                world.x, world.y, world.z,
+                                size.width, size.height, yaw, pitch, zoom,
                             ).first
-                            val dustRadius = (if (dustIndex % 7 == 0) 1.05f else .58f).dp.toPx()
+                            val dustRadius = (
+                                if (dustIndex % 11 == 0) 1.12f else if (dustIndex % 5 == 0) .76f else .48f
+                                ).dp.toPx()
                             drawCircle(
-                                tint.copy(alpha = if (multiGalaxyOverview) .23f else .34f),
+                                tint.copy(alpha = if (multiGalaxyOverview) .22f else .38f),
                                 dustRadius,
                                 point,
                             )
                         }
-                        val core = (glow * if (multiGalaxyOverview) .085f else .072f).coerceAtLeast(2.dp.toPx())
+
+                        val core = (glow * if (multiGalaxyOverview) .085f else .060f)
+                            .coerceAtLeast(2.dp.toPx())
                         drawCircle(
                             Brush.radialGradient(
-                                listOf(Color.White.copy(alpha = .92f), tint.copy(alpha = .82f), tint.copy(alpha = 0f)),
+                                listOf(
+                                    Color.White.copy(alpha = .94f),
+                                    tint.copy(alpha = .84f),
+                                    tint.copy(alpha = 0f),
+                                ),
                                 center = nucleus - Offset(core * .28f, core * .30f),
-                                radius = core * 1.7f,
+                                radius = core * 1.8f,
                             ),
                             core,
                             nucleus,
                         )
                         drawCircle(
-                            tint.copy(alpha = if (multiGalaxyOverview) .55f else .72f),
+                            tint.copy(alpha = if (multiGalaxyOverview) .58f else .76f),
                             core * 1.45f,
                             nucleus,
                             style = Stroke(.7.dp.toPx()),
@@ -498,19 +555,38 @@ internal fun MemoryStarMap(
                     }
                     galaxies.forEachIndexed { index, galaxy ->
                         drawArms(
-                            galaxy.id,
-                            galaxyWorldCenter(galaxy.id, index, galaxies.size),
-                            galaxyLocalScale(galaxies.size),
-                            galaxyColor(galaxy.colorKey, galaxy.id),
+                            galaxyKey = galaxy.id,
+                            origin = galaxyWorldCenter(galaxy.id, index, galaxies.size),
+                            extent = galaxyLocalScale(galaxies.size),
+                            tint = galaxyColor(galaxy.colorKey, galaxy.id),
+                            memberCount = groups.members[galaxy.id].orEmpty().size,
                         )
                     }
 
                     val byAtom = projected.groupBy { it.atom.id }
-                    // One atom can have several memberships. Highlight its other locations
-                    // with a gold tie rather than treating membership as a memory relation.
-                    for (locations in byAtom.values) {
-                        for (index in 1 until locations.size) {
-                            drawLine(p.gold.copy(alpha = .28f), locations[index - 1].center, locations[index].center, .65.dp.toPx())
+                    if (multiGalaxyOverview) {
+                        val galaxyCenters = projectedGalaxies.associate { it.id to it.center }
+                        projected.forEach { star ->
+                            val primary = primaryGalaxyByAtom[star.atom.id]
+                            libraryGalaxies.asSequence()
+                                .filter { star.atom.id in it.atomIds && it.id != primary }
+                                .mapNotNull { galaxy -> galaxyCenters[galaxy.id] }
+                                .forEach { target ->
+                                    val path = Path().apply {
+                                        moveTo(star.center.x, star.center.y)
+                                        quadraticBezierTo(
+                                            (star.center.x + target.x) / 2f,
+                                            minOf(star.center.y, target.y) - 22.dp.toPx(),
+                                            target.x,
+                                            target.y,
+                                        )
+                                    }
+                                    drawPath(
+                                        path,
+                                        p.gold.copy(alpha = .34f),
+                                        style = Stroke(.68.dp.toPx()),
+                                    )
+                                }
                         }
                     }
                     val byGroup = projected.groupBy { it.galaxyId }.mapValues { (_, stars) ->
