@@ -146,8 +146,6 @@ fun AssistantMemoryPage(
     }
     val primaryGalaxies = remember(memoryGalaxies) { primaryMemoryGalaxies(memoryGalaxies) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val managementTabs = MemoryTab.entries
-    val pagerState = rememberPagerState(initialPage = managementTabs.indexOf(MemoryTab.SETTINGS)) { managementTabs.size }
     val scope = rememberCoroutineScope()
     val returnToMap = navController::popBackStack
 
@@ -180,8 +178,8 @@ fun AssistantMemoryPage(
                     }
                 },
                 actions = {
-                    if (managementTabs[pagerState.currentPage] == MemoryTab.SETTINGS) {
-                        IconButton(onClick = { showInfo = true }) { Icon(HugeIcons.InformationCircle, "关于忆脉") }
+                    IconButton(onClick = { showInfo = true }) {
+                        Icon(HugeIcons.InformationCircle, "关于忆脉")
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -245,51 +243,35 @@ fun AssistantMemoryPage(
                     }
                 }
             } else {
-                PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
-                    managementTabs.forEachIndexed { index, tab ->
-                        Tab(
-                            selected = pagerState.currentPage == index,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                            text = { Text(tab.label) },
-                        )
-                    }
-                }
-                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
-                    if (managementTabs[page] == MemoryTab.FILES) {
-                        MemoryFilesTab(
-                            memories = memories,
-                            atoms = visibleMemoryAtoms,
-                            galaxies = primaryGalaxies,
-                            consolidation = consolidation.takeIf { assistant.enableMemory },
-                            onOrganizeMemory = { vm.organizeMemory() },
-                            onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
-                            onDeleteMemory = { vm.deleteMemory(it) },
-                            onOpenSettings = {
-                                scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(MemoryTab.SETTINGS)) }
-                            },
-                        )
-
-                    } else {
-                        MemorySettingsTab(
-                            assistant = assistant,
-                            settings = settings,
-                            onRecallEdit = { edit -> vm.updateSettings { it.editRecallPolicy(assistant.id, edit) } },
-                            onUpdateAssistant = { vm.update(it) },
-                            onUpdateSettings = { vm.updateSettings { _ -> it } },
-                            management = {
-                                SoftwareVisualHost { MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) } }
-                                SoftwareVisualHost { MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms) }
-                                MemoryManagementItems(
-                                    assistant, memories.size, consolidation.takeIf { assistant.enableMemory },
-                                    onOpenArchive = { navController.navigate(Screen.History) },
-                                    onOpenFiles = { scope.launch { pagerState.scrollToPage(managementTabs.indexOf(MemoryTab.FILES)) } },
-                                    onOpenRecall = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
-                                    onOrganizeMemory = vm::organizeMemory,
-                                )
-                            },
-                        )
-                    }
-                }
+                MemorySettingsTab(
+                    assistant = assistant,
+                    settings = settings,
+                    onRecallEdit = { edit -> vm.updateSettings { it.editRecallPolicy(assistant.id, edit) } },
+                    onUpdateAssistant = { vm.update(it) },
+                    onUpdateSettings = { vm.updateSettings { _ -> it } },
+                    management = {
+                        SoftwareVisualHost {
+                            MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
+                        }
+                        SoftwareVisualHost {
+                            MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms)
+                        }
+                        consolidation.takeIf { assistant.enableMemory }?.let { status ->
+                            MemoryConsolidationSection(
+                                status = status,
+                                onOrganize = vm::organizeMemory,
+                            )
+                        }
+                        CardGroup {
+                            item(
+                                onClick = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
+                                headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
+                                supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+                                trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
+                            )
+                        }
+                    },
+                )
             }
         }
     }
