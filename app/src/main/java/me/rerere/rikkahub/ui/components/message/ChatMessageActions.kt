@@ -317,6 +317,7 @@ internal fun ChatMessageContextMenu(
     onEdit: () -> Unit,
     onFork: () -> Unit,
     onDelete: () -> Unit,
+    readOnly: Boolean = false,
     onDismissRequest: () -> Unit,
 ) {
     @Composable
@@ -384,29 +385,35 @@ internal fun ChatMessageContextMenu(
                         Modifier.weight(1f),
                         onCopy,
                     )
-                    QuickAction(
-                        HugeIcons.FavouriteCircle,
-                        if (isFavorite) "取消收藏" else "收藏",
-                        Modifier.weight(1f),
-                        onToggleFavorite ?: {},
-                    )
-                    QuickAction(
-                        HugeIcons.Refresh03,
-                        stringResource(R.string.regenerate),
-                        Modifier.weight(1f),
-                        onRegenerate,
-                    )
+                    if (!readOnly && onToggleFavorite != null) {
+                        QuickAction(
+                            HugeIcons.FavouriteCircle,
+                            if (isFavorite) "取消收藏" else "收藏",
+                            Modifier.weight(1f),
+                            onToggleFavorite,
+                        )
+                    }
+                    if (!readOnly) {
+                        QuickAction(
+                            HugeIcons.Refresh03,
+                            stringResource(R.string.regenerate),
+                            Modifier.weight(1f),
+                            onRegenerate,
+                        )
+                    }
                 }
                 if (paper) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
-                ListAction(HugeIcons.Smile, "回应", onClick = onReact)
-                ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
-                if (onTranslate != null) {
-                    ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
+                if (!readOnly) {
+                    ListAction(HugeIcons.Smile, "回应", onClick = onReact)
+                    ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
+                    if (onTranslate != null) {
+                        ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
+                    }
+                    ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
+                    ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
+                    ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
                 }
-                ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
-                ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
-                ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
             }
         }
     }
