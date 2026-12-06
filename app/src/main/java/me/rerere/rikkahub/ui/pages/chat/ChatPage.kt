@@ -130,6 +130,9 @@ import org.koin.core.parameter.parametersOf
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
+internal fun shouldReadImportedHistory(pagedTimeline: Boolean, reachedStart: Boolean): Boolean =
+    pagedTimeline && reachedStart
+
 @Composable
 fun ChatPage(
     id: Uuid,
@@ -276,14 +279,15 @@ fun ChatPage(
     val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
     val reachedStart by vm.reachedStart.collectAsStateWithLifecycle()
     var readImported by remember(vm, conversation.assistantId) { mutableStateOf(false) }
+    LaunchedEffect(pagedTimeline, reachedStart, vm) {
+        if (shouldReadImportedHistory(pagedTimeline, reachedStart)) readImported = true
+    }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size) {
-        if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
+        if (pagedTimeline && !reachedStart) androidx.compose.runtime.snapshotFlow {
             chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
                 conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
         }.collect { nearTop ->
-            if (nearTop) {
-                if (reachedStart) readImported = true else vm.prependHistory()
-            }
+            if (nearTop) vm.prependHistory()
         }
     }
     val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
