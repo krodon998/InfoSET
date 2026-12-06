@@ -82,6 +82,7 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
@@ -101,6 +102,7 @@ class ModelListState internal constructor(
     modelId: Uuid?,
     providers: List<ProviderSetting>,
     type: ModelType,
+    allowedCandidates: Set<ModelCandidateRef>? = null,
 ) {
     var modelId by mutableStateOf(modelId)
         private set
@@ -111,6 +113,9 @@ class ModelListState internal constructor(
     var type by mutableStateOf(type)
         private set
 
+    var allowedCandidates by mutableStateOf(allowedCandidates)
+        private set
+
     var visible by mutableStateOf(false)
         private set
 
@@ -118,8 +123,13 @@ class ModelListState internal constructor(
         get() = modelId?.let { providers.findModelById(it) }
 
     val filteredProviders: List<ProviderSetting>
-        get() = providers.fastFilter { provider ->
-            provider.enabled && provider.models.fastAny { model -> model.type == type }
+        get() = providers.mapNotNull { provider ->
+            if (!provider.enabled) return@mapNotNull null
+            val models = provider.models.fastFilter { model ->
+                model.type == type &&
+                    (allowedCandidates == null || ModelCandidateRef(provider.id, model.id) in allowedCandidates.orEmpty())
+            }
+            provider.takeIf { models.isNotEmpty() }?.copy(models = models)
         }
 
     fun open() {
@@ -134,10 +144,12 @@ class ModelListState internal constructor(
         modelId: Uuid?,
         providers: List<ProviderSetting>,
         type: ModelType,
+        allowedCandidates: Set<ModelCandidateRef>? = null,
     ) {
         this.modelId = modelId
         this.providers = providers
         this.type = type
+        this.allowedCandidates = allowedCandidates
     }
 }
 
@@ -146,18 +158,21 @@ fun rememberModelListState(
     modelId: Uuid?,
     providers: List<ProviderSetting>,
     type: ModelType,
+    allowedCandidates: Set<ModelCandidateRef>? = null,
 ): ModelListState {
     return remember {
         ModelListState(
             modelId = modelId,
             providers = providers,
             type = type,
+            allowedCandidates = allowedCandidates,
         )
     }.also {
         it.update(
             modelId = modelId,
             providers = providers,
             type = type,
+            allowedCandidates = allowedCandidates,
         )
     }
 }
