@@ -42,6 +42,8 @@ import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
@@ -290,6 +292,16 @@ class ChatVM(
     // 设置聊天模型
     fun setChatModel(model: Model) {
         viewModelScope.launch {
+            val settings = settingsStore.awaitLoaded()
+            val allowed = settings.resolveModelCandidates(ModelOperation.CHAT).any { it.model.id == model.id }
+            if (!allowed) {
+                chatService.addError(
+                    error = IllegalArgumentException("该模型不在 Chat 模型范围内，请先在设置 → 模型调度 → Chat 中添加。"),
+                    conversationId = _conversationId,
+                    title = "模型不可用于当前叙说",
+                )
+                return@launch
+            }
             chatService.updateChatAssistant(_conversationId) { it.copy(chatModelId = model.id) }
         }
     }
