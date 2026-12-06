@@ -49,6 +49,33 @@ class ConversationUpsertMessageTest {
     }
 
     @Test
+    fun `failed empty runtime reply is removed without deleting an older branch`() {
+        val task = "chat-runtime-test"
+        val answerNode = answer.toMessageNode()
+        val empty = UIMessage.assistant("").copy(parts = emptyList(), runtimeTaskId = task)
+        val fresh = conversationOf(user.toMessageNode()).upsertMessage(Uuid.random(), empty)
+        assertEquals(listOf("question"), fresh.removeEmptyRuntimeReply(task).currentMessages.map { it.toText() })
+
+        val regenerated = conversationOf(user.toMessageNode(), answerNode)
+            .upsertMessage(answerNode.id, empty)
+            .removeEmptyRuntimeReply(task)
+        assertEquals(listOf("question", "first answer"), regenerated.currentMessages.map { it.toText() })
+        assertEquals(1, regenerated.messageNodes[1].messages.size)
+    }
+
+    @Test
+    fun `partial runtime reply is preserved on failure cleanup`() {
+        val task = "chat-runtime-partial"
+        val partial = UIMessage.assistant("half reply").copy(runtimeTaskId = task)
+        val nodeId = Uuid.random()
+        val conversation = conversationOf(user.toMessageNode()).upsertMessage(nodeId, partial)
+
+        val updated = conversation.removeEmptyRuntimeReply(task)
+
+        assertEquals(listOf("question", "half reply"), updated.currentMessages.map { it.toText() })
+    }
+
+    @Test
     fun `updating a reply keeps the branch the user switched to`() {
         val regenerated = UIMessage.assistant("second answer")
         val answerNode = MessageNode(messages = listOf(answer, regenerated), selectIndex = 0)

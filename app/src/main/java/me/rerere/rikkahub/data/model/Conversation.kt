@@ -112,6 +112,32 @@ data class Conversation(
         return copy(messageNodes = messageNodes.toMutableList().also { it[index] = updated })
     }
 
+    /**
+     * Provider/runtime 在首 token 前失败时，AgentLoop 会把本步回滚到空 seed。
+     * 这类空助手版本只用于生成中的状态回滚，不应作为一条真实聊天消息留在时间线。
+     * 已有正文/工具/通知的部分回复一律保留；重新生成时也只移除本次空分支，不碰旧分支。
+     */
+    fun removeEmptyRuntimeReply(runtimeTaskId: String): Conversation {
+        var changed = false
+        val nodes = messageNodes.mapNotNull { node ->
+            val current = node.currentMessage
+            if (current.role != MessageRole.ASSISTANT ||
+                current.runtimeTaskId != runtimeTaskId ||
+                current.parts.isNotEmpty()
+            ) {
+                return@mapNotNull node
+            }
+            changed = true
+            val messages = node.messages.filterNot { it.id == current.id }
+            if (messages.isEmpty()) null
+            else node.copy(
+                messages = messages,
+                selectIndex = (node.selectIndex - 1).coerceIn(messages.indices),
+            )
+        }
+        return if (changed) copy(messageNodes = nodes) else this
+    }
+
     companion object {
         fun ofId(
             id: Uuid,

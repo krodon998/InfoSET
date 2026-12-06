@@ -93,6 +93,7 @@ import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
+import me.rerere.rikkahub.data.model.removeEmptyRuntimeReply
 import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.model.withAssistantUpdate
@@ -935,6 +936,23 @@ class ChatService(
 
     // ---- 生成回复 ----
 
+    private suspend fun cleanupEmptyRuntimeReply(
+        session: ConversationSession,
+        runtimeTaskId: String?,
+    ) {
+        val taskId = runtimeTaskId ?: return
+        var changed = false
+        session.update { latest ->
+            val next = latest.removeEmptyRuntimeReply(taskId)
+            changed = next != latest
+            next
+        }
+        if (changed) {
+            session.replyMessageId.value = null
+            session.flush()
+        }
+    }
+
     /**
      * 生成一轮回复：请求模型、执行工具，直到模型不再调用工具、有工具需要审批或达到步数上限。
      *
@@ -1109,13 +1127,17 @@ class ChatService(
             }
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
-            if (e is UserStoppedGeneration) withContext(NonCancellable) {
-                activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it, cancelled = true) }
+            withContext(NonCancellable) {
+                if (e is UserStoppedGeneration) {
+                    activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it, cancelled = true) }
+                }
+                cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             }
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
         } catch (e: ToolUnavailableException) {
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             session.inbox.pause()
             val taskId = activeRuntimeTaskId ?: throw e
             val waiting = runtimeModelExecutor.waitForTool(
@@ -1132,6 +1154,7 @@ class ChatService(
             return TurnResult.Waiting(waiting)
         } catch (e: RuntimeExecutionWaitingException) {
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             session.inbox.pause()
             val waiting = if (e.execution.operation != ModelOperation.CHAT && activeRuntimeTaskId != null) {
                 runtimeModelExecutor.waitForModelDependency(activeRuntimeTaskId, e.execution.taskId)
@@ -1146,6 +1169,7 @@ class ChatService(
             return TurnResult.Waiting(waiting)
         } catch (e: InvalidMcpServerNamesException) {
             activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
+            cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             session.inbox.pause()
             addError(
                 error = IllegalStateException(
@@ -1156,6 +1180,7 @@ class ChatService(
             return TurnResult.Failed
         } catch (e: Exception) {
             activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
+            cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
@@ -1166,6 +1191,7 @@ class ChatService(
             return TurnResult.Failed
         } catch (e: OutOfMemoryError) {
             activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
+            cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             // 组装请求体时一次性分配上百 MB（多张大图的 base64）会 OOM。它不是 Exception，
             // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
             // 抛出后那块大分配已随栈展开释放，可以继续运行
