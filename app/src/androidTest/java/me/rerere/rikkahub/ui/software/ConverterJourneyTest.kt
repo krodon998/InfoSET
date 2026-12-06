@@ -305,27 +305,25 @@ class ConverterJourneyTest {
                 val axis = hasTestTag("software.axis.memory")
                 compose.onNode(axis).performClick()
                 val canvas = hasTestTag("memory.galaxy.canvas")
-                awaitNode(canvas and hasContentDescription("1颗原子星", substring = true))
-                awaitNode(hasText("游离星 · 1"))
+                awaitNode(canvas and hasContentDescription("6个星系、1颗原子星", substring = true))
+                awaitNode(hasText("GLOBAL · 6 GALAXIES · 1 FREE"))
                 runBlocking {
                     val owner = first.id.toString()
                     val atom = atoms.getAtoms(owner).single()
-                    val galaxy = galaxies.create(owner, "Fixture galaxy", owner)
+                    galaxies.ensurePrimaryGalaxies(owner)
+                    val galaxy = galaxies.observe(owner).first().first { it.name == "关于隐" }
                     galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
                 }
-                awaitNode(hasText("星系总览 · 1"))
-                compose.onNode(hasText("Fixture galaxy", substring = true)).performClick()
-                awaitNode(hasText("全部星系"))
-                compose.onNode(canvas).performTouchInput { click(center) }
-                awaitNode(hasText("打开来源"))
-                compose.onNode(hasText("星系归属", substring = true)).performScrollTo().assertIsDisplayed()
-                compose.onNode(hasText("返回星图")).assertIsDisplayed()
-                compose.onNode(hasText("打开来源")).performScrollTo().performClick()
+                awaitNode(hasText("GLOBAL · 6 GALAXIES · 0 FREE"))
+                val settingsButton = hasTestTag("memory.galaxy.settings")
+                compose.onNode(settingsButton).performClick()
+                val documents = hasText(ctx.getString(R.string.memory_universe_documents))
+                awaitNode(documents)
+                compose.onNode(documents).performScrollTo().performClick()
+                awaitNode(hasText("关于隐 · 1 颗"))
                 awaitNode(hasText("Body A", substring = true))
-                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                awaitNode(hasText("返回星图"))
-                compose.onNode(hasText("返回星图")).performClick()
-                openFile(titleA)
+                awaitNode(hasText(titleA))
+                compose.onNode(hasText(titleA)).performClick()
                 awaitNode(hasText("Body A", substring = true))
                 runBlocking { store.selectAssistant(second.id) }
                 awaitNode(hasTestTag("memory.galaxy.overview"))
@@ -345,6 +343,8 @@ class ConverterJourneyTest {
                 store.update { settings -> settings.copy(assistantId = previous,
                     assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
                 galaxies.deleteAll(first.id.toString())
+                galaxies.deleteAll(second.id.toString())
+                galaxies.deleteAll(sharedLibrary)
                 files.deleteFilesOfAssistant(first.id.toString())
                 files.deleteFilesOfAssistant(second.id.toString())
                 files.deleteFile(sharedLibrary, path)
