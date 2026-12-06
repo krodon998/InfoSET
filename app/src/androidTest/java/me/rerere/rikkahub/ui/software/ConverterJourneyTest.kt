@@ -273,18 +273,18 @@ class ConverterJourneyTest {
                 if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
             }) }
         }
-        fun openFile(title: String) {
+        fun openFile(statement: String) {
             val overview = hasTestTag("memory.galaxy.overview")
             awaitNode(overview)
-            val settings = hasTestTag("memory.galaxy.settings")
-            awaitNode(settings)
-            compose.onNode(settings).performClick()
-            val documents = hasText(ctx.getString(R.string.memory_universe_documents))
-            awaitNode(documents)
-            compose.onNode(documents).performScrollTo().performClick()
-            val clickableDocument = hasText(title) and hasClickAction()
-            awaitNode(clickableDocument)
-            compose.onNode(clickableDocument).performClick()
+            val archive = hasText("档案") and hasClickAction()
+            awaitNode(archive)
+            compose.onNode(archive).performClick()
+            val atom = hasText(statement, substring = true) and hasClickAction()
+            awaitNode(atom)
+            compose.onNode(atom).performClick()
+            val source = hasText("编辑来源") and hasClickAction()
+            awaitNode(source)
+            compose.onNode(source).performClick()
         }
         try {
             runBlocking {
@@ -317,24 +317,15 @@ class ConverterJourneyTest {
                     galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
                 }
                 awaitNode(hasText("GLOBAL · 6 GALAXIES · 0 FREE"))
-                val settingsButton = hasTestTag("memory.galaxy.settings")
-                compose.onNode(settingsButton).performClick()
-                val documents = hasText(ctx.getString(R.string.memory_universe_documents))
-                awaitNode(documents)
-                compose.onNode(documents).performScrollTo().performClick()
-                awaitNode(hasText("关于隐 · 1 颗"))
-                awaitNode(hasText("Body A", substring = true))
-                val clickableDocumentA = hasText(titleA) and hasClickAction()
-                awaitNode(clickableDocumentA)
-                compose.onNode(clickableDocumentA).performClick()
+                openFile("Body A")
                 awaitNode(hasText("Body A", substring = true))
                 runBlocking { store.selectAssistant(second.id) }
                 awaitNode(hasTestTag("memory.galaxy.overview"))
-                openFile(titleB)
+                openFile("Body B")
                 awaitNode(hasText("Body B", substring = true))
                 compose.onNode(hasText("Body A", substring = true)).assertDoesNotExist()
                 global(true)
-                openFile(sharedTitle)
+                openFile("Body shared")
                 awaitNode(hasText("Body shared", substring = true))
                 compose.onNode(hasText("Body B", substring = true)).assertDoesNotExist()
                 global(false)
