@@ -206,6 +206,7 @@ class RuntimeModelExecutor(
             attemptId = attemptId,
             succeeded = false,
             failureKind = classifyFailure(error),
+            failureDetail = buildFailureDetail(error),
         )
     }
 
@@ -262,6 +263,14 @@ class RuntimeModelExecutor(
     suspend fun abandonTask(taskId: String, reason: String) {
         routingEngine.failTask(taskId, reason)
     }
+
+    private fun buildFailureDetail(error: Throwable): String = buildString {
+        append(error::class.qualifiedName ?: error.javaClass.name)
+        error.message?.takeIf { it.isNotBlank() }?.let { message ->
+            append(": ")
+            append(message.replace(Regex("\\s+"), " ").trim())
+        }
+    }.take(1200)
 
     private fun classifyFailure(error: Throwable): ModelFailureKind {
         val message = error.message.orEmpty().lowercase()
