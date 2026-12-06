@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import android.app.DatePickerDialog
+import android.graphics.Paint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
@@ -9,6 +10,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -563,6 +566,46 @@ internal fun MemoryStarMap(
                         )
                     }
 
+                    if (multiGalaxyOverview) {
+                        val native = drawContext.canvas.nativeCanvas
+                        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = p.ink.toArgb()
+                            textSize = 13.dp.toPx()
+                            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                        }
+                        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = p.ink2.toArgb()
+                            textSize = 9.dp.toPx()
+                            typeface = android.graphics.Typeface.MONOSPACE
+                        }
+                        projectedGalaxies.forEach { marker ->
+                            val galaxy = galaxies.firstOrNull { it.id == marker.id } ?: return@forEach
+                            val members = groups.members[galaxy.id].orEmpty().size
+                            val tint = galaxyColor(galaxy.colorKey, galaxy.id)
+                            val flip = marker.center.x > size.width * .62f
+                            val side = if (flip) -1f else 1f
+                            val elbow = marker.center + Offset(side * 20.dp.toPx(), -12.dp.toPx())
+                            val end = elbow + Offset(side * 48.dp.toPx(), 0f)
+                            drawLine(
+                                tint.copy(alpha = .48f),
+                                marker.center,
+                                elbow,
+                                .58.dp.toPx(),
+                            )
+                            drawLine(
+                                tint.copy(alpha = .36f),
+                                elbow,
+                                end,
+                                .58.dp.toPx(),
+                            )
+                            val x = end.x + side * 4.dp.toPx()
+                            namePaint.textAlign = if (flip) Paint.Align.RIGHT else Paint.Align.LEFT
+                            metaPaint.textAlign = namePaint.textAlign
+                            native.drawText(galaxy.name, x, end.y - 2.dp.toPx(), namePaint)
+                            native.drawText("${members} ATOMS", x, end.y + 11.dp.toPx(), metaPaint)
+                        }
+                    }
+
                     val byAtom = projected.groupBy { it.atom.id }
                     if (multiGalaxyOverview) {
                         val galaxyCenters = projectedGalaxies.associate { it.id to it.center }
@@ -693,21 +736,21 @@ internal fun MemoryStarMap(
                     IText("游离星 · ${atoms.size}", t.label, Modifier.align(Alignment.BottomStart).padding(16.dp))
                 }
                 if (galaxies.isNotEmpty() && selected == null) {
-                    Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState())
-                        .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        Modifier.align(Alignment.BottomStart).padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         if (focused != null) {
-                            QuietAction("全部星系", { changeGalaxy(null) })
-                            IText(focused.name, t.label, Modifier.align(Alignment.CenterVertically))
+                            QuietAction("← 全部星系", { changeGalaxy(null) })
+                            IText(
+                                focused.name + " · " + groups.members[focused.id].orEmpty().size + " 颗",
+                                t.label,
+                                Modifier.align(Alignment.CenterVertically),
+                                color = galaxyColor(focused.colorKey, focused.id),
+                            )
                         } else {
-                            IText("星系总览 · ${galaxies.size}", t.label, Modifier.align(Alignment.CenterVertically))
-                            galaxies.forEach { galaxy ->
-                                QuietAction(
-                                    galaxy.name + " · " + groups.members[galaxy.id].orEmpty().size,
-                                    { changeGalaxy(galaxy.id) },
-                                    modifier = Modifier.background(p.sheet, RoundedCornerShape(14.dp)),
-                                    color = galaxyColor(galaxy.colorKey, galaxy.id),
-                                )
-                            }
+                            Mono("GLOBAL · ${galaxies.size} GALAXIES · ${groups.unassigned.size} FREE", micro = true)
                         }
                     }
                 }
@@ -761,8 +804,13 @@ private fun AtomDetails(
     Column(
         modifier
             .fillMaxWidth()
-            .background(p.sheet, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            .padding(horizontal = 18.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, p.base.copy(alpha = .96f)),
+                ),
+                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            )
+            .padding(horizontal = 18.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IText(atom.topic?.takeIf(String::isNotBlank) ?: "原子记忆", t.title,
