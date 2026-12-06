@@ -5,6 +5,7 @@ import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.mergeArchiveConversation
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
@@ -144,6 +145,25 @@ class ChatGptExportImporterTest {
         assertEquals("hello", retained.parts.filterIsInstance<UIMessagePart.Text>().single().text)
         assertEquals(ArchiveTimePrecision.EXACT, retained.archiveOrigin!!.sourceTimePrecision)
         assertEquals("gpt-enriched", retained.archiveOrigin!!.model)
+    }
+
+    @Test
+    fun `reimport restores selected ChatGPT windows to narration timeline`() {
+        val assistant = Uuid.random()
+        val selected = ChatGptExportImporter.localConversationId("gpt-selected")
+        val other = ChatGptExportImporter.localConversationId("gpt-other")
+        val owner = assistant.toString()
+        val initial = Settings(
+            timelineHiddenWindows = mapOf(
+                owner to setOf(selected.toString(), other.toString()),
+                "another-owner" to setOf("keep"),
+            ),
+        )
+
+        val restored = restoreImportedChatGptWindowsToTimeline(initial, assistant, listOf(selected))
+
+        assertEquals(setOf(other.toString()), restored.timelineHiddenWindows[owner])
+        assertEquals(setOf("keep"), restored.timelineHiddenWindows["another-owner"])
     }
 
     @Test
