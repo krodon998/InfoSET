@@ -5,6 +5,7 @@ import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.cleanChatGptDisplayText
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.mergeArchiveConversation
@@ -195,6 +196,12 @@ class ChatGptExportImporterTest {
         assertTrue(shouldReadImportedHistory(pagedTimeline = true, reachedStart = true))
         assertTrue(!shouldReadImportedHistory(pagedTimeline = true, reachedStart = false))
         assertTrue(!shouldReadImportedHistory(pagedTimeline = false, reachedStart = true))
+    }
+
+    @Test
+    fun `ChatGPT renderer tokens are cleaned only for display and keep real urls`() {
+        val raw = "前文 memcite 中段 citeturn0search0 站点 urlOpenAIhttps://openai.com/"
+        assertEquals("前文  中段  站点 [OpenAI](https://openai.com/)", cleanChatGptDisplayText(raw))
     }
 
     @Test
