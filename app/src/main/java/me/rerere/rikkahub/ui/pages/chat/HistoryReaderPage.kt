@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
+import me.rerere.rikkahub.ui.components.message.chatBubbleMaxWidth
+import me.rerere.rikkahub.ui.components.message.chatBubbleShape
 import me.rerere.rikkahub.ui.pages.history.ConversationItem
 import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
@@ -310,14 +312,21 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
     val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-            .testTag("history.message.${raw.id}")
-            .then(if (focused) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier),
+            .testTag("history.message.${raw.id}"),
         horizontalAlignment = if (user) Alignment.End else Alignment.Start,
     ) {
         ChatMessageBubble(
             role = raw.role, showBubble = true,
             color = fill.copy(alpha = settings.displaySetting.bubbleOpacity),
-            modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * .84f).dp),
+            modifier = Modifier
+                .widthIn(max = chatBubbleMaxWidth(LocalConfiguration.current.screenWidthDp))
+                .then(
+                    if (focused) Modifier.border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary,
+                        chatBubbleShape(raw.role),
+                    ) else Modifier
+                ),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 message.parts.forEachIndexed { index, part ->
