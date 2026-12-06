@@ -52,16 +52,16 @@ object ChatGptExportImporter : ConversationArchiveImporter {
     private const val MAX_CONVERSATIONS_JSON = 768L * 1024 * 1024
     private const val MAX_ATTACHMENT_BYTES = 256L * 1024 * 1024
 
-    override fun scan(file: java.io.File): ArchiveImportScan {
-        var conversations = 0
-        var messages = 0
-        var withoutExactTime = 0
-        val attachmentKeys = linkedSetOf<String>()
-        val sourceConversationIds = mutableListOf<String>()
+    override fun scan(file: java.io.File): ArchiveImportScan = scanWindows(file).asArchiveImportScan()
+
+    fun scanWindows(file: java.io.File): ChatGptImportScan {
+        val windows = mutableListOf<ChatGptImportWindow>()
         visitConversations(file) { raw ->
-            conversations++
             val conversationId = raw.sourceConversationId()
-            sourceConversationIds += conversationId
+            val title = raw.string("title")?.takeIf(String::isNotBlank) ?: "ChatGPT"
+            var messages = 0
+            var withoutExactTime = 0
+            val attachmentKeys = linkedSetOf<String>()
             val mapping = raw.obj("mapping") ?: JsonObject(emptyMap())
             mapping.forEach { (nodeId, nodeElement) ->
                 val message = (nodeElement as? JsonObject)?.obj("message") ?: return@forEach
@@ -71,29 +71,46 @@ object ChatGptExportImporter : ConversationArchiveImporter {
                 }
                 collectAttachmentRefs(conversationId, nodeId, message).forEach { attachmentKeys += it.sourceKey }
             }
+            windows += ChatGptImportWindow(
+                sourceConversationId = conversationId,
+                title = title,
+                messages = messages,
+                attachments = attachmentKeys.size,
+                messagesWithoutExactTimestamp = withoutExactTime,
+                createdAt = raw.sourceTime("create_time").raw,
+                updatedAt = raw.sourceTime("update_time").raw,
+            )
         }
-        return ArchiveImportScan(
-            sourceId,
-            conversations,
-            messages,
-            attachmentKeys.size,
-            withoutExactTime,
-            sourceConversationIds,
-        )
+        return ChatGptImportScan(windows)
     }
 
     override suspend fun parse(
         file: java.io.File,
         assistantId: Uuid,
         attachmentResolver: ArchiveAttachmentResolver,
+    ): ArchiveImportBatch = parse(file, assistantId, null, attachmentResolver)
+
+    suspend fun parse(
+        file: java.io.File,
+        assistantId: Uuid,
+        selectedConversationIds: Set<String>?,
+        attachmentResolver: ArchiveAttachmentResolver,
     ): ArchiveImportBatch {
-        val scan = scan(file)
-        val conversations = ArrayList<Conversation>(scan.conversations)
+        if (selectedConversationIds != null) {
+            require(selectedConversationIds.isNotEmpty()) { "请至少选择一个 ChatGPT 窗口" }
+        }
+        val fullScan = scanWindows(file)
+        val selectedScan = fullScan.selected(selectedConversationIds)
+        val conversations = ArrayList<Conversation>(selectedScan.conversations)
         var missingAttachments = 0
         ZipFile(file).use { zip ->
             val index = ZipEntryIndex(zip)
             visitConversations(zip) { raw ->
                 currentCoroutineContext().ensureActive()
+                val sourceConversationId = raw.sourceConversationId()
+                if (selectedConversationIds != null && sourceConversationId !in selectedConversationIds) {
+                    return@visitConversations
+                }
                 val parsed = parseConversation(
                     raw = raw,
                     assistantId = assistantId,
@@ -105,7 +122,7 @@ object ChatGptExportImporter : ConversationArchiveImporter {
                 if (parsed.messageNodes.isNotEmpty()) conversations += parsed
             }
         }
-        return ArchiveImportBatch(scan, conversations, missingAttachments)
+        return ArchiveImportBatch(selectedScan.asArchiveImportScan(), conversations, missingAttachments)
     }
 
     private suspend fun parseConversation(
@@ -502,6 +519,38 @@ object ChatGptExportImporter : ConversationArchiveImporter {
         require(entry.size < 0 || entry.size <= limit) { "ChatGPT attachment is too large: ${entry.name}" }
         return getInputStream(entry).use { LimitedInputStream(it, limit).readBytes() }
     }
+
+data class ChatGptImportWindow(
+    val sourceConversationId: String,
+    val title: String,
+    val messages: Int,
+    val attachments: Int,
+    val messagesWithoutExactTimestamp: Int,
+    val createdAt: String?,
+    val updatedAt: String?,
+)
+
+data class ChatGptImportScan(
+    val windows: List<ChatGptImportWindow>,
+) {
+    val conversations: Int get() = windows.size
+    val messages: Int get() = windows.sumOf(ChatGptImportWindow::messages)
+    val attachments: Int get() = windows.sumOf(ChatGptImportWindow::attachments)
+    val messagesWithoutExactTimestamp: Int get() = windows.sumOf(ChatGptImportWindow::messagesWithoutExactTimestamp)
+    val sourceConversationIds: List<String> get() = windows.map(ChatGptImportWindow::sourceConversationId)
+
+    fun selected(ids: Set<String>?): ChatGptImportScan =
+        if (ids == null) this else ChatGptImportScan(windows.filter { it.sourceConversationId in ids })
+
+    fun asArchiveImportScan(): ArchiveImportScan = ArchiveImportScan(
+        sourceId = ChatGptExportImporter.sourceId,
+        conversations = conversations,
+        messages = messages,
+        attachments = attachments,
+        messagesWithoutExactTimestamp = messagesWithoutExactTimestamp,
+        sourceConversationIds = sourceConversationIds,
+    )
+}
 
     private data class SourceNode(
         val id: String,
