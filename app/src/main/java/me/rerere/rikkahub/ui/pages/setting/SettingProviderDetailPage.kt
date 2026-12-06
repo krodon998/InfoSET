@@ -113,6 +113,7 @@ import me.rerere.hugeicons.stroke.Share01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.data.ai.account.preserveCredential
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
@@ -486,6 +487,7 @@ private fun ModelList(
     onUpdateProvider: (ProviderSetting) -> Unit
 ) {
     val providerManager = koinInject<ProviderManager>()
+    val diagnosticCenter = koinInject<AppDiagnosticCenter>()
     // 增删、排序已添加的模型不影响远端列表，去掉 models 再作为 key，避免每次编辑都重新请求
     val listKey = remember(providerSetting) { providerSetting.copyProvider(models = emptyList()) }
     var refreshCount by remember { mutableIntStateOf(0) }
@@ -500,6 +502,7 @@ private fun ModelList(
             throw e
         } catch (e: Exception) {
             e.printStackTrace()
+            diagnosticCenter.report(e, title = "Provider 模型列表读取失败")
             // 失败时保留上次拿到的列表
             value.copy(loading = false, error = e)
         }
