@@ -360,12 +360,14 @@ private fun ChatListNormal(
                                 onEdit = {},
                                 onShare = {},
                                 onDelete = {},
-                                onReply = { _, _ -> },
+                                onReply = { partIndex, segmentIndex ->
+                                    onReply(current, partIndex, segmentIndex)
+                                },
                                 onOpenReplyReference = {},
                                 onUpdate = {},
                             )
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
             }
@@ -518,7 +520,7 @@ private fun ChatListNormal(
                 }
                 val joins = joinsByNode[node.id].orEmpty()
                 joins.forEach { BranchJoinRecord(it) }
-                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(12.dp))
+                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(8.dp))
             }
 
             joinsByNode[null].orEmpty().forEach { archived ->
