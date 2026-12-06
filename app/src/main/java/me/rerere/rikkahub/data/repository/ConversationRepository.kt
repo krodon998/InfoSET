@@ -11,6 +11,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import me.rerere.ai.core.MessageRole
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -458,13 +460,24 @@ class ConversationRepository(
         page.map { row -> row.toMessageNode(false) }
     }
 
-    fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()) = Pager(
-        PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false),
-    ) {
-        messageNodeDAO.importedReaderPages(androidx.sqlite.db.SimpleSQLiteQuery(
-            IMPORTED_HISTORY_SQL, arrayOf(assistantId.toString(), current.toString(), JsonInstant.encodeToString(hidden))
-        ))
-    }.flow.map { page -> page.map { row -> row.toMessageNode(false) } }
+    fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()) = flow {
+        val args = arrayOf<Any>(assistantId.toString(), current.toString(), JsonInstant.encodeToString(hidden))
+        val count = messageNodeDAO.importedReaderCount(
+            androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
+        )
+        val pageSize = 32
+        val initialKey = (count - pageSize).coerceAtLeast(0)
+        emitAll(
+            Pager(
+                config = PagingConfig(pageSize = pageSize, initialLoadSize = pageSize, enablePlaceholders = false),
+                initialKey = initialKey,
+            ) {
+                messageNodeDAO.importedReaderPages(
+                    androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_SQL, args)
+                )
+            }.flow
+        )
+    }.map { page -> page.map { row -> row.toMessageNode(false) } }
 
     suspend fun countConversations(): Int {
         return conversationDAO.countAll()
@@ -1746,7 +1759,7 @@ internal const val VISIBLE_WINDOW_SQL = """
     ORDER BY n.node_index, n.id
 """
 
-internal const val IMPORTED_HISTORY_SQL = """
+private const val IMPORTED_HISTORY_BASE_SQL = """
     WITH selected AS (
         SELECT n.id, json_extract(n.messages,
             CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
@@ -1764,6 +1777,12 @@ internal const val IMPORTED_HISTORY_SQL = """
           AND NOT EXISTS (SELECT 1 FROM json_each(s.msg, '$.annotations') life
                              WHERE json_extract(life.value,'$.type') = 'message_lifecycle')
     )
+"""
+
+internal const val IMPORTED_HISTORY_COUNT_SQL =
+    IMPORTED_HISTORY_BASE_SQL + " SELECT COUNT(*) FROM ranked WHERE copyNumber = 1"
+
+internal const val IMPORTED_HISTORY_SQL = IMPORTED_HISTORY_BASE_SQL + """
     SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
     ORDER BY (json_extract(origin,'$.sourceTimeEpochMillis') IS NOT NULL) ASC,
              json_extract(origin,'$.sourceTimeEpochMillis') ASC,
