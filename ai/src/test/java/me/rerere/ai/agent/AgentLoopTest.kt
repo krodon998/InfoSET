@@ -89,6 +89,29 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `empty provider completion is a failed attempt and retries the same step`() = runTest {
+        val failures = mutableListOf<Throwable>()
+        val fallbackHooks = object : AgentHooks by hooks {
+            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
+                failures += error
+                return failures.size == 1
+            }
+        }
+        provider.stream { finish() }
+        provider.stream {
+            text("fallback answer")
+            finish()
+        }
+
+        val events = runToEnd(hooks = fallbackHooks)
+
+        assertEquals(listOf("fallback answer"), events.finished().message.texts())
+        assertEquals(2, provider.requests.size)
+        assertEquals(1, failures.size)
+        assertTrue(failures.single().message.orEmpty().contains("no visible answer content"))
+    }
+
+    @Test
     fun `provider model metadata is persisted independently from assistant self description`() = runTest {
         val evidenceHooks = object : AgentHooks by hooks {
             override suspend fun prepareStep(messages: List<UIMessage>) = StepRequest(
