@@ -218,9 +218,7 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onBubbleLongPress = { target ->
-                    if (readOnly) previewTarget = target else actionTarget = target
-                },
+                onBubbleLongPress = { target -> actionTarget = target },
                 onBubbleDoubleClick = { target -> previewTarget = target },
                 onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
             )
@@ -272,6 +270,7 @@ fun ChatMessage(
             },
             onDelete = onDelete,
             onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
+            readOnly = readOnly,
             onDismissRequest = { actionTarget = null },
         )
     }
