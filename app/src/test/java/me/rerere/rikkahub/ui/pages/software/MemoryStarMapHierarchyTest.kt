@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -14,9 +15,24 @@ class MemoryStarMapHierarchyTest {
     }
 
     @Test
-    fun `horizontal drag maps right to left face and left to right face`() {
-        assertTrue(memoryYawAfterHorizontalDrag(0f, 180f) > 0f)
-        assertTrue(memoryYawAfterHorizontalDrag(0f, -180f) < 0f)
+    fun `horizontal drag reverses the previous orbit direction`() {
+        assertTrue(memoryYawAfterHorizontalDrag(0f, 180f) < 0f)
+        assertTrue(memoryYawAfterHorizontalDrag(0f, -180f) > 0f)
+    }
+
+    @Test
+    fun `multi-membership uses one stable primary galaxy in the overview`() {
+        val first = MemoryGalaxy(
+            id = "g-first", memoryId = "m", name = "First", description = null, colorKey = null,
+            createdByActorId = "actor", createdAt = 1L, updatedAt = 1L, atomIds = setOf("a", "b"),
+        )
+        val second = MemoryGalaxy(
+            id = "g-second", memoryId = "m", name = "Second", description = null, colorKey = null,
+            createdByActorId = "actor", createdAt = 2L, updatedAt = 2L, atomIds = setOf("a"),
+        )
+        val primary = memoryPrimaryGalaxyByAtom(listOf(second, first))
+        assertEquals("g-first", primary["a"])
+        assertEquals("g-first", primary["b"])
     }
 
     @Test
