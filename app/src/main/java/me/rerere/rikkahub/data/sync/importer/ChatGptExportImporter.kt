@@ -48,6 +48,7 @@ object ChatGptExportImporter : ConversationArchiveImporter {
     override val sourceId: String = "chatgpt"
 
     private const val CONVERSATIONS_FILE = "conversations.json"
+    private val NUMBERED_CONVERSATIONS_FILE = Regex("""conversations[-_](\\d+)\\.json""")
     private const val MAX_CONVERSATIONS_JSON = 768L * 1024 * 1024
     private const val MAX_ATTACHMENT_BYTES = 256L * 1024 * 1024
 
@@ -320,18 +321,40 @@ object ChatGptExportImporter : ConversationArchiveImporter {
     }
 
     private suspend fun visitConversations(zip: ZipFile, block: suspend (JsonObject) -> Unit) {
-        val candidates = zip.entries().asSequence().filter {
-            !it.isDirectory && isSafePath(it.name) && it.name.substringAfterLast('/') == CONVERSATIONS_FILE
-        }.sortedBy { it.name.count { char -> char == '/' } }.toList()
-        val entry = candidates.firstOrNull() ?: error("ChatGPT export does not contain conversations.json")
-        require(entry.size < 0 || entry.size <= MAX_CONVERSATIONS_JSON) {
-            "ChatGPT conversations.json is too large"
+        val safeEntries = zip.entries().asSequence()
+            .filter { !it.isDirectory && isSafePath(it.name) }
+            .toList()
+        val exact = safeEntries.filter { it.name.substringAfterLast('/') == CONVERSATIONS_FILE }
+            .sortedWith(compareBy<ZipEntry>({ it.name.count { char -> char == '/' } }, { it.name }))
+        val numbered = safeEntries.mapNotNull { entry ->
+            val baseName = entry.name.substringAfterLast('/')
+            val part = NUMBERED_CONVERSATIONS_FILE.matchEntire(baseName)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: return@mapNotNull null
+            part to entry
+        }.sortedWith(compareBy<Pair<Int, ZipEntry>>({ it.first }, { it.second.name }))
+            .map { it.second }
+
+        // OpenAI exports use one conversations.json for smaller accounts and split numbered
+        // files (conversations-000.json, conversations-001.json, …) for larger accounts.
+        // Prefer the single canonical file when present so an unusual archive containing both
+        // forms cannot duplicate every conversation.
+        val entries = exact.firstOrNull()?.let(::listOf) ?: numbered
+        require(entries.isNotEmpty()) {
+            "ChatGPT 导出中未找到 conversations.json 或 conversations-000.json 等对话文件"
         }
-        zip.getInputStream(entry).use { rawInput ->
-            val input = LimitedInputStream(rawInput, MAX_CONVERSATIONS_JSON)
-            JsonInstant.decodeToSequence<JsonObject>(input, DecodeSequenceMode.ARRAY_WRAPPED).forEach { conversation ->
-                currentCoroutineContext().ensureActive()
-                block(conversation)
+
+        for (entry in entries) {
+            currentCoroutineContext().ensureActive()
+            require(entry.size < 0 || entry.size <= MAX_CONVERSATIONS_JSON) {
+                "ChatGPT 对话文件过大: ${entry.name}"
+            }
+            zip.getInputStream(entry).use { rawInput ->
+                val input = LimitedInputStream(rawInput, MAX_CONVERSATIONS_JSON)
+                JsonInstant.decodeToSequence<JsonObject>(input, DecodeSequenceMode.ARRAY_WRAPPED).forEach { conversation ->
+                    currentCoroutineContext().ensureActive()
+                    block(conversation)
+                }
             }
         }
     }
