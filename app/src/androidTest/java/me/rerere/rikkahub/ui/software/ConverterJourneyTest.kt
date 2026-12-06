@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -281,8 +282,9 @@ class ConverterJourneyTest {
             val documents = hasText(ctx.getString(R.string.memory_universe_documents))
             awaitNode(documents)
             compose.onNode(documents).performScrollTo().performClick()
-            awaitNode(hasText(title))
-            compose.onNode(hasText(title)).performClick()
+            val clickableDocument = hasText(title) and hasClickAction()
+            awaitNode(clickableDocument)
+            compose.onNode(clickableDocument).performClick()
         }
         try {
             runBlocking {
@@ -322,8 +324,9 @@ class ConverterJourneyTest {
                 compose.onNode(documents).performScrollTo().performClick()
                 awaitNode(hasText("关于隐 · 1 颗"))
                 awaitNode(hasText("Body A", substring = true))
-                awaitNode(hasText(titleA))
-                compose.onNode(hasText(titleA)).performClick()
+                val clickableDocumentA = hasText(titleA) and hasClickAction()
+                awaitNode(clickableDocumentA)
+                compose.onNode(clickableDocumentA).performClick()
                 awaitNode(hasText("Body A", substring = true))
                 runBlocking { store.selectAssistant(second.id) }
                 awaitNode(hasTestTag("memory.galaxy.overview"))
