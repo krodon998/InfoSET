@@ -64,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -100,8 +101,10 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.service.MediaCreationForegroundService
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
+import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -386,6 +389,8 @@ class RouteActivity : ComponentActivity() {
         val tts = rememberCustomTtsState()
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
+        val diagnosticCenter = koinInject<AppDiagnosticCenter>()
+        val diagnostics by diagnosticCenter.errors.collectAsStateWithLifecycle()
         val navigationOriginRepository = koinInject<NavigationOriginRepository>()
         LaunchedEffect(tts) {
             eventBus.events.collect { event ->
@@ -1372,6 +1377,14 @@ class RouteActivity : ComponentActivity() {
                     Toaster(
                         state = toastState,
                         modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                    ErrorCardsDisplay(
+                        errors = diagnostics,
+                        onDismissError = diagnosticCenter::dismiss,
+                        onClearAllErrors = diagnosticCenter::clearAll,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(100f),
                     )
                 }
             }
