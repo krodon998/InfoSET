@@ -243,6 +243,17 @@ internal fun MemoryStarMap(
             focusStar?.let { (center - it.center) * focusScale } ?: Offset.Zero,
             tween(focusDuration), label = "memory focus position",
         )
+        val galaxyFocusProgress by animateFloatAsState(
+            targetValue = if (focused == null) 0f else 1f,
+            animationSpec = tween(if (Infoset.env.reducedMotion) 0 else 360),
+            label = "memory galaxy focus",
+        )
+        val galaxyEntryScale = if (focused == null) 1f else .44f + .56f * galaxyFocusProgress
+        val galaxyEntryPan = if (focused == null) {
+            Offset.Zero
+        } else {
+            focusEntryOrigin?.let { (it - center) * (1f - galaxyFocusProgress) } ?: Offset.Zero
+        }
         val editing = remember(atoms, editingId) { atoms.firstOrNull { it.id == editingId } }
 
         editing?.let { atom ->
@@ -340,15 +351,26 @@ internal fun MemoryStarMap(
                             zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
                         }
                     }
-                    .pointerInput(projected, focused?.id) {
+                    .pointerInput(projected, projectedGalaxies, focused?.id, galaxyEntryScale, galaxyEntryPan) {
                         detectTapGestures { point ->
-                            val chartPoint = center + (point - center - pan) / scale
+                            val combinedScale = scale * galaxyEntryScale
+                            val combinedPan = pan + galaxyEntryPan
+                            val chartPoint = center + (point - center - combinedPan) / combinedScale
+                            if (focused == null) {
+                                val galaxyHit = projectedGalaxies
+                                    .filter { (it.center - chartPoint).getDistance() <= it.hitRadius }
+                                    .minByOrNull { (it.center - chartPoint).getDistance() }
+                                if (galaxyHit != null) {
+                                    changeGalaxy(galaxyHit.id, galaxyHit.center)
+                                    return@detectTapGestures
+                                }
+                            }
                             val hit = projected
                                 .asReversed()
                                 .filter { star -> (star.center - chartPoint).getDistance() <= maxOf(18f, star.radius * 2.2f) }
                                 .minByOrNull { star -> (star.center - chartPoint).getDistance() }
                             if (memoryStarMapShouldOpenGalaxy(focused?.id, hit?.galaxyId)) {
-                                changeGalaxy(hit?.galaxyId)
+                                changeGalaxy(hit?.galaxyId, hit?.center)
                             } else {
                                 selectedGalaxy = hit?.galaxyId
                                 selectedId = hit?.atom?.id
@@ -357,10 +379,10 @@ internal fun MemoryStarMap(
                     }
             ) {
                 Canvas(Modifier.matchParentSize().graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = pan.x
-                    translationY = pan.y
+                    scaleX = scale * galaxyEntryScale
+                    scaleY = scale * galaxyEntryScale
+                    translationX = pan.x + galaxyEntryPan.x
+                    translationY = pan.y + galaxyEntryPan.y
                 }) {
                     if (size.minDimension <= 0f) return@Canvas
                     val center = Offset(size.width / 2f, size.height / 2f)
