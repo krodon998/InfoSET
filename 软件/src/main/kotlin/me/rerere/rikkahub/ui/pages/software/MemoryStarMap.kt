@@ -63,6 +63,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -1052,7 +1054,16 @@ private fun AtomDetails(
                 atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED ->
                     QuietAction("编辑", onEdit)
                 atom.sourceKind == "MARKDOWN" && !atom.sourceRef.isNullOrBlank() ->
-                    QuietAction("编辑来源", { onOpenMarkdownSource(atom.memoryId, atom.sourceRef!!) })
+                    TextButton(
+                        onClick = { onOpenMarkdownSource(atom.memoryId, atom.sourceRef!!) },
+                        modifier = Modifier.testTag("memory.atom.editSource"),
+                    ) {
+                        Text(
+                            text = "编辑来源",
+                            style = t.action,
+                            color = p.accent,
+                        )
+                    }
             }
         }
         HorizontalDivider(color = p.lineFaint)
