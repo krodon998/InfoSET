@@ -14,6 +14,12 @@ class MemoryStarMapHierarchyTest {
     }
 
     @Test
+    fun `horizontal drag maps right to left face and left to right face`() {
+        assertTrue(memoryYawAfterHorizontalDrag(0f, 180f) > 0f)
+        assertTrue(memoryYawAfterHorizontalDrag(0f, -180f) < 0f)
+    }
+
+    @Test
     fun `vertical drag maps down to top face and up to bottom face`() {
         assertTrue(memoryPitchAfterVerticalDrag(0f, 210f) > 0f)
         assertTrue(memoryPitchAfterVerticalDrag(0f, -210f) < 0f)

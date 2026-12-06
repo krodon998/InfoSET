@@ -102,6 +102,8 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
     val selecting = selected.isNotEmpty()
+    val windowIds = windows.map { it.id.toString() }
+    val allSelected = windowSelectionIsAllSelected(selected, windowIds)
     fun toggle(id: String) {
         selected = ArrayList(if (id in selected) selected - id else selected + id)
     }
@@ -127,7 +129,9 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     Scaffold(topBar = {
         ReaderBar(if (selecting) "已选 ${selected.size}" else "所有窗口") {
             if (selecting) {
-                TextButton(onClick = { selected = ArrayList(windows.map { it.id.toString() }) }) { Text("全选") }
+                TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
+                    Text(if (allSelected) "取消全选" else "全选")
+                }
             } else {
                 IconButton(onClick = { nav.navigate(Screen.MessageSearch) }) {
                     Icon(HugeIcons.Search01, contentDescription = "搜索消息")
@@ -336,3 +340,10 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
         }
     }
 }
+
+
+internal fun windowSelectionIsAllSelected(selected: Collection<String>, allIds: List<String>): Boolean =
+    allIds.isNotEmpty() && selected.isNotEmpty() && allIds.all { it in selected }
+
+internal fun toggledWindowSelection(selected: Collection<String>, allIds: List<String>): ArrayList<String> =
+    if (windowSelectionIsAllSelected(selected, allIds)) arrayListOf() else ArrayList(allIds)

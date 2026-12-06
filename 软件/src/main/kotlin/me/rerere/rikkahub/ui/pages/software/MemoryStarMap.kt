@@ -285,14 +285,15 @@ internal fun MemoryStarMap(
                     }
                     .semantics {
                         contentDescription = if (focused == null) {
-                            "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。左右拖动旋转；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
+                            "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
                         } else {
-                            "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。左右拖动旋转；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
+                            "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
                         }
                     }
                     .pointerInput(atoms) {
                         detectTransformGestures { _, pan, gestureZoom, rotation ->
-                            yaw += pan.x / 360f + rotation * (PI.toFloat() / 180f) * .35f
+                            yaw = memoryYawAfterHorizontalDrag(yaw, pan.x) +
+                                rotation * (PI.toFloat() / 180f) * .35f
                             pitch = memoryPitchAfterVerticalDrag(pitch, pan.y)
                             zoom = (zoom * gestureZoom).coerceIn(.58f, 2.4f)
                         }
@@ -934,3 +935,12 @@ internal fun memoryStarMapShouldOpenGalaxy(focusedGalaxyId: String?, hitGalaxyId
  */
 internal fun memoryPitchAfterVerticalDrag(currentPitch: Float, dragY: Float): Float =
     (currentPitch + dragY / 420f).coerceIn(-1.15f, 1.15f)
+
+
+/**
+ * Horizontal drag is a camera-orbit gesture:
+ * positive screen X (finger right) moves the viewpoint toward the galaxy's left face;
+ * negative screen X (finger left) moves the viewpoint toward the right face.
+ */
+internal fun memoryYawAfterHorizontalDrag(currentYaw: Float, dragX: Float): Float =
+    currentYaw + dragX / 360f
