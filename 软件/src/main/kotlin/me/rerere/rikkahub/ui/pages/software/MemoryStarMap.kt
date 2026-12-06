@@ -87,6 +87,12 @@ private data class GalaxyWorldPoint(
     val z: Float,
 )
 
+private data class ProjectedGalaxy(
+    val id: String,
+    val center: Offset,
+    val hitRadius: Float,
+)
+
 @Composable
 internal fun MemoryStarMap(
     memoryId: String,
@@ -114,6 +120,13 @@ internal fun MemoryStarMap(
             me.rerere.rikkahub.data.repository.projectMemoryStars(atoms, libraryGalaxies, focused?.id)
         }
         val galaxies = groups.galaxies
+        val primaryGalaxyByAtom = remember(libraryGalaxies) {
+            buildMap<String, String> {
+                libraryGalaxies.sortedWith(compareBy({ it.createdAt }, { it.id })).forEach { galaxy ->
+                    galaxy.atomIds.forEach { atomId -> putIfAbsent(atomId, galaxy.id) }
+                }
+            }
+        }
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -128,14 +141,21 @@ internal fun MemoryStarMap(
         val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
 
-        val projected = remember(groups, widthPx, heightPx, yaw, pitch, zoom) {
+        val projected = remember(
+            groups, widthPx, heightPx, yaw, pitch, zoom, multiGalaxyOverview, primaryGalaxyByAtom
+        ) {
             if (widthPx <= 0 || heightPx <= 0) {
                 emptyList()
             } else {
                 val freeAtoms = groups.unassigned
                 buildList {
                     galaxies.forEachIndexed { galaxyIndex, galaxy ->
-                        val members = groups.members.getValue(galaxy.id)
+                        val allMembers = groups.members.getValue(galaxy.id)
+                        val members = if (multiGalaxyOverview) {
+                            allMembers.filter { primaryGalaxyByAtom[it.id] == galaxy.id }
+                        } else {
+                            allMembers
+                        }
                         if (members.isEmpty()) return@forEachIndexed
 
                         val firstTime = memoryVisualTime(members.first())
@@ -166,28 +186,50 @@ internal fun MemoryStarMap(
                     }
 
                     freeAtoms.forEachIndexed { index, atom ->
-                            add(
-                                projectUnassignedAtom(
-                                    atom = atom,
-                                    index = index,
-                                    count = freeAtoms.size,
-                                    width = widthPx.toFloat(),
-                                    height = heightPx.toFloat(),
-                                    yaw = yaw,
-                                    pitch = pitch,
-                                    zoom = zoom,
-                                )
+                        add(
+                            projectUnassignedAtom(
+                                atom = atom,
+                                index = index,
+                                count = freeAtoms.size,
+                                width = widthPx.toFloat(),
+                                height = heightPx.toFloat(),
+                                yaw = yaw,
+                                pitch = pitch,
+                                zoom = zoom,
                             )
-                        }
+                        )
+                    }
                 }.sortedBy { it.depth }
             }
         }
+
+        val projectedGalaxies = remember(galaxies, widthPx, heightPx, yaw, pitch, zoom, multiGalaxyOverview) {
+            if (!multiGalaxyOverview || widthPx <= 0 || heightPx <= 0) emptyList() else {
+                galaxies.mapIndexed { index, galaxy ->
+                    val origin = galaxyWorldCenter(galaxy.id, index, galaxies.size)
+                    val (center, depthScale) = projectGalaxyPoint(
+                        origin.x, origin.y, origin.z,
+                        widthPx.toFloat(), heightPx.toFloat(), yaw, pitch, zoom,
+                    )
+                    ProjectedGalaxy(
+                        id = galaxy.id,
+                        center = center,
+                        hitRadius = (
+                            min(widthPx, heightPx) * .43f * zoom * depthScale *
+                                galaxyLocalScale(galaxies.size) * .72f
+                            ).coerceAtLeast(34f),
+                    )
+                }
+            }
+        }
         val selected = remember(atoms, selectedId) { atoms.firstOrNull { it.id == selectedId } }
-        fun changeGalaxy(id: String?) {
+        var focusEntryOrigin by remember { mutableStateOf<Offset?>(null) }
+        fun changeGalaxy(id: String?, origin: Offset? = null) {
             selectedId = null
             selectedGalaxy = null
+            focusEntryOrigin = if (id == null) null else origin
             focusedId = id
-            zoom = 1f
+            zoom = if (id == null) 1f else 1.12f
         }
         BackHandler(enabled = selected != null || focused != null) {
             if (selected != null) selectedId = null else changeGalaxy(null)
@@ -943,4 +985,4 @@ internal fun memoryPitchAfterVerticalDrag(currentPitch: Float, dragY: Float): Fl
  * negative screen X (finger left) moves the viewpoint toward the right face.
  */
 internal fun memoryYawAfterHorizontalDrag(currentYaw: Float, dragX: Float): Float =
-    currentYaw + dragX / 360f
+    currentYaw - dragX / 360f
