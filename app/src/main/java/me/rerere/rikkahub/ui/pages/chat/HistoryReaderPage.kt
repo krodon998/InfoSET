@@ -63,6 +63,8 @@ import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.archive.archiveProvenance
+import me.rerere.rikkahub.data.archive.normalizeChatGptDisplayArtifacts
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.archive.displayTime
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
@@ -302,7 +304,7 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
 @Composable
 internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: String? = null) {
     if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL || (raw.isHiddenFromTimeline && !focused)) return
-    val message = remember(raw) { raw.forOrdinaryChat() }
+    val message = remember(raw) { raw.forOrdinaryChat().normalizeGitHubArchiveMarkdownEnvelope().normalizeChatGptDisplayArtifacts() }
     val settings = LocalSettings.current
     val user = raw.role == MessageRole.USER
     val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
