@@ -24,7 +24,20 @@ data class RuntimePreparedModelStep(
 
 class RuntimeExecutionWaitingException(
     val execution: RuntimeTaskExecution,
-) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}")
+    val failedAttempts: List<ModelAttemptFact> = emptyList(),
+) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}") {
+    val failureSummary: String?
+        get() = failedAttempts
+            .sortedBy(ModelAttemptFact::startedAt)
+            .joinToString("；") { attempt ->
+                val detail = attempt.failureDetail?.takeIf(String::isNotBlank)
+                    ?: attempt.failureReason?.takeIf(String::isNotBlank)
+                    ?: "unknown_failure"
+                "${attempt.modelName}: $detail"
+            }
+            .takeIf(String::isNotBlank)
+            ?.take(2400)
+}
 
 /**
  * The only app-layer bridge that turns a Runtime model decision into a concrete Provider call.
@@ -74,14 +87,14 @@ class RuntimeModelExecutor(
             initialProfile = initialProfile,
         )
         val selection = routingEngine.selectNext(taskId)
-        val attempt = selection.attempt ?: throw RuntimeExecutionWaitingException(selection.task)
+        val attempt = selection.attempt ?: throw waitingException(selection.task)
         val model = selection.model ?: run {
             routingEngine.finishAttempt(
                 attemptId = attempt.id,
                 succeeded = false,
                 failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
             )
-            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+            throw waitingException(routingEngine.selectNext(taskId).task)
         }
         val providerSetting = selection.providerSetting ?: run {
             routingEngine.finishAttempt(
@@ -165,6 +178,16 @@ class RuntimeModelExecutor(
             routingEngine.finishTask(taskId)
             return value
         }
+    }
+
+    private fun waitingException(execution: RuntimeTaskExecution): RuntimeExecutionWaitingException {
+        val failedAttempts = state.value.attempts.filter { attempt ->
+            attempt.taskId == execution.taskId &&
+                attempt.stepKey == execution.currentStepKey &&
+                attempt.attemptEpoch == execution.attemptEpoch &&
+                attempt.status == ModelAttemptStatus.FAILED
+        }
+        return RuntimeExecutionWaitingException(execution, failedAttempts)
     }
 
     suspend fun annotateAttempt(
