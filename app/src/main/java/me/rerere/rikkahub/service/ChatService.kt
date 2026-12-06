@@ -127,6 +127,8 @@ data class ChatError(
     val conversationId: Uuid? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val solution: ChatErrorSolution? = null,
+    val runtimeTaskId: String? = null,
+    val activeModel: ActiveChatRequestModel? = null,
 )
 
 enum class ChatErrorSolution {
@@ -225,10 +227,19 @@ class ChatService(
         conversationId: Uuid? = null,
         title: String? = null,
         solution: ChatErrorSolution? = null,
+        runtimeTaskId: String? = null,
+        activeModel: ActiveChatRequestModel? = null,
     ) {
         if (error is CancellationException) return
         _errors.update {
-            it + ChatError(title = title, error = error, conversationId = conversationId, solution = solution)
+            it + ChatError(
+                title = title,
+                error = error,
+                conversationId = conversationId,
+                solution = solution,
+                runtimeTaskId = runtimeTaskId,
+                activeModel = activeModel,
+            )
         }
     }
 
@@ -844,7 +855,12 @@ class ChatService(
     private fun reportFailure(session: ConversationSession, error: Exception, @StringRes title: Int) {
         if (error is CancellationException) throw error
         session.inbox.pause()
-        addError(error, session.id, title = context.getString(title))
+        addError(
+            error = error,
+            conversationId = session.id,
+            title = context.getString(title),
+            activeModel = session.activeRequestModel.value,
+        )
     }
 
     // ---- 重新生成消息 ----
@@ -1186,7 +1202,13 @@ class ChatService(
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
             Log.w(TAG, "Chat operation failed (${e.javaClass.simpleName})")
-            addError(e, conversationId, title = context.getString(R.string.error_title_generation))
+            addError(
+                error = e,
+                conversationId = conversationId,
+                title = context.getString(R.string.error_title_generation),
+                runtimeTaskId = activeRuntimeTaskId,
+                activeModel = session.activeRequestModel.value,
+            )
             Logging.log(TAG, "runTurn: $e")
             Logging.log(TAG, e.stackTraceToString())
             return TurnResult.Failed
@@ -1207,7 +1229,9 @@ class ChatService(
                     e
                 ),
                 conversationId,
-                title = context.getString(R.string.error_title_generation)
+                title = context.getString(R.string.error_title_generation),
+                runtimeTaskId = activeRuntimeTaskId,
+                activeModel = session.activeRequestModel.value,
             )
             return TurnResult.Failed
         }
