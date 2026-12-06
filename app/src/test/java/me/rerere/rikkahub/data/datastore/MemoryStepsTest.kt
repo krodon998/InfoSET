@@ -32,6 +32,21 @@ class MemoryStepsTest {
         assertNull(config.effectiveModelPool(ModelOperation.MEMORY_EMBED))
     }
 
+    @Test fun manualPoolOrderPersistsAsRuntimePriority() {
+        val provider = Uuid.random()
+        val a = ModelCandidateRef(provider, Uuid.random())
+        val b = ModelCandidateRef(provider, Uuid.random())
+        val c = ModelCandidateRef(provider, Uuid.random())
+
+        val updated = Settings()
+            .withOperationModelPool(ModelOperation.CHAT, listOf(a, b, c))
+            .withOrderedPool(ModelOperation.CHAT, listOf(a, b, c), listOf(c, a, b))
+
+        val pool = updated.effectiveModelPool(ModelOperation.CHAT)
+        assertEquals(listOf(a, b, c), pool?.allowedCandidates)
+        assertEquals(listOf(c, a, b), pool?.priority)
+    }
+
     @Test fun memoryStageAuthorizationDoesNotRequireNativeToolMetadata() {
         val plainChat = Model(modelId = "plain-chat", displayName = "Plain chat", type = ModelType.CHAT)
         assertTrue(plainChat.supportsOperation(ModelOperation.MEMORY_EXTRACT))
