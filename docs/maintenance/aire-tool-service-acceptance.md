@@ -1,5 +1,13 @@
 # Aire 自维护验收记录
 
+## 2026-12-06｜记忆之宇横向观察、窗口全选切换与聊天设置清理
+
+- 记忆之宇：纵向仍为下拖看顶面、上拖看底面；横向现固定为右拖看左面、左拖看右面。实现提取 `memoryYawAfterHorizontalDrag`，并补正负方向单测；语义文案同步描述四向观察。
+- 所有窗口：多选工具栏在所有可见窗口已全部选中时，把“全选”切换为“取消全选”；再次点击清空全部选择。`windowSelectionIsAllSelected/windowSelectionToggleAll` 为单一判断/切换逻辑，history-management 旅程补状态断言。
+- 聊天设置：删除旧 `DiaryToolConnection` 以及“连接日记工具”按钮。私库/日记能力继续由统一 Tool Directory、capability 与 VaultToolAccess 路径按需授权，不再要求用户在聊天设置手动连接。
+- 源码提交：交互 `932bf6eb`；聊天设置清理 `18384f95`。统一 CI 待跑。
+
+
 ## 2026-12-05｜万象同族球体与记忆之宇多星系层级美化
 
 - 用户明确保留此间首页现有球体为定稿基线；本批不修改 HomeHero / HomeOrbitMesh / HomeOrbitPlane / HomeOrbitLabels。
