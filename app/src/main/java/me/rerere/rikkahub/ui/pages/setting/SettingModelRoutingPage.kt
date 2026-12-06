@@ -273,30 +273,39 @@ internal fun ModelPoolSheet(
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates"),
             ) {
-                options.filterNot { it.third in selected }.forEach { (provider, model, ref) ->
+                options.forEach { (provider, model, ref) ->
                     item("candidate:${provider.id}:${model.id}") {
                         val runtimeStatus = availability.status(provider)
+                        val checked = ref in selected
                         ListItem(
                             modifier = Modifier.toggleable(
-                                value = false,
+                                value = checked,
                                 role = Role.Checkbox,
                                 onValueChange = { value ->
-                                    if (value) selected = selected + ref
+                                    selected = when {
+                                        value && ref !in selected -> selected + ref
+                                        !value && ref in selected -> selected.filterNot { it == ref }
+                                        else -> selected
+                                    }
                                 },
                             ),
                             headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
                             supportingContent = {
                                 Text(buildString {
                                     append(provider.name)
-                                    append(" · ctx ")
-                                    append(model.contextLength)
+                                    if (checked) {
+                                        append(" · 已授权")
+                                    } else {
+                                        append(" · ctx ")
+                                        append(model.contextLength)
+                                    }
                                     if (Modality.IMAGE in model.inputModalities) append(" · image")
                                     if (ModelAbility.TOOL in model.abilities) append(" · tool")
                                     if (ModelAbility.REASONING in model.abilities) append(" · reasoning")
                                     if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
                                 })
                             },
-                            leadingContent = { Checkbox(checked = false, onCheckedChange = null) },
+                            leadingContent = { Checkbox(checked = checked, onCheckedChange = null) },
                         )
                     }
                 }
