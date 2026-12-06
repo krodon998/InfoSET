@@ -335,6 +335,7 @@ class ModelRoutingEngine(
         attemptId: String,
         succeeded: Boolean,
         failureKind: ModelFailureKind? = null,
+        failureDetail: String? = null,
         usageRecordId: Long? = null,
     ) {
         val now = System.currentTimeMillis()
@@ -352,6 +353,7 @@ class ModelRoutingEngine(
                     if (it.id == attemptId) it.copy(
                         status = if (succeeded) ModelAttemptStatus.SUCCEEDED else ModelAttemptStatus.FAILED,
                         failureReason = failureKind?.name,
+                        failureDetail = failureDetail,
                         usageRecordId = usageRecordId,
                         endedAt = now,
                     ) else it
