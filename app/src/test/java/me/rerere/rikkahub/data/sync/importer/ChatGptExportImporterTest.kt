@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.mergeArchiveConversation
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.projectArchive
+import me.rerere.rikkahub.ui.pages.chat.shouldReadImportedHistory
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -143,6 +144,37 @@ class ChatGptExportImporterTest {
         assertEquals("hello", retained.parts.filterIsInstance<UIMessagePart.Text>().single().text)
         assertEquals(ArchiveTimePrecision.EXACT, retained.archiveOrigin!!.sourceTimePrecision)
         assertEquals("gpt-enriched", retained.archiveOrigin!!.model)
+    }
+
+    @Test
+    fun `selective ChatGPT import parses only chosen windows`() = runBlocking {
+        val zip = archive(
+            conversations = """[
+              ${conversationA(includeNewBranch = false)},
+              ${conversationB()}
+            ]"""
+        )
+        val scan = ChatGptExportImporter.scanWindows(zip)
+        assertEquals(listOf("c-a", "c-b"), scan.windows.map { it.sourceConversationId })
+        assertEquals(listOf("Window A", "Window B"), scan.windows.map { it.title })
+        assertEquals(listOf(2, 1), scan.windows.map { it.messages })
+
+        val batch = ChatGptExportImporter.parse(
+            file = zip,
+            assistantId = Uuid.random(),
+            selectedConversationIds = setOf("c-b"),
+            attachmentResolver = ArchiveAttachmentResolver { _, _ -> null },
+        )
+        assertEquals(1, batch.conversations.size)
+        assertEquals("Window B", batch.conversations.single().title)
+        assertEquals(listOf("c-b"), batch.scan.sourceConversationIds)
+    }
+
+    @Test
+    fun `imported history mounts as soon as local timeline reaches its start`() {
+        assertTrue(shouldReadImportedHistory(pagedTimeline = true, reachedStart = true))
+        assertTrue(!shouldReadImportedHistory(pagedTimeline = true, reachedStart = false))
+        assertTrue(!shouldReadImportedHistory(pagedTimeline = false, reachedStart = true))
     }
 
     @Test
