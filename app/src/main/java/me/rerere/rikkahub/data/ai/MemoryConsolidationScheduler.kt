@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
@@ -122,6 +123,7 @@ class MemoryConsolidationScheduler(
     private val isAppVisible: () -> Boolean = { true },
     private val idleDelay: Duration = 2.minutes,
     private val maxPendingTurns: Int = 6,
+    private val diagnosticCenter: AppDiagnosticCenter? = null,
 ) {
     private val lock = Any()
 
@@ -269,6 +271,7 @@ class MemoryConsolidationScheduler(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            diagnosticCenter?.report(e, title = "记忆整理失败")
             MemoryConsolidationRun(
                 memoryId = memoryId,
                 finishedAt = System.currentTimeMillis(),
