@@ -1162,6 +1162,23 @@ class ChatService(
                     context.getString(R.string.runtime_status_waiting_permission)
                 else -> context.getString(R.string.runtime_status_waiting_model)
             }
+            if (waiting.status == RuntimeExecutionStatus.WAITING_MODEL &&
+                waiting.waitingReason in setOf("all_candidates_exhausted", "no_available_candidate")
+            ) {
+                val message = when (waiting.waitingReason) {
+                    "all_candidates_exhausted" ->
+                        "Chat 候选模型都请求失败了。点复制可带出每次 Provider / 模型尝试及失败原因。"
+                    else ->
+                        "Chat 候选池里当前没有可用模型。点复制可查看候选、Provider 状态和能力筛选结果。"
+                }
+                addError(
+                    error = IllegalStateException(message, e),
+                    conversationId = conversationId,
+                    title = context.getString(R.string.error_title_generation),
+                    runtimeTaskId = waiting.taskId,
+                    activeModel = session.activeRequestModel.value,
+                )
+            }
             return TurnResult.Waiting(waiting)
         } catch (e: InvalidMcpServerNamesException) {
             activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
