@@ -116,7 +116,7 @@ internal fun MemoryStarMap(
     memoryId: String,
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
-    onOpenMarkdownSource: (String) -> Unit = {},
+    onOpenMarkdownSource: (memoryId: String, path: String) -> Unit = { _, _ -> },
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
     onDeleteAtom: (MemoryAtom) -> Unit = {},
@@ -1026,7 +1026,7 @@ private fun AtomDetails(
     atom: MemoryAtom,
     modifier: Modifier,
     onClose: () -> Unit,
-    onOpenMarkdownSource: (String) -> Unit,
+    onOpenMarkdownSource: (memoryId: String, path: String) -> Unit,
     onOpenChatSource: (String, String?) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -1052,7 +1052,7 @@ private fun AtomDetails(
                 atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED ->
                     QuietAction("编辑", onEdit)
                 atom.sourceKind == "MARKDOWN" && !atom.sourceRef.isNullOrBlank() ->
-                    QuietAction("编辑来源", { onOpenMarkdownSource(atom.sourceRef!!) })
+                    QuietAction("编辑来源", { onOpenMarkdownSource(atom.memoryId, atom.sourceRef!!) })
             }
         }
         HorizontalDivider(color = p.lineFaint)
@@ -1119,7 +1119,7 @@ private fun AtomDetails(
             atom.sourceRef
                 ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
                 ?.let { sourcePath ->
-                    QuietAction("来源文档", { onOpenMarkdownSource(sourcePath) })
+                    QuietAction("来源文档", { onOpenMarkdownSource(atom.memoryId, sourcePath) })
                 }
             if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
                 QuietAction("删除", onDelete, color = p.signal)
