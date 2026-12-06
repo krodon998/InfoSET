@@ -116,10 +116,11 @@ internal fun cleanChatGptDisplayText(text: String): String {
             else -> label
         }
     }
-    return CHATGPT_INTERNAL_DISPLAY_TOKEN.replace(withUrls, "")
+    val cleaned = CHATGPT_INTERNAL_DISPLAY_TOKEN.replace(withUrls, "")
         .replace(Regex("[ \\t]+\\n"), "\n")
         .replace(Regex("\\n{3,}"), "\n\n")
         .trimEnd()
+    return collapseChatGptShortProseWraps(cleaned)
 }
 
 /**
