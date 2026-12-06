@@ -887,14 +887,26 @@ private fun projectMemoryAtom(
     val localX = cos(angle) * r
     val localZ = sin(angle) * r
     val localY = hashSigned(jitterKey, 0x5F356495) * (.018f + r * .045f)
-    val x = origin.x + localX * localScale
-    val y = origin.y + localY * localScale
-    val z = origin.z + localZ * localScale
+    val world = if (galaxyId == null) {
+        GalaxyWorldPoint(
+            origin.x + localX * localScale,
+            origin.y + localY * localScale,
+            origin.z + localZ * localScale,
+        )
+    } else {
+        galaxyLocalToWorld(
+            galaxyId = galaxyId,
+            origin = origin,
+            localX = localX * localScale,
+            localY = localY * localScale,
+            localZ = localZ * localScale,
+        )
+    }
 
     val (center, depthScale) = projectGalaxyPoint(
-        x = x,
-        y = y,
-        z = z,
+        x = world.x,
+        y = world.y,
+        z = world.z,
         width = width,
         height = height,
         yaw = yaw,
@@ -905,7 +917,7 @@ private fun projectMemoryAtom(
         atom = atom,
         center = center,
         radius = memoryStarRadius(atom, depthScale, core = false) * starLocalRadiusScale(localScale),
-        depth = rotatedDepth(x, y, z, yaw, pitch),
+        depth = rotatedDepth(world.x, world.y, world.z, yaw, pitch),
         galaxyId = galaxyId,
         colorKey = colorKey,
     )
@@ -947,6 +959,27 @@ private fun projectUnassignedAtom(
     )
 }
 
+private fun galaxyLocalToWorld(
+    galaxyId: String,
+    origin: GalaxyWorldPoint,
+    localX: Float,
+    localY: Float,
+    localZ: Float,
+): GalaxyWorldPoint {
+    val inclination = .48f + hash01(galaxyId, 0x2156A33) * .62f
+    val rotation = hash01(galaxyId, 0x73B9C5D) * PI.toFloat() * 2f
+
+    val y1 = localY * cos(inclination) - localZ * sin(inclination)
+    val z1 = localY * sin(inclination) + localZ * cos(inclination)
+    val x2 = localX * cos(rotation) - z1 * sin(rotation)
+    val z2 = localX * sin(rotation) + z1 * cos(rotation)
+    return GalaxyWorldPoint(
+        x = origin.x + x2,
+        y = origin.y + y1,
+        z = origin.z + z2,
+    )
+}
+
 private fun galaxyWorldCenter(galaxyId: String, index: Int, count: Int): GalaxyWorldPoint {
     if (count <= 1) return GalaxyWorldPoint(0f, 0f, 0f)
     val angle = index * 2.399963f
@@ -959,7 +992,7 @@ private fun galaxyWorldCenter(galaxyId: String, index: Int, count: Int): GalaxyW
 }
 
 private fun galaxyLocalScale(count: Int): Float = when {
-    count <= 1 -> .82f
+    count <= 1 -> .96f
     count == 2 -> .47f
     count <= 4 -> .34f
     else -> .27f
