@@ -1,0 +1,50 @@
+name: Publish verified InfoSET preview.733 APK
+on:
+  push:
+    branches: [release/publish-preview-733]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: b7a73b3924221308fb5bb48cebd291c10724d880
+      RELEASE_TAG: v0.1.0-preview.733
+      RUN_ID: '47678109594'
+      ARTIFACT_ID: '15999644969'
+      APK_SHA256: 2d9b04a31efb2ffadcdbbf73bd5acb0e5ca4685df4ab7dab7ca98f967b2e3cd2
+    steps:
+      - name: Check accepted source and signed build
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47672812666" --jq .head_sha)" == "$SOURCE_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47672812666" --jq .conclusion)" == success ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .head_sha)" == "$SOURCE_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/146172522016" --jq .conclusion)" == success ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq .workflow_run.head_sha)" == "$SOURCE_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq .name)" == InfoSET-arm64-signed-preview ]]
+      - name: Recover the exact signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name InfoSET-arm64-signed-preview --dir artifact
+          apk=artifact/app-github-arm64-v8a-preview.apk
+          test -f "$apk"
+          printf '%s  %s\n' "$APK_SHA256" "$apk" | sha256sum --check
+          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --verbose --print-certs "$apk"
+          "$build_tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.infoset.app' versionCode='898287102' versionName='0.1.0-preview.733'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          cp "$apk" InfoSET-0.1.0-preview.733-arm64-v8a.apk
+      - name: Publish APK directly to GitHub Releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" InfoSET-0.1.0-preview.733-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false \
+            --title "InfoSET 0.1.0-preview.733" \
+            --notes "Permanently signed arm64 preview, package com.infoset.app, versionCode 898287102. Source $SOURCE_SHA passed Build #732; APK built and signature-verified in #733. Fix memory atom source action hit testing and verify assistant/global memory-library transitions. Install in place."
