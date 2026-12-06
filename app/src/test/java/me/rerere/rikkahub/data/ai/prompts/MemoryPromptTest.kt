@@ -81,4 +81,16 @@ class MemoryPromptTest {
         assertFalse(buildMemoryConsolidationPrompt(fullReview = false).contains("## Full review"))
         assertTrue(buildMemoryConsolidationPrompt(fullReview = true).contains("## Full review"))
     }
+
+    @Test
+    fun `organization keeps first-level galaxies on the six InfoSET themes`() {
+        val prompt = buildMemoryOrganizationPrompt(fullReview = false)
+
+        listOf("关于隐", "关于 Aire", "我们", "其他人事物", "长期板块", "当前关注").forEach {
+            assertTrue(prompt.contains(it))
+        }
+        assertTrue(prompt.contains("Do not create first-level galaxies"))
+        assertTrue(prompt.contains("InfoSET"))
+        assertTrue(prompt.contains("Markdown path"))
+    }
 }

@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,6 +62,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -116,15 +119,19 @@ internal fun MemoryStarMap(
         val libraryGalaxies by remember(galaxyRepository, memoryId) {
             galaxyRepository.observe(memoryId)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
+        LaunchedEffect(galaxyRepository, memoryId) {
+            galaxyRepository.ensurePrimaryGalaxies(memoryId)
+        }
+        val primaryGalaxies = remember(libraryGalaxies) { primaryMemoryGalaxies(libraryGalaxies) }
         var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
-        val focused = libraryGalaxies.firstOrNull { it.id == focusedId }
+        val focused = primaryGalaxies.firstOrNull { it.id == focusedId }
         val multiGalaxyOverview = focused == null
-        val groups = remember(atoms, libraryGalaxies, focused) {
-            me.rerere.rikkahub.data.repository.projectMemoryStars(atoms, libraryGalaxies, focused?.id)
+        val groups = remember(atoms, primaryGalaxies, focused) {
+            me.rerere.rikkahub.data.repository.projectMemoryStars(atoms, primaryGalaxies, focused?.id)
         }
         val galaxies = groups.galaxies
-        val primaryGalaxyByAtom = remember(libraryGalaxies) {
-            memoryPrimaryGalaxyByAtom(libraryGalaxies)
+        val primaryGalaxyByAtom = remember(primaryGalaxies) {
+            memoryPrimaryGalaxyByAtom(primaryGalaxies)
         }
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
@@ -607,7 +614,7 @@ internal fun MemoryStarMap(
                         val galaxyCenters = projectedGalaxies.associate { it.id to it.center }
                         projected.forEach { star ->
                             val primary = primaryGalaxyByAtom[star.atom.id]
-                            libraryGalaxies.asSequence()
+                            primaryGalaxies.asSequence()
                                 .filter { star.atom.id in it.atomIds && it.id != primary }
                                 .mapNotNull { galaxy -> galaxyCenters[galaxy.id] }
                                 .forEach { target ->
@@ -809,14 +816,36 @@ private fun AtomDetails(
             .padding(horizontal = 18.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IText(atom.topic?.takeIf(String::isNotBlank) ?: "原子记忆", t.title,
-                Modifier.weight(1f), color = if (atom.pinned) p.gold else p.accent, maxLines = 2)
-            QuietAction("返回星图", onClose)
+            if (atom.state != MemoryAtomState.TOMBSTONED) {
+                MemoryGalaxyMembershipEditor(
+                    memoryId = memoryId,
+                    atom = atom,
+                    modifier = Modifier.weight(1f),
+                    primaryOnly = true,
+                )
+            } else {
+                IText("已删除记忆", t.label, Modifier.weight(1f), color = p.ink2)
+            }
+            when {
+                atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED ->
+                    QuietAction("编辑", onEdit)
+                atom.sourceKind == "MARKDOWN" && !atom.sourceRef.isNullOrBlank() ->
+                    QuietAction("编辑来源", { onOpenMarkdownSource(atom.sourceRef!!) })
+                else -> QuietAction("关闭", onClose)
+            }
         }
         HorizontalDivider(color = p.lineFaint)
         val detailScroll = key(atom.id) { rememberScrollState() }
-        Column(Modifier.verticalScroll(detailScroll).padding(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            Modifier.verticalScroll(detailScroll).padding(vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            IText(
+                atom.topic?.takeIf(String::isNotBlank) ?: "原子记忆",
+                t.title,
+                color = if (atom.pinned) p.gold else p.accent,
+                maxLines = 3,
+            )
             IText(atom.statement, t.body)
             val counters = "浮现 ${atom.surfaceCount} · 主动召回 ${atom.recallCount} · 激活 ${"%.2f".format(atom.activation)}"
             IText(counters, t.label)
@@ -829,43 +858,33 @@ private fun AtomDetails(
                     micro = true,
                 )
             } ?: Mono("发生时间未知", micro = true)
-            atom.sourceSummary?.takeIf { atom.sourceKind != "CHAT" && it.isNotBlank() }?.let { source ->
+            atom.sourceSummary?.takeIf { it.isNotBlank() }?.let { source ->
                 IText("来源 · $source", t.bodySmall)
             }
             atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
-                IText(excerpt, t.bodySmall, maxLines = 3)
+                IText(excerpt, t.bodySmall)
             }
-            atom.sourceRef
-                ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
-                ?.let { sourcePath ->
-                    QuietAction("打开来源", { onOpenMarkdownSource(sourcePath) })
+
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                atom.sourceRef
+                    ?.takeIf { atom.sourceKind == "CHAT" && atom.state != MemoryAtomState.TOMBSTONED && it.isNotBlank() }
+                    ?.let { source ->
+                        val conversationId = source.substringBefore('#')
+                        val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
+                        QuietAction("来源消息", { onOpenChatSource(conversationId, messageId) })
+                    }
+                atom.sourceRef
+                    ?.takeIf { atom.sourceKind == "MARKDOWN" && it.isNotBlank() }
+                    ?.let { sourcePath ->
+                        QuietAction("来源文档", { onOpenMarkdownSource(sourcePath) })
+                    }
+                if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
+                    QuietAction("删除", onDelete, color = p.signal)
                 }
-            atom.sourceRef
-                ?.takeIf {
-                    atom.sourceKind == "CHAT" &&
-                        atom.state != MemoryAtomState.TOMBSTONED &&
-                        it.isNotBlank()
-                }
-                ?.let { source ->
-                    val conversationId = source.substringBefore('#')
-                    val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
-                    QuietAction("回到来源消息", { onOpenChatSource(conversationId, messageId) })
-                }
-            if (atom.state != MemoryAtomState.TOMBSTONED) {
-                MemoryGalaxyMembershipEditor(
-                    memoryId = memoryId,
-                    atom = atom,
-                )
-            }
-            if (atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED) {
-                QuietAction(
-                    "编辑星星",
-                    onEdit,
-                )
-                QuietAction(
-                    "删除星星",
-                    onDelete,
-                )
             }
         }
     }
@@ -1142,7 +1161,9 @@ private fun hash01(value: String, salt: Int): Float {
 
 internal fun memoryPrimaryGalaxyByAtom(galaxies: List<MemoryGalaxy>): Map<String, String> =
     buildMap {
-        galaxies.sortedWith(compareBy({ it.createdAt }, { it.id })).forEach { galaxy ->
+        val canonical = primaryMemoryGalaxies(galaxies)
+        val ordered = canonical.ifEmpty { galaxies.sortedWith(compareBy({ it.createdAt }, { it.id })) }
+        ordered.forEach { galaxy ->
             galaxy.atomIds.forEach { atomId -> putIfAbsent(atomId, galaxy.id) }
         }
     }

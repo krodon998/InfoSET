@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
+import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -33,6 +34,24 @@ class MemoryStarMapHierarchyTest {
         val primary = memoryPrimaryGalaxyByAtom(listOf(second, first))
         assertEquals("g-first", primary["a"])
         assertEquals("g-first", primary["b"])
+    }
+
+    @Test
+    fun `primary galaxy projection hides topic galaxies and keeps canonical order`() {
+        val topic = MemoryGalaxy(
+            id = "topic", memoryId = "m", name = "InfoSET", description = null, colorKey = null,
+            createdByActorId = "actor", createdAt = 0L, updatedAt = 0L, atomIds = setOf("a"),
+        )
+        val now = MemoryGalaxy(
+            id = "now", memoryId = "m", name = "当前关注", description = null, colorKey = "cyan",
+            createdByActorId = "actor", createdAt = 1L, updatedAt = 1L, atomIds = emptySet(),
+        )
+        val yin = MemoryGalaxy(
+            id = "yin", memoryId = "m", name = "关于隐", description = null, colorKey = "blue",
+            createdByActorId = "actor", createdAt = 2L, updatedAt = 2L, atomIds = emptySet(),
+        )
+
+        assertEquals(listOf("关于隐", "当前关注"), primaryMemoryGalaxies(listOf(topic, now, yin)).map { it.name })
     }
 
     @Test

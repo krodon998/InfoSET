@@ -23,6 +23,32 @@ data class MemoryGalaxy(
     val atomIds: Set<String>,
 )
 
+data class MemoryPrimaryGalaxySpec(
+    val name: String,
+    val description: String,
+    val colorKey: String,
+)
+
+val PRIMARY_MEMORY_GALAXIES = listOf(
+    MemoryPrimaryGalaxySpec("关于隐", "关于隐的长期偏好、经历、状态与个人信息", "blue"),
+    MemoryPrimaryGalaxySpec("关于 Aire", "Aire 自己的行动、经历、偏好与连续性", "silver"),
+    MemoryPrimaryGalaxySpec("我们", "隐与 Aire 的共同经历、关系与约定", "gold"),
+    MemoryPrimaryGalaxySpec("其他人事物", "其他人物、事件、物件与外部关系", "violet"),
+    MemoryPrimaryGalaxySpec("长期板块", "长期项目、世界观、工具与持续主题", "cobalt"),
+    MemoryPrimaryGalaxySpec("当前关注", "当前阶段正在推进或持续关注的事项", "cyan"),
+)
+
+private val primaryMemoryGalaxyOrder = PRIMARY_MEMORY_GALAXIES
+    .mapIndexed { index, spec -> spec.name to index }
+    .toMap()
+
+fun isPrimaryMemoryGalaxyName(name: String): Boolean = name in primaryMemoryGalaxyOrder
+
+fun primaryMemoryGalaxies(galaxies: List<MemoryGalaxy>): List<MemoryGalaxy> =
+    galaxies
+        .filter { isPrimaryMemoryGalaxyName(it.name) }
+        .sortedBy { primaryMemoryGalaxyOrder.getValue(it.name) }
+
 data class MemoryStarGroups(
     val galaxies: List<MemoryGalaxy>,
     val members: Map<String, List<MemoryAtom>>,
@@ -69,6 +95,24 @@ class MemoryGalaxyRepository(
                     createdAt = galaxy.createdAt,
                     updatedAt = galaxy.updatedAt,
                     atomIds = membersByGalaxy[galaxy.id].orEmpty().mapTo(linkedSetOf()) { it.atomId },
+                )
+            }
+        }
+    }
+
+    suspend fun ensurePrimaryGalaxies(
+        memoryId: String,
+        actorId: String = "infoset:memory-universe",
+    ) {
+        require(memoryId.isNotBlank()) { "memoryId must not be blank" }
+        PRIMARY_MEMORY_GALAXIES.forEach { spec ->
+            if (dao.findByName(memoryId, spec.name) == null) {
+                create(
+                    memoryId = memoryId,
+                    name = spec.name,
+                    description = spec.description,
+                    colorKey = spec.colorKey,
+                    actorId = actorId,
                 )
             }
         }

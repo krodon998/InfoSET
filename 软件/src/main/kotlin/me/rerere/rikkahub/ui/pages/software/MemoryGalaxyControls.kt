@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +20,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -33,8 +35,12 @@ internal fun MemoryGalaxyHeader(
 ) {
     val galaxies by remember(repository, memoryId) { repository.observe(memoryId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val assigned = remember(galaxies) {
-        galaxies.flatMapTo(linkedSetOf()) { it.atomIds }
+    LaunchedEffect(repository, memoryId) {
+        repository.ensurePrimaryGalaxies(memoryId)
+    }
+    val primaryGalaxies = remember(galaxies) { primaryMemoryGalaxies(galaxies) }
+    val assigned = remember(primaryGalaxies) {
+        primaryGalaxies.flatMapTo(linkedSetOf()) { it.atomIds }
     }
     val unassigned = atoms.count { it.id !in assigned }
     var managerOpen by remember { mutableStateOf(false) }
@@ -50,7 +56,7 @@ internal fun MemoryGalaxyHeader(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Mono("GALAXIES · ${galaxies.size} · 游离星 $unassigned", micro = true)
+        Mono("PRIMARY GALAXIES · ${primaryGalaxies.size}/6 · 游离星 $unassigned", micro = true)
         QuietAction("管理星系", { managerOpen = true })
     }
 
@@ -71,10 +77,10 @@ internal fun MemoryGalaxyHeader(
             title = { IText("记忆星系", Infoset.type.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (galaxies.isEmpty()) {
-                        IText("忆脉整理时会按主题建立星系、归入记忆。也可以在这里手动调整。", Infoset.type.bodySmall)
+                    if (primaryGalaxies.isEmpty()) {
+                        IText("六个主题星系正在建立。", Infoset.type.bodySmall)
                     } else {
-                        galaxies.forEach { galaxy ->
+                        primaryGalaxies.forEach { galaxy ->
                             QuietAction(
                                 "${galaxy.name} · ${galaxy.atomIds.size} 星",
                                 { openEditor(galaxy) },
@@ -175,15 +181,29 @@ internal fun MemoryGalaxyHeader(
 internal fun MemoryGalaxyMembershipEditor(
     memoryId: String,
     atom: MemoryAtom,
+    modifier: Modifier = Modifier,
+    primaryOnly: Boolean = false,
     repository: MemoryGalaxyRepository = koinInject(),
 ) {
     val galaxies by remember(repository, memoryId) { repository.observe(memoryId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val currentIds = remember(galaxies, atom.id) {
-        galaxies.filter { atom.id in it.atomIds }.mapTo(linkedSetOf()) { it.id }
+    LaunchedEffect(repository, memoryId) {
+        repository.ensurePrimaryGalaxies(memoryId)
     }
-    val currentNames = remember(galaxies, currentIds) {
-        galaxies.filter { it.id in currentIds }.map { it.name }
+    val selectableGalaxies = remember(galaxies, primaryOnly) {
+        if (primaryOnly) primaryMemoryGalaxies(galaxies) else galaxies
+    }
+    val selectableIds = remember(selectableGalaxies) { selectableGalaxies.mapTo(linkedSetOf()) { it.id } }
+    val currentIds = remember(selectableGalaxies, atom.id) {
+        selectableGalaxies.filter { atom.id in it.atomIds }.mapTo(linkedSetOf()) { it.id }
+    }
+    val preservedIds = remember(galaxies, selectableIds, atom.id, primaryOnly) {
+        if (!primaryOnly) emptySet() else galaxies
+            .filter { it.id !in selectableIds && atom.id in it.atomIds }
+            .mapTo(linkedSetOf()) { it.id }
+    }
+    val currentNames = remember(selectableGalaxies, currentIds) {
+        selectableGalaxies.filter { it.id in currentIds }.map { it.name }
     }
     var open by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -191,12 +211,13 @@ internal fun MemoryGalaxyMembershipEditor(
     val scope = rememberCoroutineScope()
 
     QuietAction(
-        if (currentNames.isEmpty()) "星系归属 · 游离星" else "星系归属 · " + currentNames.joinToString(" / "),
+        if (currentNames.isEmpty()) "游离星 · 选择星系" else currentNames.joinToString(" · "),
         {
             draft = currentIds
             failed = false
             open = true
         },
+        modifier = modifier,
     )
 
     if (open) {
@@ -206,10 +227,10 @@ internal fun MemoryGalaxyMembershipEditor(
             title = { IText("星系归属", Infoset.type.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (galaxies.isEmpty()) {
-                        IText("等待忆脉整理归类，也可以在「管理星系」中建立星系。", Infoset.type.bodySmall)
+                    if (selectableGalaxies.isEmpty()) {
+                        IText("六个主题星系正在建立。", Infoset.type.bodySmall)
                     } else {
-                        galaxies.forEach { galaxy ->
+                        selectableGalaxies.forEach { galaxy ->
                             val selected = galaxy.id in draft
                             QuietAction(
                                 (if (selected) "✓ " else "○ ") + galaxy.name,
@@ -234,7 +255,7 @@ internal fun MemoryGalaxyMembershipEditor(
                             runCatching {
                                 repository.setAtomMemberships(
                                     atomId = atom.id,
-                                    galaxyIds = draft,
+                                    galaxyIds = preservedIds + draft,
                                     actorId = INFOSET_USER_ACTOR_ID,
                                 )
                             }.onSuccess {

@@ -16,6 +16,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
@@ -40,7 +41,7 @@ fun buildMemoryGalaxyTools(
                 Deleting a galaxy only removes its memberships; the MemoryAtoms remain intact.
             """.trimIndent().replace("\n", " ")
         } else {
-            "List existing galaxies or create one for a durable theme in the current memory library."
+            "List the six canonical InfoSET primary memory galaxies. Background organization assigns atoms to them and never creates topic/source galaxies."
         },
         parameters = {
             InputSchema.Obj(
@@ -48,7 +49,7 @@ fun buildMemoryGalaxyTools(
                     put(
                         "action",
                         if (!organizeOnly) enumSchema("list", "create", "update", "delete")
-                        else enumSchema("list", "create")
+                        else enumSchema("list")
                     )
                     put("galaxy_id", stringSchema("Existing galaxy id for update/delete."))
                     put("name", stringSchema("Galaxy display name."))
@@ -63,11 +64,13 @@ fun buildMemoryGalaxyTools(
             val action = obj.string("action")
             val memoryId = assistant.memoryId
             val actorId = assistant.id.toString()
+            if (organizeOnly) repository.ensurePrimaryGalaxies(memoryId)
             home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             home?.requireCapability(if (action == "list") DaddyCapability.MEMORY_READ else DaddyCapability.MEMORY_WRITE)
             val output = when (action) {
                 "list" -> {
-                    val galaxies = repository.observe(memoryId).first()
+                    val allGalaxies = repository.observe(memoryId).first()
+                    val galaxies = if (organizeOnly) primaryMemoryGalaxies(allGalaxies) else allGalaxies
                     listOf(
                         UIMessagePart.Text(
                             buildJsonObject {
@@ -89,6 +92,7 @@ fun buildMemoryGalaxyTools(
                 }
 
                 "create" -> {
+                    check(!organizeOnly) { "background memory organization cannot create first-level galaxies" }
                     val name = obj.string("name").trim()
                     val existing = repository.observe(memoryId).first().firstOrNull { it.name.equals(name, ignoreCase = true) }
                     val galaxy = existing ?: repository.create(
