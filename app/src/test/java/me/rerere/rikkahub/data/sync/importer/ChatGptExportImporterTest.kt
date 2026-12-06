@@ -159,6 +159,31 @@ class ChatGptExportImporterTest {
     }
 
     @Test
+    fun `scans current split ChatGPT export files in numeric order and ignores sidecar json`() = runBlocking {
+        val zip = archive(
+            conversations = null,
+            files = linkedMapOf(
+                "personal/conversations/conversations-001.json" to "[${conversationB()}]".encodeToByteArray(),
+                "personal/conversations/conversations-000.json" to "[${conversationA(includeNewBranch = false)}]".encodeToByteArray(),
+                "personal/conversations/shared_conversations.json" to "not conversation data".encodeToByteArray(),
+                "personal/conversations/sectioned_conversations.json" to "also not conversation data".encodeToByteArray(),
+            ),
+        )
+
+        val scan = ChatGptExportImporter.scan(zip)
+        assertEquals(2, scan.conversations)
+        assertEquals(3, scan.messages)
+        assertEquals(listOf("c-a", "c-b"), scan.sourceConversationIds)
+
+        val batch = ChatGptExportImporter.parse(
+            zip,
+            Uuid.random(),
+            ArchiveAttachmentResolver { _, _ -> null },
+        )
+        assertEquals(listOf("Window A", "Window B"), batch.conversations.map { it.title })
+    }
+
+    @Test
     fun `rejects zip without conversations json`() {
         val zip = archive(null, mapOf("other.json" to "[]".encodeToByteArray()))
         assertThrows(IllegalStateException::class.java) { ChatGptExportImporter.scan(zip) }
