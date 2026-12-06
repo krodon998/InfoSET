@@ -29,6 +29,8 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -273,18 +275,74 @@ class ConverterJourneyTest {
                 if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
             }) }
         }
-        fun openFile(statement: String) {
-            val overview = hasTestTag("memory.galaxy.overview")
+        val normalizedPath = requireNotNull(me.rerere.rikkahub.data.model.MemoryFile.normalizePath(path))
+        val overview = hasTestTag("memory.galaxy.overview")
+        val settingsGear = hasTestTag("memory.galaxy.settings")
+        val managementBack = hasTestTag("memory.management.back")
+        fun loaded(owner: String) = hasTestTag("memory.file.loaded/$owner/$normalizedPath")
+        fun capture(stage: String) {
+            shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+            shell("screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-Memory-$stage.png")
+        }
+        fun trace(stage: String, matcher: SemanticsMatcher) {
+            val node = compose.onNode(matcher).assertIsDisplayed().fetchSemanticsNode()
+            android.util.Log.i("MemorySource", "journey $stage bounds=${node.boundsInRoot}")
+        }
+        fun openFile(owner: String, body: String) {
+            // Identify the fixture by its persisted provenance; all navigation is through the UI.
+            val atom = runBlocking {
+                atoms.getAtoms(owner).single { it.sourceKind == "MARKDOWN" && it.sourceRef == normalizedPath }
+            }
+            org.junit.Assert.assertEquals(body, atom.statement)
             awaitNode(overview)
-            val archive = hasText("档案") and hasClickAction()
+            val archive = hasTestTag("memory.mode.archive") and hasClickAction()
             awaitNode(archive)
+            trace("archive owner=$owner", archive)
             compose.onNode(archive).performClick()
-            val atom = hasText(statement, substring = true) and hasClickAction()
-            awaitNode(atom)
-            compose.onNode(atom).performClick()
-            val source = hasText("编辑来源") and hasClickAction()
+            val list = hasTestTag("memory.archive.list")
+            awaitNode(list)
+            val row = hasTestTag("memory.archive.atom/${atom.id}") and hasClickAction()
+            compose.onNode(list).performScrollToNode(row)
+            awaitNode(row)
+            trace("atom owner=$owner id=${atom.id}", row)
+            compose.onNode(row).performClick()
+            val detail = hasTestTag("memory.atom.details/${atom.id}")
+            awaitNode(detail)
+            trace("details owner=$owner id=${atom.id}", detail)
+            val source = hasTestTag("memory.atom.editSource") and hasClickAction() and hasAnyAncestor(detail)
             awaitNode(source)
+            trace("editSource owner=$owner path=$normalizedPath", source)
+            if (owner == first.id.toString()) capture("before-source")
+            // The old overlay was above the detail's edit action. It must not exist in the detail.
+            compose.onNode(settingsGear).assertDoesNotExist()
             compose.onNode(source).performClick()
+            android.util.Log.i("MemorySource", "journey editSource click returned owner=$owner")
+            compose.onNode(managementBack).assertDoesNotExist()
+            val document = loaded(owner)
+            awaitNode(document)
+            val content = hasText(body, substring = true) and hasAnyAncestor(document)
+            awaitNode(content)
+            trace("loaded owner=$owner path=$normalizedPath", content)
+            if (owner == first.id.toString()) capture("loaded-source")
+        }
+        fun verifyReturnedToLibrary(oldOwner: String, oldBody: String) {
+            awaitNode(overview)
+            // The axis bar is visible only with the root at stack depth two.
+            awaitNode(hasTestTag("software.axis.memory"))
+            compose.onNode(loaded(oldOwner)).assertDoesNotExist()
+            compose.onNode(hasText(oldBody, substring = true)).assertDoesNotExist()
+            compose.onNode(settingsGear).assertIsDisplayed()
+            android.util.Log.i("MemorySource", "journey reset oldOwner=$oldOwner")
+        }
+        fun dumpFailureEvidence() {
+            runCatching { capture("failure") }
+            for (unmerged in listOf(false, true)) {
+                runCatching {
+                    compose.onRoot(useUnmergedTree = unmerged).printToString().chunked(3000).forEach { part ->
+                        android.util.Log.i("MemorySource", "journey tree unmerged=$unmerged\n$part")
+                    }
+                }
+            }
         }
         try {
             runBlocking {
@@ -304,33 +362,36 @@ class ConverterJourneyTest {
                 }
                 swipeVisibleEdge(activity)
                 awaitNode(hasTestTag("software.timeline"))
-                val axis = hasTestTag("software.axis.memory")
-                compose.onNode(axis).performClick()
-                val canvas = hasTestTag("memory.galaxy.canvas")
-                awaitNode(canvas and hasContentDescription("6个星系、1颗原子星", substring = true))
-                awaitNode(hasText("GLOBAL · 6 GALAXIES · 1 FREE"))
-                runBlocking {
-                    val owner = first.id.toString()
-                    val atom = atoms.getAtoms(owner).single()
-                    galaxies.ensurePrimaryGalaxies(owner)
-                    val galaxy = galaxies.observe(owner).first().first { it.name == "关于隐" }
-                    galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                try {
+                    val axis = hasTestTag("software.axis.memory")
+                    compose.onNode(axis).performClick()
+                    val canvas = hasTestTag("memory.galaxy.canvas")
+                    awaitNode(canvas and hasContentDescription("6个星系、1颗原子星", substring = true))
+                    awaitNode(hasText("GLOBAL · 6 GALAXIES · 1 FREE"))
+                    runBlocking {
+                        val owner = first.id.toString()
+                        val atom = atoms.getAtoms(owner).single()
+                        galaxies.ensurePrimaryGalaxies(owner)
+                        val galaxy = galaxies.observe(owner).first().first { it.name == "关于隐" }
+                        galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                    }
+                    awaitNode(hasText("GLOBAL · 6 GALAXIES · 0 FREE"))
+                    openFile(first.id.toString(), "Body A")
+                    runBlocking { store.selectAssistant(second.id) }
+                    verifyReturnedToLibrary(first.id.toString(), "Body A")
+                    openFile(second.id.toString(), "Body B")
+                    compose.onNode(hasText("Body A", substring = true)).assertDoesNotExist()
+                    global(true)
+                    verifyReturnedToLibrary(second.id.toString(), "Body B")
+                    openFile(sharedLibrary, "Body shared")
+                    compose.onNode(hasText("Body B", substring = true)).assertDoesNotExist()
+                    global(false)
+                    verifyReturnedToLibrary(sharedLibrary, "Body shared")
+                    openFile(second.id.toString(), "Body B")
+                } catch (failure: Throwable) {
+                    dumpFailureEvidence()
+                    throw failure
                 }
-                awaitNode(hasText("GLOBAL · 6 GALAXIES · 0 FREE"))
-                openFile("Body A")
-                awaitNode(hasText("Body A", substring = true))
-                runBlocking { store.selectAssistant(second.id) }
-                awaitNode(hasTestTag("memory.galaxy.overview"))
-                openFile("Body B")
-                awaitNode(hasText("Body B", substring = true))
-                compose.onNode(hasText("Body A", substring = true)).assertDoesNotExist()
-                global(true)
-                openFile("Body shared")
-                awaitNode(hasText("Body shared", substring = true))
-                compose.onNode(hasText("Body B", substring = true)).assertDoesNotExist()
-                global(false)
-                openFile(titleB)
-                awaitNode(hasText("Body B", substring = true))
             }
         } finally {
             runBlocking {

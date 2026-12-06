@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -237,7 +238,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                 contentValid = draftContentValid,
             )
 
-            file != null -> MemoryFileDetail(innerPadding = innerPadding, file = file)
+            file != null -> MemoryFileDetail(innerPadding = innerPadding, file = file, memoryId = memoryId)
 
             state is MemoryFileState.Missing -> Box(
                 modifier = Modifier
@@ -275,10 +276,12 @@ fun MemoryFilePage(memoryId: String, path: String?) {
 private fun MemoryFileDetail(
     innerPadding: PaddingValues,
     file: MemoryFile,
+    memoryId: String,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .testTag("memory.file.loaded/$memoryId/${file.path}")
             .verticalScroll(rememberScrollState())
             .padding(innerPadding)
             .padding(horizontal = 16.dp)

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -122,6 +123,7 @@ internal fun MemoryStarMap(
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
     onDeleteAtom: (MemoryAtom) -> Unit = {},
+    overviewChrome: @Composable BoxScope.() -> Unit = {},
 ) {
     SoftwareVisualHost {
         ObservationSurface {
@@ -845,6 +847,8 @@ internal fun MemoryStarMap(
                 },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
             )
+            // The overview's chrome must leave the hit-test tree when AtomDetails owns the screen.
+            overviewChrome()
         }
         }
         }
@@ -886,6 +890,7 @@ private fun MemoryModeSwitch(
                         },
                         RoundedCornerShape(50),
                     )
+                    .testTag(if (value == MemoryDisplayMode.ARCHIVE) "memory.mode.archive" else "memory.mode.sky")
                     .clickable { onChange(value) }
                     .padding(horizontal = 13.dp, vertical = 8.dp),
             ) {
@@ -919,7 +924,7 @@ private fun MemoryArchiveView(
     val free = remember(atoms, primaryGalaxyByAtom) { atoms.filter { it.id !in primaryGalaxyByAtom } }
 
     LazyColumn(
-        modifier = modifier.background(paper),
+        modifier = modifier.background(paper).testTag("memory.archive.list"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 18.dp,
             end = 18.dp,
@@ -996,6 +1001,7 @@ private fun MemoryArchiveRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .testTag("memory.archive.atom/${atom.id}")
             .clickable(onClick = onClick)
             .padding(vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1041,6 +1047,7 @@ private fun AtomDetails(
     Column(
         modifier
             .fillMaxSize()
+            .testTag("memory.atom.details/${atom.id}")
             .background(p.base)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {

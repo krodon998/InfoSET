@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
-import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.SurfaceSettingsButton
 import androidx.compose.foundation.layout.Column
@@ -226,9 +225,7 @@ fun AssistantMemoryPage(
                         },
                         onUpdateAtom = vm::updateMemoryAtom,
                         onDeleteAtom = vm::deleteMemoryAtom,
-                    )
-                    SoftwareVisualHost {
-                        ObservationSurface {
+                        overviewChrome = {
                             Row(
                                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -241,8 +238,8 @@ fun AssistantMemoryPage(
                                     modifier = Modifier.testTag("memory.galaxy.settings"),
                                 )
                             }
-                        }
-                    }
+                        },
+                    )
                 }
             } else {
                 MemorySettingsTab(
