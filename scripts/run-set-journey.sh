@@ -32,7 +32,7 @@ esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I MemorySource:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
