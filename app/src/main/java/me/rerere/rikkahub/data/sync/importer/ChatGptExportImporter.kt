@@ -340,8 +340,8 @@ object ChatGptExportImporter : ConversationArchiveImporter {
         // Prefer the single canonical file when present so an unusual archive containing both
         // forms cannot duplicate every conversation.
         val entries = exact.firstOrNull()?.let(::listOf) ?: numbered
-        require(entries.isNotEmpty()) {
-            "ChatGPT 导出中未找到 conversations.json 或 conversations-000.json 等对话文件"
+        if (entries.isEmpty()) {
+            error("ChatGPT 导出中未找到 conversations.json 或 conversations-000.json 等对话文件")
         }
 
         for (entry in entries) {
