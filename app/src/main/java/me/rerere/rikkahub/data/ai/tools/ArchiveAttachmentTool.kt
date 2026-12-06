@@ -129,7 +129,11 @@ internal fun archiveAttachmentTool(
                     if (action == "import") {
                         require(arg("sha256") == hash) { "请重新扫描附件" }
                         home.requireCapability(DaddyCapability.ARCHIVE_APPEND)
-                        val imported = chatGpt.import(staged, assistant.id)
+                        val imported = chatGpt.import(
+                            staged = staged,
+                            selectedConversationIds = staged.scan.sourceConversationIds.toSet(),
+                            owner = assistant.id,
+                        )
                         put("inserted", imported.newMessages); put("existing", imported.existingMessages)
                         put("newWindows", imported.newConversations); put("missingAttachments", imported.missingAttachments)
                         home.recordAudit("chatgpt_zip_import", DaddyCapability.ARCHIVE_APPEND, assistant.id.toString(),
