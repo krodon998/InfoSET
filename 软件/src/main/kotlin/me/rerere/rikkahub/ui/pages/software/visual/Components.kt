@@ -146,6 +146,24 @@ fun QuietAction(
     val t = Infoset.type
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
+    val interactionModifier = if (onLongClick == null) {
+        Modifier.clickable(
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    } else {
+        Modifier.combinedClickable(
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            role = Role.Button,
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
+    }
     Row(
         modifier
             .heightIn(min = 44.dp)
@@ -153,7 +171,7 @@ fun QuietAction(
             .pressSink(source)
             .focusRing(focused)
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+            .then(interactionModifier)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
