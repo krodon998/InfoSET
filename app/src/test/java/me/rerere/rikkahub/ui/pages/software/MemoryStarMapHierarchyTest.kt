@@ -55,6 +55,13 @@ class MemoryStarMapHierarchyTest {
     }
 
     @Test
+    fun `focused galaxy reverses both drag components while overview stays unchanged`() {
+        assertEquals(18f, memoryGalaxyDragComponent(18f, focused = false), 0.0001f)
+        assertEquals(-18f, memoryGalaxyDragComponent(18f, focused = true), 0.0001f)
+        assertEquals(23f, memoryGalaxyDragComponent(-23f, focused = true), 0.0001f)
+    }
+
+    @Test
     fun `vertical drag maps down to top face and up to bottom face`() {
         assertTrue(memoryPitchAfterVerticalDrag(0f, 210f) > 0f)
         assertTrue(memoryPitchAfterVerticalDrag(0f, -210f) < 0f)
