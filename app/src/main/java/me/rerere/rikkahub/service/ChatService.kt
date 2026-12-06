@@ -94,6 +94,7 @@ import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
 import me.rerere.rikkahub.data.model.removeEmptyRuntimeReply
+import me.rerere.rikkahub.data.model.removeStaleEmptyRuntimeReplies
 import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.model.withAssistantUpdate
@@ -472,9 +473,11 @@ class ChatService(
     // 引入会话配置之前创建的会话没有固定配置，加载时按助手当前的值补上，之后不再随助手变化。
     private suspend fun loadConversation(conversationId: Uuid): Conversation? {
         val conversation = conversationRepo.getConversationById(conversationId) ?: return null
+        val cleaned = conversation.removeStaleEmptyRuntimeReplies()
+        if (cleaned !== conversation) conversationRepo.updateConversation(cleaned)
         // settingsFlow 在启动初期还是占位值，固定配置必须基于真实设置
-        val bound = conversation.bindConfig(settingsStore.awaitLoaded())
-        if (bound !== conversation) conversationRepo.updateConversationConfig(bound)
+        val bound = cleaned.bindConfig(settingsStore.awaitLoaded())
+        if (bound !== cleaned) conversationRepo.updateConversationConfig(bound)
         return bound
     }
 

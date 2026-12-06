@@ -76,6 +76,31 @@ class ConversationUpsertMessageTest {
     }
 
     @Test
+    fun `loading cleanup removes stale empty runtime replies from older builds`() {
+        val firstTask = "stale-runtime-1"
+        val secondTask = "stale-runtime-2"
+        val firstEmpty = UIMessage.assistant("").copy(parts = emptyList(), runtimeTaskId = firstTask)
+        val secondEmpty = UIMessage.assistant("").copy(parts = emptyList(), runtimeTaskId = secondTask)
+        val oldBranch = UIMessage.assistant("old answer")
+        val secondNode = MessageNode(messages = listOf(oldBranch, secondEmpty), selectIndex = 1)
+        val partial = UIMessage.assistant("half reply").copy(runtimeTaskId = "partial-runtime")
+
+        val conversation = conversationOf(
+            user.toMessageNode(),
+            firstEmpty.toMessageNode(),
+            secondNode,
+            partial.toMessageNode(),
+        )
+
+        val cleaned = conversation.removeStaleEmptyRuntimeReplies()
+
+        assertEquals(
+            listOf("question", "old answer", "half reply"),
+            cleaned.currentMessages.map { it.toText() },
+        )
+    }
+
+    @Test
     fun `updating a reply keeps the branch the user switched to`() {
         val regenerated = UIMessage.assistant("second answer")
         val answerNode = MessageNode(messages = listOf(answer, regenerated), selectIndex = 0)

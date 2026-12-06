@@ -138,6 +138,22 @@ data class Conversation(
         return if (changed) copy(messageNodes = nodes) else this
     }
 
+    /**
+     * Clean up content-free Runtime reply artifacts persisted by older builds.
+     * Only selected empty assistant branches are removed; old non-empty branches and partial replies stay intact.
+     */
+    fun removeStaleEmptyRuntimeReplies(): Conversation {
+        val taskIds = messageNodes.asSequence()
+            .map { it.currentMessage }
+            .filter { it.role == MessageRole.ASSISTANT && it.parts.isEmpty() }
+            .mapNotNull { it.runtimeTaskId }
+            .distinct()
+            .toList()
+        var current = this
+        taskIds.forEach { taskId -> current = current.removeEmptyRuntimeReply(taskId) }
+        return current
+    }
+
     companion object {
         fun ofId(
             id: Uuid,
