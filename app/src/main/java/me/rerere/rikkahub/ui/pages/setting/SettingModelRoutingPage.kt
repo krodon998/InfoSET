@@ -242,12 +242,15 @@ internal fun ModelPoolSheet(
                                     role = Role.Checkbox,
                                     onValueChange = { selected = selected.filterNot { it == ref } },
                                 ),
-                                headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
+                                headlineContent = {
+                                    Text(
+                                        "${selected.indexOf(ref) + 1}. " +
+                                            model.displayName.ifBlank { model.modelId }
+                                    )
+                                },
                                 supportingContent = {
                                     Text(buildString {
                                         append(provider.name)
-                                        append(" · 优先级 ")
-                                        append(selected.indexOf(ref) + 1)
                                         if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
                                     })
                                 },
