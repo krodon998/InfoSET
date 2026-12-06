@@ -2004,9 +2004,11 @@
   <string name="backup_page_import_rikkahub_complete">RikkaHub chat import complete</string>
   <string name="backup_page_import_rikkahub_result_summary">Found %1$d windows / %2$d messages\nAdded: %3$d windows / %4$d messages\nAlready present: %5$d messages\nAttachments: %6$d restored / %7$d reused / %8$d missing</string>
   <string name="backup_page_import_from_chatgpt">Import ChatGPT data export</string>
-  <string name="backup_page_import_chatgpt_desc">Select the complete official ZIP. InfoSET finds conversations.json, previews it, and incrementally adds only new conversations, messages, branches, and attachments to Conversation Archive.</string>
+  <string name="backup_page_import_chatgpt_desc">Select the complete official ZIP. InfoSET recognizes the single or numbered conversations JSON files, lets you choose windows first, and incrementally adds only the selected conversations, messages, branches, and attachments.</string>
   <string name="backup_page_import_chatgpt_preview_title">ChatGPT data export</string>
   <string name="backup_page_import_chatgpt_preview_summary">Found:\n• %1$d conversations\n• %2$d messages\n• %3$d attachments\n\nAnomalies:\n• %4$d messages without an exact timestamp</string>
+  <string name="backup_page_import_chatgpt_preview_selection_summary">%1$d conversations, %2$d selected</string>
+  <string name="backup_page_import_chatgpt_preview_messages">%1$d messages</string>
   <string name="backup_page_import_chatgpt_confirm">Import</string>
   <string name="backup_page_import_chatgpt_complete">ChatGPT data export</string>
   <string name="backup_page_import_chatgpt_result_summary">Found:\n• %1$d conversations\n• %2$d messages\n• %3$d attachments\n\nAdded this time:\n• %4$d conversations\n• %5$d messages\n• %6$d attachments\n\nAlready present:\n• %7$d messages\n\nAnomalies:\n• %8$d attachments missing\n• %9$d messages without an exact timestamp</string>
