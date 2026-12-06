@@ -14,6 +14,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.BackgroundShellManager
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
 import me.rerere.rikkahub.service.ChatService
@@ -36,6 +37,10 @@ val appModule = module {
 
     single {
         AppEventBus()
+    }
+
+    single {
+        AppDiagnosticCenter()
     }
 
     single {
@@ -188,6 +193,7 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             runtimeModelExecutor = get(),
+            diagnosticCenter = get(),
             atomicMemoryRepository = get(),
         )
     }
