@@ -74,6 +74,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
@@ -787,10 +788,10 @@ internal fun MemoryStarMap(
                     }
                 }
                 if (focused != null && selected == null) {
-                    QuietAction(
-                        "‹ 全部星系",
-                        { changeGalaxy(null) },
-                        Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 54.dp),
+                    RoundBack(
+                        onBack = { changeGalaxy(null) },
+                        label = "返回全部星系",
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 54.dp),
                     )
                 }
                 if (atoms.isEmpty() || (focused != null && projected.isEmpty() && widthPx > 0)) {
@@ -1045,7 +1046,7 @@ private fun AtomDetails(
             Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QuietAction("‹ 返回", onClose)
+            RoundBack(onBack = onClose, label = "返回星图")
             IText("记忆详情", t.label, Modifier.weight(1f), color = p.ink2, maxLines = 1)
             when {
                 atom.sourceKind != "MARKDOWN" && atom.state != MemoryAtomState.TOMBSTONED ->
