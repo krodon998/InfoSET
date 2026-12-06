@@ -312,15 +312,19 @@ private fun MemoryFileDetail(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        SelectableContent {
-                            MarkdownBlock(
-                                content = file.displayBody,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .semantics(mergeDescendants = true) {
-                                        text = AnnotatedString(file.displayBody)
-                                    },
-                            )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    text = AnnotatedString(file.displayBody)
+                                }
+                        ) {
+                            SelectableContent {
+                                MarkdownBlock(
+                                    content = file.displayBody,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
