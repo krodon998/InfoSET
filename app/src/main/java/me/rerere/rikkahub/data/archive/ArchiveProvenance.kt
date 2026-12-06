@@ -86,6 +86,49 @@ fun UIMessage.normalizeGitHubArchiveMarkdownEnvelope(): UIMessage {
     return if (normalizedParts == parts) this else copy(parts = normalizedParts)
 }
 
+
+private val CHATGPT_URL_DISPLAY_TOKEN =
+    Regex("""url([^]+)([^]+)""")
+private val CHATGPT_INTERNAL_DISPLAY_TOKEN =
+    Regex("""(?:memcite|cite|entity|image_group|navlist|video|product|products|genui)(?:[^]*)?""")
+
+internal fun cleanChatGptDisplayText(text: String): String {
+    val withUrls = CHATGPT_URL_DISPLAY_TOKEN.replace(text) { match ->
+        val label = match.groupValues[1].trim()
+        val target = match.groupValues[2].trim()
+        when {
+            target.startsWith("https://") || target.startsWith("http://") ->
+                if (label == target) target else "[$label]($target)"
+            else -> label
+        }
+    }
+    return CHATGPT_INTERNAL_DISPLAY_TOKEN.replace(withUrls, "")
+        .replace(Regex("""[ 	]+
+"""), "\n")
+        .replace(Regex("""
+{3,}"""), "\n\n")
+        .trimEnd()
+}
+
+/**
+ * ChatGPT export text can contain renderer-only citation/memory tokens. Keep the stored source
+ * byte-for-byte intact and project a clean display/model-history view so already imported archives
+ * benefit immediately without re-importing.
+ */
+fun UIMessage.normalizeChatGptDisplayArtifacts(): UIMessage {
+    val origin = archiveOrigin ?: return this
+    if (origin.source != "chatgpt" || origin.frontend != "ChatGPT") return this
+    val normalizedParts = parts.map { part ->
+        if (part is UIMessagePart.Text) {
+            val text = cleanChatGptDisplayText(part.text)
+            if (text == part.text) part else part.copy(text = text)
+        } else {
+            part
+        }
+    }
+    return if (normalizedParts == parts) this else copy(parts = normalizedParts)
+}
+
 fun UIMessage.archiveProvenance(localConversationId: String): ArchiveProvenance {
     val origin = archiveOrigin
     return if (origin == null) {
