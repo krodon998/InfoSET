@@ -38,11 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -313,17 +309,17 @@ private fun MemoryFileDetail(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag("memory.file.body")
-                                .clearAndSetSemantics {
-                                    text = AnnotatedString(file.displayBody)
-                                }
-                        ) {
+                        val displayBody = file.displayBody
+                        if (displayBody.isPlainMemoryBody()) {
+                            Text(
+                                text = displayBody,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        } else {
                             SelectableContent {
                                 MarkdownBlock(
-                                    content = file.displayBody,
+                                    content = displayBody,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -473,6 +469,14 @@ private fun MemoryFileEditor(
         }
     }
 }
+
+private fun String.isPlainMemoryBody(): Boolean =
+    none { it in charArrayOf('#', '*', '_', '`', '[', ']', '<', '>', '|') } &&
+        lineSequence().none { line ->
+            val trimmed = line.trimStart()
+            trimmed.startsWith(">") || trimmed.startsWith("- ") || trimmed.startsWith("+ ") ||
+                trimmed.startsWith("* ") || Regex("""^\d+[.)]\s""").containsMatchIn(trimmed)
+        }
 
 // 把输入框里的 [input] 加进别名；空的或者已经有了就不加
 private fun List<String>.withAlias(input: String): List<String> {
