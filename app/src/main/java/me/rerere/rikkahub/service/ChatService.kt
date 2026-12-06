@@ -226,6 +226,38 @@ class ChatService(
         )
     }
 
+    private fun runtimeDiagnostic(taskId: String): String? {
+        val snapshot = runtimeModelExecutor.state.value
+        val task = snapshot.tasks.firstOrNull { it.taskId == taskId } ?: return null
+        val attempts = snapshot.attempts.filter { it.taskId == taskId }.sortedBy { it.sequence }
+        return buildString {
+            appendLine("operation: ${task.operation}")
+            appendLine("status: ${task.status}")
+            appendLine("step: ${task.currentStepKey}")
+            task.waitingReason?.let { appendLine("waitingReason: $it") }
+            task.requiredCapability?.let { appendLine("requiredCapability: $it") }
+            appendLine("policyVersion: ${task.routingSnapshot.policyVersion}")
+            appendLine("poolVersion: ${task.routingSnapshot.candidatePoolVersion}")
+            appendLine("candidates: " + task.routingSnapshot.candidates.joinToString {
+                "${it.providerId}/${it.modelId}"
+            })
+            appendLine("priority: " + task.routingSnapshot.priority.joinToString {
+                "${it.providerId}/${it.modelId}"
+            })
+            if (attempts.isNotEmpty()) {
+                appendLine("attempts:")
+                attempts.forEach { attempt ->
+                    append("  #${attempt.sequence} ${attempt.providerId}/${attempt.modelId} ")
+                    append(attempt.status)
+                    attempt.failureReason?.let { append(" failure=$it") }
+                    attempt.failureDetail?.let { append(" detail=$it") }
+                    attempt.fallbackReason?.let { append(" fallback=$it") }
+                    appendLine()
+                }
+            }
+        }.trim()
+    }
+
     fun dismissError(id: Uuid) = diagnosticCenter.dismiss(id)
 
     fun clearAllErrors() = diagnosticCenter.clearAll()
