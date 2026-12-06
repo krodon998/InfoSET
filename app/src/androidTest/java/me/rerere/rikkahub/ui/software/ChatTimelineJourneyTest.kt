@@ -580,6 +580,10 @@ class ChatTimelineJourneyTest {
             ProviderSetting.OpenAI(name = "GPT", models = listOf(gpt), apiKey = "fixture", baseUrl = url, useResponseApi = true),
             ProviderSetting.OpenAI(name = "DeepSeek", models = listOf(deepSeek), apiKey = "fixture", baseUrl = url),
         )
+        val chatPool = listOf(
+            me.rerere.rikkahub.data.datastore.ModelCandidateRef(providers[0].id, gpt.id),
+            me.rerere.rikkahub.data.datastore.ModelCandidateRef(providers[1].id, deepSeek.id),
+        )
         val original = "VILLASPRIG: seven blue umbrellas rest by the pool."
         fun fact(text: String, day: Int) = UIMessage.user(text).copy(
             createdAt = kotlinx.datetime.LocalDateTime(2025, 1, day, 12, 0),
@@ -603,6 +607,10 @@ class ChatTimelineJourneyTest {
                                 enableMemory = true, streamOutput = false, autoConsolidateMemory = false,
                             ) else assistant
                         },
+                    ).withOrderedPool(
+                        me.rerere.rikkahub.data.datastore.ModelOperation.CHAT,
+                        chatPool,
+                        chatPool,
                     )
                 }
                 repository.insertConversation(source)
