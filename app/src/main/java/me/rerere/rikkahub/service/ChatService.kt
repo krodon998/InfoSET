@@ -120,22 +120,6 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "ChatService"
 
-data class ChatError(
-    val id: Uuid = Uuid.random(),
-    val title: String? = null,
-    val error: Throwable,
-    val conversationId: Uuid? = null,
-    val timestamp: Long = System.currentTimeMillis(),
-    val solution: ChatErrorSolution? = null,
-    val runtimeTaskId: String? = null,
-    val activeModel: ActiveChatRequestModel? = null,
-    val runtimeDiagnostic: String? = null,
-)
-
-enum class ChatErrorSolution {
-    CheckFastModelSettings,
-}
-
 class ChatService(
     private val context: Application,
     private val appScope: AppScope,
@@ -151,6 +135,7 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val runtimeModelExecutor: RuntimeModelExecutor,
+    private val diagnosticCenter: AppDiagnosticCenter,
     private val atomicMemoryRepository: AtomicMemoryRepository? = null,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
@@ -219,9 +204,8 @@ class ChatService(
         onSessionRemoved = memoryConsolidationScheduler::onConversationLeft,
     )
 
-    // 错误状态
-    private val _errors = MutableStateFlow<List<ChatError>>(emptyList())
-    val errors: StateFlow<List<ChatError>> = _errors.asStateFlow()
+    // App-wide diagnostic state; chat keeps this compatibility surface for existing callers.
+    val errors: StateFlow<List<ChatError>> = diagnosticCenter.errors
 
     fun addError(
         error: Throwable,
@@ -231,62 +215,20 @@ class ChatService(
         runtimeTaskId: String? = null,
         activeModel: ActiveChatRequestModel? = null,
     ) {
-        if (error is CancellationException) return
-        _errors.update {
-            it + ChatError(
-                title = title,
-                error = error,
-                conversationId = conversationId,
-                solution = solution,
-                runtimeTaskId = runtimeTaskId,
-                activeModel = activeModel,
-                runtimeDiagnostic = runtimeTaskId?.let(::runtimeDiagnostic),
-            )
-        }
+        diagnosticCenter.report(
+            error = error,
+            conversationId = conversationId,
+            title = title,
+            solution = solution,
+            runtimeTaskId = runtimeTaskId,
+            activeModel = activeModel,
+            runtimeDiagnostic = runtimeTaskId?.let(::runtimeDiagnostic),
+        )
     }
 
-    private fun runtimeDiagnostic(taskId: String): String? {
-        val snapshot = runtimeModelExecutor.state.value
-        val task = snapshot.tasks.firstOrNull { it.taskId == taskId } ?: return null
-        val attempts = snapshot.attempts.filter { it.taskId == taskId }.sortedBy { it.sequence }
-        return buildString {
-            appendLine("operation: ${task.operation}")
-            appendLine("status: ${task.status}")
-            appendLine("step: ${task.currentStepKey}")
-            task.waitingReason?.let { appendLine("waitingReason: $it") }
-            task.requiredCapability?.let { appendLine("requiredCapability: $it") }
-            appendLine("policyVersion: ${task.routingSnapshot.policyVersion}")
-            appendLine("poolVersion: ${task.routingSnapshot.candidatePoolVersion}")
-            appendLine(
-                "candidates: " + task.routingSnapshot.candidates.joinToString {
-                    "${it.providerId}/${it.modelId}"
-                }
-            )
-            appendLine(
-                "priority: " + task.routingSnapshot.priority.joinToString {
-                    "${it.providerId}/${it.modelId}"
-                }
-            )
-            if (attempts.isNotEmpty()) {
-                appendLine("attempts:")
-                attempts.forEach { attempt ->
-                    append("  #${attempt.sequence} ${attempt.providerId}/${attempt.modelId} ")
-                    append(attempt.status)
-                    attempt.failureReason?.let { append(" failure=$it") }
-                    attempt.fallbackReason?.let { append(" fallback=$it") }
-                    appendLine()
-                }
-            }
-        }.trim()
-    }
+    fun dismissError(id: Uuid) = diagnosticCenter.dismiss(id)
 
-    fun dismissError(id: Uuid) {
-        _errors.update { list -> list.filter { it.id != id } }
-    }
-
-    fun clearAllErrors() {
-        _errors.value = emptyList()
-    }
+    fun clearAllErrors() = diagnosticCenter.clearAll()
 
     // 生成完成流
     private val _generationDoneFlow = MutableSharedFlow<Uuid>()
