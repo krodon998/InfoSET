@@ -90,7 +90,21 @@ fun UIMessage.normalizeGitHubArchiveMarkdownEnvelope(): UIMessage {
 private val CHATGPT_URL_DISPLAY_TOKEN =
     Regex("""url([^]+)([^]+)""")
 private val CHATGPT_INTERNAL_DISPLAY_TOKEN =
-    Regex("""(?:memcite|cite|entity|image_group|navlist|video|product|products|genui)(?:[^]*)?""")
+    Regex("""(?:memcite|cite|filecite|filenavlist|entity|image_group|navlist|video|product|products|genui)(?:[^]*)?""")
+
+private val CHATGPT_PLAIN_CJK = Regex("""[\u3400-\u9FFF\uF900-\uFAFF]""")
+private val CHATGPT_MARKDOWN_LINE = Regex("""^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|[~`]{3}|\|)""")
+
+private fun collapseChatGptShortProseWraps(text: String): String {
+    if (text.length > 96 || "\n" !in text || "\n\n" in text || "://" in text) return text
+    val lines = text.split('\n')
+    if (lines.size !in 2..5 ||
+        lines.any(String::isBlank) ||
+        lines.any(CHATGPT_MARKDOWN_LINE::containsMatchIn) ||
+        lines.any { !CHATGPT_PLAIN_CJK.containsMatchIn(it) }
+    ) return text
+    return lines.joinToString("")
+}
 
 internal fun cleanChatGptDisplayText(text: String): String {
     val withUrls = CHATGPT_URL_DISPLAY_TOKEN.replace(text) { match ->
