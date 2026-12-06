@@ -326,12 +326,11 @@ private fun ChatListNormal(
             ) {
             if (archive != null) {
                 val count = archive.itemCount
-                items(count, key = { index -> "archive-" + archive.peek(count - index - 1)?.id }) { index ->
-                    val archiveIndex = count - index - 1
-                    archive[archiveIndex]?.let { node ->
+                items(count, key = { index -> "archive-" + archive.peek(index)?.id }) { index ->
+                    archive[index]?.let { node ->
                         val current = node.currentMessage
                         val previousTime = if (index == 0) null
-                            else archive.peek(archiveIndex + 1)?.currentMessage?.createdAt
+                            else archive.peek(index - 1)?.currentMessage?.createdAt
                         if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                             Text(
                                 text = formatChatTimelineTime(current),
@@ -390,7 +389,7 @@ private fun ChatListNormal(
                         .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
                         ?.currentMessage?.createdAt
                         ?: if (index == 0 && archive != null && archive.itemCount > 0) {
-                            archive.peek(0)?.currentMessage?.createdAt
+                            archive.peek(archive.itemCount - 1)?.currentMessage?.createdAt
                         } else {
                             null
                         }
