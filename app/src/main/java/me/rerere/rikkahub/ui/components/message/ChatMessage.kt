@@ -218,9 +218,11 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onBubbleLongPress = if (readOnly) null else ({ target -> actionTarget = target }),
-                onBubbleDoubleClick = if (readOnly) null else ({ target -> previewTarget = target }),
-                onBubbleSwipeReply = if (readOnly) null else ({ target -> onReply(target.partIndex, target.segmentIndex) }),
+                onBubbleLongPress = { target ->
+                    if (readOnly) previewTarget = target else actionTarget = target
+                },
+                onBubbleDoubleClick = { target -> previewTarget = target },
+                onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
             )
 
             message.translation?.let { translation ->
@@ -852,6 +854,9 @@ private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
 
+internal fun chatBubbleMaxWidth(screenWidthDp: Int): androidx.compose.ui.unit.Dp =
+    (screenWidthDp.dp - 76.dp).coerceAtLeast(160.dp)
+
 internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit.Dp = BubbleCorner) = if (role == MessageRole.USER) {
         RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
     } else {
@@ -893,6 +898,7 @@ internal fun ChatMessageBubble(
     }
     Box(
         modifier = modifier
+            .widthIn(max = chatBubbleMaxWidth(configuration.screenWidthDp))
             .graphicsLayer {
                 translationX = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
             }
