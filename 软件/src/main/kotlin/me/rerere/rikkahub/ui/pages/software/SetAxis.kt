@@ -664,11 +664,6 @@ private fun ArmillaryInstrument(
                                 style = Stroke(.65.dp.toPx()),
                             )
                         }
-                        "此刻" -> {
-                            val companion = at + Offset(r * 1.45f, -r * .78f)
-                            drawCircle(body.copy(alpha = .22f), r * .88f, companion)
-                            drawCircle(Color.White.copy(alpha = .82f), r * .26f, companion)
-                        }
                         "栖所" -> {
                             repeat(4) { tickIndex ->
                                 val ta = tickIndex * 1.5707964f
