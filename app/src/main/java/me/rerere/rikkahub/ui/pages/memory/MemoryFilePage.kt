@@ -77,6 +77,7 @@ import java.time.Instant
 @Composable
 fun MemoryFilePage(memoryId: String, path: String?) {
     val vm: MemoryFileVM = koinViewModel(
+        key = "memory-file/$memoryId/${path ?: "<new>"}",
         parameters = {
             parametersOf(memoryId, path)
         }
