@@ -38,6 +38,8 @@ private const val EMPTY_TOOL_OUTPUT = "(no output)"
 
 private class StreamChunkHandlingException(override val cause: Throwable) : RuntimeException(cause)
 private class ProviderRequestException(override val cause: Throwable) : RuntimeException(cause)
+private class EmptyProviderResponseException(provider: String, model: String) :
+    RuntimeException("Provider $provider / model $model returned no visible answer content or tool call")
 
 internal class AgentLoop(
     private val request: AgentRequest,
@@ -156,6 +158,17 @@ internal class AgentLoop(
                 events.emit(AgentEvent.MessageUpdated(base.copy(parts = seed.parts)))
                 if (hooks.onStepRequestFailed(e.cause)) continue
                 throw e.cause
+            }
+            if (!generated.hasVisibleProviderOutputFrom(base.parts.size)) {
+                // HTTP/stream completion without any answer is still a failed model attempt. Roll back
+                // the preview and let Runtime try the next authorized candidate at the same boundary.
+                events.emit(AgentEvent.MessageUpdated(base.copy(parts = seed.parts)))
+                val empty = EmptyProviderResponseException(
+                    provider = providerSetting.name,
+                    model = params.model.displayName.ifBlank { params.model.modelId },
+                )
+                if (hooks.onStepRequestFailed(empty)) continue
+                throw empty
             }
             hooks.onStepRequestSucceeded()
             transientVaultResults.clear()
@@ -446,3 +459,23 @@ private fun UIMessage.withModelCallEvidence(
 }
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+
+
+private fun UIMessage.hasVisibleProviderOutputFrom(startIndex: Int): Boolean =
+    parts.drop(startIndex).any { part ->
+        when (part) {
+            is UIMessagePart.Text -> part.text.isNotBlank()
+            is UIMessagePart.Image -> part.url.isNotBlank()
+            is UIMessagePart.Video -> part.url.isNotBlank()
+            is UIMessagePart.Audio -> part.url.isNotBlank()
+            is UIMessagePart.Document -> part.url.isNotBlank()
+            is UIMessagePart.Reasoning -> false
+            is UIMessagePart.Notice -> false
+            is UIMessagePart.Tool,
+            is UIMessagePart.ServerTool,
+            is UIMessagePart.ToolCall,
+            is UIMessagePart.ToolResult,
+            UIMessagePart.Search,
+            -> true
+        }
+    }
