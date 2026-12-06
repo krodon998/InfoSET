@@ -94,6 +94,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
+import me.rerere.rikkahub.data.archive.normalizeChatGptDisplayArtifacts
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
@@ -160,6 +161,7 @@ fun ChatMessage(
     val message = node.currentMessage
         .forOrdinaryChat(keepPendingApproval = true)
         .normalizeGitHubArchiveMarkdownEnvelope()
+        .normalizeChatGptDisplayArtifacts()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
