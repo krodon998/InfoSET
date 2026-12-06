@@ -239,10 +239,10 @@ class BackupVM(
         return chatGptExportMigrator.stage(uri).also { stagedChatGptExport = it }
     }
 
-    suspend fun importScannedChatGptExport(): ChatGptImportResult {
+    suspend fun importScannedChatGptExport(selectedConversationIds: Set<String>): ChatGptImportResult {
         val staged = checkNotNull(stagedChatGptExport) { "请先选择 ChatGPT 数据导出 ZIP" }
         stagedChatGptExport = null
-        return chatGptExportMigrator.import(staged)
+        return chatGptExportMigrator.import(staged, selectedConversationIds)
     }
 
     fun discardScannedChatGptExport() {
