@@ -45,7 +45,10 @@ import kotlinx.coroutines.flow.first
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.ReasoningType
 import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.withLifecycleState
 import me.rerere.ai.ui.asModelHistoryVersion
@@ -593,9 +596,19 @@ class ChatTimelineJourneyTest {
             .updateCurrentMessages(listOf(
                 fact(original, 3), fact(original, 2), fact("VILLASPRIG: the old red scarf.", 1),
             ) + (1..76).map { UIMessage.user("旧消息 $it") })
+        val historicalAssistant = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(
+                    reasoning = "DEVICE-PLAINTEXT-REASONING-MUST-NOT-REPLAY",
+                    reasoningType = ReasoningType.REASONING_TEXT,
+                ),
+                UIMessagePart.Text("Ready for a question."),
+            ),
+        )
         val chat = Conversation.ofId(Uuid.random(), assistantId = oldSettings.assistantId)
             .copy(title = "模型切换验收", config = ConversationConfig(chatModelId = gpt.id))
-            .updateCurrentMessages(listOf(UIMessage.assistant("Ready for a question.")))
+            .updateCurrentMessages(listOf(historicalAssistant))
         try {
             runBlocking {
                 store.update { settings ->
