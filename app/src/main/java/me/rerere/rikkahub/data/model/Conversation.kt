@@ -182,6 +182,9 @@ data class MessageNode(
     val reactions: List<MessageReaction> = emptyList(),
     @Transient
     val isFavorite: Boolean = false,
+    /** UI-only owner for paged narration/history rows; never serialized into the window payload. */
+    @Transient
+    val sourceConversationId: Uuid? = null,
 ) {
     val currentMessage get() = if (messages.isEmpty() || selectIndex !in messages.indices) {
         throw IllegalStateException(
