@@ -297,7 +297,22 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
-    val archiveNodeIds = archive?.itemSnapshotList?.items?.mapTo(hashSetOf()) { it.id }.orEmpty()
+    val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
+    val archiveNodeIds = loadedArchiveNodes.mapTo(hashSetOf()) { it.id }
+    val latestLoadedGlobalTime = loadedArchiveNodes.lastOrNull()?.currentMessage?.createdAt
+    val latestLoadedCurrentIndex = conversation.messageNodes.indexOfLast { it.id in archiveNodeIds }
+    val liveUnifiedTail = if (archive == null) {
+        emptyList()
+    } else {
+        conversation.messageNodes
+            .drop(latestLoadedCurrentIndex + 1)
+            .filter { node ->
+                node.id !in archiveNodeIds &&
+                    !node.currentMessage.isHiddenFromTimeline &&
+                    !node.currentMessage.isPermanentlyDeleted &&
+                    (latestLoadedGlobalTime == null || node.currentMessage.createdAt >= latestLoadedGlobalTime)
+            }
+    }
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
         !settings.init && settings.getChatModelOf(conversation) == null
@@ -585,61 +600,58 @@ private fun ChatListNormal(
             }
 
             } else {
-                val live = conversation.messageNodes.lastOrNull()?.takeIf { node ->
-                    loading && node.id !in archiveNodeIds &&
-                        !node.currentMessage.isHiddenFromTimeline &&
-                        !node.currentMessage.isPermanentlyDeleted
-                }
-                if (live != null) {
-                    item(key = "live-${live.id}") {
-                        val current = live.currentMessage
-                        ChatBranchFrame(
-                            live.id,
-                            current.role,
-                            settings.displaySetting.bubbleOpacity,
-                            showControl = !selectionState.selecting,
+                items(
+                    count = liveUnifiedTail.size,
+                    key = { index -> "live-${liveUnifiedTail[index].id}" },
+                ) { index ->
+                    val live = liveUnifiedTail[index]
+                    val current = live.currentMessage
+                    ChatBranchFrame(
+                        live.id,
+                        current.role,
+                        settings.displaySetting.bubbleOpacity,
+                        showControl = !selectionState.selecting,
+                    ) {
+                        ListSelectableItem(
+                            key = live.id,
+                            onSelectChange = {
+                                if (!selectedItems.contains(live.id)) selectedItems.add(live.id)
+                                else selectedItems.remove(live.id)
+                            },
+                            selectedKeys = selectedItems,
+                            enabled = selectionState.selecting,
                         ) {
-                            ListSelectableItem(
-                                key = live.id,
-                                onSelectChange = {
-                                    if (!selectedItems.contains(live.id)) selectedItems.add(live.id)
-                                    else selectedItems.remove(live.id)
+                            ChatMessage(
+                                node = live,
+                                model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                assistant = assistant,
+                                loading = loading && !compressing && live.id == conversation.messageNodes.lastOrNull()?.id,
+                                lastMessage = live.id == conversation.messageNodes.lastOrNull()?.id,
+                                onRegenerate = { onRegenerate(current) },
+                                onEdit = { onEdit(current.forOrdinaryChat()) },
+                                onCorrectText = onCorrectText,
+                                onFork = { partId -> onForkMessage(current, partId) },
+                                onDelete = { onDelete(current) },
+                                onReply = { partIndex, segmentIndex ->
+                                    onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                 },
-                                selectedKeys = selectedItems,
-                                enabled = selectionState.selecting,
-                            ) {
-                                ChatMessage(
-                                    node = live,
-                                    model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
-                                    assistant = assistant,
-                                    loading = loading && !compressing,
-                                    lastMessage = true,
-                                    onRegenerate = { onRegenerate(current) },
-                                    onEdit = { onEdit(current.forOrdinaryChat()) },
-                                    onCorrectText = onCorrectText,
-                                    onFork = { partId -> onForkMessage(current, partId) },
-                                    onDelete = { onDelete(current) },
-                                    onReply = { partIndex, segmentIndex ->
-                                        onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
-                                    },
-                                    onOpenReplyReference = onOpenReplyReference,
-                                    onShare = { selectionState.start(listOf(live.id)) },
-                                    onUpdate = onUpdateMessage,
-                                    isFavorite = live.isFavorite,
-                                    onToggleFavorite = { onToggleFavorite?.invoke(live) },
-                                    onToggleReaction = { partId, segment, emoji ->
-                                        onToggleReaction?.invoke(live, partId, segment, emoji)
-                                    },
-                                    onTapAssistant = onTapAssistant,
-                                    onTranslate = onTranslate,
-                                    onClearTranslation = onClearTranslation,
-                                    onToolApproval = onToolApproval,
-                                    onToolAnswer = onToolAnswer,
-                                )
-                            }
+                                onOpenReplyReference = onOpenReplyReference,
+                                onShare = { selectionState.start(listOf(live.id)) },
+                                onUpdate = onUpdateMessage,
+                                isFavorite = live.isFavorite,
+                                onToggleFavorite = { onToggleFavorite?.invoke(live) },
+                                onToggleReaction = { partId, segment, emoji ->
+                                    onToggleReaction?.invoke(live, partId, segment, emoji)
+                                },
+                                onTapAssistant = onTapAssistant,
+                                onTranslate = onTranslate,
+                                onClearTranslation = onClearTranslation,
+                                onToolApproval = onToolApproval,
+                                onToolAnswer = onToolAnswer,
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
                     }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
 
@@ -709,7 +721,6 @@ private fun ChatListNormal(
                 .padding(innerPadding),
         ) {
             // 完成选择
-            val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
             val selectableNodes = (loadedArchiveNodes + conversation.messageNodes)
                 .distinctBy { it.id }
                 .filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
