@@ -478,7 +478,9 @@ class ConversationRepository(
                 )
             }.flow
         )
-    }.map { page -> page.map { row -> row.toMessageNode(false) } }
+    }.map { page ->
+        page.map { row -> row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId)) }
+    }
 
     suspend fun countConversations(): Int {
         return conversationDAO.countAll()
@@ -1548,7 +1550,10 @@ data class ChatTimelineWindow(val display: Conversation, val oldestNodeId: Uuid?
 
 data class ChatTimelinePage(val nodes: List<MessageNode>, val oldestNodeId: Uuid?)
 
-private fun MessageNodeEntity.toMessageNode(isFavorite: Boolean): MessageNode {
+private fun MessageNodeEntity.toMessageNode(
+    isFavorite: Boolean,
+    sourceConversationId: Uuid? = null,
+): MessageNode {
     val payload = decodeMessageNodePayload(messages)
     return MessageNode(
         id = Uuid.parse(id),
@@ -1556,7 +1561,7 @@ private fun MessageNodeEntity.toMessageNode(isFavorite: Boolean): MessageNode {
         selectIndex = selectIndex,
         reactions = payload.reactions,
         isFavorite = isFavorite,
-        sourceConversationId = Uuid.parse(conversationId),
+        sourceConversationId = sourceConversationId,
     )
 }
 
