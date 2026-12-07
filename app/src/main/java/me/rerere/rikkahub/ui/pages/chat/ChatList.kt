@@ -602,7 +602,7 @@ private fun ChatListNormal(
             } else {
                 items(
                     count = liveUnifiedTail.size,
-                    key = { index -> "live-${liveUnifiedTail[index].id}" },
+                    key = { index -> liveUnifiedTail[index].id },
                 ) { index ->
                     val live = liveUnifiedTail[index]
                     val current = live.currentMessage
