@@ -263,7 +263,10 @@ fun ChatPage(
                         val resumeTyping = inputState.composerFocused &&
                             ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
-                            id = next.conversationId.toString(), nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(), branchOffset = offset,
+                            id = next.conversationId.toString(),
+                            nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(),
+                            branchOffset = offset,
+                            unifiedTimeline = pagedTimeline,
                         ))
                         if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
                     }
