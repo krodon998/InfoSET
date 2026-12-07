@@ -112,7 +112,7 @@ class ChatTurnContext(
     val resolvedStyleProfile: ResolvedStyleProfile,
     val recallQuery: String,
     val contextSegmentId: String,
-    val contextMode: ConversationContextMode,
+    val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
