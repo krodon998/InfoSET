@@ -883,14 +883,18 @@ private fun ChatPageContent(
                     vm.updateConversationSystemPrompt(newPrompt)
                 },
                 )
-                vm.failedHistoryPage?.let { anchor ->
+                val failedHistoryAnchor = vm.failedHistoryPage
+                val pagingHistoryFailed = archive?.loadState?.prepend is androidx.paging.LoadState.Error
+                if (failedHistoryAnchor != null || pagingHistoryFailed) {
                     Box(
                         Modifier.fillMaxWidth().padding(top = innerPadding.calculateTopPadding()),
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         FilledTonalButton(onClick = {
                             archive?.retry()
-                            scope.launch { vm.prependHistory(retryAt = anchor) }
+                            failedHistoryAnchor?.let { anchor ->
+                                scope.launch { vm.prependHistory(retryAt = anchor) }
+                            }
                         }) {
                             Text("加载旧消息失败，点此重试")
                         }
