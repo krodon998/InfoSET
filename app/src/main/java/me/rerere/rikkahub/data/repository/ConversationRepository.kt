@@ -1779,9 +1779,10 @@ internal const val VISIBLE_WINDOW_SQL = """
 
 private const val IMPORTED_HISTORY_BASE_SQL = """
     WITH RECURSIVE branch_edges(child, parent) AS (
-        SELECT id, json_extract(config, '$.forkOrigin.parentId')
+        SELECT id,
+            CASE WHEN json_valid(config) THEN json_extract(config, '$.forkOrigin.parentId') END
         FROM conversationentity
-        WHERE json_valid(config) AND json_extract(config, '$.forkOrigin.parentId') IS NOT NULL
+        WHERE CASE WHEN json_valid(config) THEN json_extract(config, '$.forkOrigin.parentId') END IS NOT NULL
     ), branch_family(id) AS (
         SELECT ?
         UNION
