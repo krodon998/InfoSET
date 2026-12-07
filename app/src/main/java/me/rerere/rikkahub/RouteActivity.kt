@@ -838,17 +838,15 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.SetChatStart>(metadata = mapOf(CHAT_SURFACE to true)) {
-                                val conversations = koinInject<ConversationRepository>()
                                 LaunchedEffect(settings.assistantId) {
                                     val owner = settings.assistantId
-                                    val saved = readStringPreference("infoset.primaryConversationId.$owner")
-                                    val candidates = listOfNotNull(saved, initialChatScreen.id).distinct()
-                                    val existing = candidates.firstOrNull { candidate ->
-                                        val id = runCatching { Uuid.parse(candidate) }.getOrNull()
-                                        id != null && conversations.belongsToAssistant(id, owner)
-                                    }
-                                    val id = existing ?: conversations.getConversationsOfAssistantPage(owner, 0, 1)
-                                        .items.firstOrNull()?.id?.toString() ?: Uuid.random().toString()
+                                    // 软件模式的“叙说”是独立可写宿主。历史导入窗、普通工作窗只投影进总时间线，
+                                    // 绝不能因为最近更新就被拿来续写，否则会把新消息写进 DeepSeek / ChatGPT 旧窗口。
+                                    val id = Uuid.parse(
+                                        java.util.UUID.nameUUIDFromBytes(
+                                            "infoset:software-primary:$owner".toByteArray(Charsets.UTF_8)
+                                        ).toString()
+                                    ).toString()
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
                                         writeStringPreference("infoset.primaryConversationId.$owner", id)
                                         backStack[backStack.lastIndex] = Screen.Chat(id)
