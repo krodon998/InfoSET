@@ -13,6 +13,9 @@ abstract class TaskDAO {
     @Query("SELECT * FROM todo_task WHERE ownerId = :actor AND deletedAt IS NULL ORDER BY createdAt DESC, id")
     abstract fun observeManaged(actor: String): Flow<List<TaskEntity>>
 
+    @Query("SELECT * FROM todo_task WHERE ownerId = :actor ORDER BY id")
+    abstract suspend fun allOwned(actor: String): List<TaskEntity>
+
     @Query("""UPDATE todo_task SET title = :title, scheduledFor = :scheduled, dueAt = :due,
         creationZone = COALESCE(creationZone, :zone) WHERE ownerId = :actor AND id = :id
         AND archivedAt IS NULL AND deletedAt IS NULL AND (creationZone IS NULL OR creationZone = :zone)""")
@@ -87,6 +90,23 @@ abstract class TaskDAO {
             if (done) pending.addAll(children(actor, task.id))
         }
         ancestors(root.parentTaskId, done, actor, now)
+    }
+
+    @Transaction
+    open suspend fun restoreOwnerSnapshot(
+        actor: String,
+        expected: List<TaskEntity>,
+        before: List<TaskEntity>,
+        now: Long,
+    ) {
+        check(allOwned(actor) == expected) { "Tasks changed after this rollback receipt" }
+        require(expected.map { it.id } == before.map { it.id }) { "Task identity set changed" }
+        for ((old, current) in before.zip(expected)) {
+            if (old != current) {
+                update(old)
+                append(TaskTransition(taskId = old.id, actor = actor, timestamp = now, action = "rollback", source = "receipt"))
+            }
+        }
     }
 
     @Transaction

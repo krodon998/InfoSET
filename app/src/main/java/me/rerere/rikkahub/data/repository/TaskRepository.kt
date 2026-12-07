@@ -8,6 +8,11 @@ class TaskRepository(private val dao: TaskDAO) {
 
     fun observeManaged(actor: String) = dao.observeManaged(actor)
 
+    suspend fun snapshotAll(actor: String): List<TaskEntity> = dao.allOwned(actor)
+
+    suspend fun restoreSnapshot(actor: String, expected: List<TaskEntity>, before: List<TaskEntity>) =
+        dao.restoreOwnerSnapshot(actor, expected, before, System.currentTimeMillis())
+
     suspend fun readOwned(actor: String, id: String): TaskEntity? = dao.owned(actor, id)
 
     suspend fun create(

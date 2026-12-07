@@ -15,6 +15,7 @@ class TaskLifecycleTest {
         override fun referenceChoices(actor: String) = error("unused")
         override fun observeOwned(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor && it.archivedAt == null && it.deletedAt == null })
         override fun observeManaged(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor && it.deletedAt == null })
+        override suspend fun allOwned(actor: String) = tasks.values.filter { it.ownerId == actor }.sortedBy { it.id }
         override suspend fun edit(actor: String, id: String, title: String, scheduled: String?, due: Long?, zone: String) = error("unused")
         override suspend fun owned(actor: String, id: String) = tasks[id]?.takeIf { it.ownerId == actor }
         override suspend fun insert(task: TaskEntity): Long {
@@ -68,10 +69,16 @@ class TaskLifecycleTest {
         db.retireBatch("a", listOf("root", "child"), false, 5)
         assertNotNull(db.tasks.getValue("root").archivedAt)
         assertNotNull(db.tasks.getValue("child").archivedAt)
+        val archived = db.allOwned("a")
         db.restoreArchivedBatch("a", listOf("child", "root"), 6)
         assertNull(db.tasks.getValue("root").archivedAt)
         assertNull(db.tasks.getValue("child").archivedAt)
-        assertEquals(listOf("archive", "archive", "restore", "restore"), db.history.takeLast(4).map { it.action })
+        val restored = db.allOwned("a")
+        db.restoreOwnerSnapshot("a", restored, archived, 7)
+        assertNotNull(db.tasks.getValue("root").archivedAt)
+        assertNotNull(db.tasks.getValue("child").archivedAt)
+        assertEquals(listOf("rollback", "rollback"), db.history.takeLast(2).map { it.action })
+        assertTrue(runCatching { db.restoreOwnerSnapshot("a", restored, archived, 8) }.isFailure)
     }
 
     @Test fun retiredAndForeignReferencesHaveNoTaskContent() = runBlocking {

@@ -276,7 +276,12 @@ class ChatToolFactory(
                 repository = navigationOriginRepository,
                 home = daddyHome,
             ))
-            add(taskManageTool(assistant.id.toString(), me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()), daddyHome))
+            add(taskManageTool(
+                assistant.id.toString(),
+                me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()),
+                daddyHome,
+                File(context.noBackupFilesDir, "task-revisions/" + assistant.id),
+            ))
             addAll(buildRecoverySchedulerTools(
                 assistant = assistant,
                 repository = recoverySchedulerRepository,
