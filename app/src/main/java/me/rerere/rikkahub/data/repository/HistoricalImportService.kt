@@ -398,6 +398,12 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             require(oldExternal == nextExternal) { "Historical post externalId changed during source relocation" }
         }
         val locations = linkedSetOf<String>()
+        val history = linkedSetOf<JsonObject>()
+        fun snapshot(obj: JsonObject): JsonObject = buildJsonObject {
+            obj.forEach { (key, value) ->
+                if (key != "locationHistory" && key != "sourceHistory") put(key, value)
+            }
+        }
         fun collect(obj: JsonObject?) {
             obj ?: return
             obj["locationHistory"]?.let { value ->
@@ -405,14 +411,25 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                     item.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank)?.let(locations::add)
                 }
             }
+            obj["sourceHistory"]?.let { value ->
+                runCatching { value.jsonArray }.getOrNull()?.forEach { item ->
+                    runCatching { item.jsonObject }.getOrNull()?.let(history::add)
+                }
+            }
             obj["location"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)?.let(locations::add)
+            history += snapshot(obj)
         }
         collect(old)
         collect(next)
         return buildJsonObject {
-            old?.forEach { (key, value) -> if (key != "locationHistory") put(key, value) }
-            next.forEach { (key, value) -> if (key != "locationHistory") put(key, value) }
+            old?.forEach { (key, value) ->
+                if (key != "locationHistory" && key != "sourceHistory") put(key, value)
+            }
+            next.forEach { (key, value) ->
+                if (key != "locationHistory" && key != "sourceHistory") put(key, value)
+            }
             if (locations.size > 1) put("locationHistory", JsonArray(locations.map(::JsonPrimitive)))
+            if (history.size > 1) put("sourceHistory", JsonArray(history.toList()))
         }.toString()
     }
 

@@ -124,7 +124,13 @@ jobs:
             --tests me.rerere.rikkahub.data.ai.account.ProviderAccountManagerTest \
             --tests me.rerere.rikkahub.ui.pages.home.DaddyAuditLabelsTest \
             --tests me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigureConvertToTest \
-            --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest
+            --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest \
+            --tests me.rerere.rikkahub.data.repository.TaskLifecycleTest \
+            --tests me.rerere.rikkahub.data.repository.TaskListsTest \
+            --tests me.rerere.rikkahub.data.ai.tools.TaskProfileReceiptTest \
+            --tests me.rerere.rikkahub.data.ai.tools.ToolDirectoryToolTest \
+            --tests me.rerere.rikkahub.data.repository.MailboxSourceIdentityTest \
+            --tests me.rerere.rikkahub.data.repository.MailboxDraftSourceParserTest
           ./gradlew :ai:testDebugUnitTest \
             --tests '*Context*Test' \
             --tests '*Provider*Test' \

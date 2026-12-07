@@ -13,9 +13,20 @@ import me.rerere.rikkahub.data.repository.*
 
 @Serializable
 internal data class HistoricalPostInput(
-    val externalId: String, val sourceRef: String, val author: String,
-    val body: String, val publishedAt: Long, val originalCreatedAt: Long = publishedAt,
-    val originalText: String = body, val authorId: String? = null,
+    val externalId: String,
+    val sourceRef: String,
+    val author: String,
+    val body: String,
+    val publishedAt: Long,
+    val originalCreatedAt: Long = publishedAt,
+    val originalText: String = body,
+    val authorId: String? = null,
+    val sourceType: String? = null,
+    val sourceUri: String? = null,
+    val repository: String? = null,
+    val branch: String? = null,
+    val contentHash: String? = null,
+    val metadata: Map<String, String> = emptyMap(),
     val objects: List<DynamicPostObjectDraft> = emptyList(),
 ) {
     fun toPost(collection: String, assistant: Assistant): DynamicPostEntity {
@@ -29,6 +40,18 @@ internal data class HistoricalPostInput(
             sourceKind = collection, sourceRef = buildJsonObject {
                 put("externalId", externalId)
                 put("location", sourceRef)
+                sourceType?.takeIf(String::isNotBlank)?.let { put("sourceType", it) }
+                sourceUri?.takeIf(String::isNotBlank)?.let { put("sourceUri", it) }
+                repository?.takeIf(String::isNotBlank)?.let { put("repository", it) }
+                branch?.takeIf(String::isNotBlank)?.let { put("branch", it) }
+                contentHash?.takeIf(String::isNotBlank)?.let { put("contentHash", it) }
+                if (metadata.isNotEmpty()) {
+                    put("metadata", buildJsonObject {
+                        metadata.toSortedMap().forEach { (key, value) ->
+                            if (key.isNotBlank() && value.isNotBlank()) put(key, value)
+                        }
+                    })
+                }
             }.toString(), originalText = originalText, originalCreatedAt = originalCreatedAt,
             createdAt = originalCreatedAt, updatedAt = publishedAt)
     }
@@ -39,7 +62,7 @@ internal fun historicalPostTool(
     scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "historical_import",
-    description = "导入旧动态、旧信，按导入回执 list_letters 取得信件 ID，以 edit_letter 修正历史元数据，或用 undo_letter_edit 撤销。Scan or import historical text posts from authorized sources into Now. Use a stable collection name and source externalId independent of filename; sourceRef holds the observed location. Timestamps are original epoch milliseconds. rollback accepts an operationId from this tool or a mailbox attachment import. It only removes new unchanged objects in that batch.",
+    description = "导入旧动态、旧信，按导入回执 list_letters 取得信件 ID，以 edit_letter 修正历史元数据，或用 undo_letter_edit 撤销。Scan or import historical posts from authorized sources into Now. collection + externalId is stable identity; sourceRef is only the observed location. Optional sourceType/sourceUri/repository/branch/contentHash/metadata form source-agnostic provenance and may change without creating a new post. Timestamps are original epoch milliseconds. rollback accepts an operationId and restores source relocation too.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback", "edit_letter", "undo_letter_edit") },
     parameters = {
         fun type(value: String) = buildJsonObject { put("type", value) }
@@ -54,7 +77,12 @@ internal fun historicalPostTool(
                 put("items", buildJsonObject {
                     put("type", "object")
                     put("properties", buildJsonObject {
-                        for (key in listOf("externalId", "sourceRef", "author", "authorId", "body", "originalText")) put(key, type("string"))
+                        for (key in listOf("externalId", "sourceRef", "author", "authorId", "body", "originalText",
+                            "sourceType", "sourceUri", "repository", "branch", "contentHash")) put(key, type("string"))
+                        put("metadata", buildJsonObject {
+                            put("type", "object")
+                            put("additionalProperties", buildJsonObject { put("type", "string") })
+                        })
                         put("objects", buildJsonObject {
                             put("type", "array")
                             put("items", buildJsonObject {

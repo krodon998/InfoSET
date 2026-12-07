@@ -50,11 +50,25 @@ class DynamicPostDAOTest {
         val service = HistoricalImportService(database, dir)
         val assistant = Assistant(name = "合成作者")
         val actor = assistant.id.toString()
-        val input = HistoricalPostInput("id-1", "old/location", "合成作者", "动态原文", 12500, 12000)
-        fun scannedAt(location: String) = me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(
-            """{"collection":"fixture","posts":[{"externalId":"id-1","sourceRef":"$location","author":"合成作者","body":"动态原文","publishedAt":12500,"originalCreatedAt":12000}]}""",
-            assistant,
-        ).posts.single()
+        val input = HistoricalPostInput(
+            externalId = "id-1",
+            sourceRef = "old/location",
+            author = "合成作者",
+            body = "动态原文",
+            publishedAt = 12500,
+            originalCreatedAt = 12000,
+            sourceType = "github",
+            sourceUri = "github://fixture/old/location",
+            repository = "fixture/repo",
+            branch = "main",
+            contentHash = "blob-old",
+            metadata = mapOf("format" to "json"),
+        )
+        fun scannedAt(location: String, hash: String = "blob-old", sourceType: String = "github") =
+            me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(
+                """{"collection":"fixture","posts":[{"externalId":"id-1","sourceRef":"$location","author":"合成作者","body":"动态原文","publishedAt":12500,"originalCreatedAt":12000,"sourceType":"$sourceType","sourceUri":"$sourceType://fixture/$location","repository":"fixture/repo","branch":"main","contentHash":"$hash","metadata":{"format":"json"}}]}""",
+                assistant,
+            ).posts.single()
         assertEquals(input.toPost("fixture", assistant), scannedAt("old/location"))
         val post = input.toPost("fixture", assistant)
         val letter = MailboxLetterEntity("letter-1", "未拆信", null, null, "合成信件正文", null,
@@ -83,7 +97,7 @@ class DynamicPostDAOTest {
             service.undoLetterEdit(actor, corrected)
             service.undoLetterEdit(actor, corrected)
             assertEquals(13000L, database.mailboxLetterDao().historicalMetadata(letter.id, letter.source)?.unlockAt)
-            val moved = scannedAt("moved/location")
+            val moved = scannedAt("moved/location", hash = "blob-new", sourceType = "workspace")
             val renamed = letter.copy(id = "renamed", sourceRef = """{"contentHash":"fixture","path":"new/mail.md"}""")
             val replay = service.apply(actor, listOf(moved), listOf(renamed))
             assertEquals(2, batch.inserted)
@@ -91,10 +105,13 @@ class DynamicPostDAOTest {
             assertEquals(1, replay.sourceRelocated)
             val relocatedRef = Json.parseToJsonElement(requireNotNull(dao.getPost(post.id)?.sourceRef)).jsonObject
             assertEquals("moved/location", relocatedRef["location"]?.jsonPrimitive?.content)
+            assertEquals("workspace", relocatedRef["sourceType"]?.jsonPrimitive?.content)
+            assertEquals("blob-new", relocatedRef["contentHash"]?.jsonPrimitive?.content)
             assertEquals(
                 listOf("old/location", "moved/location"),
                 relocatedRef["locationHistory"]?.jsonArray?.map { it.jsonPrimitive.content },
             )
+            assertEquals(2, relocatedRef["sourceHistory"]?.jsonArray?.size)
             assertEquals(0, service.rollback(actor, replay.operationId))
             assertEquals(post, dao.getPost(post.id))
             assertNull(database.mailboxLetterDao().open(letter.id, 12999))
