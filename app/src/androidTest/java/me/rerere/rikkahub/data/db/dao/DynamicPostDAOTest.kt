@@ -262,6 +262,23 @@ class DynamicPostDAOTest {
     }
 
     @Test
+    fun ownedSearchAndBatchLifecycleStayActorScoped() = runBlocking {
+        repository.publishNow("a", "Aire", "alpha note", id = "a1", now = 100)
+        repository.publishNow("a", "Aire", "beta note", id = "a2", now = 101)
+        repository.publishNow("b", "Other", "alpha other", id = "b1", now = 102)
+        assertEquals(listOf("a1"), repository.listOwned("a", status = DynamicPostStatuses.PUBLISHED, query = "alpha").map { it.id })
+        assertTrue(runCatching { repository.archiveBatch(listOf("a1", "b1"), "a", now = 110) }.isFailure)
+        assertEquals(DynamicPostStatuses.PUBLISHED, repository.getPost("a1")?.status)
+        repository.archiveBatch(listOf("a1", "a2"), "a", now = 120)
+        assertEquals(2, repository.listOwned("a", DynamicPostStatuses.ARCHIVED).size)
+        repository.restoreArchiveBatch(listOf("a1", "a2"), "a", now = 130)
+        assertEquals(2, repository.listOwned("a", DynamicPostStatuses.PUBLISHED).size)
+        repository.deletePostBatch(listOf("a1", "a2"), "a", now = 140)
+        assertTrue(repository.listOwned("a").isEmpty())
+        assertEquals(2, repository.listOwned("a", DynamicPostStatuses.DELETED, includeDeleted = true).size)
+    }
+
+    @Test
     fun oneReactionFavoriteAndImmutableThreadUseStableIds() = runBlocking {
         val post = repository.publishNow(
             id = "thread",

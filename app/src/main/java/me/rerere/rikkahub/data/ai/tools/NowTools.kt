@@ -1,10 +1,13 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -246,8 +249,102 @@ fun buildNowTools(
             )
             output
         },
-    ),
+    ),,
+    Tool(
+        name = "infoset_now_manage",
+        description = "Read, search and batch-maintain your own InfoSET Now posts. read returns one owned post; list filters by status/query; bulk_archive, bulk_restore and bulk_delete apply atomically to 1..100 stable post ids. bulk_delete is destructive and requires approval.",
+        needsApproval = {
+            (it.jsonObject["action"] as? JsonPrimitive)?.contentOrNull == "bulk_delete"
+        },
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("action", enumSchema("read", "list", "bulk_archive", "bulk_restore", "bulk_delete"))
+                    put("post_id", stringSchema("One owned post id."))
+                    put("post_ids", buildJsonObject {
+                        put("type", "array")
+                        put("items", buildJsonObject { put("type", "string") })
+                    })
+                    put("status", stringSchema("Optional post status: DRAFT, SCHEDULED, PUBLISHED, ARCHIVED or DELETED."))
+                    put("query", stringSchema("Optional case-insensitive body substring."))
+                    put("include_deleted", booleanSchema("Include tombstoned posts in list."))
+                    put("limit", integerSchema("Maximum rows, 1..100."))
+                },
+                required = listOf("action"),
+            )
+        },
+        execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            val obj = args.jsonObject
+            val action = obj.string("action")
+            val actorId = assistant.id.toString()
+            val result = when (action) {
+                "read" -> {
+                    val post = requireNotNull(repository.getPost(obj.string("post_id"))) { "post not found" }
+                    require(post.authorId == actorId) { "post belongs to another actor" }
+                    postDetails(post)
+                }
+                "list" -> {
+                    val limit = (obj["limit"] as? JsonPrimitive)?.intOrNull ?: 50
+                    val rows = repository.listOwned(
+                        authorId = actorId,
+                        status = obj.optionalString("status")?.uppercase(),
+                        query = obj.optionalString("query"),
+                        includeDeleted = obj.boolean("include_deleted") ?: false,
+                        limit = limit,
+                    )
+                    buildJsonObject {
+                        put("count", rows.size)
+                        put("posts", JsonArray(rows.map(::postDetails)))
+                    }
+                }
+                "bulk_archive", "bulk_restore", "bulk_delete" -> {
+                    val ids = obj["post_ids"]?.jsonArray?.map { it.jsonPrimitive.content }?.distinct().orEmpty()
+                    require(ids.isNotEmpty() && ids.size <= 100) { "post_ids must contain 1..100 unique ids" }
+                    val changed = when (action) {
+                        "bulk_archive" -> repository.archiveBatch(ids, actorId)
+                        "bulk_restore" -> repository.restoreArchiveBatch(ids, actorId)
+                        else -> repository.deletePostBatch(ids, actorId)
+                    }
+                    home?.recordAudit(
+                        action = "NOW_" + action.uppercase(),
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        targetRef = ids.joinToString(","),
+                        result = "SUCCEEDED",
+                        detail = "changed=" + changed,
+                        executionSource = "CHAT_TOOL",
+                    )
+                    buildJsonObject {
+                        put("status", action.removePrefix("bulk_"))
+                        put("changed", changed)
+                        put("post_ids", JsonArray(ids.map(::JsonPrimitive)))
+                    }
+                }
+                else -> error("Unsupported now manage action")
+            }
+            listOf(UIMessagePart.Text(result.toString()))
+        },
+    )
+
 )
+
+private fun postDetails(post: me.rerere.rikkahub.data.db.entity.DynamicPostEntity) = buildJsonObject {
+    put("post_id", post.id)
+    put("author_id", post.authorId)
+    put("author", post.authorLabel)
+    put("status", post.status)
+    post.body?.let { put("body", it) }
+    post.scheduledAt?.let { put("scheduled_at", it) }
+    post.publishedAt?.let { put("published_at", it) }
+    post.archivedAt?.let { put("archived_at", it) }
+    post.deletedAt?.let { put("deleted_at", it) }
+    put("source_kind", post.sourceKind)
+    post.sourceRef?.let { put("source_ref", it) }
+    post.originalCreatedAt?.let { put("original_created_at", it) }
+    put("created_at", post.createdAt)
+    put("updated_at", post.updatedAt)
+}
 
 private fun simpleResult(status: String, postId: String): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject {

@@ -103,6 +103,20 @@ interface DynamicPostDAO {
     @Query("SELECT * FROM dynamic_post WHERE id = :id LIMIT 1")
     suspend fun getPost(id: String): DynamicPostEntity?
 
+    @Query("""SELECT * FROM dynamic_post
+        WHERE author_id = :authorId
+          AND (:status IS NULL OR status = :status)
+          AND (:query IS NULL OR LOWER(COALESCE(body, '')) LIKE '%' || LOWER(:query) || '%')
+          AND (:includeDeleted = 1 OR deleted_at IS NULL)
+        ORDER BY updated_at DESC, id DESC LIMIT :limit""")
+    suspend fun listOwned(
+        authorId: String,
+        status: String?,
+        query: String?,
+        includeDeleted: Boolean,
+        limit: Int,
+    ): List<DynamicPostEntity>
+
     @Query(
         "SELECT * FROM dynamic_post WHERE status = 'SCHEDULED' AND scheduled_at IS NOT NULL " +
             "AND deleted_at IS NULL ORDER BY scheduled_at, id"
@@ -387,6 +401,27 @@ interface DynamicPostDAO {
         }
         deleteActorInteraction(postId, actorId, type)
         if (!remove && interaction != null) insertInteraction(interaction)
+    }
+
+    @Transaction
+    suspend fun archiveBatch(postIds: List<String>, authorId: String, now: Long): Int {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        for (id in postIds) check(archive(id, authorId, now, now) == 1) { "Post cannot be archived: " + id }
+        return postIds.size
+    }
+
+    @Transaction
+    suspend fun restoreArchiveBatch(postIds: List<String>, authorId: String, now: Long): Int {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        for (id in postIds) check(restoreArchive(id, authorId, now) == 1) { "Post cannot be restored: " + id }
+        return postIds.size
+    }
+
+    @Transaction
+    suspend fun deletePostBatch(postIds: List<String>, authorId: String, now: Long): Int {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        for (id in postIds) check(deletePostContent(id, authorId, now)) { "Post cannot be deleted: " + id }
+        return postIds.size
     }
 
     @Transaction

@@ -81,6 +81,30 @@ class DynamicPostRepository(
 
     suspend fun getPost(postId: String): DynamicPostEntity? = dao.getPost(postId)
 
+    suspend fun listOwned(
+        authorId: String,
+        status: String? = null,
+        query: String? = null,
+        includeDeleted: Boolean = false,
+        limit: Int = 50,
+    ): List<DynamicPostEntity> {
+        require(limit in 1..100)
+        status?.let { require(it in DynamicPostStatuses.ALL) { "Unknown post status: " + it } }
+        return dao.listOwned(authorId, status, query?.trim()?.takeIf(String::isNotEmpty), includeDeleted, limit)
+    }
+
+    suspend fun archiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
+        dao.archiveBatch(postIds, actorId, now)
+
+    suspend fun restoreArchiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
+        dao.restoreArchiveBatch(postIds, actorId, now)
+
+    suspend fun deletePostBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int {
+        val changed = dao.deletePostBatch(postIds, actorId, now)
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
+        return changed
+    }
+
     suspend fun createDraft(
         authorId: String,
         authorLabel: String,
