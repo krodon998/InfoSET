@@ -10,6 +10,9 @@ abstract class TaskDAO {
     @Query("SELECT * FROM todo_task WHERE ownerId = :actor AND archivedAt IS NULL AND deletedAt IS NULL ORDER BY createdAt DESC, id")
     abstract fun observeOwned(actor: String): Flow<List<TaskEntity>>
 
+    @Query("SELECT * FROM todo_task WHERE ownerId = :actor AND deletedAt IS NULL ORDER BY createdAt DESC, id")
+    abstract fun observeManaged(actor: String): Flow<List<TaskEntity>>
+
     @Query("""UPDATE todo_task SET title = :title, scheduledFor = :scheduled, dueAt = :due,
         creationZone = COALESCE(creationZone, :zone) WHERE ownerId = :actor AND id = :id
         AND archivedAt IS NULL AND deletedAt IS NULL AND (creationZone IS NULL OR creationZone = :zone)""")
@@ -84,6 +87,52 @@ abstract class TaskDAO {
             if (done) pending.addAll(children(actor, task.id))
         }
         ancestors(root.parentTaskId, done, actor, now)
+    }
+
+    @Transaction
+    open suspend fun setCompletedBatch(actor: String, ids: List<String>, done: Boolean, now: Long) {
+        require(ids.isNotEmpty() && ids.size <= 100 && ids.distinct().size == ids.size)
+        for (id in ids) setCompleted(actor, id, done, now)
+    }
+
+    @Transaction
+    open suspend fun restoreArchived(actor: String, id: String, now: Long) {
+        val task = requireNotNull(owned(actor, id))
+        require(task.deletedAt == null && task.archivedAt != null)
+        task.parentTaskId?.let { active(actor, it) }
+        update(task.copy(archivedAt = null))
+        append(TaskTransition(taskId = id, actor = actor, timestamp = now, action = "restore", source = "manual"))
+    }
+
+    @Transaction
+    open suspend fun restoreArchivedBatch(actor: String, ids: List<String>, now: Long) {
+        require(ids.isNotEmpty() && ids.size <= 100 && ids.distinct().size == ids.size)
+        val remaining = ids.toMutableSet()
+        while (remaining.isNotEmpty()) {
+            var next: String? = null
+            for (id in remaining) {
+                val parent = requireNotNull(owned(actor, id)).parentTaskId
+                if (parent !in remaining) { next = id; break }
+            }
+            val id = requireNotNull(next) { "Task hierarchy contains a cycle" }
+            restoreArchived(actor, id, now)
+            remaining.remove(id)
+        }
+    }
+
+    @Transaction
+    open suspend fun retireBatch(actor: String, ids: List<String>, delete: Boolean, now: Long) {
+        require(ids.isNotEmpty() && ids.size <= 100 && ids.distinct().size == ids.size)
+        val remaining = ids.toMutableSet()
+        while (remaining.isNotEmpty()) {
+            var leaf: String? = null
+            for (id in remaining) {
+                if (children(actor, id).none { it.id in remaining }) { leaf = id; break }
+            }
+            val id = requireNotNull(leaf) { "Task hierarchy contains a cycle" }
+            retire(actor, id, delete, now)
+            remaining.remove(id)
+        }
     }
 
     @Transaction

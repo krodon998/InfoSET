@@ -41,6 +41,12 @@ class LocalTools(
 
     val calendarCreateTool by lazy { buildCalendarCreateTool(context) }
 
+    val calendarReadTool by lazy { buildCalendarReadTool(context) }
+
+    val calendarUpdateTool by lazy { buildCalendarUpdateTool(context) }
+
+    val calendarDeleteTool by lazy { buildCalendarDeleteTool(context) }
+
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
     private fun mailboxWriteTool(sender: String?) =
@@ -89,7 +95,10 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.Calendar)) {
             tools.add(calendarQueryTool)
+            tools.add(calendarReadTool)
             tools.add(calendarCreateTool)
+            tools.add(calendarUpdateTool)
+            tools.add(calendarDeleteTool)
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)

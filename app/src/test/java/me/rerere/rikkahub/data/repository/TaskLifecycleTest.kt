@@ -13,7 +13,8 @@ class TaskLifecycleTest {
         val tasks = linkedMapOf<String, TaskEntity>()
         val history = mutableListOf<TaskTransition>()
         override fun referenceChoices(actor: String) = error("unused")
-        override fun observeOwned(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor })
+        override fun observeOwned(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor && it.archivedAt == null && it.deletedAt == null })
+        override fun observeManaged(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor && it.deletedAt == null })
         override suspend fun edit(actor: String, id: String, title: String, scheduled: String?, due: Long?, zone: String) = error("unused")
         override suspend fun owned(actor: String, id: String) = tasks[id]?.takeIf { it.ownerId == actor }
         override suspend fun insert(task: TaskEntity): Long {
@@ -52,6 +53,25 @@ class TaskLifecycleTest {
         assertEquals(count, db.history.size)
         assertEquals(42L, db.tasks.getValue("left").dueAt)
         assertEquals("2026-12-01", db.tasks.getValue("left").scheduledFor)
+    }
+
+    @Test fun batchLifecycleAndArchiveRestoreAreTransactionalSemantics() = runBlocking {
+        val db = Rows()
+        db.createTask(TaskEntity("root", "a", "Root", 1))
+        db.createTask(TaskEntity("child", "a", "Child", 2, parentTaskId = "root"))
+        db.setCompletedBatch("a", listOf("root"), true, 3)
+        assertNotNull(db.tasks.getValue("root").completedAt)
+        assertNotNull(db.tasks.getValue("child").completedAt)
+        db.setCompletedBatch("a", listOf("root"), false, 4)
+        assertNull(db.tasks.getValue("root").completedAt)
+        assertNull(db.tasks.getValue("child").completedAt)
+        db.retireBatch("a", listOf("root", "child"), false, 5)
+        assertNotNull(db.tasks.getValue("root").archivedAt)
+        assertNotNull(db.tasks.getValue("child").archivedAt)
+        db.restoreArchivedBatch("a", listOf("child", "root"), 6)
+        assertNull(db.tasks.getValue("root").archivedAt)
+        assertNull(db.tasks.getValue("child").archivedAt)
+        assertEquals(listOf("archive", "archive", "restore", "restore"), db.history.takeLast(4).map { it.action })
     }
 
     @Test fun retiredAndForeignReferencesHaveNoTaskContent() = runBlocking {
