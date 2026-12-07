@@ -63,8 +63,11 @@ class TaskLifecycleTest {
         db.setCompletedBatch("a", listOf("root"), true, 3)
         assertNotNull(db.tasks.getValue("root").completedAt)
         assertNotNull(db.tasks.getValue("child").completedAt)
+        // Existing Task semantics only reopen the requested task; completed descendants stay completed.
         db.setCompletedBatch("a", listOf("root"), false, 4)
         assertNull(db.tasks.getValue("root").completedAt)
+        assertNotNull(db.tasks.getValue("child").completedAt)
+        db.setCompletedBatch("a", listOf("child"), false, 4)
         assertNull(db.tasks.getValue("child").completedAt)
         db.retireBatch("a", listOf("root", "child"), false, 5)
         assertNotNull(db.tasks.getValue("root").archivedAt)
