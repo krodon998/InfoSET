@@ -1761,21 +1761,38 @@ internal const val VISIBLE_WINDOW_SQL = """
 
 private const val IMPORTED_HISTORY_BASE_SQL = """
     WITH selected AS (
-        SELECT n.id, json_extract(n.messages,
+        SELECT n.id, n.conversation_id, json_extract(n.messages,
             CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
         FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
         WHERE c.assistant_id = ? AND c.id <> ? AND c.id NOT IN (SELECT value FROM json_each(?))
-          AND instr(n.messages, '"archive_origin"') > 0
-    ), ranked AS (
-        SELECT s.id, a.value AS origin,
-            ROW_NUMBER() OVER (PARTITION BY json_extract(a.value,'$.source'),
-                json_extract(a.value,'$.sourceConversationId'), json_extract(a.value,'$.sourceMessageId')
-                ORDER BY s.id) AS copyNumber
-        FROM selected s JOIN json_each(s.msg, '$.annotations') a
-        WHERE json_extract(a.value,'$.type') = 'archive_origin'
-          AND json_extract(s.msg,'$.role') IN ('user','assistant')
+          AND n.select_index >= 0
+    ), visible AS (
+        SELECT s.*,
+            (SELECT a.value FROM json_each(s.msg, '$.annotations') a
+             WHERE json_extract(a.value,'$.type') = 'archive_origin'
+             ORDER BY CAST(a.key AS INTEGER) DESC LIMIT 1) AS origin
+        FROM selected s
+        WHERE json_extract(s.msg,'$.role') IN ('user','assistant')
           AND NOT EXISTS (SELECT 1 FROM json_each(s.msg, '$.annotations') life
-                             WHERE json_extract(life.value,'$.type') = 'message_lifecycle')
+                             WHERE json_extract(life.value,'$.type') = 'message_lifecycle'
+                               AND json_extract(life.value,'$.state') IN ('hidden','deleted'))
+    ), ranked AS (
+        SELECT v.id, v.conversation_id, v.msg, v.origin,
+            ROW_NUMBER() OVER (
+                PARTITION BY CASE
+                    WHEN v.origin IS NULL THEN 'local:' || v.conversation_id || ':' || COALESCE(json_extract(v.msg,'$.id'), v.id)
+                    ELSE 'archive:' || COALESCE(json_extract(v.origin,'$.source'),'') || ':' ||
+                         COALESCE(json_extract(v.origin,'$.sourceConversationId'),'') || ':' ||
+                         COALESCE(json_extract(v.origin,'$.sourceMessageId'), v.id)
+                END
+                ORDER BY v.id
+            ) AS copyNumber,
+            COALESCE(
+                json_extract(v.origin,'$.sourceTimeEpochMillis'),
+                CAST((julianday(json_extract(v.msg,'$.createdAt')) - 2440587.5) * 86400000 AS INTEGER),
+                0
+            ) AS timeKey
+        FROM visible v
     )
 """
 
@@ -1784,8 +1801,7 @@ internal const val IMPORTED_HISTORY_COUNT_SQL =
 
 internal const val IMPORTED_HISTORY_SQL = IMPORTED_HISTORY_BASE_SQL + """
     SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
-    ORDER BY (json_extract(origin,'$.sourceTimeEpochMillis') IS NOT NULL) ASC,
-             json_extract(origin,'$.sourceTimeEpochMillis') ASC,
-             json_extract(origin,'$.source') ASC, json_extract(origin,'$.sourceConversationId') ASC,
-             json_extract(origin,'$.sourceOrder') ASC, r.id ASC
+    ORDER BY r.timeKey ASC,
+             COALESCE(json_extract(r.origin,'$.sourceOrder'), 0) ASC,
+             r.conversation_id ASC, r.id ASC
 """
