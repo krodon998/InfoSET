@@ -465,25 +465,28 @@ private fun ChatPageContent(
         listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
     }?.takeIf { it.isNotBlank() }
     val aireMoment = aireMomentEvent?.value?.takeIf { it.isNotBlank() }
-    var editTarget by remember(conversation.id) { mutableStateOf<UIMessage?>(null) }
-    editTarget?.let { target ->
+    var editTarget by remember(conversation.id) { mutableStateOf<Pair<Uuid, UIMessage>?>(null) }
+    editTarget?.let { (sourceWindow, target) ->
         val editor = remember(target) { ChatInputState().apply { editingMessage = target.id; setContents(target.parts) } }
         me.rerere.rikkahub.ui.components.message.MessageEditorPage(
             value = editor.textContent.text.toString(), onChange = editor::setMessageText, onClose = { editTarget = null },
             canSave = !editor.isEmpty(),
-            onSave = { vm.handleMessageEdit(editor.getContents(), target.id); editTarget = null },
+            onSave = {
+                vm.handleMessageEdit(editor.getContents(), target.id, conversationId = sourceWindow)
+                editTarget = null
+            },
             onFork = {
                 val parts = editor.getContents()
                 scope.launch {
-                    val fork = vm.forkEditedMessage(target.id, parts)
+                    val fork = vm.forkEditedMessage(target.id, parts, conversationId = sourceWindow)
                     editTarget = null
                     navigateToChatPage(navController, chatId = fork.id)
                 }
             },
         )
     }
-    var lifecycleTarget by remember { mutableStateOf<UIMessage?>(null) }
-    var permanentDeleteTarget by remember { mutableStateOf<UIMessage?>(null) }
+    var lifecycleTarget by remember { mutableStateOf<Pair<Uuid, UIMessage>?>(null) }
+    var permanentDeleteTarget by remember { mutableStateOf<Pair<Uuid, UIMessage>?>(null) }
 
     val selectionState = rememberChatSelectionState()
     val hazeState = rememberHazeState()
@@ -543,17 +546,26 @@ private fun ChatPageContent(
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
-    lifecycleTarget?.let { target ->
+    lifecycleTarget?.let { (sourceWindow, target) ->
         MessageRemovalDialog(
             onDismiss = { lifecycleTarget = null },
-            onHide = { lifecycleTarget = null; vm.hideMessage(target) },
-            onDelete = { lifecycleTarget = null; permanentDeleteTarget = target },
+            onHide = {
+                lifecycleTarget = null
+                vm.hideMessage(target, conversationId = sourceWindow)
+            },
+            onDelete = {
+                lifecycleTarget = null
+                permanentDeleteTarget = sourceWindow to target
+            },
         )
     }
-    permanentDeleteTarget?.let { target ->
+    permanentDeleteTarget?.let { (sourceWindow, target) ->
         MessageRemovalDialog(
             onDismiss = { permanentDeleteTarget = null },
-            onDelete = { permanentDeleteTarget = null; vm.permanentlyDeleteMessage(target) },
+            onDelete = {
+                permanentDeleteTarget = null
+                vm.permanentlyDeleteMessage(target, conversationId = sourceWindow)
+            },
         )
     }
 
@@ -699,7 +711,7 @@ private fun ChatPageContent(
                         vm.regenerateAtMessage(it)
                     },
                     onCorrectText = vm::correctTextPart,
-                    onEdit = { editTarget = it },
+                    onEdit = { editTarget = conversation.id to it },
                 onForkMessage = { message, throughPartId ->
                     scope.launch {
                         val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
@@ -710,7 +722,7 @@ private fun ChatPageContent(
                     if (loadingJob != null) {
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
-                        lifecycleTarget = it
+                        lifecycleTarget = conversation.id to it
                     }
                 },
                 onHideSelected = { messages ->
@@ -789,6 +801,40 @@ private fun ChatPageContent(
                 },
                 onToggleFavorite = { node ->
                     vm.toggleMessageFavorite(node)
+                },
+                onTimelineRegenerate = { sourceWindow, message ->
+                    vm.regenerateAtMessage(message, conversationId = sourceWindow)
+                },
+                onTimelineEdit = { sourceWindow, message ->
+                    editTarget = sourceWindow to message
+                },
+                onTimelineFork = { sourceWindow, message, throughPartId ->
+                    scope.launch {
+                        val fork = vm.forkMessage(
+                            message = message,
+                            throughPartId = throughPartId,
+                            conversationId = sourceWindow,
+                        )
+                        navigateToChatPage(navController, chatId = fork.id)
+                    }
+                },
+                onTimelineDelete = { sourceWindow, message ->
+                    lifecycleTarget = sourceWindow to message
+                },
+                onTimelineToggleFavorite = { sourceWindow, node ->
+                    vm.toggleMessageFavorite(node, conversationId = sourceWindow)
+                },
+                onTimelineToggleReaction = { sourceWindow, node, targetPartId, segmentIndex, emoji ->
+                    vm.toggleMessageReaction(
+                        nodeId = node.id,
+                        messageId = node.currentMessage.id,
+                        partId = targetPartId,
+                        segmentIndex = segmentIndex,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                        emoji = emoji,
+                        conversationId = sourceWindow,
+                    )
                 },
                 onConversationSystemPromptChange = { newPrompt ->
                     vm.updateConversationSystemPrompt(newPrompt)
