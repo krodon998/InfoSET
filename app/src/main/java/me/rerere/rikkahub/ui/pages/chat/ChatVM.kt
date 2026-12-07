@@ -457,9 +457,9 @@ class ChatVM(
         }
     }
 
-    fun hideMessages(messages: List<UIMessage>) {
+    fun hideMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.setMessagesHidden(_conversationId, messages.map { it.id }, hidden = true)
+            chatService.setMessagesHidden(conversationId, messages.map { it.id }, hidden = true)
         }
     }
 
@@ -469,9 +469,9 @@ class ChatVM(
         }
     }
 
-    fun permanentlyDeleteMessages(messages: List<UIMessage>) {
+    fun permanentlyDeleteMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.deleteMessages(_conversationId, messages.map { it.id })
+            chatService.deleteMessages(conversationId, messages.map { it.id })
         }
     }
 
