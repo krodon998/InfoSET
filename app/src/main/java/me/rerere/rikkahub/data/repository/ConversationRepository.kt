@@ -462,7 +462,12 @@ class ConversationRepository(
     }
 
     fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()) = flow {
-        val args = arrayOf<Any>(assistantId.toString(), current.toString(), JsonInstant.encodeToString(hidden))
+        val args = arrayOf<Any>(
+            current.toString(),
+            assistantId.toString(),
+            current.toString(),
+            JsonInstant.encodeToString(hidden),
+        )
         val count = messageNodeDAO.importedReaderCount(
             androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
         )
@@ -1773,11 +1778,23 @@ internal const val VISIBLE_WINDOW_SQL = """
 """
 
 private const val IMPORTED_HISTORY_BASE_SQL = """
-    WITH selected AS (
+    WITH RECURSIVE branch_edges(child, parent) AS (
+        SELECT id, json_extract(config, '$.forkOrigin.parentId')
+        FROM conversationentity
+        WHERE json_valid(config) AND json_extract(config, '$.forkOrigin.parentId') IS NOT NULL
+    ), branch_family(id) AS (
+        SELECT ?
+        UNION
+        SELECT edge.child FROM branch_edges edge JOIN branch_family family ON edge.parent = family.id
+        UNION
+        SELECT edge.parent FROM branch_edges edge JOIN branch_family family ON edge.child = family.id
+    ), selected AS (
         SELECT n.id, n.conversation_id, n.node_index, json_extract(n.messages,
             CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
         FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
-        WHERE c.assistant_id = ? AND ? IS NOT NULL AND c.id NOT IN (SELECT value FROM json_each(?))
+        WHERE c.assistant_id = ?
+          AND (c.id = ? OR c.id NOT IN (SELECT id FROM branch_family))
+          AND c.id NOT IN (SELECT value FROM json_each(?))
           AND n.select_index >= 0
     ), visible AS (
         SELECT s.*,
