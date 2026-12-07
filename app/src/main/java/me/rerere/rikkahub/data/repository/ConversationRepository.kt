@@ -1772,7 +1772,7 @@ private const val IMPORTED_HISTORY_BASE_SQL = """
         SELECT n.id, n.conversation_id, json_extract(n.messages,
             CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
         FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
-        WHERE c.assistant_id = ? AND c.id <> ? AND c.id NOT IN (SELECT value FROM json_each(?))
+        WHERE c.assistant_id = ? AND ? IS NOT NULL AND c.id NOT IN (SELECT value FROM json_each(?))
           AND n.select_index >= 0
     ), visible AS (
         SELECT s.*,
