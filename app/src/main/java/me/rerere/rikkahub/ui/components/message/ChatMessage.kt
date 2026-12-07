@@ -143,7 +143,7 @@ fun ChatMessage(
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
     onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)?,
     onDelete: () -> Unit,
     onReply: (partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
@@ -167,7 +167,7 @@ fun ChatMessage(
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,
-            onMultiSelect = onShare,
+            onMultiSelect = onShare ?: {},
             modifier = modifier,
         )
         return
@@ -179,7 +179,7 @@ fun ChatMessage(
             // 回复失败时这是最后一个节点，没有助手消息可以点重新生成
             onRetry = onRegenerate.takeIf { lastMessage && !loading },
             onDelete = onDelete,
-            onMultiSelect = onShare,
+            onMultiSelect = onShare ?: {},
             modifier = modifier,
         )
         return
