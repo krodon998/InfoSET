@@ -381,12 +381,13 @@ class ChatTimelineJourneyTest {
             val omitted = runBlocking { store.awaitLoaded() }.timelineHiddenWindows[assistant.id.toString()].orEmpty()
             val query = androidx.sqlite.db.SimpleSQLiteQuery(
                 "SELECT * FROM (" + me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL +
-                    ") WHERE instr(messages, 'fixtureworklog') > 0",
+                    ") WHERE conversation_id = ? AND instr(messages, 'fixtureworklog') > 0",
                 arrayOf(
                     primary.id.toString(),
                     assistant.id.toString(),
                     primary.id.toString(),
                     me.rerere.rikkahub.utils.JsonInstant.encodeToString(omitted),
+                    extra.id.toString(),
                 ),
             )
             return koin.get<me.rerere.rikkahub.data.db.AppDatabase>().openHelper.readableDatabase.query(query).use { it.count }
