@@ -354,11 +354,20 @@ internal fun MemoryStarMap(
 
         BoxWithConstraints(modifier.background(p.base)) {
         val skyAlpha by animateFloatAsState(
-            targetValue = if (displayMode == MemoryDisplayMode.SKY) 1f else 0f,
+            targetValue = if (displayMode == MemoryDisplayMode.SKY || selected != null) 1f else 0f,
             animationSpec = tween(if (Infoset.env.reducedMotion) 0 else 320),
             label = "memory archive sky transition",
         )
-        Column(Modifier.graphicsLayer { alpha = skyAlpha }) {
+        // 档案模式时把星图层真正收起，不让一层透明的全屏 Canvas 留在 LazyColumn 上面抢手势。
+        // 从档案点进原子后再恢复星图层，因为 AtomDetails 也挂在这一层里。
+        Column(
+            Modifier
+                .graphicsLayer { alpha = skyAlpha }
+                .then(
+                    if (displayMode == MemoryDisplayMode.ARCHIVE && selected == null) Modifier.height(0.dp)
+                    else Modifier
+                )
+        ) {
             Box(
                 Modifier
                     .fillMaxWidth()
