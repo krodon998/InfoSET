@@ -313,6 +313,7 @@ private fun ChatListNormal(
                     (latestLoadedGlobalTime == null || node.currentMessage.createdAt >= latestLoadedGlobalTime)
             }
     }
+    val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
         !settings.init && settings.getChatModelOf(conversation) == null
@@ -370,8 +371,11 @@ private fun ChatListNormal(
                 items(
                     count = count,
                     key = archive.itemKey { node ->
-                        if (node.sourceConversationId == conversation.id) node.id
-                        else "archive-${node.sourceConversationId}-${node.id}"
+                        if (node.sourceConversationId == conversation.id && node.id !in liveUnifiedTailIds) {
+                            node.id
+                        } else {
+                            "archive-${node.sourceConversationId}-${node.id}"
+                        }
                     },
                 ) { index ->
                     archive[index]?.let { node ->
