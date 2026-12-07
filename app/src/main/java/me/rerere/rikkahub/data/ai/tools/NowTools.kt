@@ -249,7 +249,7 @@ fun buildNowTools(
             )
             output
         },
-    ),,
+    ),
     Tool(
         name = "infoset_now_manage",
         description = "Read, search and batch-maintain your own InfoSET Now posts. read returns one owned post; list filters by status/query; bulk_archive, bulk_restore and bulk_delete apply atomically to 1..100 stable post ids. bulk_delete is destructive and requires approval.",
