@@ -9,6 +9,8 @@ import androidx.paging.PagingSource
 import androidx.paging.map
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
@@ -114,7 +116,7 @@ private class ImportedHistoryPagingSource(
                 is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
             }
             attemptedOffset = offset
-            val pageArgs = args + arrayOf<Any>(params.loadSize, offset)
+            val pageArgs = arrayOf<Any>(*args, params.loadSize, offset)
             val rows = dao.importedReaderRows(
                 androidx.sqlite.db.SimpleSQLiteQuery(
                     IMPORTED_HISTORY_SQL + " LIMIT ? OFFSET ?",
