@@ -856,7 +856,10 @@ private fun ChatPageContent(
                         Modifier.fillMaxWidth().padding(top = innerPadding.calculateTopPadding()),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        FilledTonalButton(onClick = { scope.launch { vm.prependHistory(retryAt = anchor) } }) {
+                        FilledTonalButton(onClick = {
+                            archive?.retry()
+                            scope.launch { vm.prependHistory(retryAt = anchor) }
+                        }) {
                             Text("加载旧消息失败，点此重试")
                         }
                     }
