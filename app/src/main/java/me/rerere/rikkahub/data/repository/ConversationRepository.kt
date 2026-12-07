@@ -478,7 +478,7 @@ class ConversationRepository(
                 config = PagingConfig(
                     pageSize = pageSize,
                     initialLoadSize = pageSize,
-                    prefetchDistance = 0,
+                    prefetchDistance = 1,
                     enablePlaceholders = false,
                 ),
                 initialKey = initialKey,
