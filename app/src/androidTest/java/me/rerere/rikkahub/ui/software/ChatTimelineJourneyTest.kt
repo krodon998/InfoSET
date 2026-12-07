@@ -905,11 +905,14 @@ class ChatTimelineJourneyTest {
         val koin = GlobalContext.get()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preference = "infoset.primaryConversationId.${chat.assistantId}"
+        val trustedPreference = "infoset.primaryConversationIdV2.${chat.assistantId}"
         val previous = context.readStringPreference(preference)
+        val previousTrusted = context.readStringPreference(trustedPreference)
         val last = context.readStringPreference("lastConversationId")
         runBlocking { koin.get<ConversationRepository>().insertConversation(chat) }
         try {
             context.writeStringPreference(preference, chat.id.toString())
+            context.writeStringPreference(trustedPreference, chat.id.toString())
             val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (!software) intent.putExtra("conversationId", chat.id.toString())
@@ -924,6 +927,7 @@ class ChatTimelineJourneyTest {
             }
         } finally {
             context.writeStringPreference(preference, previous)
+            context.writeStringPreference(trustedPreference, previousTrusted)
             context.writeStringPreference("lastConversationId", last)
             runBlocking { koin.get<ChatService>().deleteConversation(chat.id) }
         }
