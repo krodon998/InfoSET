@@ -289,15 +289,17 @@ fun ChatPage(
         repository.importedHistory(conversation.assistantId, id, hiddenWindows)
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
-    LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size) {
-        if (pagedTimeline && !reachedStart) androidx.compose.runtime.snapshotFlow {
+    LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
+        if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
             chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
                 conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
         }.collect { nearTop ->
             if (nearTop) {
-                archive?.let { paging ->
-                    if (paging.itemCount > 0) paging[0]
-                } ?: vm.prependHistory()
+                if (archive != null) {
+                    if (archive.itemCount > 0) archive[0]
+                } else if (!reachedStart) {
+                    vm.prependHistory()
+                }
             }
         }
     }
