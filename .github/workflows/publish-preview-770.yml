@@ -1,0 +1,83 @@
+name: Publish InfoSET preview 770
+
+on:
+  push:
+    branches:
+      - release/preview-770-056148c8
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_SHA: 056148c860a74e21b78f26b5c5a66543e5a8f339
+      RELEASE_TAG: v0.1.0-preview.770
+      INFOSET_VERSION_NAME: 0.1.0-preview.770
+      INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+      INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+      INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signed preview metadata
+        run: |
+          echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct "$SOURCE_SHA") / 2 ))" >> "$GITHUB_ENV"
+
+      - name: Restore release keystore
+        env:
+          INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$INFOSET_KEYSTORE_BASE64"
+          printf '%s' "$INFOSET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/infoset-release.p12"
+          echo "INFOSET_KEYSTORE_PATH=$RUNNER_TEMP/infoset-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build and verify signed arm64 preview
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleGithubPreview
+          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          apk="$(find app/build/outputs/apk/github/preview -type f -name '*arm64-v8a*.apk' -print -quit)"
+          test -n "$apk"
+          "$build_tools/apksigner" verify --verbose --print-certs "$apk"
+          "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='com.infoset.app' versionCode='$INFOSET_VERSION_CODE'"
+          bash scripts/verify-preview-arm64.sh "$build_tools"
+          cp "$apk" "InfoSET-0.1.0-preview.770-arm64-v8a.apk"
+
+      - name: Publish prerelease
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "InfoSET-0.1.0-preview.770-arm64-v8a.apk" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "InfoSET 0.1.0-preview.770" --notes "Signed InfoSET preview from fully green Build InfoSET #770. Source: $SOURCE_SHA."
+          else
+            gh release create "$RELEASE_TAG" "InfoSET-0.1.0-preview.770-arm64-v8a.apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "InfoSET 0.1.0-preview.770" --prerelease --notes "Signed InfoSET preview from fully green Build InfoSET #770. Source: $SOURCE_SHA."
+          fi
