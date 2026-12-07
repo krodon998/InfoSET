@@ -838,16 +838,26 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.SetChatStart>(metadata = mapOf(CHAT_SURFACE to true)) {
+                                val conversations = koinInject<ConversationRepository>()
                                 LaunchedEffect(settings.assistantId) {
                                     val owner = settings.assistantId
-                                    // 软件模式的“叙说”是独立可写宿主。历史导入窗、普通工作窗只投影进总时间线，
-                                    // 绝不能因为最近更新就被拿来续写，否则会把新消息写进 DeepSeek / ChatGPT 旧窗口。
-                                    val id = Uuid.parse(
+                                    // V1 曾把“最近窗口”直接写成 primary，历史导入窗因此可能被误当成可写宿主。
+                                    // V2 只信任自己写过的绑定；第一次升级统一切到每个助手的专用稳定宿主。
+                                    val canonical = Uuid.parse(
                                         java.util.UUID.nameUUIDFromBytes(
                                             "infoset:software-primary:$owner".toByteArray(Charsets.UTF_8)
                                         ).toString()
-                                    ).toString()
+                                    )
+                                    val trusted = readStringPreference("infoset.primaryConversationIdV2.$owner")
+                                        ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                                    val primary = when {
+                                        trusted == canonical -> canonical
+                                        trusted != null && conversations.belongsToAssistant(trusted, owner) -> trusted
+                                        else -> canonical
+                                    }
+                                    val id = primary.toString()
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
+                                        writeStringPreference("infoset.primaryConversationIdV2.$owner", id)
                                         writeStringPreference("infoset.primaryConversationId.$owner", id)
                                         backStack[backStack.lastIndex] = Screen.Chat(id)
                                     }
