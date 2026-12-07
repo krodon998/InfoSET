@@ -119,6 +119,12 @@ fun ChatList(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
+    onTimelineRegenerate: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineEdit: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit = { _, _, _ -> },
+    onTimelineDelete: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)? = null,
+    onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
@@ -156,6 +162,12 @@ fun ChatList(
         onToolAnswer = onToolAnswer,
         onToggleFavorite = onToggleFavorite,
         onToggleReaction = onToggleReaction,
+        onTimelineRegenerate = onTimelineRegenerate,
+        onTimelineEdit = onTimelineEdit,
+        onTimelineFork = onTimelineFork,
+        onTimelineDelete = onTimelineDelete,
+        onTimelineToggleFavorite = onTimelineToggleFavorite,
+        onTimelineToggleReaction = onTimelineToggleReaction,
         onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
@@ -217,6 +229,12 @@ private fun ChatListNormal(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
+    onTimelineRegenerate: (Uuid, UIMessage) -> Unit,
+    onTimelineEdit: (Uuid, UIMessage) -> Unit,
+    onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit,
+    onTimelineDelete: (Uuid, UIMessage) -> Unit,
+    onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)?,
+    onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)?,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
@@ -348,23 +366,41 @@ private fun ChatListNormal(
                             settings.displaySetting.bubbleOpacity,
                             showControl = false,
                         ) {
+                            val sourceWindow = node.sourceConversationId
                             ChatMessage(
                                 node = node,
                                 model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                 assistant = assistant,
                                 loading = false,
                                 lastMessage = false,
-                                readOnly = true,
-                                onFork = {},
-                                onRegenerate = {},
-                                onEdit = {},
-                                onShare = {},
-                                onDelete = {},
+                                readOnly = sourceWindow == null,
+                                onFork = { partId ->
+                                    sourceWindow?.let { onTimelineFork(it, current, partId) }
+                                },
+                                onRegenerate = {
+                                    sourceWindow?.let { onTimelineRegenerate(it, current) }
+                                },
+                                onEdit = {
+                                    sourceWindow?.let { onTimelineEdit(it, current.forOrdinaryChat()) }
+                                },
+                                onShare = null,
+                                onDelete = {
+                                    sourceWindow?.let { onTimelineDelete(it, current) }
+                                },
                                 onReply = { partIndex, segmentIndex ->
-                                    onReply(current, partIndex, segmentIndex)
+                                    onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                 },
                                 onOpenReplyReference = {},
                                 onUpdate = {},
+                                isFavorite = node.isFavorite,
+                                onToggleFavorite = sourceWindow?.takeIf { onTimelineToggleFavorite != null }?.let { id ->
+                                    { onTimelineToggleFavorite?.invoke(id, node) }
+                                },
+                                onToggleReaction = sourceWindow?.takeIf { onTimelineToggleReaction != null }?.let { id ->
+                                    { partId, segment, emoji ->
+                                        onTimelineToggleReaction?.invoke(id, node, partId, segment, emoji)
+                                    }
+                                },
                             )
                         }
                         Spacer(Modifier.height(6.dp))
