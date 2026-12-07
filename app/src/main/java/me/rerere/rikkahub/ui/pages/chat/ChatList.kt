@@ -290,6 +290,7 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val archiveNodeIds = archive?.itemSnapshotList?.items?.mapTo(hashSetOf()) { it.id }.orEmpty()
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
         !settings.init && settings.getChatModelOf(conversation) == null
@@ -417,20 +418,23 @@ private fun ChatListNormal(
                 val hidden = current.isHiddenFromTimeline
                 val deleted = current.isPermanentlyDeleted
 
-                // Keep the model index for quoted-message jumps and paged history. An erased node
-                // emits neither a placeable nor spacing; its branch join can still appear here.
-                val showMessage = !deleted && (!hidden || focused)
+                // 主时间线的持久化消息已经由全局 PagingSource 按真实时间统一排序。
+                // 当前会话这里只补数据库尚未投影出来的实时尾消息，避免“其他窗口一段 + 当前窗口一段”。
+                val liveUnifiedTail = archive != null &&
+                    index == lastMessageIndex &&
+                    node.id !in archiveNodeIds
+                val showMessage = !deleted && (!hidden || focused) &&
+                    (archive == null || liveUnifiedTail || focused)
                 if (showMessage) {
-                    val previousTime = conversation.messageNodes
-                        .subList(0, index)
-                        .asReversed()
-                        .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
-                        ?.currentMessage?.createdAt
-                        ?: if (index == 0 && archive != null && archive.itemCount > 0) {
-                            archive.peek(archive.itemCount - 1)?.currentMessage?.createdAt
-                        } else {
-                            null
-                        }
+                    val previousTime = if (archive != null) {
+                        archive.peek(archive.itemCount - 1)?.currentMessage?.createdAt
+                    } else {
+                        conversation.messageNodes
+                            .subList(0, index)
+                            .asReversed()
+                            .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+                            ?.currentMessage?.createdAt
+                    }
                     if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                         Text(
                             text = formatChatTimelineTime(current),
@@ -554,7 +558,11 @@ private fun ChatListNormal(
                         }
                     }
                 }
-                val joins = joinsByNode[node.id].orEmpty()
+                val joins = if (archive == null || liveUnifiedTail || focused) {
+                    joinsByNode[node.id].orEmpty()
+                } else {
+                    emptyList()
+                }
                 joins.forEach { BranchJoinRecord(it) }
                 if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(6.dp))
             }
