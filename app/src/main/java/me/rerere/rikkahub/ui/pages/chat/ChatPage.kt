@@ -895,15 +895,20 @@ private fun ChatPageContent(
                     ) {
                         FilledTonalButton(onClick = {
                             archive?.let { paging ->
+                                val beforeCount = paging.itemCount
                                 paging.retry()
                                 scope.launch {
-                                    while (paging.loadState.refresh is androidx.paging.LoadState.Loading) {
+                                    repeat(750) {
+                                        val refresh = paging.loadState.refresh
+                                        val prepend = paging.loadState.prepend
+                                        if (refresh !is androidx.paging.LoadState.Loading &&
+                                            prepend !is androidx.paging.LoadState.Loading &&
+                                            paging.itemCount > 0
+                                        ) {
+                                            paging[0]
+                                            if (paging.itemCount > beforeCount) return@launch
+                                        }
                                         delay(16)
-                                    }
-                                    if (paging.loadState.refresh is androidx.paging.LoadState.NotLoading &&
-                                        paging.itemCount > 0
-                                    ) {
-                                        paging[0]
                                     }
                                 }
                             }
