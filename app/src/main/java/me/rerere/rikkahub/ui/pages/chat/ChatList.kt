@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -353,13 +352,9 @@ private fun ChatListNormal(
             // A long tool chain grows inside one LazyColumn item. Merely scrolling to the item index
             // reveals its top, not the final assistant text at its bottom.
             if (lastVisible >= (total - 4).coerceAtLeast(0) && total > 0) {
-                state.scrollToItem(total - 1)
-                val settled = state.layoutInfo
-                val last = settled.visibleItemsInfo.lastOrNull { it.index == total - 1 }
-                if (last != null) {
-                    val overflow = last.offset + last.size - settled.viewportEndOffset
-                    if (overflow > 0) state.scrollBy(overflow.toFloat())
-                }
+                // A huge multi-tool reply is one item; a very large offset is clamped to the list
+                // end and reveals the final text without a second layout read/scroll mutation.
+                state.scrollToItem(total - 1, Int.MAX_VALUE)
             }
         }
 
