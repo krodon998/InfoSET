@@ -70,6 +70,9 @@ interface MessageNodeDAO {
     fun importedReaderPages(query: androidx.sqlite.db.SupportSQLiteQuery): androidx.paging.PagingSource<Int, MessageNodeEntity>
 
     @androidx.room.RawQuery
+    suspend fun importedReaderRows(query: androidx.sqlite.db.SupportSQLiteQuery): List<MessageNodeEntity>
+
+    @androidx.room.RawQuery
     suspend fun importedReaderCount(query: androidx.sqlite.db.SupportSQLiteQuery): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
