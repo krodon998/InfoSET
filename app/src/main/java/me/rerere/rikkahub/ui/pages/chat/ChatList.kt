@@ -378,7 +378,13 @@ private fun ChatListNormal(
                         }
                     },
                 ) { index ->
-                    archive[index]?.let { node ->
+                    archive[index]?.let { archivedNode ->
+                        val currentSource = archivedNode.sourceConversationId == conversation.id
+                        val node = if (currentSource) {
+                            conversation.messageNodes.firstOrNull { it.id == archivedNode.id } ?: archivedNode
+                        } else {
+                            archivedNode
+                        }
                         val current = node.currentMessage
                         val previousTime = if (index == 0) null
                             else runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage?.createdAt
@@ -397,10 +403,9 @@ private fun ChatListNormal(
                             node.id,
                             current.role,
                             settings.displaySetting.bubbleOpacity,
-                            showControl = node.sourceConversationId == conversation.id && !selectionState.selecting,
+                            showControl = archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
                         ) {
-                            val sourceWindow = node.sourceConversationId
-                            val currentSource = sourceWindow == conversation.id
+                            val sourceWindow = archivedNode.sourceConversationId
                             ListSelectableItem(
                                 key = node.id,
                                 onSelectChange = {
