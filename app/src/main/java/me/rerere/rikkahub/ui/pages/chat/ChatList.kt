@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -351,16 +352,17 @@ private fun ChatListNormal(
             ) {
             if (archive != null) {
                 val count = archive.itemCount
-                items(count, key = { index ->
-                    archive.peek(index)?.let { node ->
+                items(
+                    count = count,
+                    key = archive.itemKey { node ->
                         if (node.sourceConversationId == conversation.id) node.id
                         else "archive-${node.sourceConversationId}-${node.id}"
-                    } ?: "archive-$index"
-                }) { index ->
+                    },
+                ) { index ->
                     archive[index]?.let { node ->
                         val current = node.currentMessage
                         val previousTime = if (index == 0) null
-                            else archive.peek(index - 1)?.currentMessage?.createdAt
+                            else runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage?.createdAt
                         if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                             Text(
                                 text = formatChatTimelineTime(current),
