@@ -281,6 +281,14 @@ fun ChatPage(
     }
     val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
     val reachedStart by vm.reachedStart.collectAsStateWithLifecycle()
+    val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
+    val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
+    // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
+    // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
+    val archive = if (pagedTimeline) remember(repository, conversation.assistantId, id, hiddenWindows) {
+        repository.importedHistory(conversation.assistantId, id, hiddenWindows)
+    }.collectAsLazyPagingItems() else null
+    val historyCount = archive?.itemCount ?: 0
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size) {
         if (pagedTimeline && !reachedStart) androidx.compose.runtime.snapshotFlow {
             chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
@@ -293,14 +301,6 @@ fun ChatPage(
             }
         }
     }
-    val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
-    val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
-    // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
-    // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
-    val archive = if (pagedTimeline) remember(repository, conversation.assistantId, id, hiddenWindows) {
-        repository.importedHistory(conversation.assistantId, id, hiddenWindows)
-    }.collectAsLazyPagingItems() else null
-    val historyCount = archive?.itemCount ?: 0
     LaunchedEffect(historyCount > 0, vm) {
         if (historyCount > 0 && conversation.messageNodes.isEmpty() && !vm.chatListInitialized) {
             chatListState.requestScrollToItem(historyCount)
