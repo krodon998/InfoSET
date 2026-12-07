@@ -210,6 +210,7 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
+    var retryUnifiedHistory by remember { mutableStateOf(false) }
     val repository: ConversationRepository = koinInject()
     val routes by remember(conversation.assistantId) {
         repository.observeBranchMetadata(conversation.assistantId)
@@ -289,7 +290,6 @@ fun ChatPage(
         repository.importedHistory(conversation.assistantId, id, hiddenWindows)
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
-    var retryUnifiedHistory by remember { mutableStateOf(false) }
     LaunchedEffect(
         retryUnifiedHistory,
         archive?.loadState?.refresh,
