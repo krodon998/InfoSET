@@ -286,7 +286,11 @@ fun ChatPage(
             chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
                 conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
         }.collect { nearTop ->
-            if (nearTop) vm.prependHistory()
+            if (nearTop) {
+                archive?.let { paging ->
+                    if (paging.itemCount > 0) paging[0]
+                } ?: vm.prependHistory()
+            }
         }
     }
     val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
