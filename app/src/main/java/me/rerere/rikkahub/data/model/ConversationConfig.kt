@@ -110,6 +110,7 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 activeSegmentId = config.activeSegmentId,
                 modelContextCursors = config.modelContextCursors,
                 projectContext = config.projectContext,
+                contextMode = config.contextMode,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,
