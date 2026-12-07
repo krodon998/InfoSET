@@ -233,7 +233,7 @@ class ChatToolFactory(
                 add(mailboxDraftTool(
                     assistant,
                     mailboxDraftService,
-                    liveMailboxDraftSourceResolver(assistant, github, workspaceRepository, daddyHome),
+                    liveMailboxDraftSourceResolver(assistant, github, workspaceRepository, daddyHome, mailboxDraftService),
                     daddyHome,
                 ))
             }

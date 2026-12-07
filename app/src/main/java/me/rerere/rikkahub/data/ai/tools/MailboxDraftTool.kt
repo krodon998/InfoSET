@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.repository.resolveGithubDraftExternalId
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -40,12 +42,14 @@ internal fun liveMailboxDraftSourceResolver(
     github: GitHubHomeGateway,
     workspace: WorkspaceRepository,
     home: DaddyHomeRepository,
+    service: MailboxDraftService,
 ) = MailboxDraftSourceResolver { sourceObject ->
     val requested = decodeMailboxSource(sourceObject)
     val rawText: String
     var version = requested.sourceVersion
     var uri = requested.sourceUri
     var metadata = requested.metadata
+    var externalId = requested.externalId
     when (requested.sourceType.lowercase()) {
         "github" -> {
             val bindingId = requireNotNull(requested.sourceRef) { "GitHub sourceRef must be a bindingId" }
@@ -55,16 +59,32 @@ internal fun liveMailboxDraftSourceResolver(
                 DaddyCapability.GITHUB_REPOSITORY_READ,
                 "${binding.owner}/${binding.repository}",
             )
-            val revision = version ?: github.resolveRevision(binding.id, binding.defaultBranch ?: "main")
+            val defaultBranch = binding.defaultBranch ?: "main"
+            val branch = metadata?.get("branch")?.jsonPrimitive?.contentOrNull ?: defaultBranch
+            val revision = github.resolveRevision(binding.id, version ?: branch)
             val file = github.readTextFile(binding.id, path, revision)
+            metadata?.get("blob")?.jsonPrimitive?.contentOrNull?.let {
+                require(it == file.sha) { "GitHub source changed after discovery" }
+            }
+            val repository = "${binding.owner}/${binding.repository}"
+            val stable = resolveGithubDraftExternalId(
+                service.sourceBindings(assistant.id.toString()),
+                repository, binding.id, branch, defaultBranch, path, file.path, file.sha,
+                currentTree = { github.listSyncFiles(binding.id, "", revision) },
+                previousTree = { github.listSyncFiles(binding.id, "", it) },
+            )
+            require(externalId == null || externalId == stable) { "Source identity changed; inspect the source again" }
+            externalId = stable
             rawText = file.text
             version = revision
-            uri = uri ?: "github://${binding.owner}/${binding.repository}/$path@$revision"
+            uri = "github://$repository/${file.path}@$revision"
             metadata = buildJsonObject {
                 metadata?.forEach { (key, value) -> put(key, value) }
                 put("repository", "${binding.owner}/${binding.repository}")
                 put("bindingId", binding.id)
                 put("blob", file.sha)
+                put("branch", branch)
+                put("canonicalPath", file.path)
             }
         }
         "workspace" -> {
@@ -98,11 +118,12 @@ internal fun liveMailboxDraftSourceResolver(
     val mergedMetadata = buildJsonObject {
         metadata?.forEach { (key, value) -> put(key, value) }
         parsed.metadata.forEach { (key, value) -> put(key, value) }
+        put("semanticId", parsed.externalId)
     }
     ResolvedMailboxDraftSource(
         descriptor = requested.copy(
             sourceUri = uri,
-            externalId = requested.externalId ?: parsed.externalId,
+            externalId = externalId ?: parsed.externalId,
             contentHash = actualHash,
             sourceVersion = version,
             metadata = mergedMetadata,
@@ -278,6 +299,8 @@ internal fun mailboxDraftTool(
                             "Inspect every source before bulk import"
                         }
                         documents += document(source)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (_: Exception) {
                         failed++
                     }

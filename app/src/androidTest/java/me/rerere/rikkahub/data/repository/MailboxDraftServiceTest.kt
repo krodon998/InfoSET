@@ -184,6 +184,10 @@ class MailboxDraftServiceTest {
         assertEquals(listOf(stableId), moved.stableIds)
         assertEquals(0, moved.inserted)
         assertEquals(1, moved.skippedDuplicate)
+        val rebound = service.readDraft(actor, stableId).mailboxEnvelope()!!.sourceDescriptor!!
+        assertEquals("new/place/a.md", rebound.sourcePath)
+        assertEquals(importedDraft.mailboxEnvelope()!!.sourceDescriptor!!.importedAt, rebound.importedAt)
+        assertTrue(rebound.metadata.toString().contains("old/folder/a.md"))
 
         val sourceUpdate = service.importDrafts(
             actor,

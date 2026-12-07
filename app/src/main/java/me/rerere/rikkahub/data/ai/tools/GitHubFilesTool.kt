@@ -74,10 +74,7 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
                             if (failure.status !in setOf(404, 422)) throw failure
                             unreadable += path
                             false
-                        } catch (failure: IllegalArgumentException) {
-                            unreadable += path
-                            false
-                        } catch (failure: IllegalStateException) {
+                        } catch (failure: GitHubTextUnavailable) {
                             unreadable += path
                             false
                         }

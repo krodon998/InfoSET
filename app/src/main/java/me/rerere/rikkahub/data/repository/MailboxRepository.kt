@@ -26,6 +26,11 @@ class MailboxRepository(
         return dao.getDraftOwned(id, authorId)
     }
 
+    internal suspend fun listOwnedSourceRefs(actor: String): List<String> {
+        require(actor.isNotBlank())
+        return dao.listOwnedSourceRefs(actor)
+    }
+
     suspend fun getLetter(id: String): MailboxLetterEntity? =
         dao.getLetter(id)
 

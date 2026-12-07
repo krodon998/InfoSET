@@ -44,6 +44,7 @@ private data class GitHubContentResponse(
 )
 
 internal class GitHubHttpFailure(val status: Int) : IllegalStateException("GitHub HTTP $status")
+internal class GitHubTextUnavailable : IllegalStateException("GitHub file is not readable UTF-8 text")
 
 data class GitHubTextFile(
     val path: String,
@@ -200,9 +201,17 @@ class GitHubHomeGateway(
             targetSuffix = controlledPath,
         ) { body ->
             val content = JsonInstant.decodeFromString(GitHubContentResponse.serializer(), body)
-            check(content.type == "file") { "GitHub path is not a file" }
-            check(content.encoding == "base64" && content.content != null) { "GitHub file is not UTF-8 base64 content" }
-            val decoded = Base64.decode(content.content.replace("\n", ""), Base64.DEFAULT).toString(Charsets.UTF_8)
+            if (content.type != "file" || content.encoding != "base64" || content.content == null) {
+                throw GitHubTextUnavailable()
+            }
+            val decoded = try {
+                val bytes = Base64.decode(content.content.replace("\n", ""), Base64.DEFAULT)
+                Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                throw GitHubTextUnavailable()
+            } catch (_: IllegalArgumentException) {
+                throw GitHubTextUnavailable()
+            }
             GitHubTextFile(content.path, content.sha, decoded)
         }
     }

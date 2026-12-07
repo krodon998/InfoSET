@@ -120,6 +120,9 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
     ): MailboxDraftPersistenceResult {
         require(actor.isNotBlank())
         require(discovered >= drafts.size && failed >= 0)
+        require(drafts.groupBy { it.id }.values.all { rows ->
+            rows.map { row -> row.mailboxEnvelope()?.sourceDescriptor?.let { Triple(it.sourcePath, it.contentHash, it.sourceVersion) } }.distinct().size == 1
+        }) { "Batch contains conflicting snapshots for the same source identity" }
         val operation = UUID.randomUUID()
         return db.withTransaction {
             val dao = db.mailboxLetterDao()
@@ -140,19 +143,35 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                     continue
                 }
                 val priorEnvelope = prior.mailboxEnvelope()
-                val sameSnapshot = prior.source == MAILBOX_DRAFT_SOURCE &&
-                    priorEnvelope?.sourceDescriptor?.contentHash != null &&
-                    priorEnvelope.sourceDescriptor.contentHash == incomingEnvelope.sourceDescriptor?.contentHash
+                val oldSource = priorEnvelope?.sourceDescriptor
+                val newSource = requireNotNull(incomingEnvelope.sourceDescriptor)
+                val sameSnapshot = priorEnvelope?.authorId == actor && oldSource?.contentHash != null &&
+                    oldSource.contentHash == newSource.contentHash
                 when {
-                    sameSnapshot -> duplicates++
+                    sameSnapshot -> {
+                        duplicates++
+                        // A sent letter stays frozen. For drafts, rebind provenance without changing
+                        // the user's local body, archive flag, or edit revision.
+                        if (prior.source == MAILBOX_DRAFT_SOURCE && priorEnvelope != null) {
+                            val merged = mergeMailboxSourceProvenance(oldSource, newSource, incomingEnvelope.updatedAt)
+                            if (merged != oldSource) {
+                                val rebound = prior.withMailboxEnvelope(priorEnvelope.copy(sourceDescriptor = merged))
+                                check(dao.update(rebound) == 1)
+                                before += prior
+                                after += rebound
+                            }
+                        }
+                    }
                     prior.source != MAILBOX_DRAFT_SOURCE ||
                         priorEnvelope?.lifecycle != MailboxLetterLifecycle.DRAFT ||
                         priorEnvelope.authorId != actor ||
                         priorEnvelope.localRevision > 0 -> conflicts++
                     else -> {
-                        check(dao.update(incoming) == 1)
+                        val merged = mergeMailboxSourceProvenance(oldSource, newSource, incomingEnvelope.updatedAt)
+                        val updated = incoming.withMailboxEnvelope(incomingEnvelope.copy(sourceDescriptor = merged))
+                        check(dao.update(updated) == 1)
                         before += prior
-                        after += incoming
+                        after += updated
                     }
                 }
             }
