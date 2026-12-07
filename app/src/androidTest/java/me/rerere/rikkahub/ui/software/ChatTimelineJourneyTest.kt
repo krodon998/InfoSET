@@ -409,6 +409,16 @@ class ChatTimelineJourneyTest {
                 repository.insertConversation(old)
                 repository.insertConversation(extra)
             }
+            // Narration is the union of every visible source window, not only archive_origin imports.
+            val ordinaryWindowProbe = androidx.sqlite.db.SimpleSQLiteQuery(
+                "SELECT * FROM (" + me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL +
+                    ") WHERE instr(messages, '用户第 0 条') > 0",
+                arrayOf(assistant.id.toString(), primary.id.toString(), "[]"),
+            )
+            assertEquals(
+                1,
+                koin.get<AppDatabase>().openHelper.readableDatabase.query(ordinaryWindowProbe).use { it.count },
+            )
             withPrimaryChat(primary) {
                 val input = hasTestTag("chat_input")
                 awaitNode(input)
