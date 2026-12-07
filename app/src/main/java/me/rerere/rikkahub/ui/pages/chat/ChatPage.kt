@@ -210,7 +210,7 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
-    var retryUnifiedHistory by remember { mutableStateOf(false) }
+    val retryUnifiedHistoryState = remember { mutableStateOf(false) }
     val repository: ConversationRepository = koinInject()
     val routes by remember(conversation.assistantId) {
         repository.observeBranchMetadata(conversation.assistantId)
@@ -291,16 +291,16 @@ fun ChatPage(
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
     LaunchedEffect(
-        retryUnifiedHistory,
+        retryUnifiedHistoryState.value,
         archive?.loadState?.refresh,
         archive?.itemCount,
     ) {
-        if (retryUnifiedHistory && archive != null &&
+        if (retryUnifiedHistoryState.value && archive != null &&
             archive.loadState.refresh is androidx.paging.LoadState.NotLoading &&
             archive.itemCount > 0
         ) {
             archive[0]
-            retryUnifiedHistory = false
+            retryUnifiedHistoryState.value = false
         }
     }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
@@ -909,7 +909,7 @@ private fun ChatPageContent(
                     ) {
                         FilledTonalButton(onClick = {
                             archive?.let {
-                                retryUnifiedHistory = true
+                                retryUnifiedHistoryState.value = true
                                 it.retry()
                             }
                             failedHistoryAnchor?.let { anchor ->
