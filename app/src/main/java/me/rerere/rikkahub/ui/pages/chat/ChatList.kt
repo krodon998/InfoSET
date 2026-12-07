@@ -437,6 +437,7 @@ private fun ChatListNormal(
                 // 主时间线的持久化消息已经由全局 PagingSource 按真实时间统一排序。
                 // 当前会话这里只补数据库尚未投影出来的实时尾消息，避免“其他窗口一段 + 当前窗口一段”。
                 val liveUnifiedTail = archive != null &&
+                    loading &&
                     index == lastMessageIndex &&
                     node.id !in archiveNodeIds
                 val showMessage = !deleted && (!hidden || focused) &&
