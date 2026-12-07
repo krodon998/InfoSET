@@ -241,7 +241,12 @@ class ChatToolFactory(
             addAll(questionnaireTools)
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository, home = daddyHome))
-            addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository, home = daddyHome))
+            addAll(buildNowTools(
+                assistant = assistant,
+                repository = dynamicPostRepository,
+                home = daddyHome,
+                revisionDirectory = File(context.noBackupFilesDir, "now-revisions/" + assistant.id),
+            ))
             add(favoriteTool(
                 assistant.id,
                 favoriteRepository,

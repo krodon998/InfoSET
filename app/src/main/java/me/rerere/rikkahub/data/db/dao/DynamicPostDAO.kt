@@ -8,10 +8,12 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
 
 data class PublishedMomentRow(
     @Embedded val post: DynamicPostEntity,
@@ -93,6 +95,9 @@ interface DynamicPostDAO {
 
     @Insert
     suspend fun insertPost(post: DynamicPostEntity)
+
+    @Update
+    suspend fun updatePost(post: DynamicPostEntity): Int
 
     @Insert
     suspend fun insertObjects(objects: List<DynamicPostObjectEntity>)
@@ -224,6 +229,12 @@ interface DynamicPostDAO {
             "ORDER BY created_at, id"
     )
     fun observeInteractions(postId: String): Flow<List<DynamicPostInteractionEntity>>
+
+    @Query(
+        "SELECT * FROM dynamic_post_interaction WHERE post_id = :postId " +
+            "ORDER BY created_at, id"
+    )
+    suspend fun getInteractions(postId: String): List<DynamicPostInteractionEntity>
 
     @Query("SELECT * FROM dynamic_post_interaction WHERE id = :id LIMIT 1")
     suspend fun getInteraction(id: String): DynamicPostInteractionEntity?
@@ -401,6 +412,37 @@ interface DynamicPostDAO {
         }
         deleteActorInteraction(postId, actorId, type)
         if (!remove && interaction != null) insertInteraction(interaction)
+    }
+
+    @Transaction
+    suspend fun snapshotPost(postId: String): DynamicPostSnapshotState? {
+        val post = getPost(postId) ?: return null
+        return DynamicPostSnapshotState(
+            post = post,
+            objects = getObjects(postId),
+            interactions = getInteractions(postId),
+        )
+    }
+
+    @Transaction
+    suspend fun restoreSnapshots(
+        expected: List<DynamicPostSnapshotState>,
+        before: List<DynamicPostSnapshotState>,
+    ) {
+        require(expected.isNotEmpty() && expected.size == before.size)
+        require(expected.map { it.post.id } == before.map { it.post.id })
+        for (state in expected) {
+            check(snapshotPost(state.post.id) == state) {
+                "Now post changed after rollback receipt: " + state.post.id
+            }
+        }
+        for (state in before) {
+            deleteAllInteractions(state.post.id)
+            deleteObjects(state.post.id)
+            check(updatePost(state.post) == 1) { "Now post disappeared: " + state.post.id }
+            if (state.objects.isNotEmpty()) insertObjects(state.objects)
+            for (interaction in state.interactions) insertInteraction(interaction)
+        }
     }
 
     @Transaction

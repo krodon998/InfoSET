@@ -273,9 +273,17 @@ class DynamicPostDAOTest {
         assertEquals(2, repository.listOwned("a", DynamicPostStatuses.ARCHIVED).size)
         repository.restoreArchiveBatch(listOf("a1", "a2"), "a", now = 130)
         assertEquals(2, repository.listOwned("a", DynamicPostStatuses.PUBLISHED).size)
+        val beforeDelete = repository.snapshotOwned(listOf("a1", "a2"), "a")
+        repository.addComment("a1", "viewer", "Viewer", "kept on rollback", now = 135, id = "rollback-comment")
+        val withComment = repository.snapshotOwned(listOf("a1", "a2"), "a")
         repository.deletePostBatch(listOf("a1", "a2"), "a", now = 140)
+        val afterDelete = repository.snapshotOwned(listOf("a1", "a2"), "a")
         assertTrue(repository.listOwned("a").isEmpty())
         assertEquals(2, repository.listOwned("a", DynamicPostStatuses.DELETED, includeDeleted = true).size)
+        assertTrue(runCatching { repository.restoreSnapshots("a", afterDelete, beforeDelete) }.isFailure)
+        repository.restoreSnapshots("a", afterDelete, withComment)
+        assertEquals("kept on rollback", repository.observeInteractions("a1").first().single().value)
+        assertEquals(2, repository.listOwned("a", DynamicPostStatuses.PUBLISHED).size)
     }
 
     @Test

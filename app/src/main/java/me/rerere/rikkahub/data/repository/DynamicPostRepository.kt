@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
 import java.time.ZoneId
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -80,6 +81,25 @@ class DynamicPostRepository(
         dao.observeInteractions(postId)
 
     suspend fun getPost(postId: String): DynamicPostEntity? = dao.getPost(postId)
+
+    suspend fun snapshotOwned(postIds: List<String>, actorId: String): List<DynamicPostSnapshotState> {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        return postIds.map { id ->
+            requireNotNull(dao.snapshotPost(id)) { "post not found: " + id }.also {
+                require(it.post.authorId == actorId) { "post belongs to another actor: " + id }
+            }
+        }
+    }
+
+    suspend fun restoreSnapshots(
+        actorId: String,
+        expected: List<DynamicPostSnapshotState>,
+        before: List<DynamicPostSnapshotState>,
+    ) {
+        require(expected.all { it.post.authorId == actorId } && before.all { it.post.authorId == actorId })
+        dao.restoreSnapshots(expected, before)
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START)
+    }
 
     suspend fun listOwned(
         authorId: String,
