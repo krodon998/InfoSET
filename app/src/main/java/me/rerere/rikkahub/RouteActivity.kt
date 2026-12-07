@@ -856,7 +856,7 @@ class RouteActivity : ComponentActivity() {
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
                                         writeStringPreference("infoset.primaryConversationIdV2.$owner", id)
                                         writeStringPreference("infoset.primaryConversationId.$owner", id)
-                                        backStack[backStack.lastIndex] = Screen.Chat(id)
+                                        backStack[backStack.lastIndex] = Screen.Chat(id, unifiedTimeline = true)
                                     }
                                 }
                             }
@@ -921,7 +921,8 @@ class RouteActivity : ComponentActivity() {
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
                                         pagedTimeline = Screen.SoftwareHome in backStack &&
-                                            Uuid.parse(key.id) == softwarePrimaryConversationId(settings.assistantId),
+                                            (key.unifiedTimeline ||
+                                                Uuid.parse(key.id) == softwarePrimaryConversationId(settings.assistantId)),
                                         nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
@@ -1462,6 +1463,7 @@ sealed interface Screen : NavKey {
         val messageId: String? = null,
         val partId: String? = null,
         val branchOffset: Int? = null,
+        val unifiedTimeline: Boolean = false,
         // Navigation 3 keeps outgoing entries alive during branch animations. A quick A -> B -> A
         // switch must therefore use a fresh key for the returning branch instead of reusing the
         // still-disposing A key. Ordinary chat destinations keep their historical value equality.
