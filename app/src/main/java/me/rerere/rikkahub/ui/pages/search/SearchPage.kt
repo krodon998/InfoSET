@@ -486,10 +486,12 @@ private fun SearchCard(
 ) {
     val software = LocalSoftwareSurface.current
     val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
+    val cardShape = if (software) RoundedCornerShape(14.dp) else MaterialTheme.shapes.large
     Surface(
         onClick = onClick,
+        modifier = Modifier.clip(cardShape),
         color = if (software) palette.paper else CustomColors.listItemColors.containerColor,
-        shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large,
+        shape = cardShape,
         border = if (software) BorderStroke(1.dp, palette.line2) else null,
     ) {
         Column(
