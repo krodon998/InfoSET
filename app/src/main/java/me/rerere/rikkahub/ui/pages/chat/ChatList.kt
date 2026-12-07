@@ -367,7 +367,7 @@ private fun ChatListNormal(
                                 onUpdate = {},
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
             }
@@ -520,7 +520,7 @@ private fun ChatListNormal(
                 }
                 val joins = joinsByNode[node.id].orEmpty()
                 joins.forEach { BranchJoinRecord(it) }
-                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(6.dp))
             }
 
             joinsByNode[null].orEmpty().forEach { archived ->
