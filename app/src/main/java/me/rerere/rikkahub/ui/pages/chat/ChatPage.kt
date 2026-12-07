@@ -884,7 +884,10 @@ private fun ChatPageContent(
                 },
                 )
                 val failedHistoryAnchor = vm.failedHistoryPage
-                val pagingHistoryFailed = archive?.loadState?.prepend is androidx.paging.LoadState.Error
+                val pagingHistoryFailed = archive?.loadState?.let { state ->
+                    state.refresh is androidx.paging.LoadState.Error ||
+                        state.prepend is androidx.paging.LoadState.Error
+                } == true
                 if (failedHistoryAnchor != null || pagingHistoryFailed) {
                     Box(
                         Modifier.fillMaxWidth().padding(top = innerPadding.calculateTopPadding()),
