@@ -17,10 +17,10 @@ internal fun taskProfileTool(
     settingsStore: SettingsStore, home: DaddyHomeRepository,
 ) = Tool(
     name = "task_runtime_profile",
-    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set, export, import or restore this chat task's overrides. costBudgetMicros is a task-wide estimate in millionths of USD using configured model prices. The next provider step is capped or stopped if unaffordable or unpriced. Limits are applied on the next provider step. Read returns the model pool, status and recorded profile changes. For completed tasks in this conversation supply taskId with read. Settings defaults are preserved.",
+    description = "调整本次任务的工作模式、上下文、输出、召回与工具预算、推理程度和候选模型。Read, set, export, import, restore defaults, or rollback the latest receipt for this running chat task. Every effective mutation returns a receipt tied to the exact profile-history tail; rollback refuses if another override happened later, then appends the previous profile so runtime history remains auditable. costBudgetMicros is a task-wide estimate in millionths of USD using configured model prices.",
     parameters = {
         InputSchema.Obj(buildJsonObject {
-            for (key in listOf("action", "taskId", "profile", "reasoning", "model"))
+            for (key in listOf("action", "taskId", "profile", "reasoning", "model", "receipt"))
                 put(key, buildJsonObject { put("type", "string") })
             for (key in listOf("contextTokens", "outputTokens", "recallTokens", "toolTokens", "costBudgetMicros"))
                 put(key, buildJsonObject { put("type", "integer") })
@@ -32,11 +32,20 @@ internal fun taskProfileTool(
         val args = raw.jsonObject
         val action = args.getValue("action").jsonPrimitive.content
         val reading = action in setOf("read", "export")
-        require(reading || action in setOf("set", "restore", "import"))
+        require(reading || action in setOf("set", "restore", "import", "rollback"))
         val id = args["taskId"]?.jsonPrimitive?.content ?: currentId
         require(reading || id == currentId)
         val task = runtime.state.value.tasks.first { it.taskId == id && it.conversationId == conversationId }
-        val updated = if (reading) task else {
+        var mutationReceipt: String? = null
+        val updated = if (reading) task else if (action == "rollback") {
+            val receipt = parseTaskProfileReceipt(args.getValue("receipt").jsonPrimitive.content)
+            val tail = task.profileChanges.lastOrNull()
+            check(task.profileChanges.size == receipt.size && tail?.at == receipt.at) {
+                "Runtime profile changed after this receipt"
+            }
+            val previous = task.profileChanges.dropLast(1).lastOrNull()?.profile
+            runtime.changeRequestProfile(id, conversationId, previous)
+        } else {
             val next = if (action == "restore") null else if (action == "import") {
                 args.getValue("document").takeUnless { it == JsonNull }?.let {
                     Json.decodeFromJsonElement(TaskRequestProfile.serializer(), it).also { profile ->
@@ -58,7 +67,11 @@ internal fun taskProfileTool(
                     } ?: base.model,
                 )
             }
-            runtime.changeRequestProfile(id, conversationId, next)
+            runtime.changeRequestProfile(id, conversationId, next).also { changed ->
+                if (changed.profileChanges.size > task.profileChanges.size) {
+                    changed.profileChanges.lastOrNull()?.let { mutationReceipt = taskProfileReceipt(it.at, changed.profileChanges.size) }
+                }
+            }
         }
         val providers = settingsStore.awaitLoaded().providers.associateBy { it.id }
         val active = runtime.effectiveRequestProfile(updated)
@@ -77,6 +90,8 @@ internal fun taskProfileTool(
                 put("contextTokens", attempt.contextBlocks.sumOf { it.estimatedTokens.toLong() })
             }) } })
             put("taskId", id); put("status", updated.status.name)
+            mutationReceipt?.let { put("receipt", it) }
+            if (action == "rollback") put("rolledBack", true)
             put("activeProfile", active?.let { Json.encodeToJsonElement(TaskRequestProfile.serializer(), it) } ?: JsonNull)
             put("modelPool", buildJsonArray {
                 for (ref in updated.routingSnapshot.candidates) {
@@ -109,3 +124,20 @@ internal fun taskProfileTool(
         }.toString()))
     },
 )
+
+
+internal data class TaskProfileReceipt(val at: Long, val size: Int)
+
+internal fun taskProfileReceipt(at: Long, size: Int): String {
+    require(at >= 0 && size > 0)
+    return "$at:$size"
+}
+
+internal fun parseTaskProfileReceipt(value: String): TaskProfileReceipt {
+    val parts = value.split(':')
+    require(parts.size == 2) { "Invalid runtime profile receipt" }
+    val at = parts[0].toLongOrNull() ?: error("Invalid runtime profile receipt")
+    val size = parts[1].toIntOrNull() ?: error("Invalid runtime profile receipt")
+    require(at >= 0 && size > 0) { "Invalid runtime profile receipt" }
+    return TaskProfileReceipt(at, size)
+}
