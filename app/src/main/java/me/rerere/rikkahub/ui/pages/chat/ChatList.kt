@@ -342,6 +342,7 @@ private fun ChatListNormal(
         LaunchedEffect(
             settings.displaySetting.enableAutoScroll,
             loadingState,
+            state.isScrollInProgress,
             lastLiveMessage?.id,
             lastLiveMessage?.parts,
         ) {
@@ -349,10 +350,16 @@ private fun ChatListNormal(
             val layout = state.layoutInfo
             val total = layout.totalItemsCount
             val lastVisible = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: return@LaunchedEffect
-            // The current assistant turn can grow into one very tall LazyColumn item while tools execute.
-            // Keep following only when the reader was already in the tail neighborhood.
+            // A long tool chain grows inside one LazyColumn item. Merely scrolling to the item index
+            // reveals its top, not the final assistant text at its bottom.
             if (lastVisible >= (total - 4).coerceAtLeast(0) && total > 0) {
-                state.requestScrollToItem(total - 1)
+                state.scrollToItem(total - 1)
+                val settled = state.layoutInfo
+                val last = settled.visibleItemsInfo.lastOrNull { it.index == total - 1 }
+                if (last != null) {
+                    val overflow = last.offset + last.size - settled.viewportEndOffset
+                    if (overflow > 0) state.scrollBy(overflow.toFloat())
+                }
             }
         }
 
