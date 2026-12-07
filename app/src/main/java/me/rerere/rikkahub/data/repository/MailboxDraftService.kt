@@ -4,6 +4,8 @@ import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import me.rerere.rikkahub.data.db.entity.MAILBOX_DRAFT_SOURCE
@@ -63,6 +65,12 @@ class MailboxDraftService internal constructor(
 
     suspend fun listDrafts(actorId: String, includeArchived: Boolean = false): List<MailboxLetterEntity> =
         repository.listDrafts(actorId, includeArchived)
+
+    internal suspend fun sourceBindings(actorId: String): List<MailboxSourceDescriptor> =
+        repository.listOwnedSourceRefs(actorId).mapNotNull { ref ->
+            val envelope = Json.parseToJsonElement(ref).jsonObject["mailboxEnvelope"] ?: return@mapNotNull null
+            Json.decodeFromJsonElement(MailboxEnvelopeMetadata.serializer(), envelope).sourceDescriptor
+        }
 
     suspend fun readDraft(actorId: String, letterId: String): MailboxLetterEntity =
         requireOwnedDraft(actorId, letterId)
@@ -220,7 +228,7 @@ class MailboxDraftService internal constructor(
                 recipientId = document.recipientId,
                 updatedAt = now,
                 localRevision = 0,
-                sourceDescriptor = document.source.copy(importedAt = document.source.importedAt ?: now),
+                sourceDescriptor = mergeMailboxSourceProvenance(null, document.source, now),
             )
             MailboxLetterEntity(
                 id = id,

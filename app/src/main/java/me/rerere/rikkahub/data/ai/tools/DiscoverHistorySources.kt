@@ -12,7 +12,7 @@ import me.rerere.ai.ui.UIMessagePart
  */
 internal fun discoverHistorySources(registered: List<Tool>) = Tool(
     name = "discover_history_sources",
-    description = "找以前的聊天、旧动态、未来信、待寄出草稿或来源文件；不知道路径时从这里开始。Discover bound repositories, current chat attachments, workspace and WebDAV sources. Compare candidates, follow the supplied read call, inspect the original author, window and times, then import that same fingerprint. Paths are provenance, not object identity. For mailbox_draft, inspection returns metadata/fingerprint without exposing the private body.",
+    description = "找以前的聊天、旧动态、未来信、待寄出草稿或来源文件；不知道路径时从这里开始。Discover bound repositories, current chat attachments, workspace and WebDAV sources. Compare candidates, follow the supplied read call, inspect the original author, window and times, then import that same fingerprint. Paths are provenance, not object identity. GitHub contentQuery searches text even when names change. Pass returned revision and next for subsequent pages. domain=files browses arbitrary authorized GitHub documents. For mailbox_draft, inspection returns metadata/fingerprint without exposing the private body.",
     needsApproval = { args ->
         val selected = args.jsonObject["source"]?.jsonPrimitive?.content
         (selected == null || selected == "workspace") && registered.any {
@@ -21,7 +21,7 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
         }
     },
     parameters = { InputSchema.Obj(buildJsonObject {
-        for (key in listOf("source", "path", "query", "bindingId", "after", "domain", "blob")) {
+        for (key in listOf("source", "path", "query", "contentQuery", "bindingId", "after", "domain", "blob", "revision", "branch")) {
             put(key, buildJsonObject { put("type", "string") })
         }
     }) },
@@ -38,18 +38,22 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
         require(requested == null || requested in sources)
         val query = arg("query").orEmpty()
         val domain = arg("domain") ?: "chat"
-        require(domain in setOf("chat", "posts", "mailbox", "mailbox_draft"))
+        require(domain in setOf("chat", "posts", "mailbox", "mailbox_draft", "files"))
+        require(domain != "files" || requested == null || requested == "github")
         if (domain == "mailbox_draft") {
             require(registered.any { it.name == "mailbox_draft" }) { "Mailbox tool is disabled for this assistant" }
         }
         val result = buildJsonArray {
             for ((source, initialTool) in sources) {
                 if (requested != null && requested != source) continue
+                if (domain == "files" && source != "github") continue
                 val binding = arg("bindingId")
                 val githubFiles = source == "github" && binding != null
                 val draftGitHub = githubFiles && domain == "mailbox_draft"
+                val contentSearch = githubFiles && !arg("contentQuery").isNullOrBlank()
+                val genericGitHub = githubFiles && domain == "files"
                 val toolName = when {
-                    draftGitHub -> "github_project_files"
+                    draftGitHub || genericGitHub || contentSearch -> "github_project_files"
                     githubFiles && domain != "chat" -> "historical_import_github"
                     else -> initialTool
                 }
@@ -58,14 +62,20 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                     put("action", when {
                         source != "github" -> "list"
                         binding == null -> "bindings"
-                        draftGitHub -> "list"
+                        contentSearch -> "search"
+                        draftGitHub || genericGitHub -> "list"
                         domain == "chat" -> "files"
                         else -> "discover"
                     })
                     if (githubFiles) {
                         put("bindingId", binding)
-                        put("query", query)
+                        if (contentSearch) {
+                            put("query", requireNotNull(arg("contentQuery")))
+                            put("pathQuery", query)
+                        } else put("query", query)
                         arg("blob")?.let { put("blob", it) }
+                        arg("revision")?.let { put("revision", it) }
+                        arg("branch")?.let { put("branch", it) }
                     }
                     if (source in setOf("workspace", "webdav")) arg("path")?.let { put("path", it) }
                     arg("after")?.let { put("after", it) }
@@ -83,6 +93,10 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                     add(buildJsonObject {
                         put("source", source)
                         folder?.get("next")?.let { put("next", it) }
+                        folder?.get("revision")?.let { put("revision", it) }
+                        folder?.get("branch")?.let { put("branch", it) }
+                        folder?.get("scanned")?.let { put("scanned", it) }
+                        folder?.get("unreadable")?.let { put("unreadable", it) }
                         put("candidates", buildJsonArray {
                             for (item in items) {
                                 val row = item.jsonObject
@@ -99,7 +113,10 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                                         if (source == "github") {
                                             put("sourceRef", requireNotNull(binding))
                                             folder?.get("revision")?.let { put("sourceVersion", it) }
-                                            row["blob"]?.let { put("metadata", buildJsonObject { put("blob", it) }) }
+                                            put("metadata", buildJsonObject {
+                                                row["blob"]?.let { put("blob", it) }
+                                                folder?.get("branch")?.let { put("branch", it) }
+                                            })
                                         }
                                         put("sourcePath", path)
                                     }
@@ -115,6 +132,20 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                                     continue
                                 }
 
+                                if (genericGitHub && !directory) {
+                                    add(buildJsonObject {
+                                        put("name", path)
+                                        put("metadata", row)
+                                        put("readTool", "github_project_files")
+                                        put("readArguments", buildJsonObject {
+                                            put("action", "read"); put("bindingId", requireNotNull(binding)); put("path", path)
+                                            folder?.get("revision")?.let { put("revision", it) }
+                                            folder?.get("branch")?.let { put("branch", it) }
+                                            row["blob"]?.let { put("blob", it) }
+                                        })
+                                    })
+                                    continue
+                                }
                                 val inspect = buildJsonObject {
                                     when {
                                         repository != null -> {
@@ -122,6 +153,8 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                                             put("bindingId", row.getValue("bindingId"))
                                             put("domain", domain)
                                             put("query", query)
+                                            arg("contentQuery")?.let { put("contentQuery", it) }
+                                            arg("branch")?.let { put("branch", it) }
                                         }
                                         directory -> {
                                             put("source", source)
@@ -161,7 +194,10 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                                     put("metadata", row)
                                     put(
                                         "readTool",
-                                        if (directory || repository != null) "discover_history_sources" else toolName,
+                                        if (directory || repository != null) "discover_history_sources"
+                                        else if (contentSearch && domain == "chat") "memory_import_github_archive"
+                                        else if (contentSearch) "historical_import_github"
+                                        else toolName,
                                     )
                                     put("readArguments", inspect)
                                 })

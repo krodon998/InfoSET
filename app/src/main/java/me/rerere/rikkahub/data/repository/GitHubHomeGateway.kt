@@ -44,6 +44,7 @@ private data class GitHubContentResponse(
 )
 
 internal class GitHubHttpFailure(val status: Int) : IllegalStateException("GitHub HTTP $status")
+internal class GitHubTextUnavailable : IllegalStateException("GitHub file is not readable UTF-8 text")
 
 data class GitHubTextFile(
     val path: String,
@@ -99,17 +100,61 @@ class GitHubHomeGateway(
                 "${apiUrl(binding)}/git/$endpoint", targetSuffix = path) { JsonInstant.parseToJsonElement(it).jsonObject }
         }
         var sha = read("commits/${encode(revision)}").getValue("tree").jsonObject.getValue("sha").jsonPrimitive.content
-        suspend fun tree(recursive: Boolean): List<JsonObject> {
-            val result = read("trees/${encode(sha)}" + if (recursive) "?recursive=1" else "")
-            check(result["truncated"]?.jsonPrimitive?.booleanOrNull != true) { "同步目录过大，GitHub 未返回完整文件列表" }
+        suspend fun tree(treeSha: String, recursive: Boolean): JsonObject =
+            read("trees/${encode(treeSha)}" + if (recursive) "?recursive=1" else "")
+        fun completeRows(result: JsonObject): List<JsonObject> {
+            check(result["truncated"]?.jsonPrimitive?.booleanOrNull != true) { "GitHub 未返回完整单层目录，无法安全枚举" }
             return result.getValue("tree").jsonArray.map { it.jsonObject }
         }
         for (segment in path.split('/').filter(String::isNotEmpty)) {
-            val row = tree(false).firstOrNull { it.getValue("path").jsonPrimitive.content == segment } ?: return emptyList()
+            val row = completeRows(tree(sha, false)).firstOrNull { it.getValue("path").jsonPrimitive.content == segment } ?: return emptyList()
             check(row.getValue("type").jsonPrimitive.content == "tree") { "同步目录被文件占用" }
             sha = row.getValue("sha").jsonPrimitive.content
         }
-        return tree(true)
+        val recursive = tree(sha, true)
+        if (recursive["truncated"]?.jsonPrimitive?.booleanOrNull != true) return completeRows(recursive)
+        // The recursive endpoint has size/count caps. Walk complete individual trees instead;
+        // never treat a truncated prefix as a complete snapshot (especially before batch writes).
+        val pending = ArrayDeque<Pair<String, String>>()
+        pending.add("" to sha)
+        val output = mutableListOf<JsonObject>()
+        while (pending.isNotEmpty()) {
+            val (prefix, treeSha) = pending.removeFirst()
+            for (row in completeRows(tree(treeSha, false))) {
+                val relative = prefix + row.getValue("path").jsonPrimitive.content
+                output += JsonObject(row + ("path" to kotlinx.serialization.json.JsonPrimitive(relative)))
+                if (row.getValue("type").jsonPrimitive.content == "tree") {
+                    pending.add("$relative/" to row.getValue("sha").jsonPrimitive.content)
+                }
+            }
+        }
+        return output
+    }
+
+    internal suspend fun listBranches(bindingId: String, page: Int): kotlinx.serialization.json.JsonArray {
+        require(page >= 1)
+        val binding = requireBinding(bindingId)
+        val capability = DaddyCapability.GITHUB_REPOSITORY_READ
+        homeRepository.requireCapability(capability, binding.scope)
+        return auditedRequest("GITHUB_BRANCH_LIST", capability, binding, "GET",
+            "${apiUrl(binding)}/branches?per_page=100&page=$page") {
+            JsonInstant.parseToJsonElement(it).jsonArray
+        }
+    }
+
+    // Request only the path's commit history. Return revision and date, never an entire
+    // commit message or patch that could expose paths outside a binding's controlled prefix.
+    internal suspend fun fileHistory(
+        bindingId: String, path: String, revision: String, page: Int,
+    ): kotlinx.serialization.json.JsonArray {
+        require(page >= 1)
+        val binding = requireBinding(bindingId)
+        val capability = DaddyCapability.GITHUB_REPOSITORY_READ
+        homeRepository.requireCapability(capability, binding.scope)
+        val controlled = binding.controlledPath(path)
+        return auditedRequest("GITHUB_FILE_HISTORY", capability, binding, "GET",
+            "${apiUrl(binding)}/commits?sha=${encode(revision)}&path=${encode(controlled)}&per_page=50&page=$page",
+            targetSuffix = controlled) { JsonInstant.parseToJsonElement(it).jsonArray }
     }
 
     suspend fun resolveRevision(bindingId: String, branch: String): String {
@@ -156,9 +201,17 @@ class GitHubHomeGateway(
             targetSuffix = controlledPath,
         ) { body ->
             val content = JsonInstant.decodeFromString(GitHubContentResponse.serializer(), body)
-            check(content.type == "file") { "GitHub path is not a file" }
-            check(content.encoding == "base64" && content.content != null) { "GitHub file is not UTF-8 base64 content" }
-            val decoded = Base64.decode(content.content.replace("\n", ""), Base64.DEFAULT).toString(Charsets.UTF_8)
+            if (content.type != "file" || content.encoding != "base64" || content.content == null) {
+                throw GitHubTextUnavailable()
+            }
+            val decoded = try {
+                val bytes = Base64.decode(content.content.replace("\n", ""), Base64.DEFAULT)
+                Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                throw GitHubTextUnavailable()
+            } catch (_: IllegalArgumentException) {
+                throw GitHubTextUnavailable()
+            }
             GitHubTextFile(content.path, content.sha, decoded)
         }
     }
@@ -461,7 +514,9 @@ class GitHubHomeGateway(
     private fun GitHubRepositoryBindingEntity.controlledPath(requested: String): String {
         val normalized = requested.trim().trim('/').also {
             require(it.isNotEmpty()) { "GitHub path is empty" }
-            require(".." !in it.split('/')) { "GitHub path escapes the controlled prefix" }
+            require(it.split('/').all { segment -> segment.isNotBlank() && segment !in setOf(".", "..", ".git") }) {
+                "GitHub path escapes the controlled prefix"
+            }
         }
         return pathPrefix?.let { "$it/$normalized" } ?: normalized
     }

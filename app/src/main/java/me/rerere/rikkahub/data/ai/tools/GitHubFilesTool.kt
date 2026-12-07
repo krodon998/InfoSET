@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools
 
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -18,12 +19,13 @@ private data class FileCommitReceipt(val actor: String, val binding: String, val
 
 internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: DaddyHomeRepository, directory: File) = Tool(
     name = "github_project_files",
-    description = "整理已绑定 GitHub 仓库。列出和查找文件、读内容、按 blob 找改名文件或重复项、批量改写移动删除。Use list to get a revision. Apply one atomic set of put/delete/move changes against that revision. Rollback checks that the branch still matches the receipt. All paths are relative to the binding.",
+    description = "整理已绑定 GitHub 仓库。List branches, revision-pinned file paths, search filenames or text, read a file or line range, inspect path history, compare snapshots for additions/modifications/removals and unique exact-blob rename candidates. Search pages use next even if no hits. Use the same revision for subsequent pages and reads. Apply atomic put/delete/move changes against that revision; rollback checks the branch receipt. All paths are relative to the binding.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("apply", "rollback") },
     parameters = { InputSchema.Obj(buildJsonObject {
-        put("action", buildJsonObject { put("type","string"); put("enum", JsonArray(listOf("list","read","duplicates","apply","rollback").map(::JsonPrimitive))) })
-        for (key in listOf("bindingId","branch","revision","path","query","after","blob","receipt","message"))
+        put("action", buildJsonObject { put("type","string"); put("enum", JsonArray(listOf("branches","list","search","read","history","compare","duplicates","apply","rollback").map(::JsonPrimitive))) })
+        for (key in listOf("bindingId","branch","revision","path","query","pathQuery","after","blob","baseRevision","receipt","message"))
             put(key, buildJsonObject { put("type","string") })
+        for (key in listOf("page", "startLine", "endLine")) put(key, buildJsonObject { put("type", "integer") })
         put("changes", buildJsonObject { put("type","array"); put("items", buildJsonObject {
             put("type","object"); put("properties", buildJsonObject {
                 for (key in listOf("action","path","destination","text")) put(key, buildJsonObject { put("type","string") })
@@ -38,13 +40,83 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
         val repository = "${binding.owner}/${binding.repository}"
         val branch = arg("branch") ?: binding.defaultBranch ?: "main"
         val action = arg("action")
-        val rev = arg("revision") ?: github.resolveRevision(binding.id, branch)
+        val rev = if (action == "branches") null else github.resolveRevision(binding.id, arg("revision") ?: branch)
         val receipts = EncryptedSnapshotStore(directory, FileCommitReceipt.serializer())
         val result = buildJsonObject {
-            put("repository", repository); put("branch",branch); put("revision",rev)
+            put("repository", repository); put("branch",branch); rev?.let { put("revision", it) }
+            fun revision() = requireNotNull(rev)
+            fun page() = (args["page"]?.jsonPrimitive?.int ?: 1).also { require(it >= 1) }
             when (action) {
+                "branches" -> {
+                    val rows = github.listBranches(binding.id, page())
+                    put("branches", buildJsonArray { rows.forEach { value ->
+                        val row = value.jsonObject
+                        add(buildJsonObject {
+                            put("name", row.getValue("name"))
+                            put("revision", row.getValue("commit").jsonObject.getValue("sha"))
+                        })
+                    } })
+                    if (rows.size == 100) put("nextPage", page() + 1)
+                }
+                "search" -> {
+                    val query = requireNotNull(arg("query")).also { require(it.isNotBlank()) }
+                    val entries = github.listSyncFiles(binding.id, "", revision())
+                    val scan = githubScanPage(entries.keys, arg("after").orEmpty(), arg("pathQuery").orEmpty(), 20)
+                    val hits = mutableListOf<JsonObject>()
+                    val unreadable = mutableListOf<String>()
+                    for (path in scan.paths) {
+                        val nameMatch = path.contains(query, ignoreCase = true)
+                        val bodyMatch = try {
+                            github.readTextFile(binding.id, path, revision()).text.contains(query, ignoreCase = true)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: GitHubHttpFailure) {
+                            if (failure.status !in setOf(404, 422)) throw failure
+                            unreadable += path
+                            false
+                        } catch (failure: GitHubTextUnavailable) {
+                            unreadable += path
+                            false
+                        }
+                        if (nameMatch || bodyMatch) hits += buildJsonObject {
+                            put("path", path); put("blob", entries.getValue(path))
+                            put("pathMatch", nameMatch); put("bodyMatch", bodyMatch)
+                        }
+                    }
+                    put("files", JsonArray(hits))
+                    put("scanned", scan.paths.size)
+                    put("unreadable", JsonArray(unreadable.map(::JsonPrimitive)))
+                    scan.next?.let { put("next", it) }
+                }
+                "history" -> {
+                    val rows = github.fileHistory(binding.id, requireNotNull(arg("path")), revision(), page())
+                    put("commits", buildJsonArray { rows.forEach { value ->
+                        val row = value.jsonObject
+                        add(buildJsonObject {
+                            put("revision", row.getValue("sha"))
+                            row["commit"]?.jsonObject?.get("committer")?.jsonObject?.get("date")?.let { put("date", it) }
+                        })
+                    } })
+                    if (rows.size == 50) put("nextPage", page() + 1)
+                }
+                "compare" -> {
+                    val before = github.resolveRevision(binding.id, requireNotNull(arg("baseRevision")))
+                    val changes = githubTreeDelta(github.listSyncFiles(binding.id, "", before),
+                        github.listSyncFiles(binding.id, "", revision()))
+                    val rows = changes.filter { it.path > arg("after").orEmpty() &&
+                        (it.path.contains(arg("query").orEmpty(), true) ||
+                            it.previousPath?.contains(arg("query").orEmpty(), true) == true) }.take(101)
+                    put("baseRevision", before)
+                    put("changes", buildJsonArray { rows.take(100).forEach { row -> add(buildJsonObject {
+                        put("kind", row.kind); put("path", row.path)
+                        row.previousPath?.let { put("previousPath", it) }
+                        row.beforeBlob?.let { put("beforeBlob", it) }
+                        row.afterBlob?.let { put("afterBlob", it) }
+                    }) } })
+                    if (rows.size > 100) put("next", rows[99].path)
+                }
                 "list","duplicates" -> {
-                    val entries = github.listSyncFiles(binding.id, "", rev)
+                    val entries = github.listSyncFiles(binding.id, "", revision())
                     val duplicates = if (action == "duplicates") entries.values.groupingBy { it }.eachCount().filterValues { it > 1 }.keys else null
                     val page = entries.entries.filter { (path, sha) -> path > arg("after").orEmpty() &&
                         path.contains(arg("query").orEmpty(), true) && (arg("blob") == null || sha == arg("blob")) &&
@@ -55,8 +127,20 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
                     if (page.size > 100) put("next",page[99].key)
                 }
                 "read" -> {
-                    val file = github.readTextFile(binding.id, requireNotNull(arg("path")), rev)
-                    put("blob",file.sha); put("text",file.text)
+                    val file = github.readTextFile(binding.id, requireNotNull(arg("path")), revision())
+                    arg("blob")?.let { require(it == file.sha) { "File fingerprint changed" } }
+                    val start = args["startLine"]?.jsonPrimitive?.int
+                    val end = args["endLine"]?.jsonPrimitive?.int
+                    put("blob", file.sha)
+                    if (start == null && end == null) put("text", file.text)
+                    else {
+                        val lines = file.text.lines()
+                        val first = start ?: 1
+                        val last = end ?: lines.size
+                        require(first in 1..lines.size && last in first..lines.size)
+                        put("text", lines.subList(first - 1, last).joinToString("\n"))
+                        put("startLine", first); put("endLine", last); put("totalLines", lines.size)
+                    }
                 }
                 "apply","rollback" -> {
                     val id = UUID.randomUUID()

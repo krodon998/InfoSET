@@ -233,7 +233,7 @@ class ChatToolFactory(
                 add(mailboxDraftTool(
                     assistant,
                     mailboxDraftService,
-                    liveMailboxDraftSourceResolver(assistant, github, workspaceRepository, daddyHome),
+                    liveMailboxDraftSourceResolver(assistant, github, workspaceRepository, daddyHome, mailboxDraftService),
                     daddyHome,
                 ))
             }
@@ -271,6 +271,7 @@ class ChatToolFactory(
                 repository = navigationOriginRepository,
                 home = daddyHome,
             ))
+            add(taskManageTool(assistant.id.toString(), me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()), daddyHome))
             addAll(buildRecoverySchedulerTools(
                 assistant = assistant,
                 repository = recoverySchedulerRepository,

@@ -77,4 +77,11 @@ class MailboxDraftSourceParserTest {
         assertEquals(first.externalId, movedAndChanged.externalId)
         assertNotEquals(first.contentHash, movedAndChanged.contentHash)
     }
+    @Test
+    fun preservesRecipientAndOpeningBlockquote() {
+        val parsed = parseMailboxDraftMarkdown("# Letter\n\n> 写于：2026-12-01\n> 寄件人：Aire\n> 收件人：隐\n> This is an actual quotation.\n\n正文")
+        assertEquals("隐", parsed.recipientLabel)
+        assertEquals("Aire", parsed.authorLabel)
+        assertTrue(parsed.body.startsWith("> This is an actual quotation."))
+    }
 }

@@ -46,6 +46,7 @@ enum class DaddyCapability(val label: String, val description: String) {
     BACKGROUND_WAKE("后台唤醒", "接收 heartbeat 并运行白名单活动"),
     ACTIVITY_JOURNAL_WRITE("写活动账本", "记录真实活动、结果与产出"),
     FAVORITES_WRITE("维护收藏", "添加、移除、导入与恢复当前助手的收藏"),
+    TASK_USER_MANAGE("管理隐的待办", "允许 Aire 通过同一待办服务读取和管理用户所有的任务；永久删除仍需逐项确认"),
 }
 
 enum class ActivityCategory(val label: String) {

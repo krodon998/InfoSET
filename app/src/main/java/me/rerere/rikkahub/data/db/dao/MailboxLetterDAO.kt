@@ -31,6 +31,14 @@ data class ArchivedLetterProjection(
     @ColumnInfo("opened_at") val openedAt: Long,
 )
 
+/** Safe mailbox status metadata; no sealed title, body, summary or signature is selected. */
+data class ActorMailboxStatus(
+    val id: String,
+    @ColumnInfo("unlock_at") val unlockAt: Long,
+    @ColumnInfo("opened_at") val openedAt: Long?,
+    @ColumnInfo("written_at") val writtenAt: Long?,
+)
+
 data class LetterReferenceAvailability(
     val id: String,
     @ColumnInfo("unlock_at") val unlockAt: Long,
@@ -113,6 +121,28 @@ interface MailboxLetterDAO {
         ) ORDER BY id LIMIT :limit""")
     suspend fun queryActorMailbox(actor: String, box: String, now: Long, after: String, limit: Int): List<UpcomingLetterProjection>
 
+    @Query("""SELECT id, unlock_at, opened_at,
+        CASE WHEN source = 'assistant_sent' OR (opened_at >= unlock_at AND opened_at <= :now)
+            THEN written_at END AS written_at FROM mailbox_letters
+        WHERE id > :after AND unlock_at >= :from AND unlock_at <= :to AND (
+        (source = 'assistant_sent' AND
+            CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.senderId') END = :actor AND
+            (:box = 'sent' OR (:box = 'sent_upcoming' AND unlock_at > :now AND opened_at IS NULL)
+             OR (:box = 'sent_ready' AND unlock_at <= :now AND opened_at IS NULL)
+             OR (:box = 'sent_opened' AND opened_at >= unlock_at AND opened_at <= :now)) AND
+            (:query = '' OR instr(lower(id), lower(:query)) > 0))
+        OR (source = 'user_sent' AND (source_ref = :actor OR
+            CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :actor) AND
+            (:box = 'inbox' OR (:box = 'upcoming' AND unlock_at > :now AND opened_at IS NULL)
+             OR (:box = 'ready' AND unlock_at <= :now AND opened_at IS NULL)
+             OR (:box = 'opened' AND opened_at >= unlock_at AND opened_at <= :now)) AND
+            (:query = '' OR instr(lower(id), lower(:query)) > 0 OR
+              (opened_at >= unlock_at AND opened_at <= :now AND
+                (instr(lower(title), lower(:query)) > 0 OR instr(lower(body), lower(:query)) > 0))))
+        ) ORDER BY id LIMIT :limit""")
+    suspend fun queryActorMailboxStatus(actor: String, box: String, now: Long, after: String, limit: Int,
+        query: String, from: Long, to: Long): List<ActorMailboxStatus>
+
     @Query("""SELECT * FROM mailbox_letters WHERE id IN (:ids) AND source = 'user_sent' AND
         (source_ref = :actor OR CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :actor)
         AND opened_at >= unlock_at AND opened_at <= :now""")
@@ -188,6 +218,12 @@ interface MailboxLetterDAO {
         CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId
         LIMIT 1""")
     suspend fun getDraftOwned(id: String, authorId: String): MailboxLetterEntity?
+
+    // Source registry is an actor-scoped projection; even sent/locked bodies never leave SQL.
+    @Query("""SELECT source_ref FROM mailbox_letters WHERE source_ref IS NOT NULL AND
+        source IN ('mailbox_draft','assistant_sent','user_sent') AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :actor""")
+    suspend fun listOwnedSourceRefs(actor: String): List<String>
 
     @Query("SELECT * FROM mailbox_letters WHERE id = :id LIMIT 1")
     suspend fun getLetter(id: String): MailboxLetterEntity?

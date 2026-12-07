@@ -314,3 +314,8 @@ Project 批量维护现已支持跨同一助手的多个历史窗口：`project_
 - Actions #641：android 主构建成功；memory instrumentation 实际 110/0/0/0，旧 workflow 仍硬编码 109 导致假红，已改为 110。Runtime routing 4/4 继续全绿。
 - #641 journeys 中确定性测试漂移已修：Mailbox 新 UI 寄出后先进入“已寄出”页签再读卡片；Moment 全屏 composer 测试不再对固定顶部控件调用 `performScrollTo`；Video UI 发布按钮改为“记下此刻”。
 - #641 的 converter 卡住与 assistant-edit Navigation3 scene-key 异常未伴随业务断言失败，前一轮基线同旅程曾绿；本轮不据一次偶发结果改业务代码，下一次完整 CI 复跑确认。
+
+
+## 2026-12-07｜Aire 自主操作复审 v2
+
+独立分支 `feature/aire-autonomy-v2`，从 #106 `195bc0dd` 起步。永久规则和本轮证据见 [Aire 自主操作能力矩阵](aire-autonomy-matrix.md)，逐功能 ID 索引见 [CSV](aire-autonomy-feature-index.csv)。先保留原验收语义；本轮补 GitHub 固定版本搜索、比较、分支与历史，草稿来源身份与迁移、状态查询、Task Tool。6 项纯 Kotlin 断言与 7 项合成 SQLite 断言通过；Android 编译、Room 及完整模型/界面链路待独立验收。严禁将此条视为全系统已验收。
