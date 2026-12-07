@@ -1463,12 +1463,12 @@ sealed interface Screen : NavKey {
         val messageId: String? = null,
         val partId: String? = null,
         val branchOffset: Int? = null,
-        val unifiedTimeline: Boolean = false,
         // Navigation 3 keeps outgoing entries alive during branch animations. A quick A -> B -> A
         // switch must therefore use a fresh key for the returning branch instead of reusing the
         // still-disposing A key. Ordinary chat destinations keep their historical value equality.
         @kotlinx.serialization.Transient
         val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
+        val unifiedTimeline: Boolean = false,
     ) : Screen
 
     @Serializable
