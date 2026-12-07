@@ -301,7 +301,7 @@ private fun ChatListNormal(
     val archiveNodeIds = loadedArchiveNodes.mapTo(hashSetOf()) { it.id }
     val latestLoadedGlobalTime = loadedArchiveNodes.lastOrNull()?.currentMessage?.createdAt
     val latestLoadedCurrentIndex = conversation.messageNodes.indexOfLast { it.id in archiveNodeIds }
-    val liveUnifiedTail = if (archive == null) {
+    val unpagedLiveTail = if (archive == null) {
         emptyList()
     } else {
         conversation.messageNodes
@@ -313,6 +313,12 @@ private fun ChatListNormal(
                     (latestLoadedGlobalTime == null || node.currentMessage.createdAt >= latestLoadedGlobalTime)
             }
     }
+    val pinnedLatestCurrent = if (archive == null) null else conversation.messageNodes.lastOrNull()?.takeIf { node ->
+        !node.currentMessage.isHiddenFromTimeline &&
+            !node.currentMessage.isPermanentlyDeleted &&
+            (latestLoadedGlobalTime == null || node.currentMessage.createdAt >= latestLoadedGlobalTime)
+    }
+    val liveUnifiedTail = (unpagedLiveTail + listOfNotNull(pinnedLatestCurrent)).distinctBy { it.id }
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
@@ -378,7 +384,7 @@ private fun ChatListNormal(
                         }
                     },
                 ) { index ->
-                    archive[index]?.let { archivedNode ->
+                    archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
                         val currentSource = archivedNode.sourceConversationId == conversation.id
                         val node = if (currentSource) {
                             conversation.messageNodes.firstOrNull { it.id == archivedNode.id } ?: archivedNode
