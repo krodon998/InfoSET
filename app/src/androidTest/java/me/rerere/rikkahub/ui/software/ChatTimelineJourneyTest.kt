@@ -379,8 +379,11 @@ class ChatTimelineJourneyTest {
         val extra = window("另一个测试窗口", listOf(work))
         fun projectedWork(): Int {
             val omitted = runBlocking { store.awaitLoaded() }.timelineHiddenWindows[assistant.id.toString()].orEmpty()
-            val query = androidx.sqlite.db.SimpleSQLiteQuery(me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL,
-                arrayOf(assistant.id.toString(), primary.id.toString(), me.rerere.rikkahub.utils.JsonInstant.encodeToString(omitted)))
+            val query = androidx.sqlite.db.SimpleSQLiteQuery(
+                "SELECT * FROM (" + me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL +
+                    ") WHERE instr(messages, 'fixtureworklog') > 0",
+                arrayOf(assistant.id.toString(), primary.id.toString(), me.rerere.rikkahub.utils.JsonInstant.encodeToString(omitted)),
+            )
             return koin.get<me.rerere.rikkahub.data.db.AppDatabase>().openHelper.readableDatabase.query(query).use { it.count }
         }
         val back = hasContentDescription(ctx.getString(R.string.back))
