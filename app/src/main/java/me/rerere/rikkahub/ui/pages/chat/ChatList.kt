@@ -338,6 +338,24 @@ private fun ChatListNormal(
             }
         }
 
+        val lastLiveMessage = conversation.messageNodes.lastOrNull()?.currentMessage
+        LaunchedEffect(
+            settings.displaySetting.enableAutoScroll,
+            loadingState,
+            lastLiveMessage?.id,
+            lastLiveMessage?.parts,
+        ) {
+            if (!settings.displaySetting.enableAutoScroll || !loadingState || state.isScrollInProgress) return@LaunchedEffect
+            val layout = state.layoutInfo
+            val total = layout.totalItemsCount
+            val lastVisible = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: return@LaunchedEffect
+            // The current assistant turn can grow into one very tall LazyColumn item while tools execute.
+            // Keep following only when the reader was already in the tail neighborhood.
+            if (lastVisible >= (total - 4).coerceAtLeast(0) && total > 0) {
+                state.requestScrollToItem(total - 1)
+            }
+        }
+
         // 判断最近是否滚动
         LaunchedEffect(state.isScrollInProgress) {
             if (state.isScrollInProgress) {
