@@ -475,7 +475,12 @@ class ConversationRepository(
         val initialKey = (count - pageSize).coerceAtLeast(0)
         emitAll(
             Pager(
-                config = PagingConfig(pageSize = pageSize, initialLoadSize = pageSize, enablePlaceholders = false),
+                config = PagingConfig(
+                    pageSize = pageSize,
+                    initialLoadSize = pageSize,
+                    prefetchDistance = 0,
+                    enablePlaceholders = false,
+                ),
                 initialKey = initialKey,
             ) {
                 messageNodeDAO.importedReaderPages(
