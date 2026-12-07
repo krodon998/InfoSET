@@ -210,7 +210,6 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
-    val retryUnifiedHistoryState = remember { mutableStateOf(false) }
     val repository: ConversationRepository = koinInject()
     val routes by remember(conversation.assistantId) {
         repository.observeBranchMetadata(conversation.assistantId)
@@ -290,19 +289,6 @@ fun ChatPage(
         repository.importedHistory(conversation.assistantId, id, hiddenWindows)
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
-    LaunchedEffect(
-        retryUnifiedHistoryState.value,
-        archive?.loadState?.refresh,
-        archive?.itemCount,
-    ) {
-        if (retryUnifiedHistoryState.value && archive != null &&
-            archive.loadState.refresh is androidx.paging.LoadState.NotLoading &&
-            archive.itemCount > 0
-        ) {
-            archive[0]
-            retryUnifiedHistoryState.value = false
-        }
-    }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
         if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
             chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
@@ -908,9 +894,18 @@ private fun ChatPageContent(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         FilledTonalButton(onClick = {
-                            archive?.let {
-                                retryUnifiedHistoryState.value = true
-                                it.retry()
+                            archive?.let { paging ->
+                                paging.retry()
+                                scope.launch {
+                                    while (paging.loadState.refresh is androidx.paging.LoadState.Loading) {
+                                        delay(16)
+                                    }
+                                    if (paging.loadState.refresh is androidx.paging.LoadState.NotLoading &&
+                                        paging.itemCount > 0
+                                    ) {
+                                        paging[0]
+                                    }
+                                }
                             }
                             failedHistoryAnchor?.let { anchor ->
                                 scope.launch { vm.prependHistory(retryAt = anchor) }
