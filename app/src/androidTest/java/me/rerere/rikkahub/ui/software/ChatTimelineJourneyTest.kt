@@ -382,7 +382,12 @@ class ChatTimelineJourneyTest {
             val query = androidx.sqlite.db.SimpleSQLiteQuery(
                 "SELECT * FROM (" + me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL +
                     ") WHERE instr(messages, 'fixtureworklog') > 0",
-                arrayOf(assistant.id.toString(), primary.id.toString(), me.rerere.rikkahub.utils.JsonInstant.encodeToString(omitted)),
+                arrayOf(
+                    primary.id.toString(),
+                    assistant.id.toString(),
+                    primary.id.toString(),
+                    me.rerere.rikkahub.utils.JsonInstant.encodeToString(omitted),
+                ),
             )
             return koin.get<me.rerere.rikkahub.data.db.AppDatabase>().openHelper.readableDatabase.query(query).use { it.count }
         }
@@ -413,7 +418,7 @@ class ChatTimelineJourneyTest {
             val ordinaryWindowProbe = androidx.sqlite.db.SimpleSQLiteQuery(
                 "SELECT * FROM (" + me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL +
                     ") WHERE instr(messages, '用户第 0 条') > 0",
-                arrayOf(assistant.id.toString(), primary.id.toString(), "[]"),
+                arrayOf(primary.id.toString(), assistant.id.toString(), primary.id.toString(), "[]"),
             )
             assertEquals(
                 1,
