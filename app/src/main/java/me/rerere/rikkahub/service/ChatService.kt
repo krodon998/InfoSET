@@ -71,6 +71,7 @@ import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
@@ -396,6 +397,14 @@ class ChatService(
         sessionManager.getConversationFlow(conversationId)
 
     fun getSessionInitializedFlow(id: Uuid): StateFlow<Boolean> = sessionManager.getOrCreate(id).initialized
+
+    suspend fun setConversationContextMode(conversationId: Uuid, mode: ConversationContextMode) {
+        val settings = settingsStore.awaitLoaded()
+        mutate(conversationId) { current ->
+            val bound = current.bindConfig(settings)
+            bound.copy(config = requireNotNull(bound.config).copy(contextMode = mode))
+        }
+    }
 
     /** 会话的最新内容：已加载的以内存为准，否则读数据库 */
     suspend fun getConversation(conversationId: Uuid): Conversation? =
