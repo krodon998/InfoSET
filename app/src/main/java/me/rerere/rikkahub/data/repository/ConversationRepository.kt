@@ -83,6 +83,12 @@ private class ImportedHistoryPagingSource(
     @Volatile
     private var failedOffset: Int? = null
 
+    @Volatile
+    private var repairInvalidationObserved = false
+
+    @Volatile
+    private var suppressNextInvalidation = false
+
     init {
         invalidationScope.launch {
             database.invalidationTracker
@@ -90,7 +96,14 @@ private class ImportedHistoryPagingSource(
                 .collect {
                     // Keep the exact failed generation alive long enough for retry() to replay the
                     // same offset after the malformed row has been repaired.
-                    if (failedOffset == null) invalidate()
+                    if (failedOffset != null) {
+                        repairInvalidationObserved = true
+                    } else if (suppressNextInvalidation) {
+                        // The repair notification can arrive just after the successful retry.
+                        suppressNextInvalidation = false
+                    } else {
+                        invalidate()
+                    }
                 }
         }
         registerInvalidatedCallback { invalidationScope.cancel() }
@@ -126,7 +139,12 @@ private class ImportedHistoryPagingSource(
             val nodes = rows.map { row ->
                 row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId))
             }
+            val retryingFailedPage = failedOffset == offset
+            if (retryingFailedPage && !repairInvalidationObserved) {
+                suppressNextInvalidation = true
+            }
             failedOffset = null
+            repairInvalidationObserved = false
             val nextOffset = offset + nodes.size
             LoadResult.Page(
                 data = nodes,
@@ -139,6 +157,7 @@ private class ImportedHistoryPagingSource(
             throw e
         } catch (e: Throwable) {
             failedOffset = attemptedOffset
+            repairInvalidationObserved = false
             LoadResult.Error(e)
         }
     }
