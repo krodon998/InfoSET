@@ -854,7 +854,8 @@ private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
 
 internal fun chatBubbleMaxWidth(screenWidthDp: Int): androidx.compose.ui.unit.Dp =
-    (screenWidthDp.dp - 76.dp).coerceAtLeast(160.dp)
+    // 右/左边最多给对方头像留一口“呼吸宽度”，避免正文被过度挤成窄长条。
+    (screenWidthDp.dp - 64.dp).coerceAtLeast(160.dp)
 
 internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit.Dp = BubbleCorner) = if (role == MessageRole.USER) {
         RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
