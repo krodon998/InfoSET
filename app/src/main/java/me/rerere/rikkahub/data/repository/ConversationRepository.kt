@@ -1549,6 +1549,7 @@ private fun MessageNodeEntity.toMessageNode(isFavorite: Boolean): MessageNode {
         selectIndex = selectIndex,
         reactions = payload.reactions,
         isFavorite = isFavorite,
+        sourceConversationId = Uuid.parse(conversationId),
     )
 }
 
