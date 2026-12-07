@@ -68,6 +68,80 @@ import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
 
+private class ImportedHistoryPagingSource(
+    private val dao: MessageNodeDAO,
+    private val database: AppDatabase,
+    private val args: Array<Any>,
+    private val pageSize: Int,
+) : PagingSource<Int, MessageNode>() {
+    private val invalidationScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    @Volatile
+    private var failedOffset: Int? = null
+
+    init {
+        invalidationScope.launch {
+            database.invalidationTracker
+                .createFlow("message_node", "conversationentity", emitInitialState = false)
+                .collect {
+                    // Keep the exact failed generation alive long enough for retry() to replay the
+                    // same offset after the malformed row has been repaired.
+                    if (failedOffset == null) invalidate()
+                }
+        }
+        registerInvalidatedCallback { invalidationScope.cancel() }
+    }
+
+    override fun getRefreshKey(state: androidx.paging.PagingState<Int, MessageNode>): Int? {
+        val anchor = state.anchorPosition ?: return null
+        val page = state.closestPageToPosition(anchor) ?: return null
+        return page.prevKey?.plus(page.data.size)
+            ?: page.nextKey?.minus(page.data.size)
+    }
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MessageNode> {
+        var attemptedOffset = params.key ?: 0
+        return try {
+            val count = dao.importedReaderCount(
+                androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
+            )
+            val offset = when (params) {
+                is LoadParams.Refresh -> (params.key ?: (count - params.loadSize).coerceAtLeast(0))
+                    .coerceIn(0, count.coerceAtLeast(0))
+                is LoadParams.Prepend -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
+                is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
+            }
+            attemptedOffset = offset
+            val pageArgs = args + arrayOf<Any>(params.loadSize, offset)
+            val rows = dao.importedReaderRows(
+                androidx.sqlite.db.SimpleSQLiteQuery(
+                    IMPORTED_HISTORY_SQL + " LIMIT ? OFFSET ?",
+                    pageArgs,
+                )
+            )
+            val nodes = rows.map { row ->
+                row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId))
+            }
+            failedOffset = null
+            val nextOffset = offset + nodes.size
+            LoadResult.Page(
+                data = nodes,
+                prevKey = if (offset <= 0) null else (offset - pageSize).coerceAtLeast(0),
+                nextKey = if (nodes.isEmpty() || nextOffset >= count) null else nextOffset,
+                itemsBefore = offset,
+                itemsAfter = (count - nextOffset).coerceAtLeast(0),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            failedOffset = attemptedOffset
+            LoadResult.Error(e)
+        }
+    }
+}
+
 class ConversationRepository(
     private val conversationDAO: ConversationDAO,
     private val messageNodeDAO: MessageNodeDAO,
@@ -461,35 +535,29 @@ class ConversationRepository(
         page.map { row -> row.toMessageNode(false) }
     }
 
-    fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()) = flow {
+    fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()): Flow<PagingData<MessageNode>> {
         val args = arrayOf<Any>(
             current.toString(),
             assistantId.toString(),
             current.toString(),
             JsonInstant.encodeToString(hidden),
         )
-        val count = messageNodeDAO.importedReaderCount(
-            androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
-        )
         val pageSize = 64
-        val initialKey = (count - pageSize).coerceAtLeast(0)
-        emitAll(
-            Pager(
-                config = PagingConfig(
-                    pageSize = pageSize,
-                    initialLoadSize = pageSize,
-                    prefetchDistance = 1,
-                    enablePlaceholders = false,
-                ),
-                initialKey = initialKey,
-            ) {
-                messageNodeDAO.importedReaderPages(
-                    androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_SQL, args)
-                )
-            }.flow
-        )
-    }.map { page ->
-        page.map { row -> row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId)) }
+        return Pager(
+            config = PagingConfig(
+                pageSize = pageSize,
+                initialLoadSize = pageSize,
+                prefetchDistance = 1,
+                enablePlaceholders = false,
+            ),
+        ) {
+            ImportedHistoryPagingSource(
+                dao = messageNodeDAO,
+                database = database,
+                args = args,
+                pageSize = pageSize,
+            )
+        }.flow
     }
 
     suspend fun countConversations(): Int {
