@@ -16,6 +16,8 @@ internal data class HistoricalAdditions(
     val posts: List<DynamicPostEntity>,
     val letters: List<MailboxLetterEntity>,
     val objects: Map<String, List<DynamicPostObjectEntity>> = emptyMap(),
+    val postSourceUpdatesBefore: List<DynamicPostEntity> = emptyList(),
+    val postSourceUpdatesAfter: List<DynamicPostEntity> = emptyList(),
     val mailboxDraftUpdatesBefore: List<MailboxLetterEntity> = emptyList(),
     val mailboxDraftUpdatesAfter: List<MailboxLetterEntity> = emptyList(),
     val mailboxDraftStableIds: List<String> = emptyList(),
@@ -30,7 +32,12 @@ internal data class HistoricalAdditions(
 private data class LetterCorrection(val actor: String, val batch: String, val letterId: String,
     val source: String, val before: HistoricalLetterMetadata, val after: HistoricalLetterMetadata)
 
-internal data class HistoricalImportResult(val operationId: String, val inserted: Int, val duplicates: Int)
+internal data class HistoricalImportResult(
+    val operationId: String,
+    val inserted: Int,
+    val duplicates: Int,
+    val sourceRelocated: Int = 0,
+)
 
 internal data class MailboxDraftPersistenceResult(
     val operationId: String,
@@ -282,6 +289,8 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             val newPosts = mutableListOf<DynamicPostEntity>()
             val newLetters = mutableListOf<MailboxLetterEntity>()
             val addedObjects = mutableMapOf<String, List<DynamicPostObjectEntity>>()
+            val sourceUpdatesBefore = mutableListOf<DynamicPostEntity>()
+            val sourceUpdatesAfter = mutableListOf<DynamicPostEntity>()
             for (post in posts) {
                 val refs = objects[post.id].orEmpty().mapIndexed { index, draft ->
                     require(draft.kind.isNotBlank() && draft.ref.isNotBlank())
@@ -298,7 +307,15 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 } else {
                     check(prior.originalText == post.originalText && prior.originalCreatedAt == post.originalCreatedAt &&
                         prior.publishedAt == post.publishedAt && prior.authorId == post.authorId &&
+                        prior.sourceKind == post.sourceKind &&
                         db.dynamicPostDao().getObjects(post.id) == refs) { "相同来源 ID 的动态内容有冲突" }
+                    val relocatedRef = mergeHistoricalPostSourceRef(prior.sourceRef, post.sourceRef)
+                    if (relocatedRef != prior.sourceRef) {
+                        val relocated = prior.copy(sourceRef = relocatedRef)
+                        check(db.dynamicPostDao().updatePost(relocated) == 1)
+                        sourceUpdatesBefore += prior
+                        sourceUpdatesAfter += relocated
+                    }
                 }
             }
             for (letter in letters) {
@@ -315,13 +332,21 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                     }
                 }
             }
-            val snapshot = HistoricalAdditions(actor, newPosts, newLetters, addedObjects)
+            val snapshot = HistoricalAdditions(
+                actor = actor,
+                posts = newPosts,
+                letters = newLetters,
+                objects = addedObjects,
+                postSourceUpdatesBefore = sourceUpdatesBefore,
+                postSourceUpdatesAfter = sourceUpdatesAfter,
+            )
             snapshots.write(operation, snapshot)
             check(snapshots.read(operation) == snapshot)
             val count = newPosts.size + newLetters.size
             val duplicates = posts.size + letters.size - count
-            record(operation.toString(), actor, "historical_import", null, "inserted=$count existing=$duplicates")
-            HistoricalImportResult(operation.toString(), count, duplicates)
+            record(operation.toString(), actor, "historical_import", null,
+                "inserted=$count existing=$duplicates sourceRelocated=" + sourceUpdatesAfter.size)
+            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size)
         }
     }
 
@@ -332,6 +357,18 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         db.daddyHomeDao().historicalReceipt(undo, actor)?.let { return@withTransaction 0 }
         val snapshot = snapshots.read(id)
         check(snapshot.actor == actor)
+        var sourceRestored = 0
+        snapshot.postSourceUpdatesBefore.zip(snapshot.postSourceUpdatesAfter).forEach { (before, after) ->
+            val current = db.dynamicPostDao().getPost(after.id)
+            when {
+                current == before -> Unit
+                current == after -> {
+                    check(db.dynamicPostDao().updatePost(before) == 1)
+                    sourceRestored++
+                }
+                else -> error("动态来源在导入后已有修改，已保留现状")
+            }
+        }
         for (post in snapshot.posts) {
             check(db.dynamicPostDao().getObjects(post.id) == snapshot.objects[post.id].orEmpty()) { "动态对象引用已变化" }
             if (!snapshot.objects[post.id].isNullOrEmpty()) db.dynamicPostDao().deleteObjects(post.id)
@@ -346,8 +383,37 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 letter.source, letter.sourceRef) == 1) { "信件已打开或有修改，已保留整批" }
         }
         val removed = snapshot.posts.size + snapshot.letters.size
-        record(undo, actor, "historical_rollback", operation, "removed=$removed")
+        record(undo, actor, "historical_rollback", operation,
+            "removed=$removed sourceRestored=" + sourceRestored)
         removed
+    }
+
+    private fun mergeHistoricalPostSourceRef(previous: String?, incoming: String?): String? {
+        if (incoming == null || incoming == previous) return previous ?: incoming
+        val next = runCatching { Json.parseToJsonElement(incoming).jsonObject }.getOrNull() ?: return incoming
+        val old = previous?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        val oldExternal = old?.get("externalId")?.jsonPrimitive?.contentOrNull
+        val nextExternal = next["externalId"]?.jsonPrimitive?.contentOrNull
+        if (oldExternal != null && nextExternal != null) {
+            require(oldExternal == nextExternal) { "Historical post externalId changed during source relocation" }
+        }
+        val locations = linkedSetOf<String>()
+        fun collect(obj: JsonObject?) {
+            obj ?: return
+            obj["locationHistory"]?.let { value ->
+                runCatching { value.jsonArray }.getOrNull()?.forEach { item ->
+                    item.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank)?.let(locations::add)
+                }
+            }
+            obj["location"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)?.let(locations::add)
+        }
+        collect(old)
+        collect(next)
+        return buildJsonObject {
+            old?.forEach { (key, value) -> if (key != "locationHistory") put(key, value) }
+            next.forEach { (key, value) -> if (key != "locationHistory") put(key, value) }
+            if (locations.size > 1) put("locationHistory", JsonArray(locations.map(::JsonPrimitive)))
+        }.toString()
     }
 
     private suspend fun record(

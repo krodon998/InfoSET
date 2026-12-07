@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.ai.tools.HistoricalPostInput
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.model.Assistant
@@ -87,6 +88,13 @@ class DynamicPostDAOTest {
             val replay = service.apply(actor, listOf(moved), listOf(renamed))
             assertEquals(2, batch.inserted)
             assertEquals(2, replay.duplicates)
+            assertEquals(1, replay.sourceRelocated)
+            val relocatedRef = Json.parseToJsonElement(requireNotNull(dao.getPost(post.id)?.sourceRef)).jsonObject
+            assertEquals("moved/location", relocatedRef["location"]?.jsonPrimitive?.content)
+            assertEquals(
+                listOf("old/location", "moved/location"),
+                relocatedRef["locationHistory"]?.jsonArray?.map { it.jsonPrimitive.content },
+            )
             assertEquals(0, service.rollback(actor, replay.operationId))
             assertEquals(post, dao.getPost(post.id))
             assertNull(database.mailboxLetterDao().open(letter.id, 12999))

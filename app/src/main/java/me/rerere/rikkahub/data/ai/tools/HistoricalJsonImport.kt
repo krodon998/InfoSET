@@ -32,7 +32,10 @@ internal data class HistoricalJsonBatch(
         val result = service.apply(assistant.id.toString(), posts, letters, objects)
         if (letters.isNotEmpty()) scheduler.reconcile(RecoveryReconcileReason.APP_START)
         return buildJsonObject {
-            put("operationId", result.operationId); put("inserted", result.inserted); put("existing", result.duplicates)
+            put("operationId", result.operationId)
+            put("inserted", result.inserted)
+            put("existing", result.duplicates)
+            put("sourceRelocated", result.sourceRelocated)
         }
     }
 }
