@@ -822,6 +822,16 @@ private fun ChatPageContent(
                 onTimelineDelete = { sourceWindow, message ->
                     lifecycleTarget = sourceWindow to message
                 },
+                onTimelineHideSelected = { groups ->
+                    groups.forEach { (sourceWindow, messages) ->
+                        vm.hideMessages(messages, conversationId = sourceWindow)
+                    }
+                },
+                onTimelineDeleteSelected = { groups ->
+                    groups.forEach { (sourceWindow, messages) ->
+                        vm.permanentlyDeleteMessages(messages, conversationId = sourceWindow)
+                    }
+                },
                 onTimelineToggleFavorite = { sourceWindow, node ->
                     vm.toggleMessageFavorite(node, conversationId = sourceWindow)
                 },
