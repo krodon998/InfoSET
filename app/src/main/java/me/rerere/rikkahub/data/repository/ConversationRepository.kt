@@ -466,7 +466,7 @@ class ConversationRepository(
         val count = messageNodeDAO.importedReaderCount(
             androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
         )
-        val pageSize = 32
+        val pageSize = 64
         val initialKey = (count - pageSize).coerceAtLeast(0)
         emitAll(
             Pager(
