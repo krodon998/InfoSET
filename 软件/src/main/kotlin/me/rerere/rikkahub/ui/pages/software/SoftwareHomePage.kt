@@ -198,7 +198,10 @@ fun SoftwareHomePage(
                 onDraft = vm::edit,
                 publishing = vm.publishing || vm.importingVideo,
                 failed = vm.publishFailed,
-                onPublish = { vm.publish(authorLabel, files) },
+                onPublish = {
+                    composerCommitInFlight = true
+                    vm.publish(authorLabel, files)
+                },
                 hasPhoto = photo != null || video != null || taskId != null || objectRefs.isNotEmpty(),
                 archive = {
                     if (momentsOnly) MomentArchive(vm)
