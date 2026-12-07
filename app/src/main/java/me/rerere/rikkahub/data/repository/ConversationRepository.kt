@@ -1774,7 +1774,7 @@ internal const val VISIBLE_WINDOW_SQL = """
 
 private const val IMPORTED_HISTORY_BASE_SQL = """
     WITH selected AS (
-        SELECT n.id, n.conversation_id, json_extract(n.messages,
+        SELECT n.id, n.conversation_id, n.node_index, json_extract(n.messages,
             CASE json_type(n.messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || n.select_index || ']') AS msg
         FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
         WHERE c.assistant_id = ? AND ? IS NOT NULL AND c.id NOT IN (SELECT value FROM json_each(?))
@@ -1790,7 +1790,7 @@ private const val IMPORTED_HISTORY_BASE_SQL = """
                              WHERE json_extract(life.value,'$.type') = 'message_lifecycle'
                                AND json_extract(life.value,'$.state') IN ('hidden','deleted'))
     ), ranked AS (
-        SELECT v.id, v.conversation_id, v.msg, v.origin,
+        SELECT v.id, v.conversation_id, v.node_index, v.msg, v.origin,
             ROW_NUMBER() OVER (
                 PARTITION BY CASE
                     WHEN v.origin IS NULL THEN 'local:' || v.conversation_id || ':' || COALESCE(json_extract(v.msg,'$.id'), v.id)
@@ -1816,5 +1816,5 @@ internal const val IMPORTED_HISTORY_SQL = IMPORTED_HISTORY_BASE_SQL + """
     SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
     ORDER BY r.timeKey ASC,
              COALESCE(json_extract(r.origin,'$.sourceOrder'), 0) ASC,
-             r.conversation_id ASC, r.id ASC
+             r.conversation_id ASC, r.node_index ASC, r.id ASC
 """
