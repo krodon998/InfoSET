@@ -289,6 +289,20 @@ fun ChatPage(
         repository.importedHistory(conversation.assistantId, id, hiddenWindows)
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
+    var retryUnifiedHistory by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        retryUnifiedHistory,
+        archive?.loadState?.refresh,
+        archive?.itemCount,
+    ) {
+        if (retryUnifiedHistory && archive != null &&
+            archive.loadState.refresh is androidx.paging.LoadState.NotLoading &&
+            archive.itemCount > 0
+        ) {
+            archive[0]
+            retryUnifiedHistory = false
+        }
+    }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
         if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
             chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
@@ -894,7 +908,10 @@ private fun ChatPageContent(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         FilledTonalButton(onClick = {
-                            archive?.retry()
+                            archive?.let {
+                                retryUnifiedHistory = true
+                                it.retry()
+                            }
                             failedHistoryAnchor?.let { anchor ->
                                 scope.launch { vm.prependHistory(retryAt = anchor) }
                             }
