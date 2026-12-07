@@ -75,6 +75,7 @@ import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -843,11 +844,7 @@ class RouteActivity : ComponentActivity() {
                                     val owner = settings.assistantId
                                     // V1 曾把“最近窗口”直接写成 primary，历史导入窗因此可能被误当成可写宿主。
                                     // V2 只信任自己写过的绑定；第一次升级统一切到每个助手的专用稳定宿主。
-                                    val canonical = Uuid.parse(
-                                        java.util.UUID.nameUUIDFromBytes(
-                                            "infoset:software-primary:$owner".toByteArray(Charsets.UTF_8)
-                                        ).toString()
-                                    )
+                                    val canonical = softwarePrimaryConversationId(owner)
                                     val trusted = readStringPreference("infoset.primaryConversationIdV2.$owner")
                                         ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
                                     val primary = when {
@@ -935,6 +932,21 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.WindowPreview> { key ->
                                 me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId)
+                            }
+                            entry<Screen.ChatWindowPicker> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.ChatWindowPickerPage(
+                                    assistantId = key.assistantId,
+                                    currentConversationId = key.currentConversationId,
+                                    onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                    onSelect = { id ->
+                                        if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
+                                        if (backStack.lastOrNull() is Screen.Chat) {
+                                            backStack[backStack.lastIndex] = Screen.Chat(id)
+                                        } else {
+                                            backStack.add(Screen.Chat(id))
+                                        }
+                                    },
+                                )
                             }
                             entry<Screen.HistoryReader> { key ->
                                 me.rerere.rikkahub.ui.pages.chat.HistoryReaderPage(key)
@@ -1461,6 +1473,12 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class WindowPreview(val assistantId: String) : Screen
+
+    @Serializable
+    data class ChatWindowPicker(
+        val assistantId: String,
+        val currentConversationId: String,
+    ) : Screen
 
     @Serializable
     data class HistoryReader(val conversationId: String, val title: String,
