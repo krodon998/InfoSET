@@ -351,7 +351,12 @@ private fun ChatListNormal(
             ) {
             if (archive != null) {
                 val count = archive.itemCount
-                items(count, key = { index -> "archive-" + archive.peek(index)?.id }) { index ->
+                items(count, key = { index ->
+                    archive.peek(index)?.let { node ->
+                        if (node.sourceConversationId == conversation.id) node.id
+                        else "archive-${node.sourceConversationId}-${node.id}"
+                    } ?: "archive-$index"
+                }) { index ->
                     archive[index]?.let { node ->
                         val current = node.currentMessage
                         val previousTime = if (index == 0) null
@@ -371,9 +376,10 @@ private fun ChatListNormal(
                             node.id,
                             current.role,
                             settings.displaySetting.bubbleOpacity,
-                            showControl = false,
+                            showControl = node.sourceConversationId == conversation.id && !selectionState.selecting,
                         ) {
                             val sourceWindow = node.sourceConversationId
+                            val currentSource = sourceWindow == conversation.id
                             ListSelectableItem(
                                 key = node.id,
                                 onSelectChange = {
@@ -388,7 +394,7 @@ private fun ChatListNormal(
                                 model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                 assistant = assistant,
                                 loading = false,
-                                lastMessage = false,
+                                lastMessage = currentSource && node.id == conversation.messageNodes.lastOrNull()?.id,
                                 readOnly = sourceWindow == null,
                                 onFork = { partId ->
                                     sourceWindow?.let { onTimelineFork(it, current, partId) }
@@ -399,6 +405,7 @@ private fun ChatListNormal(
                                 onEdit = {
                                     sourceWindow?.let { onTimelineEdit(it, current.forOrdinaryChat()) }
                                 },
+                                onCorrectText = onCorrectText.takeIf { currentSource },
                                 onShare = { selectionState.start(listOf(node.id)) },
                                 onDelete = {
                                     sourceWindow?.let { onTimelineDelete(it, current) }
@@ -406,8 +413,8 @@ private fun ChatListNormal(
                                 onReply = { partIndex, segmentIndex ->
                                     onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                 },
-                                onOpenReplyReference = {},
-                                onUpdate = {},
+                                onOpenReplyReference = if (currentSource) onOpenReplyReference else ({}),
+                                onUpdate = if (currentSource) onUpdateMessage else ({}),
                                 isFavorite = node.isFavorite,
                                 onToggleFavorite = sourceWindow?.takeIf { onTimelineToggleFavorite != null }?.let { id ->
                                     { onTimelineToggleFavorite?.invoke(id, node) }
@@ -417,6 +424,11 @@ private fun ChatListNormal(
                                         onTimelineToggleReaction?.invoke(id, node, partId, segment, emoji)
                                     }
                                 },
+                                onTapAssistant = onTapAssistant,
+                                onTranslate = onTranslate.takeIf { currentSource },
+                                onClearTranslation = if (currentSource) onClearTranslation else ({}),
+                                onToolApproval = onToolApproval.takeIf { currentSource },
+                                onToolAnswer = onToolAnswer.takeIf { currentSource },
                             )
                             }
                         }
@@ -424,6 +436,7 @@ private fun ChatListNormal(
                     }
                 }
             }
+            if (archive == null) {
             itemsIndexed(
                 items = conversation.messageNodes,
                 key = { _, item -> item.id },
@@ -434,24 +447,13 @@ private fun ChatListNormal(
                 val hidden = current.isHiddenFromTimeline
                 val deleted = current.isPermanentlyDeleted
 
-                // 主时间线的持久化消息已经由全局 PagingSource 按真实时间统一排序。
-                // 当前会话这里只补数据库尚未投影出来的实时尾消息，避免“其他窗口一段 + 当前窗口一段”。
-                val liveUnifiedTail = archive != null &&
-                    loading &&
-                    index == lastMessageIndex &&
-                    node.id !in archiveNodeIds
-                val showMessage = !deleted && (!hidden || focused) &&
-                    (archive == null || liveUnifiedTail || focused)
+                val showMessage = !deleted && (!hidden || focused)
                 if (showMessage) {
-                    val previousTime = if (archive != null) {
-                        archive.peek(archive.itemCount - 1)?.currentMessage?.createdAt
-                    } else {
-                        conversation.messageNodes
-                            .subList(0, index)
-                            .asReversed()
-                            .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
-                            ?.currentMessage?.createdAt
-                    }
+                    val previousTime = conversation.messageNodes
+                        .subList(0, index)
+                        .asReversed()
+                        .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+                        ?.currentMessage?.createdAt
                     if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
                         Text(
                             text = formatChatTimelineTime(current),
@@ -575,13 +577,68 @@ private fun ChatListNormal(
                         }
                     }
                 }
-                val joins = if (archive == null || liveUnifiedTail || focused) {
-                    joinsByNode[node.id].orEmpty()
-                } else {
-                    emptyList()
-                }
+                val joins = joinsByNode[node.id].orEmpty()
                 joins.forEach { BranchJoinRecord(it) }
                 if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(6.dp))
+            }
+
+            } else {
+                val live = conversation.messageNodes.lastOrNull()?.takeIf { node ->
+                    loading && node.id !in archiveNodeIds &&
+                        !node.currentMessage.isHiddenFromTimeline &&
+                        !node.currentMessage.isPermanentlyDeleted
+                }
+                if (live != null) {
+                    item(key = "live-${live.id}") {
+                        val current = live.currentMessage
+                        ChatBranchFrame(
+                            live.id,
+                            current.role,
+                            settings.displaySetting.bubbleOpacity,
+                            showControl = !selectionState.selecting,
+                        ) {
+                            ListSelectableItem(
+                                key = live.id,
+                                onSelectChange = {
+                                    if (!selectedItems.contains(live.id)) selectedItems.add(live.id)
+                                    else selectedItems.remove(live.id)
+                                },
+                                selectedKeys = selectedItems,
+                                enabled = selectionState.selecting,
+                            ) {
+                                ChatMessage(
+                                    node = live,
+                                    model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                    assistant = assistant,
+                                    loading = loading && !compressing,
+                                    lastMessage = true,
+                                    onRegenerate = { onRegenerate(current) },
+                                    onEdit = { onEdit(current.forOrdinaryChat()) },
+                                    onCorrectText = onCorrectText,
+                                    onFork = { partId -> onForkMessage(current, partId) },
+                                    onDelete = { onDelete(current) },
+                                    onReply = { partIndex, segmentIndex ->
+                                        onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                    },
+                                    onOpenReplyReference = onOpenReplyReference,
+                                    onShare = { selectionState.start(listOf(live.id)) },
+                                    onUpdate = onUpdateMessage,
+                                    isFavorite = live.isFavorite,
+                                    onToggleFavorite = { onToggleFavorite?.invoke(live) },
+                                    onToggleReaction = { partId, segment, emoji ->
+                                        onToggleReaction?.invoke(live, partId, segment, emoji)
+                                    },
+                                    onTapAssistant = onTapAssistant,
+                                    onTranslate = onTranslate,
+                                    onClearTranslation = onClearTranslation,
+                                    onToolApproval = onToolApproval,
+                                    onToolAnswer = onToolAnswer,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
             }
 
             joinsByNode[null].orEmpty().forEach { archived ->
