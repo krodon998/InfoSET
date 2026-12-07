@@ -96,9 +96,11 @@ private val CHATGPT_PLAIN_CJK = Regex("""[\u3400-\u9FFF\uF900-\uFAFF]""")
 private val CHATGPT_MARKDOWN_LINE = Regex("""^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|[~`]{3}|\|)""")
 
 private fun collapseChatGptShortProseWraps(text: String): String {
-    if (text.length > 96 || "\n" !in text || "\n\n" in text || "://" in text) return text
+    // ChatGPT 导出里会混入渲染器的软换行。它们看起来像真实换段，实际只是旧客户端按宽度折行。
+    // 真正的空行段落、Markdown 行和 URL 保留原样。
+    if (text.length > 320 || "\n" !in text || "\n\n" in text || "://" in text) return text
     val lines = text.split('\n')
-    if (lines.size !in 2..5 ||
+    if (lines.size !in 2..12 ||
         lines.any(String::isBlank) ||
         lines.any(CHATGPT_MARKDOWN_LINE::containsMatchIn) ||
         lines.any { !CHATGPT_PLAIN_CJK.containsMatchIn(it) }
