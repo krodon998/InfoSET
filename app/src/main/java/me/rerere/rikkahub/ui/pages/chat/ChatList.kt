@@ -123,6 +123,8 @@ fun ChatList(
     onTimelineEdit: (Uuid, UIMessage) -> Unit = { _, _ -> },
     onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit = { _, _, _ -> },
     onTimelineDelete: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineHideSelected: (Map<Uuid, List<UIMessage>>) -> Unit = {},
+    onTimelineDeleteSelected: (Map<Uuid, List<UIMessage>>) -> Unit = {},
     onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)? = null,
     onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
@@ -166,6 +168,8 @@ fun ChatList(
         onTimelineEdit = onTimelineEdit,
         onTimelineFork = onTimelineFork,
         onTimelineDelete = onTimelineDelete,
+        onTimelineHideSelected = onTimelineHideSelected,
+        onTimelineDeleteSelected = onTimelineDeleteSelected,
         onTimelineToggleFavorite = onTimelineToggleFavorite,
         onTimelineToggleReaction = onTimelineToggleReaction,
         onTapAssistant = onTapAssistant,
@@ -233,6 +237,8 @@ private fun ChatListNormal(
     onTimelineEdit: (Uuid, UIMessage) -> Unit,
     onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit,
     onTimelineDelete: (Uuid, UIMessage) -> Unit,
+    onTimelineHideSelected: (Map<Uuid, List<UIMessage>>) -> Unit,
+    onTimelineDeleteSelected: (Map<Uuid, List<UIMessage>>) -> Unit,
     onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)?,
     onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)?,
     onTapAssistant: (() -> Unit)? = null,
@@ -368,6 +374,15 @@ private fun ChatListNormal(
                             showControl = false,
                         ) {
                             val sourceWindow = node.sourceConversationId
+                            ListSelectableItem(
+                                key = node.id,
+                                onSelectChange = {
+                                    if (!selectedItems.contains(node.id)) selectedItems.add(node.id)
+                                    else selectedItems.remove(node.id)
+                                },
+                                selectedKeys = selectedItems,
+                                enabled = selectionState.selecting,
+                            ) {
                             ChatMessage(
                                 node = node,
                                 model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
@@ -384,7 +399,7 @@ private fun ChatListNormal(
                                 onEdit = {
                                     sourceWindow?.let { onTimelineEdit(it, current.forOrdinaryChat()) }
                                 },
-                                onShare = null,
+                                onShare = { selectionState.start(listOf(node.id)) },
                                 onDelete = {
                                     sourceWindow?.let { onTimelineDelete(it, current) }
                                 },
@@ -403,6 +418,7 @@ private fun ChatListNormal(
                                     }
                                 },
                             )
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                     }
@@ -633,38 +649,41 @@ private fun ChatListNormal(
                 .padding(innerPadding),
         ) {
             // 完成选择
+            val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
+            val selectableNodes = (loadedArchiveNodes + conversation.messageNodes)
+                .distinctBy { it.id }
+                .filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+            val selectedNodes = selectableNodes.filter { it.id in selectedItems }
+            val selectedGroups = selectedNodes.groupBy { it.sourceConversationId ?: conversation.id }
+                .mapValues { (_, nodes) -> nodes.map { it.currentMessage } }
+
             ChatSelectionToolbar(
                 state = selectionState,
-                allIds = conversation.messageNodes.filter { node ->
-                    !node.currentMessage.isHiddenFromTimeline && !node.currentMessage.isPermanentlyDeleted
-                }.map { it.id },
+                allIds = selectableNodes.map { it.id },
                 onConfirm = {
                     selectionState.selecting = false
-                    if (conversation.messageNodes.any { it.id in selectedItems }) {
-                        showExportSheet = true
-                    }
+                    if (selectedNodes.isNotEmpty()) showExportSheet = true
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset(y = -(48).dp),
             )
 
-            // 导出对话框
+            // 跨窗口多选仍可统一导出；隐藏/永久删除按真实来源窗口分组执行。
             ChatExportSheet(
                 visible = showExportSheet,
                 onDismissRequest = {
                     showExportSheet = false
                     selectedItems.clear()
                 },
-                conversation = conversation,
-                selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage },
-                onHide = { messages ->
-                    onHideSelected(messages)
+                conversation = conversation.copy(messageNodes = selectedNodes),
+                selectedMessages = selectedNodes.map { it.currentMessage },
+                onHide = {
+                    if (archive == null) onHideSelected(it) else onTimelineHideSelected(selectedGroups)
                     selectedItems.clear()
                 },
-                onDelete = { messages ->
-                    onDeleteSelected(messages)
+                onDelete = {
+                    if (archive == null) onDeleteSelected(it) else onTimelineDeleteSelected(selectedGroups)
                     selectedItems.clear()
                 },
             )
