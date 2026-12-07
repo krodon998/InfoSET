@@ -28,7 +28,7 @@ internal fun githubArchiveTool(
         }
         put("source", choices("DEEPSEEK", "RIKKAHUB"))
         put("action", choices("bindings", "discover", "scan", "import", "files", "scan_file", "import_file"))
-        for (key in listOf("bindingId", "index", "revision", "window", "collectionId", "path", "query", "after", "sha256", "blob", "timezone", "locale")) {
+        for (key in listOf("bindingId", "index", "revision", "branch", "window", "collectionId", "path", "query", "after", "sha256", "blob", "timezone", "locale")) {
             put(key, buildJsonObject { put("type", "string") })
         }
     }, required = listOf("action")) },
@@ -50,7 +50,7 @@ internal fun githubArchiveTool(
         require(action in setOf("scan", "discover", "import", "files", "scan_file", "import_file"))
         val binding = parameter("bindingId")?.let { requireNotNull(home.getRepositoryBinding(it)) } ?: github.memoryBinding()
         val repository = "${binding.owner}/${binding.repository}"
-        val revision = github.resolveRevision(binding.id, parameter("revision") ?: binding.defaultBranch ?: "main")
+        val revision = github.resolveRevision(binding.id, parameter("revision") ?: parameter("branch") ?: binding.defaultBranch ?: "main")
         if (action == "files") {
             val query = parameter("query").orEmpty()
             val after = parameter("after").orEmpty()

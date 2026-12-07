@@ -41,14 +41,14 @@ internal suspend fun resolveGithubDraftExternalId(
         !it.sourceVersion.isNullOrBlank() }
     if (sameBlob.isNotEmpty()) {
         val now = currentTree()
-        val moved = sameBlob.filter { it.sourcePath !in now }
+        val moved = sameBlob.filter { requireNotNull(it.sourcePath) !in now }
         if (moved.isNotEmpty()) {
             require(moved.size == 1 && now.values.count { it == blob } == 1) {
                 "Ambiguous moved source: multiple identical files; inspect their identities before importing"
             }
             val candidate = moved.single()
             val old = previousTree(requireNotNull(candidate.sourceVersion))
-            require(old[candidate.sourcePath] == blob && old.values.count { it == blob } == 1) {
+            require(old[requireNotNull(candidate.sourcePath)] == blob && old.values.count { it == blob } == 1) {
                 "Ambiguous historical source: identical copies cannot be rebound automatically"
             }
             return requireNotNull(candidate.externalId)

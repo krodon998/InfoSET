@@ -18,7 +18,7 @@ internal fun githubHistoricalImportTool(
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content == "import" },
     parameters = { InputSchema.Obj(buildJsonObject {
         put("action", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("discover", "scan", "import").map(::JsonPrimitive))) })
-        for (key in listOf("bindingId", "query", "revision", "path", "blob", "after")) put(key, buildJsonObject { put("type", "string") })
+        for (key in listOf("bindingId", "query", "revision", "branch", "path", "blob", "after")) put(key, buildJsonObject { put("type", "string") })
     }, listOf("action", "bindingId")) },
     execute = { raw -> withContext(Dispatchers.IO) {
         val args = raw.jsonObject
@@ -27,7 +27,7 @@ internal fun githubHistoricalImportTool(
         val action = args.getValue("action").jsonPrimitive.content
         require(action in listOf("discover", "scan", "import"))
         val binding = requireNotNull(home.getRepositoryBinding(args.getValue("bindingId").jsonPrimitive.content))
-        val revision = github.resolveRevision(binding.id, arg("revision") ?: binding.defaultBranch ?: "main")
+        val revision = github.resolveRevision(binding.id, arg("revision") ?: arg("branch") ?: binding.defaultBranch ?: "main")
         val result = buildJsonObject {
             put("revision", revision)
             if (action == "discover") {

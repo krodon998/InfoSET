@@ -26,10 +26,12 @@ internal fun githubTreeDelta(before: Map<String, String>, after: Map<String, Str
     val result = mutableListOf<GitHubTreeDelta>()
     val removedByBlob = removed.entries.groupBy { it.value }
     val addedByBlob = added.entries.groupBy { it.value }
+    val beforeCounts = before.values.groupingBy { it }.eachCount()
+    val afterCounts = after.values.groupingBy { it }.eachCount()
     for ((blob, old) in removedByBlob) {
         val fresh = addedByBlob[blob].orEmpty()
         if (old.size == 1 && fresh.size == 1 &&
-            before.values.count { it == blob } == 1 && after.values.count { it == blob } == 1) {
+            beforeCounts[blob] == 1 && afterCounts[blob] == 1) {
             val oldPath = old.single().key
             val newPath = fresh.single().key
             result += GitHubTreeDelta("rename_candidate", newPath, oldPath, blob, blob)

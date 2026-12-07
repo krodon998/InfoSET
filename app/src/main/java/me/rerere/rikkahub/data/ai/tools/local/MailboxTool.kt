@@ -304,7 +304,7 @@ internal fun buildMailboxQueryTool(
             put("letters", buildJsonArray { for (row in rows.take(limit)) add(buildJsonObject {
                 put("id", row.id)
                 put("unlockAt", row.unlockAt)
-                put("writtenAt", row.writtenAt)
+                row.writtenAt?.let { put("writtenAt", it) }
                 val opened = row.openedAt?.let { it in row.unlockAt..now } == true
                 put("status", if (opened) "opened" else if (row.unlockAt > now) "upcoming" else "ready")
                 if (opened) row.openedAt?.let { put("openedAt", it) }

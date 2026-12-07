@@ -36,7 +36,7 @@ data class ActorMailboxStatus(
     val id: String,
     @ColumnInfo("unlock_at") val unlockAt: Long,
     @ColumnInfo("opened_at") val openedAt: Long?,
-    @ColumnInfo("written_at") val writtenAt: Long,
+    @ColumnInfo("written_at") val writtenAt: Long?,
 )
 
 data class LetterReferenceAvailability(
@@ -121,7 +121,9 @@ interface MailboxLetterDAO {
         ) ORDER BY id LIMIT :limit""")
     suspend fun queryActorMailbox(actor: String, box: String, now: Long, after: String, limit: Int): List<UpcomingLetterProjection>
 
-    @Query("""SELECT id, unlock_at, opened_at, written_at FROM mailbox_letters
+    @Query("""SELECT id, unlock_at, opened_at,
+        CASE WHEN source = 'assistant_sent' OR (opened_at >= unlock_at AND opened_at <= :now)
+            THEN written_at END AS written_at FROM mailbox_letters
         WHERE id > :after AND unlock_at >= :from AND unlock_at <= :to AND (
         (source = 'assistant_sent' AND
             CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.senderId') END = :actor AND
