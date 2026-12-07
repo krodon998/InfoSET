@@ -11,18 +11,20 @@ internal data class ParsedMailboxDraftSource(
     val body: String,
     val writtenAt: Long?,
     val authorLabel: String?,
+    val recipientLabel: String?,
     val externalId: String,
     val contentHash: String,
     val metadata: kotlinx.serialization.json.JsonObject,
 )
 
 private val mailboxDraftWritten = Regex("""^>\s*写于[：:]\s*(\d{4}-\d{2}-\d{2})\s*$""")
-private val mailboxDraftAuthor = Regex("""^>\s*作者[：:]\s*(.+?)\s*$""")
+private val mailboxDraftAuthor = Regex("""^>\s*(?:作者|寄件人|From)[：:]\s*(.+?)\s*$""", RegexOption.IGNORE_CASE)
+private val mailboxDraftRecipient = Regex("""^>\s*(?:收件人|致|To)[：:]\s*(.+?)\s*$""", RegexOption.IGNORE_CASE)
 private val mailboxDraftOpenHint = Regex("""^>\s*(?:打开时间|开启时间|开启日|开启日期)[：:]\s*(.+?)\s*$""")
 
 /**
  * Generic Markdown letter parser. It understands semantic header metadata and never uses a repository path
- * as object identity. Unknown metadata stays outside the body only while it is part of the leading quote block.
+ * as object identity. Only recognized leading metadata is removed; a real opening blockquote stays in the body.
  */
 internal fun parseMailboxDraftMarkdown(
     text: String,
@@ -42,12 +44,17 @@ internal fun parseMailboxDraftMarkdown(
 
     var writtenDate: String? = null
     var author: String? = null
+    var recipient: String? = null
     var openHint: String? = null
     while (index < lines.size && lines[index].trimStart().startsWith(">")) {
         val line = lines[index].trim()
-        mailboxDraftWritten.matchEntire(line)?.let { writtenDate = it.groupValues[1] }
-        mailboxDraftAuthor.matchEntire(line)?.let { author = it.groupValues[1].trim() }
-        mailboxDraftOpenHint.matchEntire(line)?.let { openHint = it.groupValues[1].trim() }
+        when {
+            mailboxDraftWritten.matches(line) -> writtenDate = mailboxDraftWritten.matchEntire(line)!!.groupValues[1]
+            mailboxDraftAuthor.matches(line) -> author = mailboxDraftAuthor.matchEntire(line)!!.groupValues[1].trim()
+            mailboxDraftRecipient.matches(line) -> recipient = mailboxDraftRecipient.matchEntire(line)!!.groupValues[1].trim()
+            mailboxDraftOpenHint.matches(line) -> openHint = mailboxDraftOpenHint.matchEntire(line)!!.groupValues[1].trim()
+            else -> break // A genuine opening blockquote is part of the original letter, not metadata.
+        }
         index++
     }
     while (index < lines.size && lines[index].isBlank()) index++
@@ -62,6 +69,7 @@ internal fun parseMailboxDraftMarkdown(
     val metadata = buildJsonObject {
         writtenDate?.let { put("writtenDate", it) }
         author?.let { put("author", it) }
+        recipient?.let { put("recipient", it) }
         openHint?.let { put("openHint", it) }
     }
     return ParsedMailboxDraftSource(
@@ -69,6 +77,7 @@ internal fun parseMailboxDraftMarkdown(
         body = body,
         writtenAt = writtenAt,
         authorLabel = author,
+        recipientLabel = recipient,
         externalId = mailboxContentHash("mailbox-draft-source:$semanticIdentity"),
         contentHash = mailboxContentHash(normalized),
         metadata = metadata,

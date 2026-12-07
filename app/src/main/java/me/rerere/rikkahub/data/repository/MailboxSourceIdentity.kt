@@ -6,8 +6,8 @@ import me.rerere.rikkahub.data.db.entity.MailboxSourceDescriptor
 internal fun MailboxSourceDescriptor.sourceMetadata(key: String): String? =
     (metadata?.get(key) as? JsonPrimitive)?.contentOrNull
 
-internal fun githubDraftOriginKey(repository: String, branch: String, originalPath: String): String =
-    mailboxContentHash(listOf("github-draft", repository.lowercase(), branch, originalPath)
+internal fun githubDraftOriginKey(repository: String, branch: String, originalPath: String, originRevision: String): String =
+    mailboxContentHash(listOf("github-draft", repository.lowercase(), branch, originalPath, originRevision)
         .joinToString("") { "${it.length}:$it" })
 
 /**
@@ -24,6 +24,7 @@ internal suspend fun resolveGithubDraftExternalId(
     path: String,
     canonicalPath: String,
     blob: String,
+    revision: String,
     currentTree: suspend () -> Map<String, String>,
     previousTree: suspend (String) -> Map<String, String>,
 ): String {
@@ -53,7 +54,7 @@ internal suspend fun resolveGithubDraftExternalId(
             return requireNotNull(candidate.externalId)
         }
     }
-    return githubDraftOriginKey(repository, branch, canonicalPath)
+    return githubDraftOriginKey(repository, branch, canonicalPath, revision)
 }
 
 /** Preserve the first import time and append prior locations/revisions to the existing durable envelope. */

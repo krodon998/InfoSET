@@ -271,6 +271,7 @@ class ChatToolFactory(
                 repository = navigationOriginRepository,
                 home = daddyHome,
             ))
+            add(taskManageTool(assistant.id.toString(), me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()), daddyHome))
             addAll(buildRecoverySchedulerTools(
                 assistant = assistant,
                 repository = recoverySchedulerRepository,

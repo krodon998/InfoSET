@@ -24,6 +24,7 @@ internal fun toolDirectoryCategory(name: String): String = when {
     name.startsWith("github_") || name.contains("_github") -> "github"
     name.startsWith("infoset_vault_") -> "private_vault"
     name.startsWith("mailbox_") -> "mailbox"
+    name == "infoset_tasks" -> "tasks"
     name.startsWith("infoset_now_") || name == "infoset_shared_state" || name == "activity_journal" ->
         "life_state"
     name.startsWith("infoset_habitat_") || name == "infoset_favorites" ||

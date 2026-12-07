@@ -144,6 +144,12 @@ class MailboxDraftServiceTest {
         assertEquals(listOf(draft.id), database.mailboxLetterDao().getUnopenedReceived().map { it.id })
         assertTrue(database.mailboxLetterDao().observeReady(7_999).first().isEmpty())
         assertEquals(listOf(draft.id), database.mailboxLetterDao().observeReady(8_000).first().map { it.id })
+        val dao = database.mailboxLetterDao()
+        assertEquals(listOf(draft.id), dao.queryActorMailboxStatus(actor, "sent_upcoming", 7_999, "", 10, "", 0, Long.MAX_VALUE).map { it.id })
+        assertTrue(dao.queryActorMailboxStatus("other", "sent", 8_000, "", 10, "", 0, Long.MAX_VALUE).isEmpty())
+        assertTrue(dao.queryActorMailboxStatus(actor, "sent", 8_000, "", 10, "未来再拆", 0, Long.MAX_VALUE).isEmpty())
+        dao.open(draft.id, 8_000, INFOSET_USER_ACTOR_ID)
+        assertEquals(8_000L, dao.queryActorMailboxStatus(actor, "sent_opened", 8_000, "", 10, "", 0, Long.MAX_VALUE).single().openedAt)
     }
 
     @Test

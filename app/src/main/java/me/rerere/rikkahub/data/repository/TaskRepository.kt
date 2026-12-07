@@ -6,6 +6,8 @@ import me.rerere.rikkahub.data.db.entity.TaskEntity
 class TaskRepository(private val dao: TaskDAO) {
     fun observeOwned(actor: String) = dao.observeOwned(actor)
 
+    suspend fun readOwned(actor: String, id: String): TaskEntity? = dao.owned(actor, id)
+
     suspend fun create(actor: String, id: String, title: String, parentId: String? = null) {
         val text = title.trim()
         require(actor.isNotBlank() && id.isNotBlank() && text.isNotEmpty())

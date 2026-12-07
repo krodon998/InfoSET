@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -269,21 +270,28 @@ internal fun buildMailboxQueryTool(
     home: DaddyHomeRepository? = null,
 ) = Tool(
     name = "mailbox_query",
-    description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。从收件箱取得的 ID 可以交给 mailbox_open_letter。Query returns only ids and delivery times. Use next to page.",
+    description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。从收件箱取得的 ID 可以交给 mailbox_open_letter。Query statuses include upcoming, ready, opened, sent_upcoming, sent_ready, sent_opened. Query returns safe metadata only. Search by ID or already-opened received title/body; sealed content cannot match. Filter unlock time with from/to epoch milliseconds. Use next to page.",
     parameters = { InputSchema.Obj(buildJsonObject {
         put("box", buildJsonObject { put("type", "string"); put("enum", buildJsonArray {
-            listOf("sent", "inbox", "ready", "opened").forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+            listOf("sent", "inbox", "upcoming", "ready", "opened", "sent_upcoming", "sent_ready", "sent_opened").forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
         }) })
         put("after", buildJsonObject { put("type", "string") })
         put("limit", buildJsonObject { put("type", "integer") })
+        put("query", buildJsonObject { put("type", "string") })
+        for (key in listOf("from", "to")) put(key, buildJsonObject { put("type", "integer") })
     }, listOf("box")) },
     execute = { raw ->
         home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
         val args = raw.jsonObject
         val box = args.getValue("box").jsonPrimitive.content
         val limit = args["limit"]?.jsonPrimitive?.int ?: 30
-        require(limit in 1..100 && box in setOf("sent", "inbox", "ready", "opened"))
-        val rows = dao.queryActorMailbox(actor, box, System.currentTimeMillis(), args["after"]?.jsonPrimitive?.content.orEmpty(), limit + 1)
+        require(limit in 1..100 && box in setOf("sent", "inbox", "upcoming", "ready", "opened", "sent_upcoming", "sent_ready", "sent_opened"))
+        val from = args["from"]?.jsonPrimitive?.long ?: Long.MIN_VALUE
+        val to = args["to"]?.jsonPrimitive?.long ?: Long.MAX_VALUE
+        require(from <= to)
+        val now = System.currentTimeMillis()
+        val rows = dao.queryActorMailboxStatus(actor, box, now, args["after"]?.jsonPrimitive?.content.orEmpty(),
+            limit + 1, args["query"]?.jsonPrimitive?.content.orEmpty(), from, to)
         home?.recordAudit(
             action = "MAILBOX_QUERY",
             capability = DaddyCapability.TOOL_EXECUTE,
@@ -296,6 +304,10 @@ internal fun buildMailboxQueryTool(
             put("letters", buildJsonArray { for (row in rows.take(limit)) add(buildJsonObject {
                 put("id", row.id)
                 put("unlockAt", row.unlockAt)
+                put("writtenAt", row.writtenAt)
+                val opened = row.openedAt?.let { it in row.unlockAt..now } == true
+                put("status", if (opened) "opened" else if (row.unlockAt > now) "upcoming" else "ready")
+                if (opened) row.openedAt?.let { put("openedAt", it) }
             }) })
             if (rows.size > limit) put("next", rows[limit - 1].id)
         }.toString()))

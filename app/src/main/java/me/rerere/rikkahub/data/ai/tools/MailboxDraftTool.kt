@@ -69,7 +69,7 @@ internal fun liveMailboxDraftSourceResolver(
             val repository = "${binding.owner}/${binding.repository}"
             val stable = resolveGithubDraftExternalId(
                 service.sourceBindings(assistant.id.toString()),
-                repository, binding.id, branch, defaultBranch, path, file.path, file.sha,
+                repository, binding.id, branch, defaultBranch, path, file.path, file.sha, revision,
                 currentTree = { github.listSyncFiles(binding.id, "", revision) },
                 previousTree = { github.listSyncFiles(binding.id, "", it) },
             )
@@ -166,14 +166,16 @@ internal fun mailboxDraftTool(
                     put("type", "string")
                     put("enum", JsonArray(listOf(
                         "list", "read", "create", "update", "inspect_source", "import", "bulk_import",
-                        "send_now", "send_later", "archive", "delete", "restore", "receipt", "rollback",
+                        "send_now", "send_later", "archive", "delete", "restore", "batch_archive", "batch_restore", "receipt", "rollback",
                     ).map(::JsonPrimitive)))
                 })
                 for (key in listOf(
                     "letterId", "title", "body", "summary", "salutation", "signature",
-                    "recipientId", "unlockAt", "operationId"
+                    "recipientId", "unlockAt", "operationId", "query", "after"
                 )) put(key, scalar("string"))
                 put("includeArchived", scalar("boolean"))
+                for (key in listOf("limit", "fromWrittenAt", "toWrittenAt")) put(key, scalar("integer"))
+                put("letterIds", buildJsonObject { put("type", "array"); put("items", scalar("string")) })
                 put("source", sourceSchema())
                 put("sources", buildJsonObject {
                     put("type", "array")
@@ -202,6 +204,7 @@ internal fun mailboxDraftTool(
             letter.mailboxRecipientId()?.let { put("recipientId", it) }
             put("writtenAt", letter.writtenAt)
             put("updatedAt", letter.mailboxUpdatedAt())
+            letter.mailboxEnvelope()?.archivedAt?.let { put("archivedAt", it) }
             letter.mailboxSentAt()?.let { put("sentAt", it) }
             letter.mailboxDomainUnlockAt()?.let { put("unlockAt", it) }
             letter.mailboxEnvelope()?.sourceDescriptor?.let {
@@ -217,7 +220,8 @@ internal fun mailboxDraftTool(
                     ?: resolved.descriptor.externalId ?: "未命名草稿",
             )
             val explicitWritten = sourceObject["writtenAt"]?.jsonPrimitive?.longOrNull
-            val writtenAt = explicitWritten ?: parsed.writtenAt
+            require(explicitWritten == null || parsed.writtenAt == null || explicitWritten == parsed.writtenAt) { "Original writtenAt differs from source metadata" }
+            val writtenAt = parsed.writtenAt ?: explicitWritten
                 ?: error("Historical draft source needs an original writtenAt")
             val recipient = sourceObject["recipientId"]?.jsonPrimitive?.contentOrNull ?: INFOSET_USER_ACTOR_ID
             return MailboxDraftImportDocument(
@@ -232,10 +236,19 @@ internal fun mailboxDraftTool(
         val result = when (action) {
             "list" -> {
                 val includeArchived = args["includeArchived"]?.jsonPrimitive?.booleanOrNull ?: false
+                val limit = args["limit"]?.jsonPrimitive?.int ?: 50
+                require(limit in 1..100)
+                val query = string("query").orEmpty()
+                val from = args["fromWrittenAt"]?.jsonPrimitive?.longOrNull ?: Long.MIN_VALUE
+                val to = args["toWrittenAt"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE
+                require(from <= to)
+                val page = service.listDrafts(actor, includeArchived).asSequence()
+                    .filter { it.id > string("after").orEmpty() && it.writtenAt in from..to }
+                    .filter { it.title.contains(query, true) || it.body.contains(query, true) }
+                    .sortedBy { it.id }.take(limit + 1).toList()
                 buildJsonObject {
-                    put("drafts", buildJsonArray {
-                        service.listDrafts(actor, includeArchived).forEach { add(draftJson(it, false)) }
-                    })
+                    put("drafts", buildJsonArray { page.take(limit).forEach { add(draftJson(it, false)) } })
+                    if (page.size > limit) put("next", page[limit - 1].id)
                 }
             }
             "read" -> draftJson(service.readDraft(actor, requireNotNull(string("letterId"))), true)
@@ -277,6 +290,7 @@ internal fun mailboxDraftTool(
                     put("title", parsed.title)
                     parsed.writtenAt?.let { put("writtenAt", it) }
                     parsed.authorLabel?.let { put("author", it) }
+                    parsed.recipientLabel?.let { put("recipient", it) }
                     put("source", Json.encodeToJsonElement(MailboxSourceDescriptor.serializer(), resolved.descriptor))
                     put("bodyAvailable", true)
                 }
@@ -291,6 +305,10 @@ internal fun mailboxDraftTool(
             "bulk_import" -> {
                 val sources = args.getValue("sources").jsonArray
                 val documents = mutableListOf<MailboxDraftImportDocument>()
+                val from = args["fromWrittenAt"]?.jsonPrimitive?.longOrNull ?: Long.MIN_VALUE
+                val to = args["toWrittenAt"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE
+                require(from <= to)
+                var filtered = 0
                 var failed = 0
                 for (value in sources) {
                     val source = value.jsonObject
@@ -298,14 +316,15 @@ internal fun mailboxDraftTool(
                         require(!decodeMailboxSource(source).contentHash.isNullOrBlank()) {
                             "Inspect every source before bulk import"
                         }
-                        documents += document(source)
+                        val candidate = document(source)
+                        if (candidate.writtenAt in from..to) documents += candidate else filtered++
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
                         failed++
                     }
                 }
-                service.importDrafts(actor, documents, discovered = sources.size, failed = failed).toJson()
+                JsonObject(service.importDrafts(actor, documents, discovered = sources.size, failed = failed).toJson() + ("filtered_out" to JsonPrimitive(filtered)))
             }
             "send_now" -> draftJson(service.sendNow(actor, requireNotNull(string("letterId"))), false)
             "send_later" -> {
@@ -314,6 +333,24 @@ internal fun mailboxDraftTool(
             }
             "archive", "delete" -> draftJson(service.archiveDraft(actor, requireNotNull(string("letterId"))), false)
             "restore" -> draftJson(service.restoreDraft(actor, requireNotNull(string("letterId"))), false)
+            "batch_archive", "batch_restore" -> {
+                val ids = args.getValue("letterIds").jsonArray.map { it.jsonPrimitive.content }.distinct()
+                require(ids.size in 1..100)
+                buildJsonObject {
+                    put("results", buildJsonArray {
+                        for (id in ids) {
+                            val result = try {
+                                val row = if (action == "batch_archive") service.archiveDraft(actor, id) else service.restoreDraft(actor, id)
+                                buildJsonObject { put("letterId", row.id); put("status", "succeeded"); put("archived", row.mailboxEnvelope()?.archivedAt != null) }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) {
+                                buildJsonObject { put("letterId", id); put("status", "failed"); put("error", failure.javaClass.simpleName) }
+                            }
+                            add(result)
+                        }
+                    })
+                }
+            }
             "receipt" -> {
                 val receipt = service.importReceipt(actor, requireNotNull(string("operationId")))
                 buildJsonObject {

@@ -16,7 +16,7 @@ class MailboxSourceIdentityTest {
 
     private suspend fun resolve(path: String, tree: Map<String, String>, previous: Map<String, String>) =
         resolveGithubDraftExternalId(listOf(old), "example/repo", "binding", "main", "main",
-            path, path, "blob", { tree }, { previous })
+            path, path, "blob", "after", { tree }, { previous })
 
     @Test fun moveKeepsIdWhileIdenticalCopyGetsSeparateIdentity() = runBlocking {
         assertEquals("original-id", resolve("new/a.md", mapOf("new/a.md" to "blob"), mapOf("old/a.md" to "blob")))
