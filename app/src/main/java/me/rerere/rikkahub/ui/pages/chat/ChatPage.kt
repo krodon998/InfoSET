@@ -304,8 +304,34 @@ fun ChatPage(
         }
     }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
-    LaunchedEffect(pendingReply, conversation, sessionReady) {
+    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount) {
         val reference = pendingReply ?: return@LaunchedEffect
+
+        if (pagedTimeline && archive != null) {
+            val loaded = archive.itemSnapshotList.items
+            val archiveIndex = loaded.indexOfFirst { node ->
+                node.messages.any { it.id == reference.targetMessageId }
+            }
+            if (archiveIndex >= 0) {
+                val node = loaded[archiveIndex]
+                val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
+                if (node.sourceConversationId == conversation.id &&
+                    branchIndex >= 0 &&
+                    conversation.messageNodes.firstOrNull { it.id == node.id }?.selectIndex != branchIndex
+                ) {
+                    vm.selectMessageNode(node.id, branchIndex)
+                    return@LaunchedEffect
+                }
+                chatListState.animateScrollToItem(archiveIndex)
+                pendingReply = null
+                return@LaunchedEffect
+            }
+            if (historyCount > 0) {
+                chatListState.scrollToItem(0)
+                return@LaunchedEffect
+            }
+        }
+
         val location = conversation.locateReplyTarget(reference)
         if (location == null) {
             if (!sessionReady) vm.fullConversation()
@@ -317,7 +343,7 @@ fun ChatPage(
             else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(location.nodeId, location.branchIndex)
             return@LaunchedEffect
         }
-        chatListState.animateScrollToItem(historyCount + location.nodeIndex)
+        chatListState.animateScrollToItem(location.nodeIndex)
         pendingReply = null
     }
     LaunchedEffect(momentOrigin, conversation, sessionReady) {
