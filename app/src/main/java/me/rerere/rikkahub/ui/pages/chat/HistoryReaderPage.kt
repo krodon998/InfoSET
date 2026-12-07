@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
 import me.rerere.rikkahub.ui.components.message.chatBubbleMaxWidth
 import me.rerere.rikkahub.ui.components.message.chatBubbleShape
+import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.pages.history.ConversationItem
 import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
@@ -324,7 +325,7 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                     if (focused) Modifier.border(
                         1.dp,
                         MaterialTheme.colorScheme.primary,
-                        chatBubbleShape(raw.role),
+                        chatBubbleShape(raw.role, restingBubbleCorner()),
                     ) else Modifier
                 ),
         ) {
