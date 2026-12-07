@@ -46,6 +46,7 @@ import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.BranchEndpoint
 import me.rerere.rikkahub.data.model.BranchMetadata
 import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.data.model.branchSwitches
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
@@ -1429,6 +1430,12 @@ class ConversationRepository(
      */
     internal suspend fun projectContext(id: Uuid, actor: Uuid) =
         conversationDAO.configForActor(id.toString(), actor.toString())?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+
+    suspend fun conversationContextMode(id: Uuid, actor: Uuid): ConversationContextMode =
+        conversationDAO.configForActor(id.toString(), actor.toString())
+            ?.takeIf(String::isNotBlank)
+            ?.let { raw -> runCatching { JsonInstant.decodeFromString<ConversationConfig>(raw).contextMode }.getOrNull() }
+            ?: ConversationContextMode.FLOWING
 
     suspend fun updateConversationConfig(conversation: Conversation) = database.withTransaction {
         conversationDAO.updateConfig(
