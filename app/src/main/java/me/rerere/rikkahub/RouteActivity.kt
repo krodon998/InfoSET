@@ -920,7 +920,8 @@ class RouteActivity : ComponentActivity() {
                                         branchOffset = key.branchOffset,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
-                                        pagedTimeline = Screen.SoftwareHome in backStack,
+                                        pagedTimeline = Screen.SoftwareHome in backStack &&
+                                            Uuid.parse(key.id) == softwarePrimaryConversationId(settings.assistantId),
                                         nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
