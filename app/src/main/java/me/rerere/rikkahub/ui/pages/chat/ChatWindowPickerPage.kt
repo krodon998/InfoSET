@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,9 +27,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,9 +41,11 @@ import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationContextMode
+import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.ui.context.LocalSettings
 import org.koin.compose.koinInject
@@ -57,18 +62,32 @@ fun ChatWindowPickerPage(
     val current = remember(currentConversationId) { Uuid.parse(currentConversationId) }
     val primary = remember(owner) { softwarePrimaryConversationId(owner) }
     val repository = koinInject<ConversationRepository>()
+    val folderRepository = koinInject<FolderRepository>()
     val chatService = koinInject<ChatService>()
     val settings = LocalSettings.current
+    val context = LocalContext.current
     val windows by remember(repository, owner) {
         repository.getConversationsOfAssistant(owner)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val folders by remember(folderRepository, owner) {
+        folderRepository.getFoldersOfAssistant(owner)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
     val modes = remember(owner) { mutableStateMapOf<String, ConversationContextMode>() }
+
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
+    var folderFilter by rememberSaveable(assistantId) { mutableStateOf(WINDOW_FOLDER_ALL) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var renamingFolder by remember { mutableStateOf<Folder?>(null) }
+    var deletingFolder by remember { mutableStateOf<Folder?>(null) }
+    var movingWindow by remember { mutableStateOf<Conversation?>(null) }
 
     val ordinary = remember(windows, primary) {
         windows.filterNot { it.id == primary }
+    }
+    val filteredOrdinary = remember(ordinary, folderFilter) {
+        filterWindowsByFolder(ordinary, folderFilter)
     }
 
     LaunchedEffect(windows.map { it.id }) {
@@ -90,6 +109,10 @@ fun ChatWindowPickerPage(
             modes[key] = next
         }
     }
+
+    fun selectedFolderForNewWindow(): Uuid? =
+        folderFilter.takeUnless { it == WINDOW_FOLDER_ALL || it == WINDOW_FOLDER_UNFILED }
+            ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
 
     if (creating) {
         AlertDialog(
@@ -115,8 +138,10 @@ fun ChatWindowPickerPage(
                             id = id,
                             assistantId = owner,
                             newConversation = true,
-                        ).copy(title = title)
-                            .updateCurrentMessages(assistant?.presetMessages.orEmpty())
+                        ).copy(
+                            title = title,
+                            folderId = selectedFolderForNewWindow(),
+                        ).updateCurrentMessages(assistant?.presetMessages.orEmpty())
                             .bindConfig(settings)
                         scope.launch {
                             repository.insertConversation(created)
@@ -129,6 +154,66 @@ fun ChatWindowPickerPage(
             },
             dismissButton = {
                 TextButton(onClick = { creating = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (creatingFolder) {
+        WindowFolderNameDialog(
+            title = "新建窗口文件夹",
+            onDismiss = { creatingFolder = false },
+            onConfirm = { name ->
+                scope.launch {
+                    val folder = folderRepository.createFolder(owner, name)
+                    folderFilter = folder.id.toString()
+                    creatingFolder = false
+                }
+            },
+        )
+    }
+
+    renamingFolder?.let { folder ->
+        WindowFolderNameDialog(
+            title = "重命名文件夹",
+            initialValue = folder.name,
+            onDismiss = { renamingFolder = null },
+            onConfirm = { name ->
+                scope.launch {
+                    folderRepository.renameFolder(folder.id, name)
+                    renamingFolder = null
+                }
+            },
+        )
+    }
+
+    deletingFolder?.let { folder ->
+        WindowFolderDeleteDialog(
+            folder = folder,
+            onDismiss = { deletingFolder = null },
+            onConfirm = {
+                if (chatService.hasGeneratingConversationInFolder(folder.id)) {
+                    Toast.makeText(context, "文件夹里有正在生成的窗口", Toast.LENGTH_SHORT).show()
+                } else {
+                    scope.launch {
+                        chatService.deleteFolder(folder.id)
+                        if (folderFilter == folder.id.toString()) folderFilter = WINDOW_FOLDER_ALL
+                        deletingFolder = null
+                    }
+                }
+            },
+        )
+    }
+
+    movingWindow?.let { window ->
+        WindowMoveFolderDialog(
+            folders = folders,
+            currentFolderId = window.folderId,
+            onDismiss = { movingWindow = null },
+            onMove = { folderId ->
+                scope.launch {
+                    chatService.moveConversationToFolder(window.id, folderId)
+                    movingWindow = null
+                }
             },
         )
     }
@@ -153,6 +238,18 @@ fun ChatWindowPickerPage(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
+            item(key = "folder-bar") {
+                WindowFolderBar(
+                    folders = folders,
+                    selectedKey = folderFilter,
+                    onSelect = { folderFilter = it },
+                    onCreate = { creatingFolder = true },
+                    onRename = { renamingFolder = it },
+                    onDelete = { deletingFolder = it },
+                )
+                HorizontalDivider()
+            }
+
             item(key = "primary-window") {
                 WindowChoiceRow(
                     title = "主时间线总窗口",
@@ -160,18 +257,24 @@ fun ChatWindowPickerPage(
                     selected = current == primary,
                     mode = modes[primary.toString()] ?: ConversationContextMode.FLOWING,
                     onMode = { toggleMode(primary) },
+                    onOrganize = null,
                     onClick = { onSelect(primary.toString()) },
                 )
                 HorizontalDivider()
             }
 
-            items(ordinary, key = { it.id.toString() }) { window ->
+            items(filteredOrdinary, key = { it.id.toString() }) { window ->
+                val folderName = folders.firstOrNull { it.id == window.folderId }?.name
                 WindowChoiceRow(
                     title = window.title.ifBlank { "未命名窗口" },
-                    subtitle = if (window.id == current) "当前窗口" else "已有窗口",
+                    subtitle = listOfNotNull(
+                        if (window.id == current) "当前窗口" else "已有窗口",
+                        folderName,
+                    ).joinToString(" · "),
                     selected = window.id == current,
                     mode = modes[window.id.toString()] ?: ConversationContextMode.FLOWING,
                     onMode = { toggleMode(window.id) },
+                    onOrganize = { movingWindow = window },
                     onClick = { onSelect(window.id.toString()) },
                 )
                 HorizontalDivider()
@@ -187,6 +290,7 @@ private fun WindowChoiceRow(
     selected: Boolean,
     mode: ConversationContextMode,
     onMode: () -> Unit,
+    onOrganize: (() -> Unit)?,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -194,11 +298,14 @@ private fun WindowChoiceRow(
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(0.55f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
@@ -212,6 +319,9 @@ private fun WindowChoiceRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onOrganize != null) {
+                TextButton(onClick = onOrganize) { Text("归类", maxLines = 1) }
             }
             TextButton(onClick = onMode) {
                 Text(
