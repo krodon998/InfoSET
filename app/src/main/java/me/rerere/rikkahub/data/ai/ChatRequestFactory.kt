@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.MemoryRecallResult
 import me.rerere.rikkahub.data.model.ProjectContext
@@ -111,6 +112,7 @@ class ChatTurnContext(
     val resolvedStyleProfile: ResolvedStyleProfile,
     val recallQuery: String,
     val contextSegmentId: String,
+    val contextMode: ConversationContextMode,
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -243,6 +245,7 @@ class ChatRequestFactory(
             resolvedStyleProfile = resolvedStyleProfile,
             recallQuery = recallQuery?.toText().orEmpty(),
             contextSegmentId = conversation.config?.activeSegmentId ?: conversation.id.toString(),
+            contextMode = conversation.config?.contextMode ?: ConversationContextMode.FLOWING,
         )
     }
 
@@ -492,8 +495,17 @@ class ChatRequestFactory(
         val assistant = turn.assistant
         val replyLimit = profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
             ?: assistant.maxTokens ?: turn.model.maxOutputTokens
-        val hardBudget = assistant.copy(maxTokens = replyLimit).contextBudgetFor(turn.model)
-        val totalBudget = minOf(hardBudget, profile?.contextTokens ?: hardBudget)
+        val hardBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED && turn.model.contextLength > 0) {
+            val reserve = replyLimit?.takeIf { it > 0 } ?: minOf(4096, turn.model.contextLength / 8)
+            (turn.model.contextLength - reserve).coerceAtLeast(1)
+        } else {
+            assistant.copy(maxTokens = replyLimit).contextBudgetFor(turn.model)
+        }
+        val totalBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
+            hardBudget
+        } else {
+            minOf(hardBudget, profile?.contextTokens ?: hardBudget)
+        }
         val modelHistory = messages
             .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope() }
             .withContinuationHint()
