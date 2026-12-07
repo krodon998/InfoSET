@@ -404,12 +404,12 @@ class ChatVM(
     suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
         chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
 
-    fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
+    fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid, conversationId: Uuid = _conversationId) {
         if (parts.isEmptyInputMessage()) return
         analytics.logEvent("ai_edit_message", null)
 
         viewModelScope.launch {
-            chatService.editMessage(_conversationId, messageId, parts)
+            chatService.editMessage(conversationId, messageId, parts)
         }
     }
 
@@ -425,21 +425,29 @@ class ChatVM(
         }
     }
 
-    suspend fun forkMessage(message: UIMessage, throughPartId: Uuid? = null): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId, beforeMessage = true)
+    suspend fun forkMessage(
+        message: UIMessage,
+        throughPartId: Uuid? = null,
+        conversationId: Uuid = _conversationId,
+    ): Conversation {
+        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = true)
     }
 
-    suspend fun forkEditedMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
+    suspend fun forkEditedMessage(
+        messageId: Uuid,
+        parts: List<UIMessagePart>,
+        conversationId: Uuid = _conversationId,
+    ): Conversation {
         return chatService.forkConversationAtEditedMessage(
-            conversationId = _conversationId,
+            conversationId = conversationId,
             messageId = messageId,
             parts = parts,
         )
     }
 
-    fun hideMessage(message: UIMessage) {
+    fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.hideMessage(_conversationId, message.id)
+            chatService.hideMessage(conversationId, message.id)
         }
     }
 
@@ -455,9 +463,9 @@ class ChatVM(
         }
     }
 
-    fun permanentlyDeleteMessage(message: UIMessage) {
+    fun permanentlyDeleteMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.deleteMessage(_conversationId, message)
+            chatService.deleteMessage(conversationId, message)
         }
     }
 
@@ -475,10 +483,11 @@ class ChatVM(
         actorLabel: String,
         emoji: String,
         segmentIndex: Int? = null,
+        conversationId: Uuid = _conversationId,
     ) {
         viewModelScope.launch {
             chatService.toggleMessageReaction(
-                conversationId = _conversationId,
+                conversationId = conversationId,
                 nodeId = nodeId,
                 messageId = messageId,
                 partId = partId,
@@ -498,9 +507,9 @@ class ChatVM(
         )
     }
 
-    fun regenerateAtMessage(message: UIMessage) {
+    fun regenerateAtMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         analytics.logEvent("ai_regenerate_at_message", null)
-        chatService.regenerateAtMessage(_conversationId, message.id)
+        chatService.regenerateAtMessage(conversationId, message.id)
     }
 
     fun handleToolApproval(
@@ -558,8 +567,8 @@ class ChatVM(
         }
     }
 
-    fun translateMessage(message: UIMessage, targetLanguage: Locale) {
-        chatService.translateMessage(_conversationId, message, targetLanguage)
+    fun translateMessage(message: UIMessage, targetLanguage: Locale, conversationId: Uuid = _conversationId) {
+        chatService.translateMessage(conversationId, message, targetLanguage)
     }
 
     fun generateTitle(conversation: Conversation, force: Boolean = false) {
@@ -568,16 +577,16 @@ class ChatVM(
         }
     }
 
-    fun clearTranslationField(messageId: Uuid) {
+    fun clearTranslationField(messageId: Uuid, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.clearTranslationField(_conversationId, messageId)
+            chatService.clearTranslationField(conversationId, messageId)
         }
     }
 
-    fun selectMessageNode(nodeId: Uuid, selectIndex: Int) {
+    fun selectMessageNode(nodeId: Uuid, selectIndex: Int, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             try {
-                chatService.selectMessageNode(_conversationId, nodeId, selectIndex)
+                chatService.selectMessageNode(conversationId, nodeId, selectIndex)
             } catch (e: ApiException) {
                 // 界面上的分支已经过时（比如刚被清理掉），切换不了就算了
                 Log.w(TAG, "selectMessageNode: ${e.message}")
@@ -597,24 +606,28 @@ class ChatVM(
         }
     }
 
-    fun toggleMessageFavorite(node: MessageNode) {
+    fun toggleMessageFavorite(node: MessageNode, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            fullConversation()
-            val currentlyFavorited = favoriteRepository.isNodeFavorited(_conversationId, node.id)
+            val source = if (conversationId == _conversationId) {
+                fullConversation()
+            } else {
+                conversationRepo.getConversationById(conversationId) ?: return@launch
+            }
+            val currentlyFavorited = favoriteRepository.isNodeFavorited(conversationId, node.id)
             if (currentlyFavorited) {
-                favoriteRepository.removeNodeFavorite(_conversationId, node.id)
+                favoriteRepository.removeNodeFavorite(conversationId, node.id)
             } else {
                 favoriteRepository.addNodeFavorite(
                     NodeFavoriteTarget(
-                        conversationId = _conversationId,
-                        conversationTitle = conversation.value.title,
+                        conversationId = conversationId,
+                        conversationTitle = source.title,
                         nodeId = node.id,
                         node = node
                     )
                 )
             }
 
-            chatService.setNodeFavorite(_conversationId, node.id, favorite = !currentlyFavorited)
+            chatService.setNodeFavorite(conversationId, node.id, favorite = !currentlyFavorited)
         }
     }
 
