@@ -83,14 +83,14 @@ class MemoryPromptTest {
     }
 
     @Test
-    fun `organization keeps first-level galaxies on the six InfoSET themes`() {
+    fun `organization lists existing galaxies and only adds evidenced memberships`() {
         val prompt = buildMemoryOrganizationPrompt(fullReview = false)
 
-        listOf("关于隐", "关于 Aire", "我们", "其他人事物", "长期板块", "当前关注").forEach {
-            assertTrue(prompt.contains(it))
-        }
-        assertTrue(prompt.contains("Do not create first-level galaxies"))
-        assertTrue(prompt.contains("InfoSET"))
-        assertTrue(prompt.contains("Markdown path"))
+        assertTrue(prompt.contains("列出现有星系"))
+        assertTrue(prompt.contains("一个原子可以属于多个星系"))
+        assertTrue(prompt.contains("不确定的保持漂流"))
+        assertTrue(prompt.contains("不要新建星系"))
+        assertTrue(prompt.contains("新星系由分析器提议"))
+        assertFalse(prompt.contains("Do not create first-level galaxies"))
     }
 }
