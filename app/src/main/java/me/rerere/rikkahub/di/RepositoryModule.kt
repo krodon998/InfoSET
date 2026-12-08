@@ -1,41 +1,41 @@
 package me.rerere.rikkahub.di
 
-import me.rerere.rikkahub.data.repository.TaskRepository
-import me.rerere.rikkahub.data.db.AppDatabase
 import android.content.Context
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostNotifier
+import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
-import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
-import me.rerere.rikkahub.data.repository.AtomMergeService
-import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.GenMediaRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
+import me.rerere.rikkahub.data.repository.MailboxDraftService
+import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
+import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
+import me.rerere.rikkahub.data.repository.MailboxRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
-import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
-import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
-import me.rerere.rikkahub.data.repository.MailboxDraftService
-import me.rerere.rikkahub.data.repository.MailboxRepository
+import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
-import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
 import me.rerere.rikkahub.data.repository.RuntimePermissionGate
-import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
+import me.rerere.rikkahub.data.repository.TaskRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.search.AppDrawerNavigationSearchProvider
@@ -45,25 +45,30 @@ import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
 import me.rerere.rikkahub.data.search.SettingsAppLocalSearchStateStore
 import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
 import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
+import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.rikkahub.data.sync.importer.RikkaHubBackupMigrator
-import me.rerere.workspace.ProotShellRunner
-import me.rerere.workspace.RootfsInstaller
-import me.rerere.workspace.WorkspaceBindMount
-import me.rerere.workspace.WorkspaceManager
-import me.rerere.workspace.ssh.SshConnectionPool
 import me.rerere.rikkahub.service.AndroidDynamicPostNotifier
 import me.rerere.rikkahub.service.AndroidMailboxLetterNotifier
 import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
 import me.rerere.rikkahub.service.AndroidReminderNotifier
 import me.rerere.rikkahub.service.AndroidRuntimePermissionGate
+import me.rerere.workspace.ProotShellRunner
+import me.rerere.workspace.RootfsInstaller
+import me.rerere.workspace.WorkspaceBindMount
+import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.ssh.SshConnectionPool
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
-    single { me.rerere.rikkahub.data.repository.HistoricalImportService(get(), File(get<android.content.Context>().noBackupFilesDir, "historical-imports")) }
+    single {
+        me.rerere.rikkahub.data.repository.HistoricalImportService(
+            get(),
+            File(get<android.content.Context>().noBackupFilesDir, "historical-imports")
+        )
+    }
     single { MailboxRepository(get<AppDatabase>().mailboxLetterDao()) }
     single { MailboxDraftService(get(), get(), get(), get()) }
     single { me.rerere.rikkahub.data.repository.MomentTaskReferences(get(), get(), get()) }

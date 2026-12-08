@@ -4,9 +4,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -63,35 +63,35 @@ private fun manageTool(
     Tool(
         name = MemoryGalaxyToolNames.MANAGE,
         description =
-            if (organizeOnly) {
-                "List ACTIVE memory galaxies. Background consolidation may only add supported memberships and never creates galaxies."
-            } else {
-                "Manage InfoSET memory galaxies through the shared MemoryGalaxyService. Actions: list, create, update, delete (archive), restore, lock, unlock, resolve. Galaxy deletion is archival and reversible."
-            },
+        if (organizeOnly) {
+            "List ACTIVE memory galaxies. Background consolidation may only add supported memberships and never creates galaxies."
+        } else {
+            "Manage InfoSET memory galaxies through the shared MemoryGalaxyService. Actions: list, create, update, delete (archive), restore, lock, unlock, resolve. Galaxy deletion is archival and reversible."
+        },
         parameters = {
             InputSchema.Obj(
                 properties =
-                    buildJsonObject {
-                        put(
-                            "action",
-                            if (organizeOnly) {
-                                enumSchema("list")
-                            } else {
-                                enumSchema("list", "create", "update", "delete", "restore", "lock", "unlock", "resolve")
-                            },
-                        )
-                        put("galaxy_id", stringSchema("Galaxy id or a resolvable former name."))
-                        put("name", stringSchema("Galaxy display name."))
-                        put("description", stringSchema("Optional short galaxy description."))
-                        put("color_key", stringSchema("Optional stable visual color key."))
-                        put("form_hint", stringSchema("Optional structural form hint."))
-                        put("reason", stringSchema("Reason for the operation. Required for Aire create/archive."))
-                        put("lock_level", enumSchema("CONFIRM", "FIXED"))
-                        put("expected_revision", integerSchema("Observed galaxy revision for optimistic concurrency."))
-                        put("atom_ids", arraySchema("MemoryAtom ids to add when creating a galaxy."))
-                        put("include_archived", booleanSchema())
-                        put("include_review", booleanSchema())
-                    },
+                buildJsonObject {
+                    put(
+                        "action",
+                        if (organizeOnly) {
+                            enumSchema("list")
+                        } else {
+                            enumSchema("list", "create", "update", "delete", "restore", "lock", "unlock", "resolve")
+                        },
+                    )
+                    put("galaxy_id", stringSchema("Galaxy id or a resolvable former name."))
+                    put("name", stringSchema("Galaxy display name."))
+                    put("description", stringSchema("Optional short galaxy description."))
+                    put("color_key", stringSchema("Optional stable visual color key."))
+                    put("form_hint", stringSchema("Optional structural form hint."))
+                    put("reason", stringSchema("Reason for the operation. Required for Aire create/archive."))
+                    put("lock_level", enumSchema("CONFIRM", "FIXED"))
+                    put("expected_revision", integerSchema("Observed galaxy revision for optimistic concurrency."))
+                    put("atom_ids", arraySchema("MemoryAtom ids to add when creating a galaxy."))
+                    put("include_archived", booleanSchema())
+                    put("include_review", booleanSchema())
+                },
                 required = listOf("action"),
             )
         },
@@ -139,7 +139,10 @@ private fun manageTool(
                                                 put(
                                                     "aliases",
                                                     JsonArray(
-                                                        service.aliases(assistant.memoryId, galaxy.id).map(::JsonPrimitive)
+                                                        service.aliases(
+                                                            assistant.memoryId,
+                                                            galaxy.id
+                                                        ).map(::JsonPrimitive)
                                                     ),
                                                 )
                                             }
@@ -184,9 +187,14 @@ private fun manageTool(
                                 galaxyId = id,
                                 name = args.optionalString("name") ?: current.name,
                                 description =
-                                    if ("description" in args) args.optionalString("description") else current.description,
+                                if ("description" in
+                                    args) {
+                                    args.optionalString("description")
+                                } else {
+                                    current.description
+                                },
                                 colorKey =
-                                    if ("color_key" in args) args.optionalString("color_key") else current.colorKey,
+                                if ("color_key" in args) args.optionalString("color_key") else current.colorKey,
                                 expectedRevision = expectedRevision,
                                 reason = args.optionalString("reason"),
                             )
@@ -290,22 +298,22 @@ private fun assignTool(
     Tool(
         name = MemoryGalaxyToolNames.ASSIGN,
         description =
-            if (organizeOnly) {
-                "Add supported memberships to existing ACTIVE galaxies. Existing memberships are preserved; REVIEW and archived galaxies are unavailable."
-            } else {
-                "Maintain one or many MemoryAtom galaxy memberships. mode=replace/add/remove; legacy atom_id + galaxy_ids remains supported. One atom may belong to many galaxies and at most one ACTIVE membership is ANCHOR."
-            },
+        if (organizeOnly) {
+            "Add supported memberships to existing ACTIVE galaxies. Existing memberships are preserved; REVIEW and archived galaxies are unavailable."
+        } else {
+            "Maintain one or many MemoryAtom galaxy memberships. mode=replace/add/remove; legacy atom_id + galaxy_ids remains supported. One atom may belong to many galaxies and at most one ACTIVE membership is ANCHOR."
+        },
         parameters = {
             InputSchema.Obj(
                 properties =
-                    buildJsonObject {
-                        put("atom_id", stringSchema("Legacy single MemoryAtom id."))
-                        put("atom_ids", arraySchema("MemoryAtom ids, maximum 500."))
-                        put("galaxy_ids", arraySchema("Galaxy ids."))
-                        put("mode", enumSchema("replace", "add", "remove"))
-                        put("anchor_galaxy_id", stringSchema("Optional ACTIVE anchor galaxy id."))
-                        put("reason", stringSchema("Evidence or reason for the assignment."))
-                    },
+                buildJsonObject {
+                    put("atom_id", stringSchema("Legacy single MemoryAtom id."))
+                    put("atom_ids", arraySchema("MemoryAtom ids, maximum 500."))
+                    put("galaxy_ids", arraySchema("Galaxy ids."))
+                    put("mode", enumSchema("replace", "add", "remove"))
+                    put("anchor_galaxy_id", stringSchema("Optional ACTIVE anchor galaxy id."))
+                    put("reason", stringSchema("Evidence or reason for the assignment."))
+                },
             )
         },
         execute = { raw ->

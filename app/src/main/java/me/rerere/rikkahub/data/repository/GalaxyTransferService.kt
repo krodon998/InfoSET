@@ -1,7 +1,5 @@
 package me.rerere.rikkahub.data.repository
 
-import java.io.File
-import java.util.UUID
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
@@ -9,6 +7,8 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
+import java.io.File
+import java.util.UUID
 
 @Serializable
 internal data class LegacyGalaxyTransferState(

@@ -15,8 +15,6 @@ import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.runAgent
-import me.rerere.rikkahub.data.archive.archiveOrigin
-import me.rerere.rikkahub.data.archive.sourceClock
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
@@ -28,8 +26,8 @@ import me.rerere.ai.ui.infoSetQuestionnaireMemoryCandidateText
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.ai.prompts.MemoryConsolidationConversation
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
-import me.rerere.rikkahub.data.ai.prompts.buildMemoryOrganizationPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
+import me.rerere.rikkahub.data.ai.prompts.buildMemoryOrganizationPrompt
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
@@ -38,29 +36,31 @@ import me.rerere.rikkahub.data.ai.tools.createMemoryConversationTools
 import me.rerere.rikkahub.data.ai.tools.dialogueMessages
 import me.rerere.rikkahub.data.ai.tools.memoryAtomWriteId
 import me.rerere.rikkahub.data.ai.tools.memoryWritePath
+import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.sourceClock
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
-import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.entity.MemoryConsolidationEntity
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
-import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
-import me.rerere.rikkahub.data.repository.memoryId
 import kotlin.uuid.Uuid
 
 private const val TAG = "MemoryConsolidator"
@@ -225,7 +225,6 @@ class MemoryConsolidator(
                 .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
             createMemoryConversationTools(conversationRepo, assistantIds)
 
-
         // Each agent model boundary is its own durable Runtime task. Consolidation business progress
         // stays authoritative in memory_consolidation, so a process restart can safely restart the
         // agent while every Provider request still gets pool fallback and call facts.
@@ -240,8 +239,13 @@ class MemoryConsolidator(
             assistantId = assistants.first().id,
             conversationId = batches.firstOrNull()?.conversation?.id,
         )
-        suspend fun runStage(operation: ModelOperation, systemPrompt: String, input: String,
-            tools: List<me.rerere.ai.core.Tool>, batchIndex: Int = 0): AgentEvent.Finished {
+        suspend fun runStage(
+            operation: ModelOperation,
+            systemPrompt: String,
+            input: String,
+            tools: List<me.rerere.ai.core.Tool>,
+            batchIndex: Int = 0
+        ): AgentEvent.Finished {
             var routedStepIndex = 0
             var routedPrepared: RuntimePreparedModelStep? = null
 
@@ -311,16 +315,23 @@ class MemoryConsolidator(
             check(finished.reason != AgentFinishReason.StepLimitReached) { "记忆处理达到本步调用上限" }
             return finished
         }
-        val extracted = if (batches.isEmpty()) emptyList() else runStage(
-            ModelOperation.MEMORY_EXTRACT, buildMemoryConsolidationPrompt(false),
-            buildMemoryConsolidationInput(files, batches.map { it.input }),
-            extractionTools.filter { it.name !in MemoryToolNames.WRITES },
-        ).message.getTools()
+        val extracted = if (batches.isEmpty()) {
+            emptyList()
+        } else {
+            runStage(
+                ModelOperation.MEMORY_EXTRACT,
+                buildMemoryConsolidationPrompt(false),
+                buildMemoryConsolidationInput(files, batches.map { it.input }),
+                extractionTools.filter { it.name !in MemoryToolNames.WRITES },
+            ).message.getTools()
+        }
         val changed = extracted.mapNotNull { it.memoryAtomWriteId() }.toSet()
         val atoms = atomicMemoryRepository.observeAtoms(memoryId).first()
-            .filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
-                it.sourceKind != "MARKDOWN" && (fullReview || it.id in changed ||
-                it.sourceRef in chatSourcesByMessageId.values) }
+            .filter {
+                it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
+                    it.sourceKind != "MARKDOWN" && (fullReview || it.id in changed ||
+                        it.sourceRef in chatSourcesByMessageId.values)
+            }
         if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
         val groups = atoms.sortedBy { it.id }.chunked(40).ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
@@ -336,13 +347,21 @@ class MemoryConsolidator(
                 )
         val organized = groups.flatMapIndexed { index, group ->
             val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
-            val clocks = conversationRepo.sourceClocks(group.filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE }.mapNotNull { it.sourceRef }, assistantIds)
-            val evidence = group.joinToString("\n") { "${it.id} [${it.sourceRef.orEmpty()}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}" }
+            val clocks = conversationRepo.sourceClocks(group.filter {
+                it.sourceKind ==
+                    AtomicMemoryRepository.CHAT_SOURCE
+            }.mapNotNull { it.sourceRef }, assistantIds)
+            val evidence = group.joinToString(
+                "\n"
+            ) {
+                "${it.id} [${it.sourceRef.orEmpty()}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}"
+            }
             runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 buildMemoryOrganizationPrompt(fullReview),
                 buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
-                organizationTools, batchIndex = index,
+                organizationTools,
+                batchIndex = index,
             ).message.getTools()
         }
 
@@ -518,8 +537,9 @@ internal fun initialMemoryProgress(
     messages: List<UIMessage>,
     timeZone: TimeZone = TimeZone.currentSystemDefault(),
 ): Long {
-    val first = memoryTurnsOf(messages).filter { it.hasMemoryCandidate }.takeLast(MAX_TURNS_PER_CONVERSATION).firstOrNull()
-        ?: return 0
+    val first =
+        memoryTurnsOf(messages).filter { it.hasMemoryCandidate }.takeLast(MAX_TURNS_PER_CONVERSATION).firstOrNull()
+            ?: return 0
     return first.userMessage.createdAt.toInstant(timeZone).toEpochMilliseconds() - 1
 }
 
@@ -579,7 +599,9 @@ internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(userLength: Int, a
         val message = indexed.value.forOrdinaryChat()
         val maxLength = if (message.role == MessageRole.USER) userLength else assistantLength
         val text = message.toText().trim().let { if (it.length > maxLength) it.take(maxLength) + "..." else it }
-        val sourceTime = indexed.value.archiveOrigin?.let { " message_time=" + indexed.value.sourceClock().evidence() }.orEmpty()
+        val sourceTime = indexed.value.archiveOrigin?.let {
+            " message_time=" + indexed.value.sourceClock().evidence()
+        }.orEmpty()
         val notices = message.parts.asSequence().flatMap { it.structuredNotices() }.toList()
         val lifeEvents = notices
             .mapNotNull { it.infoSetMemoryCandidateText() }
@@ -590,7 +612,9 @@ internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(userLength: Int, a
         val memoryWrites = message.getTools().mapNotNull { tool ->
             tool.memoryWritePath()?.let { "[assistant updated memory: ${tool.toolName} $it]" }
         }
-        listOfNotNull("[${message.role.name} #$position message_id=${message.id}$sourceTime]: $text".takeIf { text.isNotEmpty() }) +
+        listOfNotNull(
+            "[${message.role.name} #$position message_id=${message.id}$sourceTime]: $text".takeIf { text.isNotEmpty() }
+        ) +
             lifeEvents +
             questionnaireAnswers +
             memoryWrites

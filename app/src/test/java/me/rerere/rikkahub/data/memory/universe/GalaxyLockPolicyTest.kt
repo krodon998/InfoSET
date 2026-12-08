@@ -132,7 +132,11 @@ class GalaxyLockPolicyBoundaryTest {
             GalaxyLockPolicy.check(analyzer, GalaxyOperation.ASSIGN, galaxy("OPEN")) is LockDecision.Deny
         )
         assertTrue(
-            GalaxyLockPolicy.check(auto, GalaxyOperation.ASSIGN, galaxy("OPEN").copy(status = "ARCHIVED")) is LockDecision.Deny
+            GalaxyLockPolicy.check(
+                auto,
+                GalaxyOperation.ASSIGN,
+                galaxy("OPEN").copy(status = "ARCHIVED")
+            ) is LockDecision.Deny
         )
     }
 }

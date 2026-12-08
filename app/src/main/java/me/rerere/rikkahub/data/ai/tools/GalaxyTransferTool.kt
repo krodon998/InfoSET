@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.ai.tools
 
-import java.util.UUID
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -26,6 +25,7 @@ import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.memoryId
+import java.util.UUID
 
 internal fun galaxyTransferTool(
     assistant: Assistant,
@@ -36,7 +36,7 @@ internal fun galaxyTransferTool(
     Tool(
         name = "memory_galaxy_transfer",
         description =
-            "Merge or split memory galaxies through MemoryGalaxyService and roll back new changes or old pre-P2 receipts. plan/recluster are retired; use memory_universe_proposals when available.",
+        "Merge or split memory galaxies through MemoryGalaxyService and roll back new changes or old pre-P2 receipts. plan/recluster are retired; use memory_universe_proposals when available.",
         needsApproval = {
             it.jsonObject["action"]?.jsonPrimitive?.contentOrNull in setOf("merge", "split")
         },

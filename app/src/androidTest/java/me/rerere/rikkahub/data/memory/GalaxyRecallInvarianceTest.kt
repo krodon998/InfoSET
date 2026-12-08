@@ -3,23 +3,23 @@ package me.rerere.rikkahub.data.memory
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.Closeable
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.memory.universe.GalaxySplitGroup
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallCandidate
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
-import me.rerere.rikkahub.data.memory.universe.GalaxySplitGroup
-import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
-import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.Closeable
 
 @RunWith(AndroidJUnit4::class)
 class GalaxyRecallInvarianceTest {
@@ -30,7 +30,11 @@ class GalaxyRecallInvarianceTest {
             assertCoverage(baseline)
             for (stage in 1..6) {
                 world.applyNextStage(stage)
-                assertEquals("R1 changed after galaxy stage " + stage, baseline, QUERIES.map { world.engineSnapshot(it) })
+                assertEquals(
+                    "R1 changed after galaxy stage " + stage,
+                    baseline,
+                    QUERIES.map { world.engineSnapshot(it) }
+                )
             }
         }
     }
@@ -134,13 +138,13 @@ class GalaxyRecallInvarianceTest {
                             UniverseActor.User,
                             galaxyId = "g-split-source",
                             groups =
-                                listOf(
-                                    GalaxySplitGroup(
-                                        name = "P0 split target",
-                                        atomIds = setOf(atomId(4)),
-                                        id = "g-split-target",
-                                    )
-                                ),
+                            listOf(
+                                GalaxySplitGroup(
+                                    name = "P0 split target",
+                                    atomIds = setOf(atomId(4)),
+                                    id = "g-split-target",
+                                )
+                            ),
                             retireSource = false,
                         ).changeId
                 }

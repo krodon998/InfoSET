@@ -27,7 +27,7 @@ internal fun graphProjectionTool(
     Tool(
         name = "memory_graph_projection",
         description =
-            "Rebuild the current memory graph projection from atoms, ACTIVE galaxy memberships and sources. Optional galaxyId focuses one ACTIVE galaxy. Returns structure only and never visual coordinates.",
+        "Rebuild the current memory graph projection from atoms, ACTIVE galaxy memberships and sources. Optional galaxyId focuses one ACTIVE galaxy. Returns structure only and never visual coordinates.",
         parameters = {
             InputSchema.Obj(
                 buildJsonObject {
