@@ -117,20 +117,25 @@ class MemoryGalaxyRepository(
         require(memoryId.isNotBlank()) { "memoryId must not be blank" }
         PRIMARY_MEMORY_GALAXIES.forEach { spec ->
             if (dao.findBySeedKey(memoryId, spec.seedKey) == null) {
-                create(
-                    memoryId = memoryId,
-                    name = spec.name,
-                    description = spec.description,
-                    colorKey = spec.colorKey,
-                    actorId = actorId,
-                    id =
-                    UUID.nameUUIDFromBytes(
-                        "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
+                val now = clock()
+                dao.insertGalaxyIfAbsent(
+                    MemoryGalaxyEntity(
+                        id =
+                            UUID.nameUUIDFromBytes(
+                                    "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
+                                )
+                                .toString(),
+                        memoryId = memoryId,
+                        name = spec.name,
+                        description = spec.description,
+                        colorKey = spec.colorKey,
+                        createdByActorId = actorId,
+                        createdAt = now,
+                        updatedAt = now,
+                        seedKey = spec.seedKey,
+                        origin = "SEED",
+                        lockLevel = "CONFIRM",
                     )
-                        .toString(),
-                    seedKey = spec.seedKey,
-                    origin = "SEED",
-                    lockLevel = "CONFIRM",
                 )
             }
         }

@@ -53,6 +53,20 @@ class MemoryGalaxyV53DAOTest {
         add("null-b", "m", null)
         add("seed-a", "m", "about_yin")
         assertTrue(runCatching { add("seed-b", "m", "about_yin") }.isFailure)
+        assertEquals(
+            -1L,
+            dao.insertGalaxyIfAbsent(
+                MemoryGalaxyEntity(
+                    id = "seed-race",
+                    memoryId = "m",
+                    name = "seed-race",
+                    createdByActorId = "test",
+                    createdAt = 2,
+                    updatedAt = 2,
+                    seedKey = "about_yin",
+                )
+            ),
+        )
         add("seed-other-library", "other", "about_yin")
         assertEquals(3, dao.getGalaxies("m").size)
     }

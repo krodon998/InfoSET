@@ -64,6 +64,9 @@ interface MemoryGalaxyDAO {
     @Insert
     suspend fun insertGalaxy(galaxy: MemoryGalaxyEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGalaxyIfAbsent(galaxy: MemoryGalaxyEntity): Long
+
     @Upsert
     suspend fun upsertGalaxy(galaxy: MemoryGalaxyEntity)
 
