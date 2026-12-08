@@ -21,7 +21,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-infoset-${{ github.ref }}
@@ -151,13 +151,14 @@ jobs:
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
 
-      - name: Format P1 Kotlin with project Spotless
+      - name: Format and verify P1 Kotlin with project Spotless
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
         run: |
           git fetch origin "${{ github.head_ref }}" --depth=32
           git cat-file -e 9cda2479009562a6d90276e7d6557ab9479dbf4e^{commit}
           git update-ref refs/remotes/origin/master 9cda2479009562a6d90276e7d6557ab9479dbf4e
           ./gradlew spotlessApply
+          ./gradlew spotlessCheck
 
       - name: Upload P1 spotless-formatted sources
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
@@ -287,6 +288,19 @@ jobs:
           path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[123].json
           if-no-files-found: error
           retention-days: 3
+
+      - name: Commit generated P1 schema and formatting
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add             app/src/androidTest/java/me/rerere/rikkahub/data/db/PreMigrationBackupTest.kt             app/src/androidTest/java/me/rerere/rikkahub/data/memory/MemoryInstrumentationSuite.kt             app/src/androidTest/java/me/rerere/rikkahub/data/sync/MemoryV53RestoreTest.kt             app/src/main/java/me/rerere/rikkahub/data/db/AppDatabase.kt             app/src/main/java/me/rerere/rikkahub/data/db/PreMigrationBackup.kt             app/src/main/java/me/rerere/rikkahub/data/repository/MemoryGalaxyRepository.kt             app/src/main/java/me/rerere/rikkahub/data/sync/BackupScope.kt             app/src/main/java/me/rerere/rikkahub/data/sync/SelectiveDatabaseRestore.kt             app/src/test/java/me/rerere/rikkahub/data/sync/MemoryV53BackupScopeTest.kt             app/src/test/java/me/rerere/rikkahub/ui/pages/software/MemoryStarMapHierarchyTest.kt             app/schemas/me.rerere.rikkahub.data.db.AppDatabase/53.json
+          if ! git diff --cached --quiet; then
+            git config user.name "infoset-ci"
+            git config user.email "infoset-ci@users.noreply.github.com"
+            git commit -m "chore(memory): apply P1 generated schema and formatting"
+            git push origin "HEAD:${{ github.head_ref }}"
+          fi
 
       - name: Verify Room schema
         run: |
