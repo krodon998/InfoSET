@@ -75,7 +75,7 @@ class GalaxyRecallInvarianceTest {
         assertTrue(dormantStrong.injected)
     }
 
-    private class TestWorld : Closeable {
+    private inner class TestWorld : Closeable {
         val db: AppDatabase = Room.inMemoryDatabaseBuilder(
             InstrumentationRegistry.getInstrumentation().targetContext,
             AppDatabase::class.java,
