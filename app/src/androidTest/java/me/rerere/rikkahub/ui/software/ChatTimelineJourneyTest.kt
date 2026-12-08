@@ -436,7 +436,7 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasTestTag("chat_send_button")).performTouchInput { click() }
                 val timeline = compose.onNode(hasTestTag("chat.timeline"))
                 fun finalReplyNode() = runBlocking { repository.getConversationById(primary.id) }
-                    ?.messageNodes?.lastOrNull { it.currentMessage.toText() == model.finalText }
+                    ?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == model.finalText }
                 compose.waitUntil(60_000) {
                     model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
                     finalReplyNode() != null
@@ -658,6 +658,7 @@ class ChatTimelineJourneyTest {
                 repository.insertConversation(source)
             }
             withPrimaryChat(chat) {
+                val timeline = compose.onNode(hasTestTag("chat.timeline"))
                 fun send(text: String) {
                     val input = hasTestTag("chat_input")
                     compose.waitUntil(25_000) {
@@ -666,8 +667,21 @@ class ChatTimelineJourneyTest {
                     compose.onNode(input, useUnmergedTree = true).performTextReplacement(text)
                     compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
                 }
+                fun awaitReply(text: String): MessageNode {
+                    var node: MessageNode? = null
+                    compose.waitUntil(30_000) {
+                        node = runBlocking { repository.getConversationById(chat.id) }
+                            ?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == text }
+                        node != null
+                    }
+                    val found = requireNotNull(node)
+                    timeline.performScrollToKey(found.id)
+                    awaitNode(hasText(text))
+                    compose.onNode(hasText(text)).assertIsDisplayed()
+                    return found
+                }
                 send("Find VILLASPRIG")
-                awaitNode(hasText("I found the earlier entry."))
+                awaitReply("I found the earlier entry.")
                 compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true).performTouchInput { click() }
                 val model = hasText(deepSeek.displayName)
                 awaitNode(model)
@@ -676,8 +690,9 @@ class ChatTimelineJourneyTest {
                     runBlocking { repository.getConversationById(chat.id) }?.config?.chatModelId == deepSeek.id
                 }
                 send("VILLASPRIG?")
-                val reply = hasText("Original: seven blue umbrellas rest by the pool.")
-                awaitNode(reply)
+                val replyText = "Original: seven blue umbrellas rest by the pool."
+                awaitReply(replyText)
+                val reply = hasText(replyText)
                 compose.onNode(reply).performTouchInput { doubleClick() }
                 compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
                 compose.onNode(hasText("原始结构")).performClick()
