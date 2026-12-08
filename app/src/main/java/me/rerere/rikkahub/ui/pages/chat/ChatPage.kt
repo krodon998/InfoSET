@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -365,9 +366,11 @@ fun ChatPage(
 
         var targetConversation = vm.conversation.value
         var location = targetConversation.locateReplyTarget(reference)
+        var loadedFullTimeline = false
         if (location == null && !vm.sessionReady.value) {
             targetConversation = vm.fullConversation()
             location = targetConversation.locateReplyTarget(reference)
+            loadedFullTimeline = true
         }
         if (location == null) {
             if (vm.sessionReady.value && vm.showsLiveConversation(vm.conversation.value)) {
@@ -378,7 +381,8 @@ fun ChatPage(
         if (targetConversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
             vm.selectMessageNode(location.nodeId, location.branchIndex)
         }
-        chatListState.animateScrollToItem(location.nodeIndex)
+        if (loadedFullTimeline) repeat(2) { withFrameNanos { } }
+        chatListState.scrollToItem(location.nodeIndex)
         pendingReply = null
     }
     LaunchedEffect(momentOrigin, conversation, sessionReady) {
