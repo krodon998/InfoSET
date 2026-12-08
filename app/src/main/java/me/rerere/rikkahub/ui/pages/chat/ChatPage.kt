@@ -322,7 +322,7 @@ fun ChatPage(
         }
     }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
-    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
+    LaunchedEffect(pendingReply, historyCount, archiveInitialKey) {
         val reference = pendingReply ?: return@LaunchedEffect
 
         if (pagedTimeline && archive != null) {
@@ -363,16 +363,20 @@ fun ChatPage(
             }
         }
 
-        val location = conversation.locateReplyTarget(reference)
+        var targetConversation = vm.conversation.value
+        var location = targetConversation.locateReplyTarget(reference)
+        if (location == null && !vm.sessionReady.value) {
+            targetConversation = vm.fullConversation()
+            location = targetConversation.locateReplyTarget(reference)
+        }
         if (location == null) {
-            if (!sessionReady) vm.fullConversation()
-            else if (vm.showsLiveConversation(conversation)) pendingReply = null
+            if (vm.sessionReady.value && vm.showsLiveConversation(vm.conversation.value)) {
+                pendingReply = null
+            }
             return@LaunchedEffect
         }
-        if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
-            if (!sessionReady) vm.fullConversation()
-            else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(location.nodeId, location.branchIndex)
-            return@LaunchedEffect
+        if (targetConversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
+            vm.selectMessageNode(location.nodeId, location.branchIndex)
         }
         chatListState.animateScrollToItem(location.nodeIndex)
         pendingReply = null

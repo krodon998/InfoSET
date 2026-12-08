@@ -106,7 +106,7 @@ class ChatVM(
         private set
 
     suspend fun prependHistory(retryAt: Uuid? = null) {
-        if (retryAt != null) pageMutex.lock() else if (!pageMutex.tryLock()) return
+        if (!pageMutex.tryLock()) return
         try {
             val current = window.value ?: return
             val before = current.oldestNodeId ?: return
