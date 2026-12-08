@@ -103,7 +103,7 @@ class MemoryGalaxyDAOTest {
             galaxyIds = setOf("g-projects"),
         )
         rows = galaxies.observe("memory-a").first().associateBy { it.id }
-        assertTrue(rows.getValue("g-people").atomIds.isEmpty())
+        assertEquals(setOf(other.id), rows.getValue("g-people").atomIds)
         assertEquals(setOf(atom.id), rows.getValue("g-projects").atomIds)
 
         service.archive("memory-a", UniverseActor.User, "g-projects")

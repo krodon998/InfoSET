@@ -165,17 +165,35 @@ jobs:
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
 
       - name: Verify P1 Kotlin formatting
+        id: spotless
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
         run: |
           git fetch origin "${{ github.head_ref }}" --depth=32
           git cat-file -e 9cda2479009562a6d90276e7d6557ab9479dbf4e^{commit}
           git update-ref refs/remotes/origin/master 9cda2479009562a6d90276e7d6557ab9479dbf4e
           if ! ./gradlew spotlessCheck; then
-            # P2 formatting diagnosis only: the check still fails, and nothing is committed.
             ./gradlew spotlessApply
-            git --no-pager diff --no-color -- app/src/main/java/me/rerere/rikkahub/data/memory/universe app/src/main/java/me/rerere/rikkahub/data/db/dao/MemoryGalaxyDAO.kt app/src/main/java/me/rerere/rikkahub/data/db/dao/MemoryUniverseDAO.kt app/src/main/java/me/rerere/rikkahub/data/db/entity/MemoryUniverseEntities.kt app/src/test/java/me/rerere/rikkahub/data/memory/universe app/src/androidTest/java/me/rerere/rikkahub/data/memory
+            out=app/build/outputs/p2-spotless
+            mkdir -p "$out/formatted"
+            git diff --name-only -- '*.kt' > "$out/files.txt"
+            while IFS= read -r file; do
+              test -n "$file" || continue
+              mkdir -p "$out/formatted/$(dirname "$file")"
+              cp "$file" "$out/formatted/$file"
+            done < "$out/files.txt"
+            git --no-pager diff --no-color -- '*.kt' > "$out/spotless.patch"
+            cat "$out/files.txt"
             exit 1
           fi
+
+      - name: Upload P2 Spotless formatting result
+        if: always() && steps.spotless.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2-spotless-formatted
+          path: app/build/outputs/p2-spotless/
+          if-no-files-found: error
+          retention-days: 2
 
       - name: Verify P2 galaxy DAO single-writer boundary
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
@@ -186,8 +204,11 @@ jobs:
           from pathlib import Path
 
           methods = (
+              "insertGalaxy",
+              "insertGalaxyIfAbsent",
               "upsertGalaxy",
               "insertMembership",
+              "upsertMembership",
               "deleteMembership",
               "deleteMembershipsForAtom",
               "replaceAtomMemberships",
@@ -545,7 +566,19 @@ jobs:
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
           if not any(c.get("name") == "historicalImportKeepsClocksAndRollsBackOnlyUnchangedNewObjects" for c in cases):
               raise SystemExit("historical import rollback case was not executed")
-          if totals != {"tests": 126, "failures": 0, "errors": 0, "skipped": 0}:
+          p2_cases = {case.get("name", "").split("[")[0] for case in cases
+                      if case.get("classname", "").endswith(".MemoryGalaxyServiceTest")}
+          required_p2 = {
+              "d7_crudWritesOneChangeAndAdvancesRevision",
+              "d12_cascadeFailureRollsBackEarlierUndoSteps",
+              "d14_d19_seedIdentitySurvivesRenameArchiveRestoreMergeAndSplit",
+              "d20_syncV1CreatesReviewAndNeverPromotesItToActive",
+              "t1_uiAndAireToolMutateTheSameGalaxy",
+              "t3_t4_t5_legacyToolContractArchivesRetiresRedirectsAndHonorsUserLock",
+          }
+          if not required_p2 <= p2_cases:
+              raise SystemExit("P2 galaxy acceptance cases were not executed: " + str(sorted(required_p2 - p2_cases)))
+          if totals["tests"] < 126 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

@@ -31,10 +31,14 @@ class GalaxyChangeCodecTest {
                 listOf(member.copy(updatedAt = 999)),
             )
         assertTrue(codec.semanticallyEquals(expected, drifted))
+        val revisionDrift =
+            codec.snapshot(listOf(galaxy.copy(revision = 8)), listOf(member))
+        assertFalse(codec.semanticallyEquals(expected, revisionDrift))
+        assertTrue(codec.semanticallyEqualsIgnoringRevision(expected, revisionDrift))
         assertFalse(
-            codec.semanticallyEquals(
+            codec.semanticallyEqualsIgnoringRevision(
                 expected,
-                codec.snapshot(listOf(galaxy.copy(revision = 8)), listOf(member)),
+                codec.snapshot(listOf(galaxy.copy(revision = 8, name = "Changed")), listOf(member)),
             )
         )
     }
