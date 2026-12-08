@@ -1892,8 +1892,23 @@ class MemoryGalaxyService(
         }
     }
 
-    private companion object {
-        const val HOLD_MS = 30L * 24 * 60 * 60 * 1000
+    companion object {
+        internal fun deterministicBirthId(
+            memoryId: String,
+            coreAtomIds: Collection<String>,
+        ): String {
+            require(memoryId.isNotBlank()) { "memoryId must not be blank" }
+            val ordered =
+                coreAtomIds
+                    .map { it.trim().also { id -> require(id.isNotEmpty()) { "core atom id must not be blank" } } }
+                    .distinct()
+                    .sorted()
+            require(ordered.isNotEmpty()) { "BIRTH requires at least one core atom" }
+            val source = "infoset-auto-galaxy:$memoryId:" + ordered.joinToString(",")
+            return UUID.nameUUIDFromBytes(source.toByteArray(Charsets.UTF_8)).toString()
+        }
+
+        private const val HOLD_MS = 30L * 24 * 60 * 60 * 1000
         val visibleStatuses = setOf("ACTIVE", "REVIEW")
         val memberOrder =
             compareBy<MemoryGalaxyMembershipEntity> {
