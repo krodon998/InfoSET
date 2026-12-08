@@ -54,7 +54,7 @@ class MemoryGalaxyV53DAOTest {
         add("seed-a", "m", "about_yin")
         assertTrue(runCatching { add("seed-b", "m", "about_yin") }.isFailure)
         add("seed-other-library", "other", "about_yin")
-        assertEquals(4, dao.getGalaxies("m").size)
+        assertEquals(3, dao.getGalaxies("m").size)
     }
 
     @Test

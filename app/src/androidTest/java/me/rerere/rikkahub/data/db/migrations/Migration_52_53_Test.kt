@@ -96,6 +96,46 @@ class Migration_52_53_Test {
     }
 
     @Test
+    fun d4_anchorParityMatchesLegacyPrimaryProjection() {
+        val name = "memory-v53-d4-" + UUID.randomUUID()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        try {
+            val legacyAnchors: Map<String, String>
+            helper.createDatabase(name, 52).use { db ->
+                seedFixture(db)
+                legacyAnchors =
+                    snapshot(
+                        db,
+                        """SELECT m.atom_id, g.id, g.name, g.created_at
+                           FROM memory_galaxy_membership m
+                           JOIN memory_galaxy g ON g.id=m.galaxy_id
+                           WHERE g.name IN ('关于隐','关于 Aire','我们','其他人事物','长期板块','当前关注')
+                           ORDER BY m.atom_id,
+                             CASE g.name
+                               WHEN '关于隐' THEN 0 WHEN '关于 Aire' THEN 1 WHEN '我们' THEN 2
+                               WHEN '其他人事物' THEN 3 WHEN '长期板块' THEN 4 ELSE 5 END,
+                             g.created_at,g.id""",
+                    ).fold(linkedMapOf()) { acc, row ->
+                        acc.apply { putIfAbsent(requireNotNull(row[0]), requireNotNull(row[1])) }
+                    }
+            }
+            helper.runMigrationsAndValidate(name, 53, true, Migration_52_53).use { db ->
+                val migrated =
+                    snapshot(
+                        db,
+                        """SELECT m.atom_id,m.galaxy_id
+                           FROM memory_galaxy_membership m
+                           WHERE m.role='ANCHOR'
+                           ORDER BY m.atom_id""",
+                    ).associate { requireNotNull(it[0]) to requireNotNull(it[1]) }
+                assertEquals(legacyAnchors, migrated)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun d3_v47AndV50OpenThroughFullMigrationChainToV53() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         for (version in listOf(47, 50)) {

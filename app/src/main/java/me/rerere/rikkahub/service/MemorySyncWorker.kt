@@ -56,6 +56,9 @@ internal fun memorySyncAction(
 private fun encoded(atom: MemoryAtom) = JsonInstant.encodeToString(atom.copy(sourceExcerpt = null))
 private fun encoded(galaxy: MemoryGalaxy) = JsonInstant.encodeToString(galaxy.copy(atomIds = galaxy.atomIds.toSortedSet()))
 
+internal fun memoryGalaxyEligibleForV1Sync(galaxy: MemoryGalaxy): Boolean =
+    galaxy.status == "ACTIVE" || galaxy.status == "REVIEW"
+
 class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
     private val db: AppDatabase by inject()
     private val store: SettingsStore by inject()
@@ -90,7 +93,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         MemorySyncCategory.ATOMS -> atoms.getAtoms(library).filter { it.sourceKind != "MARKDOWN" }
                             .associate { "${it.id}.json" to encoded(it) }
                         MemorySyncCategory.GALAXIES -> galaxies.observe(library).first()
-                            .filter { it.status == "ACTIVE" || it.status == "REVIEW" }
+                            .filter(::memoryGalaxyEligibleForV1Sync)
                             .associate { "${it.id}.json" to encoded(it) }
                     }
                     for (file in entries.keys + remoteFiles.keys) {

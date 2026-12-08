@@ -4,6 +4,8 @@ import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MemoryGalaxyV1SerializationTest {
@@ -52,5 +54,28 @@ class MemoryGalaxyV1SerializationTest {
                 revision = 9,
             )
         assertEquals(JsonInstant.encodeToString(legacy), JsonInstant.encodeToString(current))
+    }
+
+    @Test
+    fun d20_v1SyncKeepsActiveAndReviewButSkipsTerminalGalaxies() {
+        fun galaxy(status: String) =
+            MemoryGalaxy(
+                id = status,
+                memoryId = "m",
+                name = status,
+                description = null,
+                colorKey = null,
+                createdByActorId = "actor",
+                createdAt = 1,
+                updatedAt = 1,
+                atomIds = emptySet(),
+                status = status,
+            )
+
+        assertTrue(memoryGalaxyEligibleForV1Sync(galaxy("ACTIVE")))
+        assertTrue(memoryGalaxyEligibleForV1Sync(galaxy("REVIEW")))
+        assertFalse(memoryGalaxyEligibleForV1Sync(galaxy("ARCHIVED")))
+        assertFalse(memoryGalaxyEligibleForV1Sync(galaxy("MERGED")))
+        assertFalse(memoryGalaxyEligibleForV1Sync(galaxy("SPLIT")))
     }
 }
