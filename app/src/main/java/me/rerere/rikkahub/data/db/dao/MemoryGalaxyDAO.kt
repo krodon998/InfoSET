@@ -61,6 +61,9 @@ interface MemoryGalaxyDAO {
     )
     suspend fun getMembershipsForAtom(atomId: String): List<MemoryGalaxyMembershipEntity>
 
+    @Insert
+    suspend fun insertGalaxy(galaxy: MemoryGalaxyEntity)
+
     @Upsert
     suspend fun upsertGalaxy(galaxy: MemoryGalaxyEntity)
 

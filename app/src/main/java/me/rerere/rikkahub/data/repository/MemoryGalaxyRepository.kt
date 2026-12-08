@@ -168,7 +168,7 @@ class MemoryGalaxyRepository(
                 status = status,
                 lockLevel = lockLevel,
             )
-        dao.upsertGalaxy(entity)
+        dao.insertGalaxy(entity)
         return entity.toModel(emptySet())
     }
 

@@ -37,7 +37,7 @@ class MemoryGalaxyV53DAOTest {
     fun d5_seedKeyUniquePerLibraryAndNullKeysRemainUnlimited() = runBlocking {
         val dao = db.memoryGalaxyDao()
         suspend fun add(id: String, memory: String, seed: String?) {
-            dao.upsertGalaxy(
+            dao.insertGalaxy(
                 MemoryGalaxyEntity(
                     id = id,
                     memoryId = memory,

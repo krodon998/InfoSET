@@ -110,6 +110,9 @@ class Migration_52_53_Test {
                            FROM memory_galaxy_membership m
                            JOIN memory_galaxy g ON g.id=m.galaxy_id
                            WHERE g.name IN ('关于隐','关于 Aire','我们','其他人事物','长期板块','当前关注')
+                             AND g.id=(SELECT g2.id FROM memory_galaxy g2
+                               WHERE g2.memory_id=g.memory_id AND g2.name=g.name
+                               ORDER BY g2.created_at,g2.id LIMIT 1)
                            ORDER BY m.atom_id,
                              CASE g.name
                                WHEN '关于隐' THEN 0 WHEN '关于 Aire' THEN 1 WHEN '我们' THEN 2
