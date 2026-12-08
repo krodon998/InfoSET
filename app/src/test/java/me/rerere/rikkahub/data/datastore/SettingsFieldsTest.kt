@@ -79,6 +79,8 @@ class SettingsFieldsTest {
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
         assertEquals("LOW", stored["fast_model_reasoning_level"])
+        assertEquals(true, stored["memory_universe_v2"])
+        assertEquals(true, stored["memory_universe_safe_view"])
         assertEquals("""[{"id":"00000000-0000-0000-0000-000000000007","name":"tag"}]""", stored["assistant_tags"])
         assertEquals("""{"resultSize":3}""", stored["search_common"])
     }
@@ -96,6 +98,8 @@ class SettingsFieldsTest {
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(emptyMap<String, Set<String>>(), settings.timelineHiddenWindows)
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
+        assertEquals(false, settings.memoryUniverseV2)
+        assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
@@ -144,6 +148,8 @@ private val SAMPLE = Settings(
     infoOsSettings = InfoOsSettings(boldText = true),
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
     memorySync = mapOf("sample" to MemorySyncPolicy(true, listOf(MemorySyncCategory.LEDGER), 23, 6)),
+    memoryUniverseV2 = true,
+    memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
     contextConfiguration = ContextConfiguration(slots = listOf(ContextSlot(id = "sample", content = "sample"))),
@@ -220,6 +226,8 @@ private val STORED_KEYS = setOf(
     "info_os_settings",
     "model_routing_policy",
     "memory_sync",
+    "memory_universe_v2",
+    "memory_universe_safe_view",
     "timeline_hidden_windows",
     "graph_edge_styles",
     "habitat_setting",
