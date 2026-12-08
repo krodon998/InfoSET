@@ -153,7 +153,9 @@ jobs:
 
       - name: Verify memory v53 formatting and lint
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
-        run: ./gradlew spotlessCheck :app:lintGithubDebug
+        run: |
+          git fetch origin master:refs/remotes/origin/master --depth=1
+          ./gradlew spotlessCheck :app:lintGithubDebug
 
       - name: Stage device test APKs
         run: |
