@@ -89,7 +89,9 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         MemorySyncCategory.LEDGER -> ledgers.getFiles(library).associate { it.path.trimStart('/') to it.content }
                         MemorySyncCategory.ATOMS -> atoms.getAtoms(library).filter { it.sourceKind != "MARKDOWN" }
                             .associate { "${it.id}.json" to encoded(it) }
-                        MemorySyncCategory.GALAXIES -> galaxies.observe(library).first().associate { "${it.id}.json" to encoded(it) }
+                        MemorySyncCategory.GALAXIES -> galaxies.observe(library).first()
+                            .filter { it.status == "ACTIVE" || it.status == "REVIEW" }
+                            .associate { "${it.id}.json" to encoded(it) }
                     }
                     for (file in entries.keys + remoteFiles.keys) {
                         if (!permitted()) break
@@ -180,14 +182,52 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 val row = dao.getGalaxy(id)
                 require(row == null || row.memoryId == library)
                 val members = dao.getMembershipsForGalaxy(id).associateBy { it.atomId }
-                val local = row?.let { encoded(MemoryGalaxy(it.id, library, it.name, it.description, it.colorKey,
-                    it.createdByActorId, it.createdAt, it.updatedAt, members.keys)) }
+                val local = row?.let {
+                    encoded(
+                        MemoryGalaxy(
+                            it.id, library, it.name, it.description, it.colorKey,
+                            it.createdByActorId, it.createdAt, it.updatedAt, members.keys,
+                            it.seedKey, it.status, it.lockLevel, it.revision,
+                        )
+                    )
+                }
                 if (local != expected || galaxy.atomIds.any { atoms.getAtom(library, it) == null }) return@withTransaction null
-                dao.upsertGalaxy(MemoryGalaxyEntity(id, library, galaxy.name, galaxy.description, galaxy.colorKey,
-                    galaxy.createdByActorId, galaxy.createdAt, galaxy.updatedAt))
+                dao.upsertGalaxy(
+                    if (row == null) {
+                        MemoryGalaxyEntity(
+                            id = id,
+                            memoryId = library,
+                            name = galaxy.name,
+                            description = galaxy.description,
+                            colorKey = galaxy.colorKey,
+                            createdByActorId = galaxy.createdByActorId,
+                            createdAt = galaxy.createdAt,
+                            updatedAt = galaxy.updatedAt,
+                            status = "REVIEW",
+                            origin = "LEGACY_TOOL",
+                        )
+                    } else {
+                        row.copy(
+                            name = galaxy.name,
+                            description = galaxy.description,
+                            colorKey = galaxy.colorKey,
+                            createdByActorId = galaxy.createdByActorId,
+                            createdAt = galaxy.createdAt,
+                            updatedAt = galaxy.updatedAt,
+                        )
+                    }
+                )
                 (members.keys - galaxy.atomIds).forEach { dao.deleteMembership(id, it) }
                 (galaxy.atomIds - members.keys).forEach {
-                    dao.insertMembership(MemoryGalaxyMembershipEntity(id, it, galaxy.createdByActorId, galaxy.updatedAt))
+                    dao.insertMembership(
+                        MemoryGalaxyMembershipEntity(
+                            galaxyId = id,
+                            atomId = it,
+                            addedByActorId = galaxy.createdByActorId,
+                            createdAt = galaxy.updatedAt,
+                            updatedAt = galaxy.updatedAt,
+                        )
+                    )
                 }
                 encoded(galaxy)
             }
