@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.memory
 
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest
+import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAOTest
 import me.rerere.rikkahub.data.db.dao.CrossAppOperationDAOTest
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest
 import me.rerere.rikkahub.data.db.dao.NavigationOriginDAOTest
@@ -27,6 +28,9 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest::class,
     me.rerere.rikkahub.data.db.dao.MessageTimelinePageTest::class,
     MemoryAtomDAOTest::class,
+    MemoryGalaxyDAOTest::class,
+    GalaxyRecallInvarianceTest::class,
+    MemoryUniverseFixturesTest::class,
     SharedStateDAOTest::class,
     DynamicPostDAOTest::class,
     ObjectReferenceDAOTest::class,
