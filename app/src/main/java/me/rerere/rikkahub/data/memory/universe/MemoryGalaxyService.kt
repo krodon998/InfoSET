@@ -99,6 +99,57 @@ class MemoryGalaxyService(
             atomMembers(library, atomId, rows)
         }
 
+    suspend fun history(
+        library: String,
+        galaxyId: String? = null,
+        atomId: String? = null,
+        page: Int = 0,
+        pageSize: Int = 50,
+    ): List<MemoryGalaxyChangeEntity> =
+        database.withTransaction {
+            require(page >= 0)
+            require(pageSize in 1..100)
+            val galaxyIds =
+                galaxyId?.let { reference ->
+                    when (val resolution = resolveReference(library, reference)) {
+                        is GalaxyResolution.Resolved -> resolution.path.toSet()
+                        is GalaxyResolution.Split ->
+                            (resolution.path + resolution.children.map { it.id }).toSet()
+                    }
+                }
+            if (atomId != null) {
+                val atom = atomDao.getAtom(atomId) ?: throw NotFound(atomId)
+                if (atom.memoryId != library) throw CrossLibrary(atomId, library, atom.memoryId)
+            }
+            val targetCount = (page + 1) * pageSize
+            val matched = mutableListOf<MemoryGalaxyChangeEntity>()
+            var offset = 0
+            while (matched.size < targetCount) {
+                val batch = universeDao.changes(library, limit = 200, offset = offset)
+                if (batch.isEmpty()) break
+                for (change in batch) {
+                    val matchesGalaxy =
+                        galaxyIds == null ||
+                            runCatching {
+                                json.decodeFromString<List<String>>(change.galaxyIdsJson)
+                                    .any { it in galaxyIds }
+                            }.getOrDefault(false)
+                    if (!matchesGalaxy) continue
+                    val matchesAtom =
+                        atomId == null ||
+                            runCatching {
+                                val before = codec.decode(change.beforeJson)
+                                val after = codec.decode(change.afterJson)
+                                (before.memberships + after.memberships).any { it.atomId == atomId }
+                            }.getOrDefault(false)
+                    if (matchesAtom) matched += change
+                }
+                offset += batch.size
+                if (batch.size < 200) break
+            }
+            matched.drop(page * pageSize).take(pageSize)
+        }
+
     suspend fun ensureUniverseBootstrap(library: String) {
         require(library.isNotBlank()) { "library must not be blank" }
         bootstrapMutex.withLock {
@@ -1192,6 +1243,7 @@ class MemoryGalaxyService(
                 kind = "REJECT_PROPOSAL",
                 result = "SUCCEEDED",
                 appliedChangeId = null,
+                decisionNote = note,
             )
         }
 
@@ -1202,6 +1254,7 @@ class MemoryGalaxyService(
         kind: String,
         result: String,
         appliedChangeId: String?,
+        decisionNote: String? = null,
     ): ChangeReceipt {
         val operation = json.decodeFromString<PendingGalaxyOperation>(proposal.payloadJson)
         val ids = (operation.sourceIds + listOfNotNull(operation.targetId)).distinct().sorted()
@@ -1215,7 +1268,7 @@ class MemoryGalaxyService(
                 kind = kind,
                 actorKind = actor.kind.name,
                 actorId = actor.id,
-                reason = proposal.decisionNote,
+                reason = decisionNote ?: proposal.decisionNote,
                 basisJson =
                     buildJsonObject {
                         put("proposal_id", proposal.id)
@@ -1641,8 +1694,15 @@ class MemoryGalaxyService(
         atomIds: Set<String>,
     ): List<String> =
         universeDao.changesAfter(library, change.id).filter { later ->
-            if (later.kind in setOf("ACCEPT_PROPOSAL", "REJECT_PROPOSAL")) return@filter false
+            if (later.kind in setOf("ACCEPT_PROPOSAL", "REJECT_PROPOSAL", "UNDO")) return@filter false
             if (later.undoneByChangeId != null) return@filter false
+            val snapshots =
+                runCatching {
+                    codec.decode(later.beforeJson) to codec.decode(later.afterJson)
+                }.getOrNull()
+            if (snapshots != null && codec.semanticallyEquals(snapshots.first, snapshots.second)) {
+                return@filter false
+            }
             val ids = runCatching { json.decodeFromString<List<String>>(later.galaxyIdsJson) }.getOrDefault(emptyList())
             ids.any { it in galaxyIds } ||
                 runCatching {
@@ -1800,6 +1860,8 @@ class MemoryGalaxyService(
                 name = desired.name,
                 description = desired.description,
                 colorKey = desired.colorKey,
+                createdByActorId = desired.createdByActorId,
+                createdAt = desired.createdAt,
                 origin = desired.origin,
                 status = desired.status,
                 redirectToId = desired.redirectToId,

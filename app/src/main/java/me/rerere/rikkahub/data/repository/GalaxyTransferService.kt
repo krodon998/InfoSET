@@ -11,19 +11,19 @@ import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 
 @Serializable
-private data class GalaxyState(
+internal data class LegacyGalaxyTransferState(
     val galaxy: MemoryGalaxyEntity,
     val members: List<MemoryGalaxyMembershipEntity>,
 )
 
 @Serializable
-private data class GalaxyChange(
+internal data class LegacyGalaxyTransferChange(
     val library: String,
     val actor: String,
     val source: String,
     val target: String,
-    val before: List<GalaxyState>,
-    val after: List<GalaxyState>,
+    val before: List<LegacyGalaxyTransferState>,
+    val after: List<LegacyGalaxyTransferState>,
     val affected: List<String> = emptyList(),
 )
 
@@ -36,7 +36,7 @@ internal class GalaxyTransferService(
     private val service: MemoryGalaxyService,
     directory: File,
 ) {
-    private val snapshots = EncryptedSnapshotStore(directory, GalaxyChange.serializer())
+    private val snapshots = EncryptedSnapshotStore(directory, LegacyGalaxyTransferChange.serializer())
 
     suspend fun undo(library: String, actor: String, receipt: String) {
         val id = UUID.fromString(receipt).toString()

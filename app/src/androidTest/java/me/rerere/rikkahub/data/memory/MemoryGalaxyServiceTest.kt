@@ -12,6 +12,7 @@ import me.rerere.rikkahub.data.ai.tools.MemoryGalaxyToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.galaxyTransferTool
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.*
@@ -20,7 +21,10 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.GalaxyTransferService
+import me.rerere.rikkahub.data.repository.LegacyGalaxyTransferChange
+import me.rerere.rikkahub.data.repository.LegacyGalaxyTransferState
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.projectMemoryStars
 import org.junit.After
@@ -540,7 +544,13 @@ class MemoryGalaxyServiceTest {
         val manage = manageTools.single { it.name == MemoryGalaxyToolNames.MANAGE }
         val assign = manageTools.single { it.name == MemoryGalaxyToolNames.ASSIGN }
 
-        toolService.create(toolLibrary, aire, "Delete me", id = "delete-me")
+        toolService.create(
+            toolLibrary,
+            aire,
+            "Delete me",
+            reason = "tool fixture create",
+            id = "delete-me",
+        )
         val archived =
             Json.parseToJsonElement(
                 (
@@ -584,6 +594,79 @@ class MemoryGalaxyServiceTest {
                 assertEquals("retired", retired.getValue("status").jsonPrimitive.content)
             }
 
+            toolService.create(toolLibrary, user, "Legacy source", id = "legacy-source")
+            toolService.create(toolLibrary, user, "Legacy target", id = "legacy-target")
+            val legacyAtom = atoms.create(toolLibrary, "legacy receipt atom")
+            toolService.assign(toolLibrary, user, listOf(legacyAtom.id), "legacy-source")
+            val beforeSource = requireNotNull(dao.getGalaxy("legacy-source"))
+            val beforeTarget = requireNotNull(dao.getGalaxy("legacy-target"))
+            val beforeSourceMembers = dao.getMembershipsForGalaxy("legacy-source")
+            val beforeTargetMembers = dao.getMembershipsForGalaxy("legacy-target")
+            val oldReceipt = java.util.UUID.randomUUID()
+            val actorId = assistant.id.toString()
+            val moved = beforeSourceMembers.single().copy(
+                galaxyId = "legacy-target",
+                addedByActorId = actorId,
+                createdAt = now++,
+                updatedAt = now++,
+            )
+            dao.insertMembership(moved)
+            dao.deleteMembership("legacy-source", legacyAtom.id)
+            dao.deleteGalaxy("legacy-source")
+            val afterTarget = requireNotNull(dao.getGalaxy("legacy-target"))
+            val afterTargetMembers = dao.getMembershipsForGalaxy("legacy-target")
+            EncryptedSnapshotStore(
+                directory,
+                LegacyGalaxyTransferChange.serializer(),
+            ).write(
+                oldReceipt,
+                LegacyGalaxyTransferChange(
+                    library = toolLibrary,
+                    actor = actorId,
+                    source = "legacy-source",
+                    target = "legacy-target",
+                    before =
+                        listOf(
+                            LegacyGalaxyTransferState(beforeSource, beforeSourceMembers),
+                            LegacyGalaxyTransferState(beforeTarget, beforeTargetMembers),
+                        ),
+                    after =
+                        listOf(
+                            LegacyGalaxyTransferState(afterTarget, afterTargetMembers),
+                        ),
+                ),
+            )
+            db.daddyHomeDao().upsertAuditEvent(
+                ActorAuditEventEntity(
+                    id = oldReceipt.toString(),
+                    actorId = actorId,
+                    action = "galaxy_transfer",
+                    executionSource = "CHAT_TOOL",
+                    sourceRef = toolLibrary,
+                    targetRef = "legacy-target",
+                    result = "SUCCEEDED",
+                    occurredAt = now++,
+                )
+            )
+            val rolledBack =
+                Json.parseToJsonElement(
+                    (
+                        transfer.execute(
+                            buildJsonObject {
+                                put("action", "rollback")
+                                put("receipt", oldReceipt.toString())
+                            }
+                        ).single() as UIMessagePart.Text
+                    ).text
+                ).jsonObject
+            assertEquals("rolled_back", rolledBack.getValue("status").jsonPrimitive.content)
+            assertEquals("ACTIVE", requireNotNull(dao.getGalaxy("legacy-source")).status)
+            assertEquals(
+                setOf(legacyAtom.id),
+                dao.getMembershipsForGalaxy("legacy-source").map { it.atomId }.toSet(),
+            )
+            assertTrue(dao.getMembershipsForGalaxy("legacy-target").none { it.atomId == legacyAtom.id })
+
             toolService.create(toolLibrary, user, "Old id", id = "old-id")
             toolService.create(toolLibrary, user, "Resolved target", id = "resolved-target")
             toolService.merge(toolLibrary, user, listOf("old-id"), "resolved-target")
@@ -606,7 +689,13 @@ class MemoryGalaxyServiceTest {
             )
 
             toolService.create(toolLibrary, user, "Locked source", id = "locked-source")
-            toolService.create(toolLibrary, aire, "Open target", id = "open-target")
+            toolService.create(
+                toolLibrary,
+                aire,
+                "Open target",
+                reason = "tool fixture create",
+                id = "open-target",
+            )
             toolService.lock(toolLibrary, user, "locked-source", "FIXED")
             val locked =
                 Json.parseToJsonElement(

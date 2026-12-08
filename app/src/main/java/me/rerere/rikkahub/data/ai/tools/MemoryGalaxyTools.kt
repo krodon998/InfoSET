@@ -170,9 +170,13 @@ private fun manageTool(
                         check(!organizeOnly)
                         val id = args.string("galaxy_id")
                         val current =
-                            repository.observeAll(assistant.memoryId).first().firstOrNull {
-                                it.id == id || it.name.equals(id, ignoreCase = true)
-                            } ?: error("galaxy is not in your current memory library")
+                            when (val resolution = service.resolve(assistant.memoryId, id)) {
+                                is GalaxyResolution.Resolved -> resolution.galaxy
+                                is GalaxyResolution.Split -> error("split galaxy requires a child selection")
+                            }
+                        val expectedRevision =
+                            args.int("expected_revision")
+                                ?: error("expected_revision is required for update; list the galaxy first")
                         val receipt =
                             service.updateDetails(
                                 library = assistant.memoryId,
@@ -183,7 +187,7 @@ private fun manageTool(
                                     if ("description" in args) args.optionalString("description") else current.description,
                                 colorKey =
                                     if ("color_key" in args) args.optionalString("color_key") else current.colorKey,
-                                expectedRevision = args.int("expected_revision"),
+                                expectedRevision = expectedRevision,
                                 reason = args.optionalString("reason"),
                             )
                         receiptJson("updated", receipt)

@@ -63,7 +63,20 @@ jobs:
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
           echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
+      - name: Verify P2 JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyBoundaryTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyResolverTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyChangeCodecTest \
+            --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
+
       - name: Test InfoSET shell and mailbox
+        id: shell_tests
+        continue-on-error: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
@@ -147,12 +160,6 @@ jobs:
             --tests me.rerere.ai.provider.providers.openai.ResponseApiStreamDecoderTest \
             --tests me.rerere.ai.provider.providers.chatgpt.ChatGPTProviderTest \
             --tests me.rerere.ai.provider.QuotaQueryRunnerTest
-          ./gradlew :app:testGithubDebugUnitTest \
-            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyTest \
-            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyBoundaryTest \
-            --tests me.rerere.rikkahub.data.memory.universe.GalaxyResolverTest \
-            --tests me.rerere.rikkahub.data.memory.universe.GalaxyChangeCodecTest \
-            --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
           ./gradlew :oauth:testDebugUnitTest \
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
@@ -329,6 +336,12 @@ jobs:
           test -z "$(git status --porcelain -- "$schemas")"
 
 
+      - name: Preserve unrelated shell/test failure after P2 gates
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' && steps.shell_tests.outcome == 'failure' }}
+        run: |
+          echo "The broad shell/test suite failed outside the P2 acceptance gates above."
+          exit 1
+
       - name: Build APK
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tests_only != true)
         env:
@@ -390,7 +403,6 @@ jobs:
 
   memory-instrumentation:
     name: memory instrumentation
-    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
