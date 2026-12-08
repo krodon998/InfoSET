@@ -56,7 +56,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -78,6 +77,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -323,7 +323,7 @@ fun ChatPage(
         }
     }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
-    LaunchedEffect(pendingReply, historyCount, archiveInitialKey) {
+    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
         val reference = pendingReply ?: return@LaunchedEffect
 
         if (pagedTimeline && archive != null) {
@@ -352,8 +352,18 @@ fun ChatPage(
                 hidden = hiddenWindows,
                 targetMessageId = reference.targetMessageId,
             )
-            if (directPage != null && archiveInitialKey != directPage) {
-                archiveInitialKey = directPage
+            if (directPage != null) {
+                if (archiveInitialKey != directPage) {
+                    archiveInitialKey = directPage
+                    return@LaunchedEffect
+                }
+                val targetIndex = androidx.compose.runtime.snapshotFlow {
+                    archive.itemSnapshotList.items.indexOfFirst { node ->
+                        node.messages.any { it.id == reference.targetMessageId }
+                    }
+                }.first { it >= 0 }
+                chatListState.animateScrollToItem(targetIndex)
+                pendingReply = null
                 return@LaunchedEffect
             }
 
@@ -364,25 +374,18 @@ fun ChatPage(
             }
         }
 
-        var targetConversation = vm.conversation.value
-        var location = targetConversation.locateReplyTarget(reference)
-        var loadedFullTimeline = false
-        if (location == null && !vm.sessionReady.value) {
-            targetConversation = vm.fullConversation()
-            location = targetConversation.locateReplyTarget(reference)
-            loadedFullTimeline = true
-        }
+        val location = conversation.locateReplyTarget(reference)
         if (location == null) {
-            if (vm.sessionReady.value && vm.showsLiveConversation(vm.conversation.value)) {
-                pendingReply = null
-            }
+            if (!sessionReady) vm.fullConversation()
+            else if (vm.showsLiveConversation(conversation)) pendingReply = null
             return@LaunchedEffect
         }
-        if (targetConversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
-            vm.selectMessageNode(location.nodeId, location.branchIndex)
+        if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
+            if (!sessionReady) vm.fullConversation()
+            else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(location.nodeId, location.branchIndex)
+            return@LaunchedEffect
         }
-        if (loadedFullTimeline) repeat(2) { withFrameNanos { } }
-        chatListState.scrollToItem(location.nodeIndex)
+        chatListState.animateScrollToItem(location.nodeIndex)
         pendingReply = null
     }
     LaunchedEffect(momentOrigin, conversation, sessionReady) {
