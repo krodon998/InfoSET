@@ -285,8 +285,20 @@ fun ChatPage(
     val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
     // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
     // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
-    val archive = if (pagedTimeline) remember(repository, conversation.assistantId, id, hiddenWindows) {
-        repository.importedHistory(conversation.assistantId, id, hiddenWindows)
+    var archiveInitialKey by remember(vm) { mutableStateOf<Int?>(null) }
+    val archive = if (pagedTimeline) remember(
+        repository,
+        conversation.assistantId,
+        id,
+        hiddenWindows,
+        archiveInitialKey,
+    ) {
+        repository.importedHistory(
+            conversation.assistantId,
+            id,
+            hiddenWindows,
+            initialKey = archiveInitialKey,
+        )
     }.collectAsLazyPagingItems() else null
     val historyCount = archive?.itemCount ?: 0
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
@@ -310,7 +322,7 @@ fun ChatPage(
         }
     }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
-    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount) {
+    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
         val reference = pendingReply ?: return@LaunchedEffect
 
         if (pagedTimeline && archive != null) {
@@ -332,11 +344,19 @@ fun ChatPage(
                 pendingReply = null
                 return@LaunchedEffect
             }
+
+            val directPage = repository.importedHistoryPageStart(
+                assistantId = conversation.assistantId,
+                current = id,
+                hidden = hiddenWindows,
+                targetMessageId = reference.targetMessageId,
+            )
+            if (directPage != null && archiveInitialKey != directPage) {
+                archiveInitialKey = directPage
+                return@LaunchedEffect
+            }
+
             if (historyCount > 0) {
-                // The viewport may already be at index 0, so the near-top snapshotFlow can stay
-                // true without emitting again. Explicitly touch the first loaded archive item to
-                // give Paging a prepend access hint, then keep the pending reference alive until
-                // historyCount changes and this effect can resolve the target.
                 archive[0]
                 chatListState.scrollToItem(0)
                 return@LaunchedEffect
