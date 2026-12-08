@@ -99,7 +99,11 @@ class ChatVM(
 
     suspend fun fullConversation(): Conversation {
         chatService.initializeConversation(_conversationId)
-        return live.value
+        val loaded = live.value
+        conversation.first { current ->
+            current.id == loaded.id && current.messageNodes.size == loaded.messageNodes.size
+        }
+        return loaded
     }
 
     var failedHistoryPage by mutableStateOf<Uuid?>(null)
