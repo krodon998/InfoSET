@@ -70,6 +70,36 @@ interface MemoryGalaxyDAO {
     @Upsert
     suspend fun upsertGalaxy(galaxy: MemoryGalaxyEntity)
 
+    @Query(
+        "UPDATE memory_galaxy SET name = :name, description = :description, color_key = :colorKey, " +
+            "origin = :origin, status = :status, redirect_to_id = :redirectToId, archived_at = :archivedAt, " +
+            "lock_level = :lockLevel, locked_by_actor_id = :lockedByActorId, locked_at = :lockedAt, " +
+            "manual_hold_until = :manualHoldUntil, form_hint = :formHint, updated_at = :updatedAt, " +
+            "revision = :revision WHERE id = :id AND memory_id = :memoryId AND revision = :expectedRevision"
+    )
+    suspend fun updateGalaxyIfRevision(
+        id: String,
+        memoryId: String,
+        expectedRevision: Int,
+        name: String,
+        description: String?,
+        colorKey: String?,
+        origin: String,
+        status: String,
+        redirectToId: String?,
+        archivedAt: Long?,
+        lockLevel: String,
+        lockedByActorId: String?,
+        lockedAt: Long?,
+        manualHoldUntil: Long?,
+        formHint: String?,
+        updatedAt: Long,
+        revision: Int,
+    ): Int
+
+    @Upsert
+    suspend fun upsertMembership(membership: MemoryGalaxyMembershipEntity)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMembership(membership: MemoryGalaxyMembershipEntity): Long
 

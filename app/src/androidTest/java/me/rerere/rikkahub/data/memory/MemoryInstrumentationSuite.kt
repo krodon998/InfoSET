@@ -32,6 +32,7 @@ import org.junit.runners.Suite
     MemoryGalaxyDAOTest::class,
     me.rerere.rikkahub.data.db.dao.MemoryGalaxyV53DAOTest::class,
     GalaxyRecallInvarianceTest::class,
+    MemoryGalaxyServiceTest::class,
     MemoryUniverseFixturesTest::class,
     SkyRenderHealthTest::class,
     SharedStateDAOTest::class,

@@ -19,6 +19,7 @@ enum class GalaxyOperation {
     LOCK,
     UNLOCK,
     REVIEW_KEEP,
+    UNDO,
     ACCEPT_PROPOSAL,
     REJECT_PROPOSAL,
     ANALYZE_PROPOSAL,
@@ -67,15 +68,22 @@ object GalaxyLockPolicy {
         galaxy: MemoryGalaxyEntity,
         membership: MemoryGalaxyMembershipEntity? = null,
     ): LockDecision {
-        if (actor === UniverseActor.User) return LockDecision.Allow
-
         if (galaxy.status == "REVIEW") {
-            return LockDecision.Deny("review_requires_user")
+            return if (
+                actor === UniverseActor.User &&
+                op in setOf(GalaxyOperation.REVIEW_KEEP, GalaxyOperation.MERGE, GalaxyOperation.ARCHIVE)
+            ) {
+                LockDecision.Allow
+            } else {
+                LockDecision.Deny("review_requires_user")
+            }
         }
+
+        if (actor === UniverseActor.User) return LockDecision.Allow
 
         return when (actor) {
             is UniverseActor.Aire -> checkAire(actor, op, galaxy)
-            is UniverseActor.Auto -> checkAuto(op, galaxy, membership)
+            is UniverseActor.Auto -> checkAuto(actor, op, galaxy, membership)
             is UniverseActor.Sync ->
                 if (op == GalaxyOperation.SYNC_APPLY) {
                     LockDecision.Allow
@@ -102,6 +110,7 @@ object GalaxyLockPolicy {
     }
 
     private fun checkAuto(
+        actor: UniverseActor.Auto,
         op: GalaxyOperation,
         galaxy: MemoryGalaxyEntity,
         membership: MemoryGalaxyMembershipEntity?,
@@ -109,6 +118,7 @@ object GalaxyLockPolicy {
         when (op) {
             GalaxyOperation.ASSIGN ->
                 when {
+                    actor.via != "consolidation" -> LockDecision.Deny("auto_assign_requires_consolidation")
                     galaxy.status != "ACTIVE" -> LockDecision.Deny("auto_assign_requires_active")
                     galaxy.lockLevel == "FIXED" -> LockDecision.Deny("fixed_blocks_auto")
                     membership?.locked == true -> LockDecision.Deny("membership_locked")
@@ -116,8 +126,8 @@ object GalaxyLockPolicy {
                 }
 
             GalaxyOperation.ANALYZE_PROPOSAL ->
-                if (galaxy.lockLevel == "FIXED") {
-                    LockDecision.Deny("fixed_blocks_proposal")
+                if (galaxy.status != "ACTIVE" || galaxy.lockLevel == "FIXED") {
+                    LockDecision.Deny("fixed_or_inactive_blocks_proposal")
                 } else {
                     LockDecision.Allow
                 }
@@ -135,6 +145,13 @@ object GalaxyLockPolicy {
         }
         if (op == GalaxyOperation.REVIEW_KEEP) {
             return LockDecision.Deny("review_keep_requires_user")
+        }
+
+        if (
+            op in setOf(GalaxyOperation.LOCK, GalaxyOperation.UNLOCK) &&
+            galaxy.lockedByActorId == UniverseActor.User.id
+        ) {
+            return LockDecision.LockedByUser
         }
 
         val fixedOwner = galaxy.lockedByActorId

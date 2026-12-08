@@ -157,7 +157,12 @@ jobs:
           git fetch origin "${{ github.head_ref }}" --depth=32
           git cat-file -e 9cda2479009562a6d90276e7d6557ab9479dbf4e^{commit}
           git update-ref refs/remotes/origin/master 9cda2479009562a6d90276e7d6557ab9479dbf4e
-          ./gradlew spotlessCheck
+          if ! ./gradlew spotlessCheck; then
+            # P2 formatting diagnosis only: the check still fails, and nothing is committed.
+            ./gradlew spotlessApply
+            git --no-pager diff --no-color -- app/src/main/java/me/rerere/rikkahub/data/memory/universe app/src/main/java/me/rerere/rikkahub/data/db/dao/MemoryGalaxyDAO.kt app/src/main/java/me/rerere/rikkahub/data/db/dao/MemoryUniverseDAO.kt app/src/main/java/me/rerere/rikkahub/data/db/entity/MemoryUniverseEntities.kt app/src/test/java/me/rerere/rikkahub/data/memory/universe app/src/androidTest/java/me/rerere/rikkahub/data/memory
+            exit 1
+          fi
 
       - name: Verify P1 lint regression only
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'

@@ -9,6 +9,7 @@ import androidx.room.Index
     primaryKeys = ["galaxy_id", "alias_key"],
     indices = [Index(value = ["memory_id", "alias_key"])],
 )
+@kotlinx.serialization.Serializable
 data class MemoryGalaxyAliasEntity(
     @ColumnInfo("memory_id") val memoryId: String,
     @ColumnInfo("galaxy_id") val galaxyId: String,
@@ -23,6 +24,7 @@ data class MemoryGalaxyAliasEntity(
     primaryKeys = ["parent_id", "child_id", "change_id"],
     indices = [Index(value = ["child_id"]), Index(value = ["parent_id"])],
 )
+@kotlinx.serialization.Serializable
 data class MemoryGalaxyLineageEntity(
     @ColumnInfo("memory_id") val memoryId: String,
     @ColumnInfo("parent_id") val parentId: String,

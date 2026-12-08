@@ -1,0 +1,372 @@
+package me.rerere.rikkahub.data.memory
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.memory.universe.*
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.projectMemoryStars
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MemoryGalaxyServiceTest {
+    private lateinit var db: AppDatabase
+    private lateinit var atoms: AtomicMemoryRepository
+    private lateinit var service: MemoryGalaxyService
+    private lateinit var repository: MemoryGalaxyRepository
+    private var now = 1000L
+    private val library = "test:universe-p2"
+    private val user = UniverseActor.User
+    private val aire = UniverseActor.Aire("aire:p2")
+    private val auto = UniverseActor.Auto("aire:p2", "consolidation")
+    private val dao get() = db.memoryGalaxyDao()
+    private val universe get() = db.memoryUniverseDao()
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            AppDatabase::class.java,
+        ).allowMainThreadQueries().build()
+        atoms = AtomicMemoryRepository(db.memoryAtomDao(), db.objectReferenceDao()) { now++ }
+        repository = MemoryGalaxyRepository(dao, db.memoryAtomDao()) { now++ }
+        service = MemoryGalaxyService(db, clock = { now++ })
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    private suspend fun create(id: String, name: String = id, actor: UniverseActor = user): ChangeReceipt =
+        service.create(library, actor, name, reason = "test", id = id)
+
+    private suspend fun row(id: String) = requireNotNull(dao.getGalaxy(id))
+
+    private suspend fun anchor(atomId: String): String? {
+        val values = dao.getMembershipsForAtom(atomId).filter { it.role == "ANCHOR" }
+        assertTrue("one anchor per atom", values.size <= 1)
+        values.forEach { assertEquals("ACTIVE", row(it.galaxyId).status) }
+        return values.singleOrNull()?.galaxyId
+    }
+
+    private suspend fun changes() = universe.changes(library, 1000, 0)
+
+    @Test
+    fun d7_crudWritesOneChangeAndAdvancesRevision() = runBlocking<Unit> {
+        val created = create("g", "Original")
+        assertEquals(1, created.revision)
+        val rename = service.rename(library, user, "g", "Renamed", 1)
+        assertEquals(2, rename.revision)
+        assertEquals("Original", universe.aliasesForGalaxy("g").single().alias)
+        assertEquals("g", (service.resolve(library, "Original") as GalaxyResolution.Resolved).galaxy.id)
+        assertEquals(3, service.describe(library, user, "g", "Description", 2).revision)
+        assertEquals(4, service.setVisual(library, user, "g", "blue", "spiral", 3).revision)
+        assertEquals(5, service.archive(library, user, "g", 4).revision)
+        assertEquals("ARCHIVED", row("g").status)
+        assertEquals(6, service.restore(library, user, "g", 5).revision)
+        val restored = row("g")
+        assertEquals("ACTIVE", restored.status)
+        assertEquals("Description", restored.description)
+        assertEquals("spiral", restored.formHint)
+        assertEquals("blue", restored.colorKey)
+        assertEquals(6, changes().size)
+        assertEquals(
+            setOf("CREATE", "RENAME", "DESCRIBE", "VISUAL", "ARCHIVE", "RESTORE"),
+            changes().map { it.kind }.toSet(),
+        )
+        assertEquals(6, db.daddyHomeDao().observeRecentAudit(user.id).first().size)
+        val failure = runCatching { service.rename(library, user, "g", "Stale", 2) }.exceptionOrNull()
+        assertTrue(failure is StaleRevision)
+        assertEquals("Renamed", row("g").name)
+        assertEquals(6, changes().size)
+    }
+
+    @Test
+    fun d8_membershipReplacementAndAnchorMigrationPreserveHistory() = runBlocking<Unit> {
+        create("g1")
+        create("g2")
+        create("g3")
+        val atom = atoms.create(library, "one shared memory")
+        service.assign(library, user, listOf(atom.id), "g1")
+        service.assign(library, user, listOf(atom.id), "g2")
+        assertEquals("g1", anchor(atom.id))
+        service.setAnchor(library, user, atom.id, "g2")
+        assertEquals("g2", anchor(atom.id))
+        service.archive(library, user, "g2")
+        assertEquals("g1", anchor(atom.id))
+        assertEquals(
+            "MEMBER",
+            dao.getMembershipsForGalaxy("g2").single().role,
+        )
+        service.setMemberships(library, user, atom.id, listOf("g3"))
+        assertEquals("g3", anchor(atom.id))
+        assertEquals(setOf("g2", "g3"), dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+        service.unassign(library, user, listOf(atom.id), "g3")
+        assertNull(anchor(atom.id))
+        assertEquals("g2", dao.getMembershipsForAtom(atom.id).single().galaxyId)
+        service.restore(library, user, "g2")
+        assertEquals("g2", anchor(atom.id))
+        assertNotNull(db.memoryAtomDao().getAtom(atom.id))
+    }
+
+    @Test
+    fun d9_threeMembershipsProjectTheSameUpdatedAtom() = runBlocking<Unit> {
+        val atom = atoms.create(library, "original body")
+        for (id in listOf("g1", "g2", "g3")) create(id)
+        service.setMemberships(library, user, atom.id, listOf("g1", "g2", "g3"))
+        atoms.upsert(atom.copy(statement = "updated body"))
+        val projection = projectMemoryStars(atoms.getAtoms(library), repository.observe(library).first())
+        for (id in listOf("g1", "g2", "g3")) {
+            val member = projection.members.getValue(id).single()
+            assertEquals(atom.id, member.id)
+            assertEquals("updated body", member.statement)
+        }
+        assertEquals(1, atoms.getAtoms(library).size)
+    }
+
+    @Test
+    fun d10_mergeRetainsIdentityAliasesLineageAndResolvesChains() = runBlocking<Unit> {
+        create("a", "Old name")
+        create("b", "Middle")
+        create("c", "Final")
+        val atom = atoms.create(library, "shared")
+        service.assign(library, user, listOf(atom.id), "a")
+        service.assign(library, user, listOf(atom.id), "b")
+        val merge = service.merge(library, user, listOf("a"), "b")
+        assertEquals("MERGED", row("a").status)
+        assertEquals("b", row("a").redirectToId)
+        assertTrue(dao.getMembershipsForGalaxy("a").isEmpty())
+        assertEquals("b", anchor(atom.id))
+        assertEquals("Old name", universe.aliasesForGalaxy("b").single().alias)
+        assertEquals(merge.changeId, universe.lineageByParent("a").single().changeId)
+        service.merge(library, user, listOf("b"), "c")
+        val resolved = service.resolve(library, "a") as GalaxyResolution.Resolved
+        assertEquals(listOf("a", "b", "c"), resolved.path)
+        assertEquals("c", (service.resolve(library, "Old name") as GalaxyResolution.Resolved).galaxy.id)
+        val other = atoms.create(library, "new atom")
+        val assigned = service.assign(library, user, listOf(other.id), "a")
+        assertEquals("a", assigned.resolvedFrom)
+        assertEquals("c", anchor(other.id))
+        service.create("test:foreign", user, "Foreign", id = "foreign")
+        assertTrue(
+            runCatching { service.assign(library, user, listOf(atom.id), "foreign") }.exceptionOrNull() is CrossLibrary
+        )
+        dao.upsertGalaxy(row("c").copy(status = "MERGED", redirectToId = "a"))
+        assertTrue(runCatching { service.resolve(library, "a") }.exceptionOrNull() is ResolutionCycle)
+    }
+
+    @Test
+    fun d11_spinOffThenCompleteSplitOnlyResolvesCurrentSplitChildren() = runBlocking<Unit> {
+        val first = atoms.create(library, "first")
+        val second = atoms.create(library, "second")
+        val third = atoms.create(library, "third")
+        create("s")
+        service.assign(library, user, listOf(first.id, second.id, third.id), "s")
+        service.split(
+            library, user, "s",
+            listOf(GalaxySplitGroup("spin", setOf(first.id), id = "spin")),
+            retireSource = false,
+        )
+        assertEquals("ACTIVE", row("s").status)
+        assertEquals("spin", anchor(first.id))
+        assertEquals(setOf(second.id, third.id), dao.getMembershipsForGalaxy("s").map { it.atomId }.toSet())
+        service.split(
+            library, user, "s",
+            listOf(
+                GalaxySplitGroup("large", setOf(second.id, third.id), id = "large"),
+                GalaxySplitGroup("small", setOf(second.id), id = "small"),
+            ),
+            retireSource = true,
+        )
+        assertEquals("SPLIT", row("s").status)
+        val result = service.resolve(library, "s") as GalaxyResolution.Split
+        assertEquals(setOf("large", "small"), result.children.map { it.id }.toSet())
+        assertEquals(setOf("large", "small"), dao.getMembershipsForAtom(second.id).map { it.galaxyId }.toSet())
+        assertEquals("large", anchor(second.id))
+    }
+
+    @Test
+    fun d12_undoRenameArchiveAndAssignAndDetectLaterChanges() = runBlocking<Unit> {
+        create("g", "before")
+        val renamed = service.rename(library, user, "g", "after")
+        val undone = service.undo(library, user, renamed.changeId)
+        assertEquals("before", row("g").name)
+        assertTrue(universe.aliasesForGalaxy("g").isEmpty())
+        assertTrue(row("g").revision > requireNotNull(renamed.revision))
+        assertEquals(undone.changeId, service.undo(library, user, renamed.changeId).changeId)
+        val archive = service.archive(library, user, "g")
+        service.undo(library, user, archive.changeId)
+        assertEquals("ACTIVE", row("g").status)
+        val atom = atoms.create(library, "memory")
+        val assign = service.assign(library, user, listOf(atom.id), "g")
+        service.undo(library, user, assign.changeId)
+        assertTrue(dao.getMembershipsForAtom(atom.id).isEmpty())
+        val one = service.rename(library, user, "g", "one")
+        val two = service.rename(library, user, "g", "two")
+        val error = runCatching { service.undo(library, user, one.changeId) }.exceptionOrNull()
+        assertTrue(error is UndoConflict)
+        assertTrue((error as UndoConflict).laterChanges.contains(two.changeId))
+        assertEquals("two", row("g").name)
+    }
+
+    @Test
+    fun d12_mergeAndSplitUndoRestoreMembershipsAndRetainChildRows() = runBlocking<Unit> {
+        create("s")
+        create("t")
+        val a = atoms.create(library, "a")
+        val b = atoms.create(library, "b")
+        service.assign(library, user, listOf(a.id, b.id), "s")
+        val merge = service.merge(library, user, listOf("s"), "t")
+        service.undo(library, user, merge.changeId)
+        assertEquals("ACTIVE", row("s").status)
+        assertNull(row("s").redirectToId)
+        assertEquals(setOf(a.id, b.id), dao.getMembershipsForGalaxy("s").map { it.atomId }.toSet())
+        assertTrue(dao.getMembershipsForGalaxy("t").isEmpty())
+        assertTrue(universe.lineageByParent("s").isEmpty())
+        assertTrue(universe.aliasesForGalaxy("t").isEmpty())
+        assertEquals("s", anchor(a.id))
+        val split = service.split(
+            library, user, "s",
+            listOf(
+                GalaxySplitGroup("left", setOf(a.id), id = "left"),
+                GalaxySplitGroup("right", setOf(b.id), id = "right"),
+            ),
+            retireSource = true,
+        )
+        service.undo(library, user, split.changeId)
+        assertEquals("ACTIVE", row("s").status)
+        assertEquals("ARCHIVED", row("left").status)
+        assertEquals("ARCHIVED", row("right").status)
+        assertTrue(universe.lineageByParent("s").isEmpty())
+        assertEquals(setOf(a.id, b.id), dao.getMembershipsForGalaxy("s").map { it.atomId }.toSet())
+        assertEquals("s", anchor(a.id))
+        assertEquals("s", anchor(b.id))
+    }
+
+    @Test
+    fun d13_confirmPersistsProposalAndUserLockPreventsAireWrite() = runBlocking<Unit> {
+        create("s")
+        create("t", actor = aire)
+        val before = row("s")
+        val failure = runCatching { service.merge(library, aire, listOf("s"), "t", "merge") }.exceptionOrNull()
+        assertTrue(failure is NeedsUserConfirmation)
+        val proposal = universe.proposal((failure as NeedsUserConfirmation).proposalId)
+        assertNotNull(proposal)
+        assertEquals("MERGE", proposal?.kind)
+        assertEquals("PENDING", proposal?.status)
+        assertEquals(before, row("s"))
+        service.lock(library, user, "s", "FIXED")
+        val locked = row("s")
+        assertTrue(
+            runCatching { service.merge(library, aire, listOf("s"), "t", "merge") }.exceptionOrNull() is LockedByUser
+        )
+        assertTrue(runCatching { service.unlock(library, aire, "s") }.exceptionOrNull() is LockedByUser)
+        assertEquals(locked, row("s"))
+        service.rename(library, user, "s", "User override")
+        assertTrue(changes().first { it.kind == "RENAME" }.basisJson.orEmpty().contains("overrodeLocks"))
+    }
+
+    @Test
+    fun d14_d19_seedIdentitySurvivesRenameArchiveRestoreMergeAndSplit() = runBlocking<Unit> {
+        repository.ensurePrimaryGalaxies(library)
+        val original = requireNotNull(dao.findBySeedKey(library, "current_focus"))
+        service.rename(library, user, original.id, "Renamed focus")
+        assertEquals(original.id, (service.resolve(library, original.name) as GalaxyResolution.Resolved).galaxy.id)
+        service.archive(library, user, original.id)
+        assertNull(service.seedRole(library, "current_focus"))
+        repository.ensurePrimaryGalaxies(library)
+        assertEquals("ARCHIVED", row(original.id).status)
+        service.restoreDefaultSeeds(library)
+        assertEquals("Renamed focus", row(original.id).name)
+        assertEquals(original.id, service.seedRole(library, "current_focus")?.id)
+        create("target")
+        val a = atoms.create(library, "a")
+        val b = atoms.create(library, "b")
+        service.assign(library, user, listOf(a.id, b.id), original.id)
+        service.merge(library, user, listOf(original.id), "target")
+        repository.ensurePrimaryGalaxies(library)
+        service.restoreDefaultSeeds(library)
+        assertEquals("MERGED", row(original.id).status)
+        assertEquals("current_focus", row(original.id).seedKey)
+        assertEquals(original.id, dao.findBySeedKey(library, "current_focus")?.id)
+        assertEquals("target", service.seedRole(library, "current_focus")?.id)
+        service.split(
+            library, user, "target",
+            listOf(
+                GalaxySplitGroup("large", setOf(a.id, b.id), id = "large"),
+                GalaxySplitGroup("small", setOf(a.id), id = "small"),
+            ),
+            retireSource = true,
+        )
+        assertEquals("large", service.seedRole(library, "current_focus")?.id)
+        assertEquals("MERGED", row(original.id).status)
+    }
+
+    @Test
+    fun d15_autoOnlyAddsAndDoesNotUndoManualRemoval() = runBlocking<Unit> {
+        create("g")
+        val atom = atoms.create(library, "body")
+        val added = service.assign(library, auto, listOf(atom.id), "g", reason = "consolidation evidence")
+        val change = requireNotNull(universe.change(added.changeId))
+        assertEquals("AUTO", change.actorKind)
+        assertEquals(auto.id, change.actorId)
+        assertEquals("consolidation evidence", change.reason)
+        assertTrue(change.basisJson.orEmpty().contains("consolidation"))
+        val audit = db.daddyHomeDao().observeRecentAudit(auto.id).first().single()
+        assertEquals("MEMORY_GALAXY_ASSIGN", audit.action)
+        assertEquals("BACKGROUND_CONSOLIDATION", audit.executionSource)
+        assertEquals("AUTO", dao.getMembershipsForAtom(atom.id).single().origin)
+        assertTrue(runCatching { service.unassign(library, auto, listOf(atom.id), "g") }.isFailure)
+        service.unassign(library, user, listOf(atom.id), "g")
+        service.assign(library, auto, listOf(atom.id), "g")
+        assertTrue(dao.getMembershipsForAtom(atom.id).isEmpty())
+        service.assign(library, user, listOf(atom.id), "g")
+        assertTrue(dao.getMembershipsForAtom(atom.id).single().locked)
+    }
+
+    @Test
+    fun d20_reviewAllowsOnlyUserKeepMergeAndArchive() = runBlocking<Unit> {
+        val atom = atoms.create(library, "review body")
+        dao.insertGalaxy(
+            MemoryGalaxyEntity(
+                id = "review",
+                memoryId = library,
+                name = "Historical",
+                createdByActorId = aire.id,
+                createdAt = 1,
+                updatedAt = 1,
+                status = "REVIEW",
+            )
+        )
+        dao.insertMembership(MemoryGalaxyMembershipEntity("review", atom.id, aire.id, 1))
+        assertNull(anchor(atom.id))
+        assertTrue(runCatching { service.rename(library, user, "review", "new") }.exceptionOrNull() is ReviewRequiresUser)
+        assertTrue(runCatching { service.archive(library, aire, "review") }.exceptionOrNull() is ReviewRequiresUser)
+        assertTrue(runCatching { service.assign(library, auto, listOf(atom.id), "review") }.exceptionOrNull() is ReviewRequiresUser)
+        assertTrue(runCatching { service.reviewKeep(library, aire, "review") }.exceptionOrNull() is ReviewRequiresUser)
+        service.reviewKeep(library, user, "review")
+        assertEquals("ACTIVE", row("review").status)
+        assertEquals("CONFIRM", row("review").lockLevel)
+        assertEquals("review", anchor(atom.id))
+        dao.insertGalaxy(
+            row("review").copy(id = "review2", name = "Second historical", status = "REVIEW", revision = 0)
+        )
+        dao.insertGalaxy(
+            row("review").copy(id = "review3", name = "Third historical", status = "REVIEW", revision = 0)
+        )
+        assertTrue(runCatching { service.merge(library, aire, listOf("review2"), "review", "merge") }.exceptionOrNull() is ReviewRequiresUser)
+        service.merge(library, user, listOf("review2"), "review")
+        service.archive(library, user, "review3")
+        assertEquals("MERGED", row("review2").status)
+        assertEquals("ARCHIVED", row("review3").status)
+    }
+}

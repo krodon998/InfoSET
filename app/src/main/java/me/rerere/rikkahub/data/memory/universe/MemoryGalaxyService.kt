@@ -1,127 +1,1078 @@
 package me.rerere.rikkahub.data.memory.universe
 
 import androidx.room.withTransaction
-import java.util.UUID
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
+import java.util.Locale
+import java.util.UUID
 
 class MemoryGalaxyService(
     private val database: AppDatabase,
     private val clock: () -> Long = java.lang.System::currentTimeMillis,
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
 ) {
-    internal data class WriteContext(
-        val library: String,
-        val actor: UniverseActor,
-        val operation: GalaxyOperation,
+    private data class Checked(
         val resolution: GalaxyResolution.Resolved,
-        val lockDecision: LockDecision,
+        val decision: LockDecision,
     ) {
-        val galaxy
-            get() = resolution.galaxy
-
-        val resolvedFrom: String?
-            get() = resolution.resolvedFrom
+        val row get() = resolution.galaxy
     }
 
-    private val galaxyDao
-        get() = database.memoryGalaxyDao()
+    private class Mutation {
+        val rows = linkedMapOf<String, MemoryGalaxyEntity>()
+        val memberships = linkedMapOf<Pair<String, String>, MemoryGalaxyMembershipEntity?>()
+        val aliases = mutableListOf<MemoryGalaxyAliasEntity>()
+        val removedAliases = mutableListOf<MemoryGalaxyAliasEntity>()
+        val lineage = mutableListOf<Triple<String, String, String>>()
+        val restoredLineage = mutableListOf<MemoryGalaxyLineageEntity>()
+        val removedLineage = mutableListOf<MemoryGalaxyLineageEntity>()
 
-    private val universeDao
-        get() = database.memoryUniverseDao()
+        fun members(
+            before: Collection<MemoryGalaxyMembershipEntity>,
+            after: Collection<MemoryGalaxyMembershipEntity>,
+        ) {
+            val old = before.associateBy { it.galaxyId to it.atomId }
+            val next = after.associateBy { it.galaxyId to it.atomId }
+            for (key in old.keys + next.keys) {
+                if (old[key] != next[key]) memberships[key] = next[key]
+            }
+        }
 
-    private val auditDao
-        get() = database.daddyHomeDao()
+        fun changedIds(): Set<String> =
+            buildSet {
+                addAll(rows.keys)
+                addAll(memberships.keys.map { it.first })
+                addAll(aliases.map { it.galaxyId })
+                addAll(removedAliases.map { it.galaxyId })
+                for ((parent, child, _) in lineage) {
+                    add(parent)
+                    add(child)
+                }
+                for (edge in restoredLineage + removedLineage) {
+                    add(edge.parentId)
+                    add(edge.childId)
+                }
+            }
+    }
 
+    private val galaxyDao get() = database.memoryGalaxyDao()
+    private val universeDao get() = database.memoryUniverseDao()
+    private val atomDao get() = database.memoryAtomDao()
+    private val auditDao get() = database.daddyHomeDao()
     private val resolver = GalaxyResolver(galaxyDao, universeDao)
-    private val changeCodec = GalaxyChangeCodec()
-    private val json = Json { encodeDefaults = true }
+    private val codec = GalaxyChangeCodec()
+    private val json =
+        Json {
+            encodeDefaults = true
+            ignoreUnknownKeys = true
+        }
 
     suspend fun resolve(library: String, galaxyId: String): GalaxyResolution =
-        resolver.resolve(library, galaxyId)
+        database.withTransaction { resolveReference(library, galaxyId) }
 
-    /*
-     * Foundation for every P2 business write. Business methods added in the next slice run their
-     * mutation inside this same Room transaction after resolve -> same-library -> lock policy ->
-     * expectedRevision. Proposal-producing CONFIRM operations inspect lockDecision and write the
-     * proposal in this transaction instead of calling the direct mutation path.
-     */
-    internal suspend fun <T> withGalaxyWriteTransaction(
+    private suspend fun resolveReference(library: String, reference: String): GalaxyResolution {
+        require(library.isNotBlank() && reference.isNotBlank())
+        if (galaxyDao.getGalaxy(reference) != null) return resolver.resolve(library, reference)
+        val key = aliasKey(reference)
+        val rows = galaxyDao.getGalaxies(library)
+        val current = rows.filter { it.status in visibleStatuses && aliasKey(it.name) == key }
+        val ids =
+            if (current.isNotEmpty()) {
+                current.map { it.id }
+            } else {
+                rows.filter { aliasKey(it.name) == key }.map { it.id } +
+                    universeDao.aliasesByKey(library, key).map { it.galaxyId }
+            }
+        if (ids.isEmpty()) throw NotFound(reference)
+        val matches =
+            ids.distinct().map { resolver.resolve(library, it) }.distinctBy {
+                when (it) {
+                    is GalaxyResolution.Resolved -> it.galaxy.id
+                    is GalaxyResolution.Split -> it.source.id
+                }
+            }
+        if (matches.size != 1) throw AmbiguousGalaxyName(reference, ids.distinct())
+        return matches.single()
+    }
+
+    private suspend fun resolved(library: String, id: String): GalaxyResolution.Resolved =
+        when (val value = resolveReference(library, id)) {
+            is GalaxyResolution.Resolved -> value
+            is GalaxyResolution.Split ->
+                throw SplitResolutionRequiresSelection(value.source.id, value.children.map { it.id })
+        }
+
+    private fun enforce(
+        actor: UniverseActor,
+        operation: GalaxyOperation,
+        row: MemoryGalaxyEntity,
+        membership: MemoryGalaxyMembershipEntity? = null,
+    ): LockDecision =
+        when (val result = GalaxyLockPolicy.check(actor, operation, row, membership)) {
+            LockDecision.Allow, LockDecision.NeedsUserConfirmation -> result
+            LockDecision.LockedByUser -> throw LockedByUser(row.id)
+            is LockDecision.Deny ->
+                if (row.status == "REVIEW") {
+                    throw ReviewRequiresUser(row.id)
+                } else {
+                    throw ActorNotAllowed(actor.kind, operation)
+                }
+        }
+
+    private fun checkRevision(row: MemoryGalaxyEntity, expected: Int?) {
+        if (expected != null && row.revision != expected) {
+            throw StaleRevision(row.id, expected, row.revision)
+        }
+    }
+
+    private fun checkStatus(row: MemoryGalaxyEntity, allowed: Set<String>) {
+        if (row.status == "REVIEW" && row.status !in allowed) throw ReviewRequiresUser(row.id)
+        if (row.status !in allowed) throw InvalidGalaxyState(row.id, row.status)
+    }
+
+    private suspend fun checked(
         library: String,
         actor: UniverseActor,
         operation: GalaxyOperation,
+        id: String,
+        expected: Int?,
+        allowed: Set<String> = setOf("ACTIVE"),
+    ): Checked {
+        val result = resolved(library, id)
+        val decision = enforce(actor, operation, result.galaxy)
+        checkStatus(result.galaxy, allowed)
+        checkRevision(result.galaxy, expected)
+        return Checked(result, decision)
+    }
+
+    private fun requireHuman(actor: UniverseActor, operation: GalaxyOperation) {
+        if (actor !is UniverseActor.Aire && actor !== UniverseActor.User) {
+            throw ActorNotAllowed(actor.kind, operation)
+        }
+    }
+
+    private fun requireReason(actor: UniverseActor, reason: String?) {
+        require(actor !is UniverseActor.Aire || !reason.isNullOrBlank()) { "Aire must provide a reason" }
+    }
+
+    private fun direct(value: Checked) {
+        check(value.decision == LockDecision.Allow) { "confirmation must be handled before mutation" }
+    }
+
+    private suspend fun transact(block: suspend () -> ChangeReceipt): ChangeReceipt {
+        val result = database.withTransaction { block() }
+        if (result.changeId.isEmpty() && result.proposalId != null) {
+            throw NeedsUserConfirmation(result.proposalId)
+        }
+        return result
+    }
+
+    private suspend fun allRows(library: String) =
+        galaxyDao.getGalaxies(library).associateBy { it.id }
+
+    private suspend fun atomMembers(
+        library: String,
+        atomId: String,
+        rows: Map<String, MemoryGalaxyEntity>,
+    ): List<MemoryGalaxyMembershipEntity> {
+        val atom = atomDao.getAtom(atomId) ?: throw NotFound(atomId)
+        if (atom.memoryId != library) throw CrossLibrary(atomId, library, atom.memoryId)
+        val members = galaxyDao.getMembershipsForAtom(atomId)
+        for (member in members) {
+            if (member.galaxyId !in rows) {
+                val row = galaxyDao.getGalaxy(member.galaxyId) ?: throw NotFound(member.galaxyId)
+                throw CrossLibrary(row.id, library, row.memoryId)
+            }
+        }
+        return members
+    }
+
+    private fun normalizeAnchor(
+        members: Collection<MemoryGalaxyMembershipEntity>,
+        rows: Map<String, MemoryGalaxyEntity>,
+        now: Long,
+        preferred: String? = null,
+    ): List<MemoryGalaxyMembershipEntity> {
+        val active = members.filter { rows[it.galaxyId]?.status == "ACTIVE" }
+        val anchor =
+            active.firstOrNull { it.galaxyId == preferred }
+                ?: active.filter { it.role == "ANCHOR" }.minWithOrNull(memberOrder)
+                ?: active.minWithOrNull(memberOrder)
+        return members.map { member ->
+            val role = if (member.galaxyId == anchor?.galaxyId) "ANCHOR" else "MEMBER"
+            if (member.role == role) member else member.copy(role = role, updatedAt = now)
+        }
+    }
+
+    private fun checkExplicitAnchor(
+        actor: UniverseActor,
+        members: Collection<MemoryGalaxyMembershipEntity>,
+        rows: Map<String, MemoryGalaxyEntity>,
+        target: String,
+    ) {
+        for (member in members) {
+            if (member.role == "ANCHOR" && member.galaxyId != target) {
+                val row = rows.getValue(member.galaxyId)
+                if (row.status == "ACTIVE") enforce(actor, GalaxyOperation.SET_ANCHOR, row)
+            }
+        }
+    }
+
+    private fun membership(
+        actor: UniverseActor,
         galaxyId: String,
-        expectedRevision: Int?,
-        membership: MemoryGalaxyMembershipEntity? = null,
-        block: suspend WriteContext.() -> T,
-    ): T =
-        database.withTransaction {
-            val resolution = resolver.resolve(library, galaxyId)
-            val resolved =
-                when (resolution) {
-                    is GalaxyResolution.Resolved -> resolution
-                    is GalaxyResolution.Split ->
-                        throw SplitResolutionRequiresSelection(
-                            galaxyId = resolution.source.id,
-                            childIds = resolution.children.map { it.id },
-                        )
-                }
-            val lockDecision =
-                GalaxyLockPolicy.check(
-                    actor = actor,
-                    op = operation,
-                    galaxy = resolved.galaxy,
-                    membership = membership,
-                )
-            if (expectedRevision != null && resolved.galaxy.revision != expectedRevision) {
-                throw StaleRevision(
-                    galaxyId = resolved.galaxy.id,
-                    expectedRevision = expectedRevision,
-                    currentRevision = resolved.galaxy.revision,
+        atomId: String,
+        now: Long,
+    ): MemoryGalaxyMembershipEntity =
+        MemoryGalaxyMembershipEntity(
+            galaxyId = galaxyId,
+            atomId = atomId,
+            addedByActorId = actor.id,
+            createdAt = now,
+            origin = origin(actor),
+            locked = actor === UniverseActor.User || actor is UniverseActor.Aire,
+            updatedAt = now,
+        )
+
+    private fun origin(actor: UniverseActor): String =
+        when (actor) {
+            UniverseActor.User -> "MANUAL"
+            is UniverseActor.Aire -> "AIRE"
+            is UniverseActor.Auto -> "AUTO"
+            else -> "LEGACY"
+        }
+
+    private fun newGalaxy(
+        library: String,
+        actor: UniverseActor,
+        id: String,
+        name: String,
+        description: String?,
+        colorKey: String?,
+        formHint: String?,
+        now: Long,
+    ) =
+        MemoryGalaxyEntity(
+            id = id,
+            memoryId = library,
+            name = name.trim().also { require(it.isNotEmpty()) },
+            description = normalized(description),
+            colorKey = normalized(colorKey),
+            createdByActorId = actor.id,
+            createdAt = now,
+            updatedAt = now,
+            origin = origin(actor),
+            lockLevel = if (actor === UniverseActor.User) "CONFIRM" else "OPEN",
+            formHint = normalized(formHint),
+            manualHoldUntil = now + HOLD_MS,
+        )
+
+    private fun requireUniqueName(
+        rows: Collection<MemoryGalaxyEntity>,
+        name: String,
+        except: String? = null,
+    ) {
+        val key = aliasKey(name)
+        require(key.isNotEmpty()) { "galaxy name must not be blank" }
+        require(rows.none { it.id != except && it.status in visibleStatuses && aliasKey(it.name) == key }) {
+            "galaxy name already exists"
+        }
+    }
+
+    private suspend fun requireNewId(library: String, id: String) {
+        require(id.isNotBlank())
+        val old = galaxyDao.getGalaxy(id) ?: return
+        if (old.memoryId != library) throw CrossLibrary(id, library, old.memoryId)
+        error("galaxy id already exists: " + id)
+    }
+
+    private fun alias(library: String, id: String, name: String, now: Long) =
+        MemoryGalaxyAliasEntity(library, id, name, aliasKey(name), "FORMER_NAME", now)
+
+    suspend fun create(
+        library: String,
+        actor: UniverseActor,
+        name: String,
+        description: String? = null,
+        colorKey: String? = null,
+        formHint: String? = null,
+        atomIds: Collection<String> = emptyList(),
+        reason: String? = null,
+        id: String = idFactory(),
+    ): ChangeReceipt =
+        transact {
+            require(library.isNotBlank())
+            requireHuman(actor, GalaxyOperation.CREATE)
+            requireReason(actor, reason)
+            val rows = allRows(library)
+            requireUniqueName(rows.values, name)
+            requireNewId(library, id)
+            val now = clock()
+            val row = newGalaxy(library, actor, id, name, description, colorKey, formHint, now)
+            val plan = Mutation()
+            plan.rows[id] = row
+            for (atomId in atomIds.distinct()) {
+                val old = atomMembers(library, atomId, rows)
+                val next = old + membership(actor, id, atomId, now)
+                plan.members(old, normalizeAnchor(next, rows + (id to row), now))
+            }
+            commit(library, "CREATE", actor, reason, plan, id)
+        }
+
+    suspend fun rename(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        name: String,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.RENAME, galaxyId, expectedRevision)
+            direct(value)
+            val row = value.row
+            requireUniqueName(allRows(library).values, name, row.id)
+            val plan = Mutation()
+            plan.rows[row.id] = row.copy(name = name.trim())
+            if (name.trim() != row.name) {
+                plan.aliases += alias(library, row.id, row.name, clock())
+            }
+            commit(library, "RENAME", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    suspend fun describe(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        description: String?,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        edit(library, actor, galaxyId, GalaxyOperation.DESCRIBE, "DESCRIBE", expectedRevision, reason) {
+            it.copy(description = normalized(description))
+        }
+
+    suspend fun setVisual(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        colorKey: String?,
+        formHint: String? = null,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        edit(library, actor, galaxyId, GalaxyOperation.SET_VISUAL, "VISUAL", expectedRevision, reason) {
+            it.copy(colorKey = normalized(colorKey), formHint = normalized(formHint))
+        }
+
+    suspend fun updateDetails(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        name: String,
+        description: String?,
+        colorKey: String?,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.RENAME, galaxyId, expectedRevision)
+            direct(value)
+            val row = value.row
+            requireUniqueName(allRows(library).values, name, row.id)
+            val next = row.copy(name = name.trim(), description = normalized(description), colorKey = normalized(colorKey))
+            val plan = Mutation()
+            plan.rows[row.id] = next
+            if (next.name != row.name) {
+                plan.aliases += alias(library, row.id, row.name, clock())
+            }
+            val kind = if (next.name != row.name) "RENAME" else if (next.description != row.description) "DESCRIBE" else "VISUAL"
+            commit(library, kind, actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    private suspend fun edit(
+        library: String,
+        actor: UniverseActor,
+        id: String,
+        operation: GalaxyOperation,
+        kind: String,
+        expected: Int?,
+        reason: String?,
+        allowed: Set<String> = setOf("ACTIVE"),
+        transform: (MemoryGalaxyEntity) -> MemoryGalaxyEntity,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, operation, id, expected, allowed)
+            direct(value)
+            val plan = Mutation()
+            plan.rows[value.row.id] = transform(value.row)
+            commit(library, kind, actor, reason, plan, value.row.id, value.resolution.resolvedFrom)
+        }
+
+    suspend fun lock(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        level: String,
+        expectedRevision: Int? = null,
+        note: String? = null,
+    ): ChangeReceipt {
+        require(level == "CONFIRM" || level == "FIXED")
+        return edit(library, actor, galaxyId, GalaxyOperation.LOCK, "LOCK", expectedRevision, note) {
+            it.copy(lockLevel = level, lockedByActorId = actor.id, lockedAt = clock())
+        }
+    }
+
+    suspend fun unlock(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        expectedRevision: Int? = null,
+        note: String? = null,
+    ): ChangeReceipt =
+        edit(library, actor, galaxyId, GalaxyOperation.UNLOCK, "UNLOCK", expectedRevision, note, setOf("ACTIVE", "ARCHIVED")) {
+            it.copy(lockLevel = "OPEN", lockedByActorId = null, lockedAt = null)
+        }
+
+    suspend fun archive(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.ARCHIVE, galaxyId, expectedRevision, visibleStatuses)
+            val row = value.row
+            if (value.decision == LockDecision.NeedsUserConfirmation) {
+                return@transact propose(
+                    library, actor,
+                    PendingGalaxyOperation("ARCHIVE", listOf(row.id), reason = reason, expectedRevisions = mapOf(row.id to row.revision)),
                 )
             }
-            block(
-                WriteContext(
-                    library = library,
-                    actor = actor,
-                    operation = operation,
-                    resolution = resolved,
-                    lockDecision = lockDecision,
+            val now = clock()
+            val plan = Mutation()
+            plan.rows[row.id] = row.copy(status = "ARCHIVED", archivedAt = now, manualHoldUntil = now + HOLD_MS)
+            planStatusMemberships(library, plan, now)
+            commit(library, "ARCHIVE", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    suspend fun restore(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.RESTORE, galaxyId, expectedRevision, setOf("ARCHIVED"))
+            direct(value)
+            val now = clock()
+            val row = value.row
+            val plan = Mutation()
+            plan.rows[row.id] = row.copy(status = "ACTIVE", archivedAt = null, manualHoldUntil = now + HOLD_MS)
+            requireUniqueName(allRows(library).values, row.name, row.id)
+            planStatusMemberships(library, plan, now)
+            commit(library, "RESTORE", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    suspend fun reviewKeep(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.REVIEW_KEEP, galaxyId, expectedRevision, setOf("REVIEW"))
+            direct(value)
+            val row = value.row
+            val now = clock()
+            val plan = Mutation()
+            plan.rows[row.id] =
+                row.copy(
+                    status = "ACTIVE",
+                    lockLevel = "CONFIRM",
+                    lockedByActorId = null,
+                    lockedAt = null,
+                    manualHoldUntil = now + HOLD_MS,
                 )
+            planStatusMemberships(library, plan, now, preferKept = row.id)
+            commit(library, "REVIEW_KEEP", actor, reason, plan, row.id)
+        }
+
+    suspend fun restoreDefaultSeeds(
+        library: String,
+        actor: UniverseActor = UniverseActor.User,
+    ): ChangeReceipt =
+        transact {
+            if (actor !== UniverseActor.User) throw ActorNotAllowed(actor.kind, GalaxyOperation.RESTORE)
+            val rows = allRows(library).values
+            val now = clock()
+            val plan = Mutation()
+            for (row in rows.filter { it.seedKey != null && it.status == "ARCHIVED" }) {
+                requireUniqueName(rows + plan.rows.values, row.name, row.id)
+                plan.rows[row.id] = row.copy(status = "ACTIVE", archivedAt = null, manualHoldUntil = now + HOLD_MS)
+            }
+            planStatusMemberships(library, plan, now)
+            commit(library, "RESTORE", actor, "restore_default_seeds", plan, plan.rows.keys.firstOrNull())
+        }
+
+    private suspend fun planStatusMemberships(
+        library: String,
+        plan: Mutation,
+        now: Long,
+        preferKept: String? = null,
+    ) {
+        val rows = allRows(library)
+        val nextRows = rows + plan.rows
+        val affected = plan.rows.keys.flatMap { galaxyDao.getMembershipsForGalaxy(it) }.map { it.atomId }.distinct()
+        for (atomId in affected) {
+            val old = atomMembers(library, atomId, rows)
+            val hasAnchor = old.any { it.role == "ANCHOR" && rows[it.galaxyId]?.status == "ACTIVE" }
+            val preferred = preferKept?.takeUnless { hasAnchor }
+            plan.members(old, normalizeAnchor(old, nextRows, now, preferred))
+        }
+    }
+
+    suspend fun seedRole(library: String, seedKey: String): MemoryGalaxyEntity? =
+        database.withTransaction {
+            val seed = galaxyDao.findBySeedKey(library, seedKey) ?: return@withTransaction null
+            val candidates = activeDescendants(library, seed.id, emptySet()).distinctBy { it.id }
+            val sizes = candidates.associate { it.id to galaxyDao.getMembershipsForGalaxy(it.id).size }
+            candidates.sortedWith(compareByDescending<MemoryGalaxyEntity> { sizes.getValue(it.id) }.thenBy { it.id }).firstOrNull()
+        }
+
+    private suspend fun activeDescendants(
+        library: String,
+        id: String,
+        visited: Set<String>,
+    ): List<MemoryGalaxyEntity> {
+        if (id in visited) throw ResolutionCycle(visited.toList() + id)
+        if (visited.size >= 32) throw ResolutionDepthExceeded(visited.toList() + id)
+        return when (val value = resolver.resolve(library, id)) {
+            is GalaxyResolution.Resolved -> listOf(value.galaxy).filter { it.status == "ACTIVE" }
+            is GalaxyResolution.Split ->
+                value.children.flatMap { activeDescendants(library, it.id, visited + value.path) }
+        }
+    }
+
+    suspend fun assign(
+        library: String,
+        actor: UniverseActor,
+        atomIds: Collection<String>,
+        galaxyId: String,
+        anchor: Boolean = false,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.ASSIGN, galaxyId, expectedRevision)
+            direct(value)
+            if (actor is UniverseActor.Auto && anchor) throw ActorNotAllowed(actor.kind, GalaxyOperation.SET_ANCHOR)
+            val row = value.row
+            val rows = allRows(library)
+            val history =
+                if (actor is UniverseActor.Auto) {
+                    universeDao.manualMembershipChanges(library).mapNotNull { change ->
+                        runCatching { codec.decode(change.beforeJson) to codec.decode(change.afterJson) }.getOrNull()
+                    }
+                } else {
+                    emptyList()
+                }
+            val now = clock()
+            val plan = Mutation()
+            for (atomId in atomIds.distinct()) {
+                val old = atomMembers(library, atomId, rows)
+                val existing = old.firstOrNull { it.galaxyId == row.id }
+                if (actor is UniverseActor.Auto) {
+                    if (existing != null || manuallyRemoved(history, row.id, atomId)) continue
+                }
+                if (anchor) checkExplicitAnchor(actor, old, rows, row.id)
+                val added =
+                    if (existing == null) {
+                        membership(actor, row.id, atomId, now)
+                    } else {
+                        existing.copy(addedByActorId = actor.id, origin = origin(actor), locked = true, updatedAt = now)
+                    }
+                val next = old.filterNot { it.galaxyId == row.id } + added
+                plan.members(old, normalizeAnchor(next, rows, now, row.id.takeIf { anchor }))
+            }
+            commit(library, "ASSIGN", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    private fun manuallyRemoved(
+        history: List<Pair<GalaxyChangeSnapshot, GalaxyChangeSnapshot>>,
+        galaxyId: String,
+        atomId: String,
+    ): Boolean {
+        for ((before, after) in history) {
+            val old = before.memberships.any { it.galaxyId == galaxyId && it.atomId == atomId }
+            val next = after.memberships.any { it.galaxyId == galaxyId && it.atomId == atomId }
+            if (old != next) return old && !next
+        }
+        return false
+    }
+
+    suspend fun unassign(
+        library: String,
+        actor: UniverseActor,
+        atomIds: Collection<String>,
+        galaxyId: String,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.UNASSIGN, galaxyId, expectedRevision)
+            direct(value)
+            val row = value.row
+            val rows = allRows(library)
+            val now = clock()
+            val plan = Mutation()
+            for (atomId in atomIds.distinct()) {
+                val old = atomMembers(library, atomId, rows)
+                val next = old.filterNot { it.galaxyId == row.id }
+                plan.members(old, normalizeAnchor(next, rows, now))
+            }
+            commit(library, "UNASSIGN", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    suspend fun setMemberships(
+        library: String,
+        actor: UniverseActor,
+        atomId: String,
+        galaxyIds: Collection<String>,
+        anchorId: String? = null,
+        expectedRevisions: Map<String, Int> = emptyMap(),
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            requireHuman(actor, GalaxyOperation.SET_MEMBERSHIPS)
+            val rows = allRows(library)
+            val old = atomMembers(library, atomId, rows)
+            val requested = linkedSetOf<String>()
+            for (id in galaxyIds) {
+                val row = resolved(library, id).galaxy
+                checkStatus(row, setOf("ACTIVE"))
+                if (old.none { it.galaxyId == row.id }) enforce(actor, GalaxyOperation.SET_MEMBERSHIPS, row)
+                checkRevision(row, expectedRevisions[id] ?: expectedRevisions[row.id])
+                requested += row.id
+            }
+            val currentActive = old.filter { rows[it.galaxyId]?.status == "ACTIVE" }.map { it.galaxyId }.toSet()
+            val removed = currentActive - requested
+            val added = requested - currentActive
+            for (id in removed + added) {
+                val row = rows.getValue(id)
+                enforce(actor, GalaxyOperation.SET_MEMBERSHIPS, row)
+                checkRevision(row, expectedRevisions[id])
+            }
+            val anchor = anchorId?.let { resolved(library, it).galaxy.id }
+            if (anchor != null) {
+                require(anchor in requested) { "anchor must be a selected ACTIVE membership" }
+                enforce(actor, GalaxyOperation.SET_ANCHOR, rows.getValue(anchor))
+                checkExplicitAnchor(actor, old, rows, anchor)
+            }
+            val now = clock()
+            val next =
+                old.filterNot { it.galaxyId in removed } +
+                    added.map { membership(actor, it, atomId, now) }
+            val plan = Mutation()
+            plan.members(old, normalizeAnchor(next, rows, now, anchor))
+            commit(
+                library, if (removed.isNotEmpty()) "UNASSIGN" else "ASSIGN", actor, reason,
+                plan, anchor ?: requested.firstOrNull() ?: removed.firstOrNull(),
+                basis = buildJsonObject { put("mode", "replace") },
             )
         }
 
-    internal suspend fun captureSnapshot(galaxyIds: Collection<String>): GalaxyChangeSnapshot {
-        val ids = galaxyIds.distinct().sorted()
-        val galaxies = ids.mapNotNull { galaxyDao.getGalaxy(it) }
-        val memberships = ids.flatMap { galaxyDao.getMembershipsForGalaxy(it) }
-        return changeCodec.snapshot(galaxies, memberships)
+    suspend fun setAnchor(
+        library: String,
+        actor: UniverseActor,
+        atomId: String,
+        galaxyId: String,
+        expectedRevision: Int? = null,
+        reason: String? = null,
+    ): ChangeReceipt =
+        transact {
+            val value = checked(library, actor, GalaxyOperation.SET_ANCHOR, galaxyId, expectedRevision)
+            direct(value)
+            val row = value.row
+            val rows = allRows(library)
+            val old = atomMembers(library, atomId, rows)
+            require(old.any { it.galaxyId == row.id }) { "anchor must already be a membership" }
+            checkExplicitAnchor(actor, old, rows, row.id)
+            val plan = Mutation()
+            plan.members(old, normalizeAnchor(old, rows, clock(), row.id))
+            commit(library, "SET_ANCHOR", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    suspend fun merge(
+        library: String,
+        actor: UniverseActor,
+        sourceIds: Collection<String>,
+        targetId: String,
+        reason: String? = null,
+        expectedRevisions: Map<String, Int> = emptyMap(),
+    ): ChangeReceipt =
+        transact {
+            requireHuman(actor, GalaxyOperation.MERGE)
+            requireReason(actor, reason)
+            require(sourceIds.isNotEmpty())
+            val target = checked(library, actor, GalaxyOperation.MERGE, targetId, expectedRevisions[targetId])
+            checkRevision(target.row, expectedRevisions[target.row.id])
+            val sources =
+                sourceIds.map { id ->
+                    checked(library, actor, GalaxyOperation.MERGE, id, expectedRevisions[id], visibleStatuses).also {
+                        checkRevision(it.row, expectedRevisions[it.row.id])
+                    }
+                }.distinctBy { it.row.id }
+            require(sources.none { it.row.id == target.row.id }) { "cannot merge a galaxy into itself" }
+            val sourceRows = sources.map { it.row }
+            val sourceSet = sourceRows.map { it.id }.toSet()
+            if ((sources + target).any { it.decision == LockDecision.NeedsUserConfirmation }) {
+                return@transact propose(
+                    library, actor,
+                    PendingGalaxyOperation(
+                        kind = "MERGE",
+                        sourceIds = sourceSet.sorted(),
+                        targetId = target.row.id,
+                        reason = reason,
+                        expectedRevisions = (sourceRows + target.row).associate { it.id to it.revision }.toSortedMap(),
+                    ),
+                )
+            }
+            val rows = allRows(library)
+            val now = clock()
+            val plan = Mutation()
+            val targetRow = target.row.copy(manualHoldUntil = now + HOLD_MS)
+            plan.rows[targetRow.id] = targetRow
+            for (source in sourceRows) {
+                plan.rows[source.id] =
+                    source.copy(status = "MERGED", redirectToId = targetRow.id, archivedAt = null, manualHoldUntil = now + HOLD_MS)
+                plan.aliases += alias(library, targetRow.id, source.name, now)
+                plan.aliases += universeDao.aliasesForGalaxy(source.id).map {
+                    it.copy(galaxyId = targetRow.id, kind = "FORMER_NAME", createdAt = now)
+                }
+                plan.lineage += Triple(source.id, targetRow.id, "MERGE")
+            }
+            val affected = sourceSet.flatMap { galaxyDao.getMembershipsForGalaxy(it) }.map { it.atomId }.distinct()
+            for (atomId in affected) {
+                val old = atomMembers(library, atomId, rows)
+                val moved = old.filter { it.galaxyId in sourceSet }
+                val from = moved.filter { it.role == "ANCHOR" }.minWithOrNull(memberOrder) ?: moved.minWithOrNull(memberOrder)!!
+                val existing = old.firstOrNull { it.galaxyId == targetRow.id }
+                val next =
+                    old.filterNot { it.galaxyId in sourceSet || it.galaxyId == targetRow.id } +
+                        (existing ?: from.copy(galaxyId = targetRow.id, updatedAt = now))
+                val preferred = targetRow.id.takeIf { moved.any { member -> member.role == "ANCHOR" } }
+                plan.members(old, normalizeAnchor(next, rows + plan.rows, now, preferred))
+            }
+            commit(library, "MERGE", actor, reason, plan, targetRow.id, target.resolution.resolvedFrom)
+        }
+
+    suspend fun split(
+        library: String,
+        actor: UniverseActor,
+        galaxyId: String,
+        groups: List<GalaxySplitGroup>,
+        retireSource: Boolean,
+        reason: String? = null,
+        expectedRevision: Int? = null,
+    ): ChangeReceipt =
+        transact {
+            requireHuman(actor, GalaxyOperation.SPLIT)
+            requireReason(actor, reason)
+            val source = checked(library, actor, GalaxyOperation.SPLIT, galaxyId, expectedRevision)
+            val row = source.row
+            require(groups.isNotEmpty() && groups.all { it.atomIds.isNotEmpty() }) { "split groups must contain atoms" }
+            require(groups.size >= (if (retireSource) 2 else 1))
+            val sourceMembers = galaxyDao.getMembershipsForGalaxy(row.id)
+            val sourceAtoms = sourceMembers.map { it.atomId }.toSet()
+            val selected = groups.flatMap { it.atomIds }.toSet()
+            require(sourceAtoms.containsAll(selected)) { "split atoms must belong to source" }
+            require(if (retireSource) selected == sourceAtoms else selected.size < sourceAtoms.size) {
+                "full split must cover all members; spin-off must leave members in source"
+            }
+            val rows = allRows(library)
+            val now = clock()
+            val children = linkedMapOf<String, Pair<MemoryGalaxyEntity, GalaxySplitGroup>>()
+            for (group in groups) {
+                requireUniqueName(rows.values + children.values.map { it.first }, group.name)
+                val id = group.id ?: idFactory()
+                requireNewId(library, id)
+                require(id !in children)
+                children[id] = newGalaxy(library, actor, id, group.name, group.description, group.colorKey, group.formHint, now) to group
+            }
+            if (source.decision == LockDecision.NeedsUserConfirmation) {
+                return@transact propose(
+                    library, actor,
+                    PendingGalaxyOperation(
+                        kind = "SPLIT",
+                        sourceIds = listOf(row.id),
+                        groups = groups,
+                        retireSource = retireSource,
+                        reason = reason,
+                        expectedRevisions = mapOf(row.id to row.revision),
+                    ),
+                )
+            }
+            val kind = if (retireSource) "SPLIT" else "SPIN_OFF"
+            val plan = Mutation()
+            plan.rows[row.id] = row.copy(status = if (retireSource) "SPLIT" else "ACTIVE", manualHoldUntil = now + HOLD_MS)
+            for ((id, child) in children) {
+                plan.rows[id] = child.first
+                plan.lineage += Triple(row.id, id, kind)
+            }
+            val ordered = children.entries.sortedWith(compareByDescending<Map.Entry<String, Pair<MemoryGalaxyEntity, GalaxySplitGroup>>> {
+                it.value.second.atomIds.size
+            }.thenBy { it.key })
+            for (atomId in selected) {
+                val old = atomMembers(library, atomId, rows)
+                val original = old.first { it.galaxyId == row.id }
+                val destinations = ordered.filter { atomId in it.value.second.atomIds }.map { it.key }
+                val next =
+                    old.filterNot { it.galaxyId == row.id } +
+                        destinations.map { id -> original.copy(galaxyId = id, role = "MEMBER", updatedAt = now) }
+                val preferred = destinations.first().takeIf { original.role == "ANCHOR" }
+                plan.members(old, normalizeAnchor(next, rows + plan.rows, now, preferred))
+            }
+            commit(library, kind, actor, reason, plan, row.id, source.resolution.resolvedFrom)
+        }
+
+    private suspend fun propose(
+        library: String,
+        actor: UniverseActor,
+        operation: PendingGalaxyOperation,
+    ): ChangeReceipt {
+        check(actor is UniverseActor.Aire)
+        val payload = json.encodeToString(operation)
+        val fingerprint = UUID.nameUUIDFromBytes((actor.id + ":" + payload).toByteArray(Charsets.UTF_8)).toString()
+        val existing = universeDao.proposalByFingerprint(library, operation.kind, fingerprint)
+        if (existing?.status == "PENDING") {
+            return ChangeReceipt("", proposalId = existing.id, undoable = false)
+        }
+        val id = idFactory()
+        val now = clock()
+        val basis =
+            buildJsonObject {
+                put("requestedBy", "aire")
+                put("actorId", actor.id)
+                put("reason", operation.reason)
+                put("revisions", json.encodeToString(operation.expectedRevisions))
+            }
+        universeDao.upsertProposal(
+            MemoryGalaxyProposalEntity(
+                id = id,
+                memoryId = library,
+                kind = operation.kind,
+                status = "PENDING",
+                fingerprint = if (existing == null) fingerprint else fingerprint + ":" + id,
+                payloadJson = payload,
+                basisJson = basis.toString(),
+                score = 1.0,
+                runsObserved = 1,
+                firstSeenAt = now,
+                lastSeenAt = now,
+                createdAt = now,
+                updatedAt = now,
+            )
+        )
+        auditDao.upsertAuditEvent(
+            ActorAuditEventEntity(
+                id = "memory-galaxy-proposal:" + id,
+                actorId = actor.id,
+                action = "MEMORY_GALAXY_PROPOSE_" + operation.kind,
+                capability = "MEMORY_WRITE",
+                executionSource = actor.executionSource,
+                sourceRef = library,
+                targetRef = operation.targetId ?: operation.sourceIds.firstOrNull(),
+                result = "NEEDS_USER",
+                detail = id,
+                occurredAt = now,
+            )
+        )
+        return ChangeReceipt("", proposalId = id, undoable = false)
     }
 
-    internal suspend fun recordChangeAndAudit(
+    suspend fun undo(
+        library: String,
+        actor: UniverseActor,
+        changeId: String,
+    ): ChangeReceipt =
+        transact {
+            requireHuman(actor, GalaxyOperation.UNDO)
+            val change = universeDao.change(changeId) ?: throw NotFound(changeId)
+            if (change.memoryId != library) throw CrossLibrary(changeId, library, change.memoryId)
+            change.undoneByChangeId?.let { return@transact ChangeReceipt(it, undoable = false) }
+            require(change.kind !in setOf("MIGRATION", "UNDO", "FOLLOW_ATOM_ID")) { "change cannot be undone independently" }
+            if (actor is UniverseActor.Aire && change.actorKind != "AUTO" &&
+                (change.actorKind != "AIRE" || change.actorId != actor.id)
+            ) {
+                if (change.actorKind != "USER") throw ActorNotAllowed(actor.kind, GalaxyOperation.UNDO)
+                return@transact propose(library, actor, PendingGalaxyOperation("UNDO", emptyList(), undoChangeId = changeId))
+            }
+            val before = codec.decode(change.beforeJson)
+            val after = codec.decode(change.afterJson)
+            if (codec.semanticallyEquals(before, after)) {
+                return@transact ChangeReceipt(changeId, undoable = false)
+            }
+            val ids = json.decodeFromString<List<String>>(change.galaxyIdsJson)
+            val current = captureSnapshot(library, ids)
+            if (!codec.semanticallyEquals(after, current)) {
+                throw UndoConflict(laterChanges(library, change, ids.toSet(), changedAtoms(before, after)))
+            }
+            val plan = restorationPlan(before, current, clock())
+            val affectedAtoms = changedAtoms(before, after)
+            val rows = allRows(library)
+            for (atomId in affectedAtoms) {
+                val existing = atomMembers(library, atomId, rows)
+                val next =
+                    existing.filterNot { (it.galaxyId to it.atomId) in plan.memberships } +
+                        plan.memberships.values.filterNotNull().filter { it.atomId == atomId }
+                if (next.count { it.role == "ANCHOR" } > 1 ||
+                    next.any { it.role == "ANCHOR" && (plan.rows[it.galaxyId] ?: rows[it.galaxyId])?.status != "ACTIVE" }
+                ) {
+                    throw UndoConflict(laterChanges(library, change, ids.toSet(), affectedAtoms))
+                }
+            }
+            val receipt =
+                commit(
+                    library, "UNDO", actor, "undo:" + changeId, plan, ids.firstOrNull(),
+                    undoOfChangeId = changeId, undoable = false,
+                )
+            check(universeDao.markChangeUndone(changeId, receipt.changeId) == 1)
+            receipt
+        }
+
+    private fun restorationPlan(
+        before: GalaxyChangeSnapshot,
+        current: GalaxyChangeSnapshot,
+        now: Long,
+    ): Mutation {
+        val plan = Mutation()
+        val previous = before.galaxies.associateBy { it.id }
+        for (row in current.galaxies) {
+            val desired = previous[row.id] ?: row.copy(status = "ARCHIVED", redirectToId = null, archivedAt = now)
+            plan.rows[row.id] = desired
+        }
+        check(previous.keys.all { it in plan.rows }) { "historical galaxy row is missing" }
+        plan.members(current.memberships, before.memberships)
+        val oldAliasKeys = before.aliases.map { it.galaxyId to it.aliasKey }.toSet()
+        plan.removedAliases += current.aliases.filter { (it.galaxyId to it.aliasKey) !in oldAliasKeys }
+        plan.aliases += before.aliases.filter { it !in current.aliases }
+        plan.removedLineage += current.lineage.filter { it !in before.lineage }
+        plan.restoredLineage += before.lineage.filter { it !in current.lineage }
+        return plan
+    }
+
+    private fun changedAtoms(before: GalaxyChangeSnapshot, after: GalaxyChangeSnapshot): Set<String> {
+        val old = before.memberships.associateBy { it.galaxyId to it.atomId }
+        val next = after.memberships.associateBy { it.galaxyId to it.atomId }
+        return (old.keys + next.keys).filter { old[it] != next[it] }.map { it.second }.toSet()
+    }
+
+    private suspend fun laterChanges(
+        library: String,
+        change: MemoryGalaxyChangeEntity,
+        galaxyIds: Set<String>,
+        atomIds: Set<String>,
+    ): List<String> =
+        universeDao.changesAfter(library, change.id).filter { later ->
+            val ids = runCatching { json.decodeFromString<List<String>>(later.galaxyIdsJson) }.getOrDefault(emptyList())
+            ids.any { it in galaxyIds } ||
+                runCatching { changedAtoms(codec.decode(later.beforeJson), codec.decode(later.afterJson)).any { it in atomIds } }
+                    .getOrDefault(false)
+        }.map { it.id }
+
+    private suspend fun captureSnapshot(library: String, galaxyIds: Collection<String>): GalaxyChangeSnapshot {
+        val ids = galaxyIds.distinct().sorted()
+        val rows = ids.mapNotNull { galaxyDao.getGalaxy(it) }
+        for (row in rows) {
+            if (row.memoryId != library) throw CrossLibrary(row.id, library, row.memoryId)
+        }
+        val memberships = ids.flatMap { galaxyDao.getMembershipsForGalaxy(it) }
+        val aliases = ids.flatMap { universeDao.aliasesForGalaxy(it) }
+        val lineage = ids.flatMap { universeDao.lineageByParent(it) + universeDao.lineageByChild(it) }
+        return codec.snapshot(rows, memberships, aliases, lineage)
+    }
+
+    /*
+     * Every public mutation enters transact first. Only this commit path changes persisted
+     * organization rows, and the before/after receipt and actor audit are in the same transaction.
+     * Undo restores semantic fields without reusing an old optimistic-concurrency revision;
+     * newly-created galaxies are archived on reversal, never physically deleted.
+     */
+    private suspend fun commit(
         library: String,
         kind: String,
         actor: UniverseActor,
         reason: String?,
-        basisJson: String?,
-        before: GalaxyChangeSnapshot,
-        after: GalaxyChangeSnapshot,
-        galaxyIds: Collection<String>,
-        affectedAtomCount: Int,
-        galaxyId: String?,
-        revision: Int?,
+        plan: Mutation,
+        primary: String?,
         resolvedFrom: String? = null,
+        basis: JsonObject = buildJsonObject {},
         proposalId: String? = null,
         undoOfChangeId: String? = null,
-        summary: String? = null,
         undoable: Boolean = true,
     ): ChangeReceipt {
-        val changeId = idFactory()
+        val changed = plan.changedIds()
+        val ids = (changed + listOfNotNull(primary)).sorted()
+        val before = captureSnapshot(library, ids)
+        val oldRows = before.galaxies.associateBy { it.id }
         val now = clock()
+        val changeId = idFactory()
+        for (id in changed.sorted()) {
+            val old = oldRows[id]
+            val desired = plan.rows[id] ?: requireNotNull(old) { "missing organization row" }
+            require(desired.id == id && desired.memoryId == library)
+            if (old == null) {
+                galaxyDao.insertGalaxy(desired.copy(revision = 1, updatedAt = now))
+            } else {
+                check(desired.seedKey == old.seedKey) { "seed identity is immutable" }
+                updateRevision(old, desired, now)
+            }
+        }
+        for ((key, member) in plan.memberships) {
+            if (member == null) {
+                galaxyDao.deleteMembership(key.first, key.second)
+            } else {
+                val atom = atomDao.getAtom(member.atomId) ?: throw NotFound(member.atomId)
+                if (atom.memoryId != library) throw CrossLibrary(atom.id, library, atom.memoryId)
+                galaxyDao.upsertMembership(member)
+            }
+        }
+        for (alias in plan.removedAliases) universeDao.deleteAlias(alias.galaxyId, alias.aliasKey)
+        for (alias in plan.aliases.distinctBy { it.galaxyId to it.aliasKey }) universeDao.upsertAlias(alias)
+        for (edge in plan.removedLineage) universeDao.deleteLineage(edge.parentId, edge.childId, edge.changeId)
+        for (edge in plan.restoredLineage) universeDao.insertLineage(edge)
+        for ((parent, child, edgeKind) in plan.lineage) {
+            universeDao.insertLineage(MemoryGalaxyLineageEntity(library, parent, child, edgeKind, changeId, now))
+        }
+        val after = captureSnapshot(library, ids)
+        val provenance =
+            buildJsonObject {
+                basis.forEach { (key, value) -> put(key, value) }
+                put("actorKind", actor.kind.name)
+                put("actorId", actor.id)
+                if (actor is UniverseActor.Auto) put("via", actor.via)
+                if (actor is UniverseActor.Sync) put("remoteActorKind", actor.remoteActorKind.name)
+                if (actor === UniverseActor.User) {
+                    val overridden = before.galaxies.filter { it.id in changed && it.lockLevel == "FIXED" }.map { it.id }
+                    if (overridden.isNotEmpty()) put("overrodeLocks", json.encodeToString(overridden))
+                }
+            }
         universeDao.insertChange(
             MemoryGalaxyChangeEntity(
                 id = changeId,
@@ -130,11 +1081,11 @@ class MemoryGalaxyService(
                 actorKind = actor.kind.name,
                 actorId = actor.id,
                 reason = reason,
-                basisJson = basisJson,
-                beforeJson = changeCodec.encode(before),
-                afterJson = changeCodec.encode(after),
-                galaxyIdsJson = json.encodeToString(galaxyIds.distinct().sorted()),
-                affectedAtomCount = affectedAtomCount,
+                basisJson = provenance.toString(),
+                beforeJson = codec.encode(before),
+                afterJson = codec.encode(after),
+                galaxyIdsJson = json.encodeToString(ids),
+                affectedAtomCount = changedAtoms(before, after).size,
                 proposalId = proposalId,
                 undoOfChangeId = undoOfChangeId,
                 createdAt = now,
@@ -144,28 +1095,73 @@ class MemoryGalaxyService(
             ActorAuditEventEntity(
                 id = "memory-galaxy:" + changeId,
                 actorId = actor.id,
-                action = "MEMORY_GALAXY_" + kind.uppercase(),
+                action = "MEMORY_GALAXY_" + kind,
                 capability = "MEMORY_WRITE",
                 executionSource = actor.executionSource,
                 sourceRef = library,
-                targetRef = galaxyId,
-                result = "SUCCEEDED",
+                targetRef = primary,
+                result = if (changed.isEmpty()) "NO_OP" else "SUCCEEDED",
                 detail = changeId,
                 occurredAt = now,
             )
         )
         return ChangeReceipt(
             changeId = changeId,
-            galaxyId = galaxyId,
-            revision = revision,
+            galaxyId = primary,
+            revision = after.galaxies.firstOrNull { it.id == primary }?.revision,
             resolvedFrom = resolvedFrom,
             proposalId = proposalId,
-            summary = summary,
-            undoable = undoable,
+            summary = kind,
+            undoable = undoable && changed.isNotEmpty(),
         )
     }
 
-    internal fun newId(): String = idFactory()
+    private suspend fun updateRevision(
+        old: MemoryGalaxyEntity,
+        desired: MemoryGalaxyEntity,
+        now: Long,
+    ) {
+        val count =
+            galaxyDao.updateGalaxyIfRevision(
+                id = old.id,
+                memoryId = old.memoryId,
+                expectedRevision = old.revision,
+                name = desired.name,
+                description = desired.description,
+                colorKey = desired.colorKey,
+                origin = desired.origin,
+                status = desired.status,
+                redirectToId = desired.redirectToId,
+                archivedAt = desired.archivedAt,
+                lockLevel = desired.lockLevel,
+                lockedByActorId = desired.lockedByActorId,
+                lockedAt = desired.lockedAt,
+                manualHoldUntil = desired.manualHoldUntil,
+                formHint = desired.formHint,
+                updatedAt = now,
+                revision = Math.addExact(old.revision, 1),
+            )
+        if (count != 1) {
+            throw StaleRevision(old.id, old.revision, galaxyDao.getGalaxy(old.id)?.revision ?: -1)
+        }
+    }
 
-    internal fun now(): Long = clock()
+    private companion object {
+        const val HOLD_MS = 30L * 24 * 60 * 60 * 1000
+        val visibleStatuses = setOf("ACTIVE", "REVIEW")
+        val memberOrder =
+            compareBy<MemoryGalaxyMembershipEntity> {
+                when (it.origin) {
+                    "MANUAL" -> 0
+                    "AIRE" -> 1
+                    "LEGACY" -> 2
+                    else -> 3
+                }
+            }.thenBy { it.createdAt }.thenBy { it.galaxyId }
+
+        fun normalized(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
+
+        fun aliasKey(value: String): String =
+            value.filterNot { it.isWhitespace() }.lowercase(Locale.ROOT)
+    }
 }

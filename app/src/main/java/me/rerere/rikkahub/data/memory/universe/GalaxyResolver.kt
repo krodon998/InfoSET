@@ -64,16 +64,21 @@ internal class GalaxyResolver(
                 }
 
                 "SPLIT" -> {
+                    val splitEdges = loadLineage(current.id).filter { it.kind == "SPLIT" }
+                    for (edge in splitEdges) {
+                        if (edge.memoryId != memoryId) {
+                            throw CrossLibrary(edge.childId, memoryId, edge.memoryId)
+                        }
+                    }
                     val childIds =
-                        loadLineage(current.id)
-                            .asSequence()
-                            .filter { it.kind == "SPLIT" || it.kind == "SPIN_OFF" }
+                        splitEdges.asSequence()
                             .map { it.childId }
                             .distinct()
                             .sorted()
                             .toList()
                     val children =
                         childIds.map { childId ->
+                            if (childId in visited) throw ResolutionCycle(path + childId)
                             val child = loadGalaxy(childId) ?: throw NotFound(childId)
                             if (child.memoryId != memoryId) {
                                 throw CrossLibrary(child.id, memoryId, child.memoryId)

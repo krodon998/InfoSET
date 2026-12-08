@@ -16,11 +16,17 @@ interface MemoryUniverseDAO {
     @Query("SELECT * FROM memory_galaxy_alias WHERE memory_id = :memoryId AND alias_key = :aliasKey ORDER BY created_at DESC, galaxy_id")
     suspend fun aliasesByKey(memoryId: String, aliasKey: String): List<MemoryGalaxyAliasEntity>
 
+    @Query("DELETE FROM memory_galaxy_alias WHERE galaxy_id = :galaxyId AND alias_key = :aliasKey")
+    suspend fun deleteAlias(galaxyId: String, aliasKey: String): Int
+
     @Insert suspend fun insertLineage(lineage: MemoryGalaxyLineageEntity): Long
     @Query("SELECT * FROM memory_galaxy_lineage WHERE parent_id = :parentId ORDER BY created_at, child_id")
     suspend fun lineageByParent(parentId: String): List<MemoryGalaxyLineageEntity>
     @Query("SELECT * FROM memory_galaxy_lineage WHERE child_id = :childId ORDER BY created_at, parent_id")
     suspend fun lineageByChild(childId: String): List<MemoryGalaxyLineageEntity>
+
+    @Query("DELETE FROM memory_galaxy_lineage WHERE parent_id = :parentId AND child_id = :childId AND change_id = :changeId")
+    suspend fun deleteLineage(parentId: String, childId: String, changeId: String): Int
 
     @Insert suspend fun insertChange(change: MemoryGalaxyChangeEntity): Long
     @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
@@ -29,6 +35,18 @@ interface MemoryUniverseDAO {
     suspend fun change(id: String): MemoryGalaxyChangeEntity?
     @Query("UPDATE memory_galaxy_change SET undone_by_change_id = :undoChangeId WHERE id = :changeId")
     suspend fun markChangeUndone(changeId: String, undoChangeId: String): Int
+
+    @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId AND rowid > (SELECT rowid FROM memory_galaxy_change WHERE id = :changeId) ORDER BY rowid DESC")
+    suspend fun changesAfter(memoryId: String, changeId: String): List<MemoryGalaxyChangeEntity>
+
+    @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId AND actor_kind IN ('USER', 'AIRE') AND kind IN ('ASSIGN', 'UNASSIGN', 'SET_ANCHOR', 'CREATE') AND undone_by_change_id IS NULL ORDER BY rowid DESC")
+    suspend fun manualMembershipChanges(memoryId: String): List<MemoryGalaxyChangeEntity>
+
+    @Query("SELECT * FROM memory_galaxy_proposal WHERE id = :id LIMIT 1")
+    suspend fun proposal(id: String): MemoryGalaxyProposalEntity?
+
+    @Query("SELECT * FROM memory_galaxy_proposal WHERE memory_id = :memoryId AND kind = :kind AND fingerprint = :fingerprint LIMIT 1")
+    suspend fun proposalByFingerprint(memoryId: String, kind: String, fingerprint: String): MemoryGalaxyProposalEntity?
 
     @Upsert suspend fun upsertProposal(proposal: MemoryGalaxyProposalEntity)
     @Query("SELECT * FROM memory_galaxy_proposal WHERE memory_id = :memoryId AND status = :status ORDER BY updated_at DESC, id")

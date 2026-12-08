@@ -52,3 +52,9 @@ class SplitResolutionRequiresSelection(
 ) : GalaxyServiceException(
     "split galaxy requires child selection: " + galaxyId + " -> " + childIds.joinToString(",")
 )
+
+class AmbiguousGalaxyName(val name: String, val candidateIds: List<String>) :
+    GalaxyServiceException("ambiguous galaxy name: " + name)
+
+class InvalidGalaxyState(val galaxyId: String, val status: String) :
+    GalaxyServiceException("invalid galaxy state: " + galaxyId + " (" + status + ")")

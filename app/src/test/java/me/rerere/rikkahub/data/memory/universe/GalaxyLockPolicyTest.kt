@@ -10,143 +10,141 @@ import org.junit.runners.Parameterized
 
 @RunWith(Parameterized::class)
 class GalaxyLockPolicyTest(private val case: Case) {
-    enum class Outcome {
-        ALLOW,
-        NEEDS_USER,
-        LOCKED_BY_USER,
-        DENY,
-    }
+    enum class Outcome { ALLOW, NEEDS_USER, LOCKED_BY_USER, DENY }
 
     data class Case(
-        val label: String,
         val actor: UniverseActor,
         val operation: GalaxyOperation,
-        val lockLevel: String,
+        val level: String,
+        val owner: String?,
         val expected: Outcome,
-        val lockOwner: String? = null,
-    ) {
-        override fun toString(): String = label
-    }
+        val status: String = "ACTIVE",
+    )
 
     @Test
-    fun d13_lockMatrix() {
-        val decision =
-            GalaxyLockPolicy.check(
-                actor = case.actor,
-                op = case.operation,
-                galaxy = galaxy(case.lockLevel, case.lockOwner),
-            )
-        assertEquals(case.label, case.expected, outcome(decision))
+    fun d13_policyMatrix() {
+        val galaxy = galaxy(case.level, case.owner).copy(status = case.status)
+        val decision = GalaxyLockPolicy.check(case.actor, case.operation, galaxy)
+        val actual =
+            when (decision) {
+                LockDecision.Allow -> Outcome.ALLOW
+                LockDecision.NeedsUserConfirmation -> Outcome.NEEDS_USER
+                LockDecision.LockedByUser -> Outcome.LOCKED_BY_USER
+                is LockDecision.Deny -> Outcome.DENY
+            }
+        assertEquals(case.toString(), case.expected, actual)
     }
-
-    @Test
-    fun d13_lockedMembershipBlocksAutoAssign() {
-        if (case.label != cases.first().label) return
-        val decision =
-            GalaxyLockPolicy.check(
-                actor = UniverseActor.Auto("assistant", "consolidation"),
-                op = GalaxyOperation.ASSIGN,
-                galaxy = galaxy("OPEN"),
-                membership =
-                    MemoryGalaxyMembershipEntity(
-                        galaxyId = "g",
-                        atomId = "a",
-                        addedByActorId = "user:self",
-                        createdAt = 1,
-                        locked = true,
-                    ),
-            )
-        assertTrue(decision is LockDecision.Deny)
-    }
-
-    @Test
-    fun d20_reviewRejectsAireAndAutoWrites() {
-        if (case.label != cases.first().label) return
-        val review = galaxy("OPEN").copy(status = "REVIEW")
-        assertTrue(
-            GalaxyLockPolicy.check(
-                UniverseActor.Aire("aire:test"),
-                GalaxyOperation.RENAME,
-                review,
-            ) is LockDecision.Deny
-        )
-        assertTrue(
-            GalaxyLockPolicy.check(
-                UniverseActor.Auto("aire:test", "consolidation"),
-                GalaxyOperation.ASSIGN,
-                review,
-            ) is LockDecision.Deny
-        )
-    }
-
-    private fun outcome(value: LockDecision): Outcome =
-        when (value) {
-            LockDecision.Allow -> Outcome.ALLOW
-            LockDecision.NeedsUserConfirmation -> Outcome.NEEDS_USER
-            LockDecision.LockedByUser -> Outcome.LOCKED_BY_USER
-            is LockDecision.Deny -> Outcome.DENY
-        }
 
     companion object {
         private val user = UniverseActor.User
         private val aire = UniverseActor.Aire("aire:test")
         private val auto = UniverseActor.Auto("aire:test", "consolidation")
-
-        val cases =
+        private val direct =
             listOf(
-                Case("auto assign open", auto, GalaxyOperation.ASSIGN, "OPEN", Outcome.ALLOW),
-                Case("auto assign confirm", auto, GalaxyOperation.ASSIGN, "CONFIRM", Outcome.ALLOW),
-                Case("auto assign fixed", auto, GalaxyOperation.ASSIGN, "FIXED", Outcome.DENY, "aire:test"),
-                Case("auto remove open", auto, GalaxyOperation.UNASSIGN, "OPEN", Outcome.DENY),
-                Case("auto remove confirm", auto, GalaxyOperation.UNASSIGN, "CONFIRM", Outcome.DENY),
-                Case("auto remove fixed", auto, GalaxyOperation.UNASSIGN, "FIXED", Outcome.DENY, "aire:test"),
-                Case("analyzer proposal open", auto, GalaxyOperation.ANALYZE_PROPOSAL, "OPEN", Outcome.ALLOW),
-                Case("analyzer proposal confirm", auto, GalaxyOperation.ANALYZE_PROPOSAL, "CONFIRM", Outcome.ALLOW),
-                Case("analyzer proposal fixed", auto, GalaxyOperation.ANALYZE_PROPOSAL, "FIXED", Outcome.DENY, "aire:test"),
-                Case("auto rename open", auto, GalaxyOperation.RENAME, "OPEN", Outcome.DENY),
-                Case("auto rename confirm", auto, GalaxyOperation.RENAME, "CONFIRM", Outcome.DENY),
-                Case("auto rename fixed", auto, GalaxyOperation.RENAME, "FIXED", Outcome.DENY, "aire:test"),
-                Case("aire rename open", aire, GalaxyOperation.RENAME, "OPEN", Outcome.ALLOW),
-                Case("aire rename confirm", aire, GalaxyOperation.RENAME, "CONFIRM", Outcome.ALLOW),
-                Case("aire rename user fixed", aire, GalaxyOperation.RENAME, "FIXED", Outcome.LOCKED_BY_USER, "user:self"),
-                Case("aire rename own fixed", aire, GalaxyOperation.RENAME, "FIXED", Outcome.ALLOW, "aire:test"),
-                Case("aire rename other fixed", aire, GalaxyOperation.RENAME, "FIXED", Outcome.DENY, "aire:other"),
-                Case("aire merge open", aire, GalaxyOperation.MERGE, "OPEN", Outcome.ALLOW),
-                Case("aire merge confirm", aire, GalaxyOperation.MERGE, "CONFIRM", Outcome.NEEDS_USER),
-                Case("aire merge user fixed", aire, GalaxyOperation.MERGE, "FIXED", Outcome.LOCKED_BY_USER, "user:self"),
-                Case("aire merge own fixed", aire, GalaxyOperation.MERGE, "FIXED", Outcome.NEEDS_USER, "aire:test"),
-                Case("aire merge other fixed", aire, GalaxyOperation.MERGE, "FIXED", Outcome.DENY, "aire:other"),
-                Case("aire archive open", aire, GalaxyOperation.ARCHIVE, "OPEN", Outcome.ALLOW),
-                Case("aire archive confirm", aire, GalaxyOperation.ARCHIVE, "CONFIRM", Outcome.NEEDS_USER),
-                Case("aire archive user fixed", aire, GalaxyOperation.ARCHIVE, "FIXED", Outcome.LOCKED_BY_USER, "user:self"),
-                Case("aire unlock user fixed", aire, GalaxyOperation.UNLOCK, "FIXED", Outcome.LOCKED_BY_USER, "user:self"),
-                Case("aire unlock own fixed", aire, GalaxyOperation.UNLOCK, "FIXED", Outcome.ALLOW, "aire:test"),
-                Case("user rename open", user, GalaxyOperation.RENAME, "OPEN", Outcome.ALLOW),
-                Case("user merge confirm", user, GalaxyOperation.MERGE, "CONFIRM", Outcome.ALLOW),
-                Case("user merge fixed", user, GalaxyOperation.MERGE, "FIXED", Outcome.ALLOW, "user:self"),
-                Case("user unlock fixed", user, GalaxyOperation.UNLOCK, "FIXED", Outcome.ALLOW, "user:self"),
-                Case("auto accept open", auto, GalaxyOperation.ACCEPT_PROPOSAL, "OPEN", Outcome.DENY),
-                Case("auto accept confirm", auto, GalaxyOperation.ACCEPT_PROPOSAL, "CONFIRM", Outcome.DENY),
-                Case("aire accept open", aire, GalaxyOperation.ACCEPT_PROPOSAL, "OPEN", Outcome.ALLOW),
-                Case("aire accept confirm", aire, GalaxyOperation.ACCEPT_PROPOSAL, "CONFIRM", Outcome.NEEDS_USER),
-                Case("user accept confirm", user, GalaxyOperation.ACCEPT_PROPOSAL, "CONFIRM", Outcome.ALLOW),
+                GalaxyOperation.RENAME,
+                GalaxyOperation.DESCRIBE,
+                GalaxyOperation.SET_VISUAL,
+                GalaxyOperation.RESTORE,
+                GalaxyOperation.ASSIGN,
+                GalaxyOperation.UNASSIGN,
+                GalaxyOperation.SET_MEMBERSHIPS,
+                GalaxyOperation.SET_ANCHOR,
+                GalaxyOperation.LOCK,
+                GalaxyOperation.UNLOCK,
             )
+        private val structural =
+            listOf(
+                GalaxyOperation.ARCHIVE,
+                GalaxyOperation.MERGE,
+                GalaxyOperation.SPLIT,
+                GalaxyOperation.ACCEPT_PROPOSAL,
+            )
+        private val humanOperations =
+            direct + structural + listOf(GalaxyOperation.CREATE, GalaxyOperation.REJECT_PROPOSAL)
 
         @JvmStatic
         @Parameterized.Parameters(name = "{index}: {0}")
-        fun data(): Collection<Array<Any>> = cases.map { arrayOf(it) }
-
-        private fun galaxy(lock: String, owner: String? = null) =
-            MemoryGalaxyEntity(
-                id = "g",
-                memoryId = "m",
-                name = "Galaxy",
-                createdByActorId = "user:self",
-                createdAt = 1,
-                updatedAt = 1,
-                status = "ACTIVE",
-                lockLevel = lock,
-                lockedByActorId = owner,
-            )
+        fun data(): Collection<Array<Any>> {
+            val cases = mutableListOf<Case>()
+            for (level in listOf("OPEN", "CONFIRM", "FIXED")) {
+                val owners = if (level == "FIXED") listOf(user.id, aire.id, "aire:other") else listOf(null)
+                for (owner in owners) {
+                    for (op in humanOperations) {
+                        cases += Case(user, op, level, owner, Outcome.ALLOW)
+                        val expected =
+                            when {
+                                op == GalaxyOperation.ASSIGN && level != "FIXED" -> Outcome.ALLOW
+                                else -> Outcome.DENY
+                            }
+                        cases += Case(auto, op, level, owner, expected)
+                    }
+                    for (op in direct) {
+                        val expected =
+                            when {
+                                level != "FIXED" -> Outcome.ALLOW
+                                owner == user.id -> Outcome.LOCKED_BY_USER
+                                owner == aire.id -> Outcome.ALLOW
+                                else -> Outcome.DENY
+                            }
+                        cases += Case(aire, op, level, owner, expected)
+                    }
+                    for (op in structural) {
+                        val expected =
+                            when {
+                                level == "OPEN" -> Outcome.ALLOW
+                                level == "CONFIRM" -> Outcome.NEEDS_USER
+                                owner == user.id -> Outcome.LOCKED_BY_USER
+                                owner == aire.id -> Outcome.NEEDS_USER
+                                else -> Outcome.DENY
+                            }
+                        cases += Case(aire, op, level, owner, expected)
+                    }
+                    cases += Case(aire, GalaxyOperation.CREATE, level, owner, Outcome.ALLOW)
+                    cases += Case(aire, GalaxyOperation.REJECT_PROPOSAL, level, owner, Outcome.ALLOW)
+                    val analyze = if (level == "FIXED") Outcome.DENY else Outcome.ALLOW
+                    cases += Case(auto, GalaxyOperation.ANALYZE_PROPOSAL, level, owner, analyze)
+                }
+            }
+            for (op in listOf(GalaxyOperation.LOCK, GalaxyOperation.UNLOCK)) {
+                cases += Case(aire, op, "CONFIRM", user.id, Outcome.LOCKED_BY_USER)
+            }
+            val reviewAllowed = setOf(GalaxyOperation.REVIEW_KEEP, GalaxyOperation.MERGE, GalaxyOperation.ARCHIVE)
+            for (op in humanOperations + GalaxyOperation.REVIEW_KEEP) {
+                for (actor in listOf(user, aire, auto)) {
+                    val expected = if (actor == user && op in reviewAllowed) Outcome.ALLOW else Outcome.DENY
+                    cases += Case(actor, op, "OPEN", null, expected, "REVIEW")
+                }
+            }
+            return cases.map { arrayOf<Any>(it) }
+        }
     }
 }
+
+class GalaxyLockPolicyBoundaryTest {
+    @Test
+    fun d13_lockedMembershipAndNonConsolidationAutoCannotAssign() {
+        val locked = MemoryGalaxyMembershipEntity("g", "a", "user:self", 1, locked = true)
+        val auto = UniverseActor.Auto("aire:test", "consolidation")
+        val decision = GalaxyLockPolicy.check(auto, GalaxyOperation.ASSIGN, galaxy("OPEN"), locked)
+        assertTrue(decision is LockDecision.Deny)
+        val analyzer = UniverseActor.Auto("aire:test", "analyzer")
+        assertTrue(
+            GalaxyLockPolicy.check(analyzer, GalaxyOperation.ASSIGN, galaxy("OPEN")) is LockDecision.Deny
+        )
+        assertTrue(
+            GalaxyLockPolicy.check(auto, GalaxyOperation.ASSIGN, galaxy("OPEN").copy(status = "ARCHIVED")) is LockDecision.Deny
+        )
+    }
+}
+
+private fun galaxy(level: String, owner: String? = null) =
+    MemoryGalaxyEntity(
+        id = "g",
+        memoryId = "test:policy",
+        name = "Galaxy",
+        createdByActorId = "user:self",
+        createdAt = 1,
+        updatedAt = 1,
+        lockLevel = level,
+        lockedByActorId = owner,
+    )
