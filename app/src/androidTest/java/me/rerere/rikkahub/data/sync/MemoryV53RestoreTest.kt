@@ -55,6 +55,21 @@ class MemoryV53RestoreTest {
                     """INSERT INTO memory_atom(id,memory_id,statement,created_at,updated_at)
                        VALUES ('legacy','m','Legacy selective atom',1,1)"""
                 )
+                db.execSQL(
+                    """INSERT INTO memory_galaxy(
+                        id,memory_id,name,created_by_actor_id,created_at,updated_at
+                    ) VALUES ('seed','m','关于隐','infoset:memory-universe',1,1)"""
+                )
+                db.execSQL(
+                    """INSERT INTO memory_galaxy(
+                        id,memory_id,name,created_by_actor_id,created_at,updated_at
+                    ) VALUES ('review','m','旧主题','assistant:old',2,2)"""
+                )
+                db.execSQL(
+                    """INSERT INTO memory_galaxy_membership(
+                        galaxy_id,atom_id,added_by_actor_id,created_at
+                    ) VALUES ('seed','legacy','assistant:old',3)"""
+                )
             }
             val live = AppDatabaseFactory.create(context, liveName)
             try {
@@ -75,6 +90,12 @@ class MemoryV53RestoreTest {
             val reopened = AppDatabaseFactory.create(context, liveName)
             try {
                 assertEquals("Legacy selective atom", reopened.memoryAtomDao().getAtom("legacy")?.statement)
+                assertEquals("seed", reopened.memoryGalaxyDao().findBySeedKey("m", "about_yin")?.id)
+                assertEquals("REVIEW", reopened.memoryGalaxyDao().getGalaxy("review")?.status)
+                assertEquals(
+                    "ANCHOR",
+                    reopened.memoryGalaxyDao().getMembershipsForGalaxy("seed").single().role,
+                )
                 assertTrue(reopened.memoryUniverseDao().aliasesForGalaxy("old").isEmpty())
                 val sql = reopened.openHelper.writableDatabase
                 for (table in listOf(

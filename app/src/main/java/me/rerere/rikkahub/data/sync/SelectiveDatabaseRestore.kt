@@ -232,9 +232,7 @@ internal object SelectiveDatabaseRestore {
                         db.execSQL("DELETE FROM ${quoted(table)}")
                     }
                     copyTables.forEach { table ->
-                        db.execSQL(
-                            "INSERT INTO ${quoted(table)} SELECT * FROM selected_backup.${quoted(table)}"
-                        )
+                        copyCompatibleColumns(db, table)
                         db.execSQL("DELETE FROM sqlite_sequence WHERE name = ?", arrayOf(table))
                         db.execSQL(
                             """
@@ -243,6 +241,9 @@ internal object SelectiveDatabaseRestore {
                             """.trimIndent(),
                             arrayOf(table),
                         )
+                    }
+                    if (InfoSetBackupApp.MEMORY in selectedApps && snapshotVersion < 53) {
+                        backfillLegacyMemoryV53(db)
                     }
                     if (InfoSetBackupApp.CHAT in selectedApps) {
                         // The next open must derive the index from the restored nodes.
@@ -284,6 +285,71 @@ internal object SelectiveDatabaseRestore {
                 db.execSQL("PRAGMA foreign_keys=ON")
             }
         }
+    }
+
+    private fun copyCompatibleColumns(db: SQLiteDatabase, table: String) {
+        val liveColumns = tableColumns(db, "main", table)
+        val backupColumns = tableColumns(db, "selected_backup", table).toSet()
+        val shared = liveColumns.filter(backupColumns::contains)
+        require(shared.isNotEmpty()) { "No compatible columns for restore table: $table" }
+        val projection = shared.joinToString(",") { quoted(it) }
+        db.execSQL(
+            "INSERT INTO ${quoted(table)} ($projection) " +
+                "SELECT $projection FROM selected_backup.${quoted(table)}"
+        )
+    }
+
+    private fun tableColumns(db: SQLiteDatabase, schema: String, table: String): List<String> {
+        require(schema == "main" || schema == "selected_backup")
+        return db.query("PRAGMA $schema.table_info(${quoted(table)})").use { cursor ->
+            val name = cursor.getColumnIndexOrThrow("name")
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(name))
+            }
+        }
+    }
+
+    private fun backfillLegacyMemoryV53(db: SQLiteDatabase) {
+        db.execSQL("UPDATE memory_galaxy SET origin='MANUAL' WHERE created_by_actor_id='user:self'")
+        db.execSQL(
+            "UPDATE memory_galaxy SET origin='LEGACY_TOOL' " +
+                "WHERE created_by_actor_id NOT IN ('user:self','infoset:memory-universe')"
+        )
+        legacySeed(db, "关于隐", "about_yin")
+        legacySeed(db, "关于 Aire", "about_aire")
+        legacySeed(db, "我们", "us")
+        legacySeed(db, "其他人事物", "others")
+        legacySeed(db, "长期板块", "long_arcs")
+        legacySeed(db, "当前关注", "current_focus")
+        db.execSQL("UPDATE memory_galaxy SET status='REVIEW' WHERE seed_key IS NULL")
+        db.execSQL("UPDATE memory_galaxy_membership SET updated_at=created_at")
+        db.execSQL(
+            "UPDATE memory_galaxy_membership SET origin='MANUAL', locked=1 " +
+                "WHERE added_by_actor_id='user:self'"
+        )
+        db.execSQL(
+            """UPDATE memory_galaxy_membership SET role='ANCHOR' WHERE rowid IN (
+                SELECT (SELECT m2.rowid FROM memory_galaxy_membership m2
+                    JOIN memory_galaxy g2 ON g2.id=m2.galaxy_id
+                    WHERE m2.atom_id=a.atom_id AND g2.seed_key IS NOT NULL
+                    ORDER BY CASE g2.seed_key
+                        WHEN 'about_yin' THEN 0 WHEN 'about_aire' THEN 1 WHEN 'us' THEN 2
+                        WHEN 'others' THEN 3 WHEN 'long_arcs' THEN 4 ELSE 5 END,
+                        g2.created_at,g2.id LIMIT 1)
+                FROM (SELECT DISTINCT m.atom_id FROM memory_galaxy_membership m
+                    JOIN memory_galaxy g ON g.id=m.galaxy_id WHERE g.seed_key IS NOT NULL) a
+            )""".trimIndent()
+        )
+    }
+
+    private fun legacySeed(db: SQLiteDatabase, name: String, seedKey: String) {
+        db.execSQL(
+            """UPDATE memory_galaxy SET seed_key=?, origin='SEED', status='ACTIVE', lock_level='CONFIRM'
+               WHERE name=? AND id=(SELECT g2.id FROM memory_galaxy g2
+               WHERE g2.memory_id=memory_galaxy.memory_id AND g2.name=?
+               ORDER BY g2.created_at,g2.id LIMIT 1)""".trimIndent(),
+            arrayOf(seedKey, name, name),
+        )
     }
 
     private fun validateMainTables(db: SQLiteDatabase, tables: List<String>) {
