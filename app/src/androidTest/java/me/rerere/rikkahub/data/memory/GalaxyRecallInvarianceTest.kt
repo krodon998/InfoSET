@@ -4,8 +4,6 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
-import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -15,8 +13,9 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallCandidate
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
-import me.rerere.rikkahub.data.repository.GalaxyTransferService
-import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.memory.universe.GalaxySplitGroup
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,12 +80,7 @@ class GalaxyRecallInvarianceTest {
             AppDatabase::class.java,
         ).allowMainThreadQueries().build()
         val atoms = AtomicMemoryRepository(db.memoryAtomDao(), db.objectReferenceDao()) { NOW }
-        private val galaxies = MemoryGalaxyRepository(db.memoryGalaxyDao(), db.memoryAtomDao()) { NOW }
-        private val snapshotDir = File(
-            InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir,
-            "p0-galaxy-invariance-" + UUID.randomUUID(),
-        ).apply { mkdirs() }
-        private val transfer = GalaxyTransferService(db, snapshotDir)
+        private val galaxies = MemoryGalaxyService(db, clock = { NOW })
         private var splitReceipt: String? = null
 
         init {
@@ -108,27 +102,61 @@ class GalaxyRecallInvarianceTest {
         suspend fun applyNextStage(stage: Int) {
             when (stage) {
                 1 -> {
-                    galaxies.create(MEMORY_ID, "P0 source", ACTOR, id = "g-source")
-                    listOf(0, 1, 2).forEach { galaxies.addAtomToGalaxy(atomId(it), "g-source", ACTOR) }
+                    galaxies.create(MEMORY_ID, UniverseActor.User, "P0 source", id = "g-source")
+                    galaxies.assign(
+                        MEMORY_ID,
+                        UniverseActor.User,
+                        listOf(0, 1, 2).map(::atomId),
+                        "g-source",
+                    )
                 }
                 2 -> {
-                    galaxies.create(MEMORY_ID, "P0 target", ACTOR, id = "g-target")
-                    galaxies.addAtomToGalaxy(atomId(3), "g-target", ACTOR)
-                    transfer.transfer(MEMORY_ID, ACTOR, "g-source", "g-target", null, null)
+                    galaxies.create(MEMORY_ID, UniverseActor.User, "P0 target", id = "g-target")
+                    galaxies.assign(MEMORY_ID, UniverseActor.User, listOf(atomId(3)), "g-target")
+                    galaxies.merge(
+                        MEMORY_ID,
+                        UniverseActor.User,
+                        sourceIds = listOf("g-source"),
+                        targetId = "g-target",
+                    )
                 }
                 3 -> {
-                    galaxies.create(MEMORY_ID, "P0 split source", ACTOR, id = "g-split-source")
-                    listOf(4, 5, 6).forEach { galaxies.addAtomToGalaxy(atomId(it), "g-split-source", ACTOR) }
-                    splitReceipt = transfer.transfer(
-                        MEMORY_ID, ACTOR, "g-split-source", null, "P0 split target", setOf(atomId(4)),
-                    ).first
+                    galaxies.create(MEMORY_ID, UniverseActor.User, "P0 split source", id = "g-split-source")
+                    galaxies.assign(
+                        MEMORY_ID,
+                        UniverseActor.User,
+                        listOf(4, 5, 6).map(::atomId),
+                        "g-split-source",
+                    )
+                    splitReceipt =
+                        galaxies.split(
+                            MEMORY_ID,
+                            UniverseActor.User,
+                            galaxyId = "g-split-source",
+                            groups =
+                                listOf(
+                                    GalaxySplitGroup(
+                                        name = "P0 split target",
+                                        atomIds = setOf(atomId(4)),
+                                        id = "g-split-target",
+                                    )
+                                ),
+                            retireSource = false,
+                        ).changeId
                 }
-                4 -> transfer.undo(MEMORY_ID, ACTOR, requireNotNull(splitReceipt))
-                5 -> galaxies.setAtomMemberships(atomId(0), emptySet(), ACTOR)
+                4 -> galaxies.undo(MEMORY_ID, UniverseActor.User, requireNotNull(splitReceipt))
+                5 ->
+                    galaxies.setMemberships(
+                        MEMORY_ID,
+                        UniverseActor.User,
+                        atomId(0),
+                        emptySet(),
+                    )
                 6 -> {
-                    galaxies.create(MEMORY_ID, "P0 disposable", ACTOR, id = "g-delete")
-                    galaxies.addAtomToGalaxy(atomId(7), "g-delete", ACTOR)
-                    assertTrue(galaxies.delete("g-delete"))
+                    galaxies.create(MEMORY_ID, UniverseActor.User, "P0 disposable", id = "g-delete")
+                    galaxies.assign(MEMORY_ID, UniverseActor.User, listOf(atomId(7)), "g-delete")
+                    galaxies.archive(MEMORY_ID, UniverseActor.User, "g-delete")
+                    assertEquals("ARCHIVED", db.memoryGalaxyDao().getGalaxy("g-delete")?.status)
                 }
                 else -> error("unknown stage " + stage)
             }
@@ -136,7 +164,6 @@ class GalaxyRecallInvarianceTest {
 
         override fun close() {
             db.close()
-            snapshotDir.deleteRecursively()
         }
     }
 

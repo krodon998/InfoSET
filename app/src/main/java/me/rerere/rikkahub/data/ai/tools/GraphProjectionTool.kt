@@ -98,6 +98,6 @@ internal fun graphProjectionTool(
                         },
                     )
                 }
-            listOf(UIMessagePart.Text(result.toString()))
+            listOf(galaxyToolText(result))
         },
     )

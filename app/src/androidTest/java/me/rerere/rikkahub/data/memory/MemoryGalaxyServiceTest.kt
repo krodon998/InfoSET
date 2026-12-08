@@ -3,14 +3,25 @@ package me.rerere.rikkahub.data.memory
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.MemoryGalaxyToolNames
+import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
+import me.rerere.rikkahub.data.ai.tools.galaxyTransferTool
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.*
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.projectMemoryStars
 import org.junit.After
 import org.junit.Assert.*
@@ -39,8 +50,8 @@ class MemoryGalaxyServiceTest {
             AppDatabase::class.java,
         ).allowMainThreadQueries().build()
         atoms = AtomicMemoryRepository(db.memoryAtomDao(), db.objectReferenceDao()) { now++ }
-        repository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), service) { now++ }
         service = MemoryGalaxyService(db, clock = { now++ })
+        repository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), service) { now++ }
     }
 
     @After
@@ -436,6 +447,185 @@ class MemoryGalaxyServiceTest {
         assertEquals(6, first.count { it.seedKey != null })
         assertEquals(1, changes().count { it.kind == "MIGRATION" })
         assertEquals(1, db.daddyHomeDao().observeRecentAudit(UniverseActor.Migration.id).first().size)
+    }
+
+
+    @Test
+    fun t1_uiAndAireToolMutateTheSameGalaxy() = runBlocking<Unit> {
+        val assistant = Assistant(enableMemory = true)
+        val toolLibrary = assistant.memoryId
+        val toolService = MemoryGalaxyService(db, clock = { now++ })
+        val toolRepository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), toolService) { now++ }
+        toolService.create(toolLibrary, user, "Shared", id = "t1-g")
+        toolService.rename(toolLibrary, user, "t1-g", "UI renamed", expectedRevision = 1)
+
+        val tools =
+            buildMemoryGalaxyTools(
+                assistant = assistant,
+                repository = toolRepository,
+                service = toolService,
+            )
+        val manage = tools.single { it.name == MemoryGalaxyToolNames.MANAGE }
+        val assign = tools.single { it.name == MemoryGalaxyToolNames.ASSIGN }
+        val listed =
+            Json.parseToJsonElement(
+                (manage.execute(buildJsonObject { put("action", "list") }).single() as UIMessagePart.Text).text
+            ).jsonObject
+        val rowJson =
+            listed.getValue("galaxies").jsonArray
+                .map { it.jsonObject }
+                .single { it.getValue("id").jsonPrimitive.content == "t1-g" }
+        assertEquals("UI renamed", rowJson.getValue("name").jsonPrimitive.content)
+        assertEquals(2, rowJson.getValue("revision").jsonPrimitive.int)
+
+        val atom = atoms.create(toolLibrary, "tool parity atom")
+        val assigned =
+            Json.parseToJsonElement(
+                (
+                    assign.execute(
+                        buildJsonObject {
+                            put("atom_id", atom.id)
+                            put("galaxy_ids", buildJsonArray { add("t1-g") })
+                        }
+                    ).single() as UIMessagePart.Text
+                ).text
+            ).jsonObject
+        assertEquals("assigned", assigned.getValue("status").jsonPrimitive.content)
+        assertTrue(
+            toolRepository.observe(toolLibrary).first()
+                .single { it.id == "t1-g" }.atomIds.contains(atom.id)
+        )
+        val provenance = universe.changes(toolLibrary, 20, 0)
+        assertTrue(provenance.any { it.actorKind == "USER" && "t1-g" in it.galaxyIdsJson })
+        assertTrue(provenance.any { it.actorKind == "AIRE" && "t1-g" in it.galaxyIdsJson })
+    }
+
+    @Test
+    fun t2_toolWithStaleRevisionDoesNotOverwriteUiWrite() = runBlocking<Unit> {
+        val assistant = Assistant(enableMemory = true)
+        val toolLibrary = assistant.memoryId
+        val toolService = MemoryGalaxyService(db, clock = { now++ })
+        val toolRepository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), toolService) { now++ }
+        toolService.create(toolLibrary, user, "Original", id = "t2-g")
+        toolService.rename(toolLibrary, user, "t2-g", "UI wins", expectedRevision = 1)
+
+        val manage =
+            buildMemoryGalaxyTools(assistant, toolRepository, toolService)
+                .single { it.name == MemoryGalaxyToolNames.MANAGE }
+        val stale =
+            Json.parseToJsonElement(
+                (
+                    manage.execute(
+                        buildJsonObject {
+                            put("action", "update")
+                            put("galaxy_id", "t2-g")
+                            put("name", "late tool write")
+                            put("expected_revision", 1)
+                        }
+                    ).single() as UIMessagePart.Text
+                ).text
+            ).jsonObject
+        assertEquals("stale", stale.getValue("status").jsonPrimitive.content)
+        assertEquals(2, stale.getValue("current_revision").jsonPrimitive.int)
+        assertEquals("UI wins", requireNotNull(dao.getGalaxy("t2-g")).name)
+    }
+
+    @Test
+    fun t3_t4_t5_legacyToolContractArchivesRetiresRedirectsAndHonorsUserLock() = runBlocking<Unit> {
+        val assistant = Assistant(enableMemory = true)
+        val toolLibrary = assistant.memoryId
+        val toolService = MemoryGalaxyService(db, clock = { now++ })
+        val toolRepository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), toolService) { now++ }
+        val manageTools = buildMemoryGalaxyTools(assistant, toolRepository, toolService)
+        val manage = manageTools.single { it.name == MemoryGalaxyToolNames.MANAGE }
+        val assign = manageTools.single { it.name == MemoryGalaxyToolNames.ASSIGN }
+
+        toolService.create(toolLibrary, aire, "Delete me", id = "delete-me")
+        val archived =
+            Json.parseToJsonElement(
+                (
+                    manage.execute(
+                        buildJsonObject {
+                            put("action", "delete")
+                            put("galaxy_id", "delete-me")
+                            put("reason", "legacy delete compatibility")
+                        }
+                    ).single() as UIMessagePart.Text
+                ).text
+            ).jsonObject
+        assertEquals("archived", archived.getValue("status").jsonPrimitive.content)
+        assertEquals("ARCHIVED", requireNotNull(dao.getGalaxy("delete-me")).status)
+        assertTrue(archived.getValue("message").jsonPrimitive.content.contains("不会被物理删除"))
+
+        val directory =
+            File(
+                InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir,
+                "p2-transfer-" + java.util.UUID.randomUUID(),
+            )
+        try {
+            val legacy = GalaxyTransferService(db, toolService, directory)
+            val home = DaddyHomeRepository(db.daddyHomeDao())
+            home.grant(DaddyCapability.TOOL_EXECUTE)
+            home.grant(DaddyCapability.MEMORY_READ)
+            home.grant(DaddyCapability.MEMORY_WRITE)
+            val transfer = galaxyTransferTool(assistant, toolService, legacy, home)
+            for (action in listOf("plan", "recluster")) {
+                val retired =
+                    Json.parseToJsonElement(
+                        (
+                            transfer.execute(
+                                buildJsonObject {
+                                    put("action", action)
+                                    put("source", "delete-me")
+                                }
+                            ).single() as UIMessagePart.Text
+                        ).text
+                    ).jsonObject
+                assertEquals("retired", retired.getValue("status").jsonPrimitive.content)
+            }
+
+            toolService.create(toolLibrary, user, "Old id", id = "old-id")
+            toolService.create(toolLibrary, user, "Resolved target", id = "resolved-target")
+            toolService.merge(toolLibrary, user, listOf("old-id"), "resolved-target")
+            val atom = atoms.create(toolLibrary, "redirected assignment")
+            val redirected =
+                Json.parseToJsonElement(
+                    (
+                        assign.execute(
+                            buildJsonObject {
+                                put("atom_id", atom.id)
+                                put("galaxy_ids", buildJsonArray { add("old-id") })
+                            }
+                        ).single() as UIMessagePart.Text
+                    ).text
+                ).jsonObject
+            assertEquals("old-id", redirected.getValue("resolved_from").jsonPrimitive.content)
+            assertEquals(
+                setOf("resolved-target"),
+                dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet(),
+            )
+
+            toolService.create(toolLibrary, user, "Locked source", id = "locked-source")
+            toolService.create(toolLibrary, aire, "Open target", id = "open-target")
+            toolService.lock(toolLibrary, user, "locked-source", "FIXED")
+            val locked =
+                Json.parseToJsonElement(
+                    (
+                        transfer.execute(
+                            buildJsonObject {
+                                put("action", "merge")
+                                put("source", "locked-source")
+                                put("target", "open-target")
+                                put("reason", "try locked merge")
+                            }
+                        ).single() as UIMessagePart.Text
+                    ).text
+                ).jsonObject
+            assertEquals("locked_by_user", locked.getValue("status").jsonPrimitive.content)
+            assertEquals("ACTIVE", requireNotNull(dao.getGalaxy("locked-source")).status)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
 }

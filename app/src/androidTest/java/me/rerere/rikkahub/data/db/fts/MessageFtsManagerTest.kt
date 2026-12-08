@@ -17,6 +17,7 @@ import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.ai.tools.memorySegmentTool
 import me.rerere.rikkahub.data.repository.MemorySegmentService
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -947,7 +948,13 @@ class MessageFtsManagerTest {
         val original = requireNotNull(repository.getConversationById(archive.id)).messageNodes
         val refs = original.map { AtomicMemoryRepository.chatSourceRef(archive.id.toString(), it.currentMessage.id.toString()) }
         fun atoms() = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
-        fun galaxies() = MemoryGalaxyRepository(database.memoryGalaxyDao(), database.memoryAtomDao())
+        fun galaxyService() = MemoryGalaxyService(database)
+        fun galaxies() =
+            MemoryGalaxyRepository(
+                database.memoryGalaxyDao(),
+                database.memoryAtomDao(),
+                galaxyService(),
+            )
         val target = atoms().create(library, "alpha fixture", sourceKind = "CHAT", sourceRef = refs.first())
         val donor = atoms().create(library, "beta fixture", sourceKind = "CHAT", sourceRef = refs.last(), pinned = true)
         val related = atoms().create(library, "third fixture", relations = listOf(donor.id))
@@ -955,7 +962,13 @@ class MessageFtsManagerTest {
         galaxies().addAtomToGalaxy(donor.id, group.id, "tester")
         val membership = database.memoryGalaxyDao().getMembershipsForAtom(donor.id)
         suspend fun invoke(args: JsonObject, memory: String = library, split: Boolean = false): String {
-            val service = AtomMergeService(database, atoms(), File(directory, "atom-merges"))
+            val service =
+                AtomMergeService(
+                    database,
+                    atoms(),
+                    galaxyService(),
+                    File(directory, "atom-merges"),
+                )
             val home = DaddyHomeRepository(database.daddyHomeDao())
             val tool = if (split) atomSplitTool(memory, service, home) else atomMergeTool(memory, service, home)
             val response = tool.execute(args).single() as UIMessagePart.Text
@@ -975,6 +988,11 @@ class MessageFtsManagerTest {
         assertEquals(refs.toSet(), atoms().sourcesOf(library, target.id).map { it.second }.toSet())
         assertEquals(listOf(target.id), atoms().getAtom(library, related.id)?.relations)
         assertEquals(setOf(group.id), galaxies().galaxyIdsForAtom(target.id))
+        val mergeFollow =
+            database.memoryUniverseDao().changes(library, 100, 0)
+                .first { it.kind == "FOLLOW_ATOM_ID" && it.basisJson.orEmpty().contains(op) }
+        assertEquals("AIRE", mergeFollow.actorKind)
+        assertTrue(database.memoryGalaxyDao().getMembershipsForAtom(target.id).count { it.role == "ANCHOR" } <= 1)
         val undo = buildJsonObject { put("undoOperationId", op) }
         assertTrue(runCatching { invoke(undo, "other") }.isFailure)
         database.close()
@@ -996,6 +1014,11 @@ class MessageFtsManagerTest {
         assertEquals("part one", atoms().getAtom(library, donor.id)?.statement)
         assertEquals(listOf("CHAT" to refs.last()), atoms().sourcesOf(library, part.id))
         assertEquals(setOf(group.id), galaxies().galaxyIdsForAtom(part.id))
+        assertTrue(
+            database.memoryUniverseDao().changes(library, 100, 0)
+                .any { it.kind == "FOLLOW_ATOM_ID" && it.basisJson.orEmpty().contains(division) }
+        )
+        assertTrue(database.memoryGalaxyDao().getMembershipsForAtom(part.id).count { it.role == "ANCHOR" } <= 1)
         val undoSplit = buildJsonObject { put("undoOperationId", division) }
         assertTrue(runCatching { invoke(undoSplit) }.isFailure)
         val dependent = atoms().create(library, "dependent fixture", relations = listOf(part.id))
@@ -1063,7 +1086,13 @@ class MessageFtsManagerTest {
         assertEquals(reverted.getValue("operationId"), call("memory_atom_revision", restoreArgs).getValue("operationId"))
         assertEquals(source, call("memory_atom_read", lookup).getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content)
         val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
-        val service = me.rerere.rikkahub.data.repository.AtomMergeService(database, atoms, File(directory, "bulk-test"))
+        val service =
+            me.rerere.rikkahub.data.repository.AtomMergeService(
+                database,
+                atoms,
+                MemoryGalaxyService(database),
+                File(directory, "bulk-test"),
+            )
         val batch = me.rerere.rikkahub.data.ai.tools.atomBatchTool(library, source, atoms, service, DaddyHomeRepository(database.daddyHomeDao()))
         val another = atoms.create(library, "second test atom", sourceKind = "CHAT", sourceRef = source)
         val before = service.exportSelection(library, listOf(atomId.jsonPrimitive.content, another.id))

@@ -320,6 +320,7 @@ private fun assignTool(
             if (anchor != null) require(anchor in galaxyIds) { "anchor_galaxy_id must be in galaxy_ids" }
             galaxyToolOutput {
                 val receipts = mutableListOf<String>()
+                val resolvedFrom = linkedSetOf<String>()
                 when (mode) {
                     "replace" -> {
                         for (atomId in atomIds) {
@@ -333,6 +334,7 @@ private fun assignTool(
                                     reason = args.optionalString("reason"),
                                 )
                             receipts += receipt.changeId
+                            receipt.resolvedFrom?.let { resolvedFrom += it }
                         }
                     }
 
@@ -348,6 +350,7 @@ private fun assignTool(
                                     reason = args.optionalString("reason"),
                                 )
                             receipts += receipt.changeId
+                            receipt.resolvedFrom?.let { resolvedFrom += it }
                         }
                     }
 
@@ -362,6 +365,7 @@ private fun assignTool(
                                     reason = args.optionalString("reason"),
                                 )
                             receipts += receipt.changeId
+                            receipt.resolvedFrom?.let { resolvedFrom += it }
                         }
                     }
 
@@ -374,6 +378,10 @@ private fun assignTool(
                     put("galaxy_ids", JsonArray(galaxyIds.map(::JsonPrimitive)))
                     anchor?.let { put("anchor_galaxy_id", it) }
                     put("change_ids", JsonArray(receipts.filter(String::isNotEmpty).map(::JsonPrimitive)))
+                    resolvedFrom.firstOrNull()?.let { put("resolved_from", it) }
+                    if (resolvedFrom.size > 1) {
+                        put("resolved_from_ids", JsonArray(resolvedFrom.map(::JsonPrimitive)))
+                    }
                 }
             }
         },
@@ -410,7 +418,7 @@ private suspend fun galaxyToolOutput(block: suspend () -> JsonObject): List<UIMe
                 put("operation", error.operation.name)
             }
         }
-    return listOf(UIMessagePart.Text(result.toString()))
+    return listOf(galaxyToolText(result))
 }
 
 private fun receiptJson(

@@ -181,7 +181,7 @@ internal fun galaxyTransferTool(
                         put("galaxy_id", error.galaxyId)
                     }
                 }
-            listOf(UIMessagePart.Text(result.toString()))
+            listOf(galaxyToolText(result))
         },
     )
 

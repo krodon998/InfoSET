@@ -779,11 +779,14 @@ class MemoryGalaxyService(
             val rows = allRows(library)
             val old = atomMembers(library, atomId, rows)
             val requested = linkedSetOf<String>()
+            val redirectedFrom = linkedSetOf<String>()
             for (id in galaxyIds) {
-                val row = resolved(library, id).galaxy
+                val resolution = resolved(library, id)
+                val row = resolution.galaxy
                 checkStatus(row, setOf("ACTIVE"))
                 if (old.none { it.galaxyId == row.id }) enforce(actor, GalaxyOperation.SET_MEMBERSHIPS, row)
                 checkRevision(row, expectedRevisions[id] ?: expectedRevisions[row.id])
+                resolution.resolvedFrom?.let { redirectedFrom += it }
                 requested += row.id
             }
             val currentActive = old.filter { rows[it.galaxyId]?.status == "ACTIVE" }.map { it.galaxyId }.toSet()
@@ -794,7 +797,12 @@ class MemoryGalaxyService(
                 enforce(actor, GalaxyOperation.SET_MEMBERSHIPS, row)
                 checkRevision(row, expectedRevisions[id])
             }
-            val anchor = anchorId?.let { resolved(library, it).galaxy.id }
+            val anchor =
+                anchorId?.let {
+                    val resolution = resolved(library, it)
+                    resolution.resolvedFrom?.let { from -> redirectedFrom += from }
+                    resolution.galaxy.id
+                }
             if (anchor != null) {
                 require(anchor in requested) { "anchor must be a selected ACTIVE membership" }
                 enforce(actor, GalaxyOperation.SET_ANCHOR, rows.getValue(anchor))
@@ -808,8 +816,16 @@ class MemoryGalaxyService(
             plan.members(old, normalizeAnchor(next, rows, now, anchor))
             commit(
                 library, if (removed.isNotEmpty()) "UNASSIGN" else "ASSIGN", actor, reason,
-                plan, anchor ?: requested.firstOrNull() ?: removed.firstOrNull(),
-                basis = buildJsonObject { put("mode", "replace") },
+                plan,
+                anchor ?: requested.firstOrNull() ?: removed.firstOrNull(),
+                resolvedFrom = redirectedFrom.firstOrNull(),
+                basis =
+                    buildJsonObject {
+                        put("mode", "replace")
+                        if (redirectedFrom.isNotEmpty()) {
+                            put("resolved_from_ids", json.encodeToString(redirectedFrom.toList()))
+                        }
+                    },
             )
         }
 

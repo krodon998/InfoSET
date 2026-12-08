@@ -147,6 +147,12 @@ jobs:
             --tests me.rerere.ai.provider.providers.openai.ResponseApiStreamDecoderTest \
             --tests me.rerere.ai.provider.providers.chatgpt.ChatGPTProviderTest \
             --tests me.rerere.ai.provider.QuotaQueryRunnerTest
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyBoundaryTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyResolverTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyChangeCodecTest \
+            --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
           ./gradlew :oauth:testDebugUnitTest \
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
@@ -163,6 +169,47 @@ jobs:
             git --no-pager diff --no-color -- app/src/main/java/me/rerere/rikkahub/data/memory/universe app/src/main/java/me/rerere/rikkahub/data/db/dao/MemoryGalaxyDAO.kt app/src/main/java/me/rerere/rikkahub/data/db/dao/MemoryUniverseDAO.kt app/src/main/java/me/rerere/rikkahub/data/db/entity/MemoryUniverseEntities.kt app/src/test/java/me/rerere/rikkahub/data/memory/universe app/src/androidTest/java/me/rerere/rikkahub/data/memory
             exit 1
           fi
+
+      - name: Verify P2 galaxy DAO single-writer boundary
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          methods = (
+              "upsertGalaxy",
+              "insertMembership",
+              "deleteMembership",
+              "deleteMembershipsForAtom",
+              "replaceAtomMemberships",
+              "deleteGalaxy",
+          )
+          call = re.compile(r"\.(?:" + "|".join(methods) + r")\s*\(")
+          roots = [Path("app/src/main"), Path("软件/src/main"), Path("OS/src/main"), Path("游戏/src/main")]
+          allowed = {
+              "app/src/main/java/me/rerere/rikkahub/data/memory/universe/MemoryGalaxyService.kt",
+              # Synthetic benchmark/test support only; it has no user-memory input path.
+              "app/src/main/java/me/rerere/rikkahub/data/memory/MemoryUniverseFixtures.kt",
+          }
+          violations = []
+          for root in roots:
+              if not root.exists():
+                  continue
+              for path in root.rglob("*.kt"):
+                  rel = path.as_posix()
+                  if rel in allowed:
+                      continue
+                  for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                      if call.search(line):
+                          violations.append(f"{rel}:{number}:{line.strip()}")
+          if violations:
+              raise SystemExit(
+                  "P2 direct MemoryGalaxyDAO business writes remain:\n" + "\n".join(violations)
+              )
+          print("P2 DAO single-writer grep: clean")
+          PY
 
       - name: Verify P1 lint regression only
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
