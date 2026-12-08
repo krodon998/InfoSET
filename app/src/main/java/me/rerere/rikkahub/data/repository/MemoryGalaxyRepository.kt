@@ -121,10 +121,10 @@ class MemoryGalaxyRepository(
                 dao.insertGalaxyIfAbsent(
                     MemoryGalaxyEntity(
                         id =
-                            UUID.nameUUIDFromBytes(
-                                    "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
-                                )
-                                .toString(),
+                        UUID.nameUUIDFromBytes(
+                            "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
+                        )
+                            .toString(),
                         memoryId = memoryId,
                         name = spec.name,
                         description = spec.description,
