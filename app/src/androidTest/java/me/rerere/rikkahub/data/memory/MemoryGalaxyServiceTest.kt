@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.galaxyTransferTool
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.*
@@ -298,7 +299,7 @@ class MemoryGalaxyServiceTest {
         assertEquals(original.id, (service.resolve(library, original.name) as GalaxyResolution.Resolved).galaxy.id)
         service.archive(library, user, original.id)
         assertNull(service.seedRole(library, "current_focus"))
-        service.ensureUniverseBootstrap(library)
+        MemoryGalaxyService(db, clock = { now++ }).ensureUniverseBootstrap(library)
         assertEquals("ARCHIVED", row(original.id).status)
         service.restoreDefaultSeeds(library)
         assertEquals("Renamed focus", row(original.id).name)
@@ -308,7 +309,7 @@ class MemoryGalaxyServiceTest {
         val b = atoms.create(library, "b")
         service.assign(library, user, listOf(a.id, b.id), original.id)
         service.merge(library, user, listOf(original.id), "target")
-        service.ensureUniverseBootstrap(library)
+        MemoryGalaxyService(db, clock = { now++ }).ensureUniverseBootstrap(library)
         service.restoreDefaultSeeds(library)
         assertEquals("MERGED", row(original.id).status)
         assertEquals("current_focus", row(original.id).seedKey)
@@ -395,6 +396,58 @@ class MemoryGalaxyServiceTest {
         assertNotNull(universe.change(first.changeId)?.undoneByChangeId)
         assertNotNull(universe.change(second.changeId)?.undoneByChangeId)
         assertEquals("UNDO", universe.change(receipt.changeId)?.kind)
+    }
+
+    @Test
+    fun d12_cascadeFailureRollsBackEarlierUndoSteps() = runBlocking<Unit> {
+        create("cascade-fail", "original")
+        val root = service.rename(library, user, "cascade-fail", "one")
+        val atom = atoms.create(library, "cascade bridge atom")
+        val rowBeforeBridge = row("cascade-fail")
+        val member =
+            MemoryGalaxyMembershipEntity(
+                galaxyId = "cascade-fail",
+                atomId = atom.id,
+                addedByActorId = aire.id,
+                createdAt = now++,
+                role = "ANCHOR",
+                origin = "AIRE",
+                locked = true,
+                updatedAt = now++,
+            )
+        val codec = GalaxyChangeCodec()
+        val beforeBridge = codec.snapshot(listOf(rowBeforeBridge), emptyList())
+        val afterBridge = codec.snapshot(listOf(rowBeforeBridge), listOf(member))
+        dao.insertMembership(member)
+        universe.insertChange(
+            MemoryGalaxyChangeEntity(
+                id = "follow-cascade-fixture",
+                memoryId = library,
+                kind = "FOLLOW_ATOM_ID",
+                actorKind = "AIRE",
+                actorId = aire.id,
+                basisJson = """{"atom_operation_audit_id":"fixture"}""",
+                beforeJson = codec.encode(beforeBridge),
+                afterJson = codec.encode(afterBridge),
+                galaxyIdsJson = """["cascade-fail"]""",
+                affectedAtomCount = 1,
+                createdAt = now++,
+            )
+        )
+        val latest = service.rename(
+            library = library,
+            actor = user,
+            galaxyId = "cascade-fail",
+            name = "two",
+            expectedRevision = rowBeforeBridge.revision,
+        )
+        val failure = runCatching {
+            service.undo(library, user, root.changeId, cascade = true)
+        }.exceptionOrNull()
+        assertNotNull(failure)
+        assertEquals("two", row("cascade-fail").name)
+        assertNull(universe.change(latest.changeId)?.undoneByChangeId)
+        assertNotNull(dao.getMembershipsForAtom(atom.id).singleOrNull { it.galaxyId == "cascade-fail" })
     }
 
     @Test

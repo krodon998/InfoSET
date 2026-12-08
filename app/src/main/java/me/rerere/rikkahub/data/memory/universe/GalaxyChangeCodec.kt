@@ -54,9 +54,22 @@ internal class GalaxyChangeCodec(
     fun semanticallyEquals(
         expected: GalaxyChangeSnapshot,
         current: GalaxyChangeSnapshot,
+    ): Boolean = semanticallyEquals(expected, current, ignoreRevision = false)
+
+    fun semanticallyEqualsIgnoringRevision(
+        expected: GalaxyChangeSnapshot,
+        current: GalaxyChangeSnapshot,
+    ): Boolean = semanticallyEquals(expected, current, ignoreRevision = true)
+
+    private fun semanticallyEquals(
+        expected: GalaxyChangeSnapshot,
+        current: GalaxyChangeSnapshot,
+        ignoreRevision: Boolean,
     ): Boolean {
-        val leftGalaxies = expected.galaxies.sortedBy { it.id }.map(::semanticGalaxy)
-        val rightGalaxies = current.galaxies.sortedBy { it.id }.map(::semanticGalaxy)
+        val leftGalaxies =
+            expected.galaxies.sortedBy { it.id }.map { semanticGalaxy(it, ignoreRevision) }
+        val rightGalaxies =
+            current.galaxies.sortedBy { it.id }.map { semanticGalaxy(it, ignoreRevision) }
         if (leftGalaxies != rightGalaxies) return false
 
         val leftMemberships =
@@ -76,8 +89,14 @@ internal class GalaxyChangeCodec(
      * no revision, so only its updated_at is ignored; created_at, role, origin, lock and confidence
      * still participate. This is the only timestamp drift intentionally ignored by undo conflict checks.
      */
-    private fun semanticGalaxy(value: MemoryGalaxyEntity): MemoryGalaxyEntity =
-        value.copy(updatedAt = 0L)
+    private fun semanticGalaxy(
+        value: MemoryGalaxyEntity,
+        ignoreRevision: Boolean,
+    ): MemoryGalaxyEntity =
+        value.copy(
+            updatedAt = 0L,
+            revision = if (ignoreRevision) 0 else value.revision,
+        )
 
     private fun semanticMembership(value: MemoryGalaxyMembershipEntity): MemoryGalaxyMembershipEntity =
         value.copy(updatedAt = 0L)

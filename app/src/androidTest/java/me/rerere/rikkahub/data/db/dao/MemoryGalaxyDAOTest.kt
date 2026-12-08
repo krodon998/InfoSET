@@ -92,7 +92,7 @@ class MemoryGalaxyDAOTest {
 
         var rows = galaxies.observe("memory-a").first().associateBy { it.id }
         val projection = projectMemoryStars(atoms.getAtoms("memory-a"), rows.values.toList())
-        assertEquals(listOf(atom.id), projection.members["g-people"]?.map { it.id })
+        assertEquals(setOf(atom.id, other.id), projection.members["g-people"]?.map { it.id }?.toSet())
         assertEquals(listOf(atom.id), projection.members["g-projects"]?.map { it.id })
         assertTrue(projection.unassigned.none { it.id == atom.id })
 

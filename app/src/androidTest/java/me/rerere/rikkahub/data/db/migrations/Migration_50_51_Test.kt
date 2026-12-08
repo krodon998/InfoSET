@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -41,17 +43,19 @@ class Migration_50_51_Test {
                     "Legacy stable memory",
                     db.memoryAtomDao().getAtom("legacy-atom")?.statement,
                 )
-                val galaxies = MemoryGalaxyRepository(db.memoryGalaxyDao(), db.memoryAtomDao()) { 20L }
-                val galaxy = galaxies.create(
-                    memoryId = "memory-a",
+                val service = MemoryGalaxyService(db, clock = { 20L })
+                val galaxies = MemoryGalaxyRepository(db.memoryGalaxyDao(), db.memoryAtomDao(), service) { 20L }
+                service.create(
+                    library = "memory-a",
+                    actor = UniverseActor.User,
                     name = "Legacy imports",
-                    actorId = "user:self",
                     id = "g-legacy",
                 )
-                galaxies.setAtomMemberships(
+                service.setMemberships(
+                    library = "memory-a",
+                    actor = UniverseActor.User,
                     atomId = "legacy-atom",
-                    galaxyIds = setOf(galaxy.id),
-                    actorId = "user:self",
+                    galaxyIds = setOf("g-legacy"),
                 )
                 assertEquals(
                     setOf("legacy-atom"),
@@ -81,12 +85,17 @@ class Migration_50_51_Test {
                         updatedAt = 1,
                     )
                 )
-                val galaxies = MemoryGalaxyRepository(db.memoryGalaxyDao(), db.memoryAtomDao()) { 2L }
-                val galaxy = galaxies.create("memory", "Temporary", "user:self", id = "galaxy")
-                galaxies.setAtomMemberships("atom", setOf(galaxy.id), "user:self")
-                assertTrue(galaxies.delete(galaxy.id))
+                val service = MemoryGalaxyService(db, clock = { 2L })
+                service.create("memory", UniverseActor.User, "Temporary", id = "galaxy")
+                service.setMemberships(
+                    library = "memory",
+                    actor = UniverseActor.User,
+                    atomId = "atom",
+                    galaxyIds = setOf("galaxy"),
+                )
+                assertEquals(1, db.memoryGalaxyDao().deleteGalaxy("galaxy"))
                 assertEquals("Keep me", db.memoryAtomDao().getAtom("atom")?.statement)
-                assertTrue(galaxies.galaxyIdsForAtom("atom").isEmpty())
+                assertTrue(db.memoryGalaxyDao().getMembershipsForAtom("atom").isEmpty())
             } finally {
                 db.close()
             }

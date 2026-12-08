@@ -1329,7 +1329,13 @@ class MemoryGalaxyService(
             val later = laterChanges(library, root, ids, atoms)
             var receipt: ChangeReceipt? = null
             for (id in later + changeId) {
-                receipt = undoOne(library, actor, id, allowProposal = false)
+                receipt = undoOne(
+                    library,
+                    actor,
+                    id,
+                    allowProposal = false,
+                    allowRevisionDrift = true,
+                )
             }
             requireNotNull(receipt)
         }
@@ -1340,6 +1346,7 @@ class MemoryGalaxyService(
         actor: UniverseActor,
         changeId: String,
         allowProposal: Boolean,
+        allowRevisionDrift: Boolean = false,
     ): ChangeReceipt {
         requireHuman(actor, GalaxyOperation.UNDO)
         val change = universeDao.change(changeId) ?: throw NotFound(changeId)
@@ -1365,7 +1372,13 @@ class MemoryGalaxyService(
         if (codec.semanticallyEquals(before, after)) return ChangeReceipt(changeId, undoable = false)
         val ids = json.decodeFromString<List<String>>(change.galaxyIdsJson)
         val current = captureSnapshot(library, ids)
-        if (!codec.semanticallyEquals(after, current)) {
+        val matchesAfter =
+            codec.semanticallyEquals(after, current) ||
+                (
+                    allowRevisionDrift &&
+                        codec.semanticallyEqualsIgnoringRevision(after, current)
+                )
+        if (!matchesAfter) {
             throw UndoConflict(laterChanges(library, change, ids.toSet(), changedAtoms(before, after)))
         }
         val plan = restorationPlan(before, current, clock())

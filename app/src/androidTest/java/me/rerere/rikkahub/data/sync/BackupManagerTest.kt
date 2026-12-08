@@ -49,6 +49,8 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
@@ -223,6 +225,51 @@ class BackupManagerTest {
         assertEquals("source-message-1", origin.sourceMessageId)
         assertEquals(listOf("source-branch-1"), origin.sourceBranchIds)
         assertEquals(ArchiveTimePrecision.EXACT, origin.sourceTimePrecision)
+    }
+
+    @Test(timeout = 120_000)
+    fun d17_memoryGalaxyChangeAndUndoSurviveWholeHouseBackupRestore() = runBlocking {
+        val library = "test:backup-memory-universe"
+        val service = MemoryGalaxyService(liveDatabase)
+        service.create(
+            library = library,
+            actor = UniverseActor.User,
+            name = "Before backup",
+            id = "backup-galaxy",
+        )
+        val rename =
+            service.rename(
+                library = library,
+                actor = UniverseActor.User,
+                galaxyId = "backup-galaxy",
+                name = "After rename",
+                expectedRevision = 1,
+            )
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        service.rename(
+            library = library,
+            actor = UniverseActor.User,
+            galaxyId = "backup-galaxy",
+            name = "Changed after backup",
+            expectedRevision = 2,
+        )
+        assertEquals("Changed after backup", liveDatabase.memoryGalaxyDao().getGalaxy("backup-galaxy")?.name)
+
+        manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        assertEquals("After rename", liveDatabase.memoryGalaxyDao().getGalaxy("backup-galaxy")?.name)
+        assertEquals(rename.changeId, liveDatabase.memoryUniverseDao().change(rename.changeId)?.id)
+        val restoredService = MemoryGalaxyService(liveDatabase)
+        restoredService.undo(
+            library = library,
+            actor = UniverseActor.User,
+            changeId = rename.changeId,
+        )
+        assertEquals("Before backup", liveDatabase.memoryGalaxyDao().getGalaxy("backup-galaxy")?.name)
+        assertTrue(liveDatabase.memoryUniverseDao().change(rename.changeId)?.undoneByChangeId != null)
     }
 
     @Test fun openingSettingsRoundTripThroughSettingsOnlyArchive() = runBlocking {
