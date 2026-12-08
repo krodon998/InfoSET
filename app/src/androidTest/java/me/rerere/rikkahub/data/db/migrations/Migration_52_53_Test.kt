@@ -161,33 +161,33 @@ class Migration_52_53_Test {
             db.execSQL(
                 """INSERT INTO memory_atom(id,memory_id,statement,state,created_at,updated_at)
                    VALUES (?,?,?,?,?,?)""",
-                arrayOf(id, "memory", "statement-$id", state, 10L + index, 10L + index),
+                arrayOf<Any>(id, "memory", "statement-$id", state, 10L + index, 10L + index),
             )
         }
         val galaxies = listOf(
-            arrayOf("g-yin", "关于隐", "infoset:memory-universe", 1L),
-            arrayOf("g-aire", "关于 Aire", "infoset:memory-universe", 2L),
-            arrayOf("g-us", "我们", "infoset:memory-universe", 3L),
-            arrayOf("g-others", "其他人事物", "infoset:memory-universe", 4L),
-            arrayOf("g-long", "长期板块", "infoset:memory-universe", 5L),
-            arrayOf("g-current", "当前关注", "infoset:memory-universe", 6L),
-            arrayOf("g-yin-dup", "关于隐", "assistant:old", 7L),
-            arrayOf("g-aire-tool-1", "Aire 旧主题 A", "assistant:old", 8L),
-            arrayOf("g-aire-tool-2", "Aire 旧主题 B", "assistant:old", 9L),
-            arrayOf("g-recluster", "关于隐 · 工作", "assistant:old", 10L),
+            arrayOf<Any>("g-yin", "关于隐", "infoset:memory-universe", 1L),
+            arrayOf<Any>("g-aire", "关于 Aire", "infoset:memory-universe", 2L),
+            arrayOf<Any>("g-us", "我们", "infoset:memory-universe", 3L),
+            arrayOf<Any>("g-others", "其他人事物", "infoset:memory-universe", 4L),
+            arrayOf<Any>("g-long", "长期板块", "infoset:memory-universe", 5L),
+            arrayOf<Any>("g-current", "当前关注", "infoset:memory-universe", 6L),
+            arrayOf<Any>("g-yin-dup", "关于隐", "assistant:old", 7L),
+            arrayOf<Any>("g-aire-tool-1", "Aire 旧主题 A", "assistant:old", 8L),
+            arrayOf<Any>("g-aire-tool-2", "Aire 旧主题 B", "assistant:old", 9L),
+            arrayOf<Any>("g-recluster", "关于隐 · 工作", "assistant:old", 10L),
         )
         galaxies.forEach { row ->
             db.execSQL(
                 """INSERT INTO memory_galaxy(id,memory_id,name,created_by_actor_id,created_at,updated_at)
                    VALUES (?,?,?,?,?,?)""",
-                arrayOf(row[0], "memory", row[1], row[2], row[3], row[3]),
+                arrayOf<Any>(row[0], "memory", row[1], row[2], row[3], row[3]),
             )
         }
         fun member(galaxy: String, atom: String, actor: String, created: Long) =
             db.execSQL(
                 """INSERT INTO memory_galaxy_membership(galaxy_id,atom_id,added_by_actor_id,created_at)
                    VALUES (?,?,?,?)""",
-                arrayOf(galaxy, atom, actor, created),
+                arrayOf<Any>(galaxy, atom, actor, created),
             )
         member("g-current", "atom-multi", "assistant:old", 1)
         member("g-yin", "atom-multi", "user:self", 2)
