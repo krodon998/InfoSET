@@ -235,10 +235,14 @@ class ChatTimelineJourneyTest {
             val dao = koin.get<AppDatabase>().messageNodeDao()
             val row = runBlocking { dao.getNodesOfConversation(chat.id.toString()).first { it.nodeIndex == 100 } }
             runBlocking { dao.update(row.copy(messages = "{")) }
+            var repaired = false
             try {
-                dragForPage(136) { runBlocking { dao.update(row) } }
+                dragForPage(136) {
+                    runBlocking { dao.update(row) }
+                    repaired = true
+                }
             } finally {
-                runBlocking { dao.update(row) }
+                if (!repaired) runBlocking { dao.update(row) }
             }
             Log.i("ChatHistory", "Retried the same failed page and kept the original bubble position")
             dragForPage(72)
@@ -430,10 +434,16 @@ class ChatTimelineJourneyTest {
                 awaitNode(input)
                 compose.onNode(input).performTextInput(model.prompt)
                 compose.onNode(hasTestTag("chat_send_button")).performTouchInput { click() }
+                val timeline = compose.onNode(hasTestTag("chat.timeline"))
+                fun finalReplyNode() = runBlocking { repository.getConversationById(primary.id) }
+                    ?.messageNodes?.lastOrNull { it.currentMessage.toText() == model.finalText }
                 compose.waitUntil(60_000) {
                     model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
-                    compose.onAllNodes(hasText(model.finalText)).fetchSemanticsNodes().isNotEmpty()
+                    finalReplyNode() != null
                 }
+                timeline.performScrollToKey(requireNotNull(finalReplyNode()).id)
+                awaitNode(hasText(model.finalText))
+                compose.onNode(hasText(model.finalText)).assertIsDisplayed()
                 assertEquals(0, projectedWork())
                 openWindows()
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
