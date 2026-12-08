@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -135,6 +136,14 @@ internal fun MemoryStarMap(
         val p = Infoset.palette
         val t = Infoset.type
         val graphSettings by koinInject<me.rerere.rikkahub.data.datastore.SettingsStore>().settingsFlow.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val renderHealth = remember(context) { SkyRenderHealth(context) }
+        val fallbackOnEntry = remember(memoryId, graphSettings.memoryUniverseSafeView) {
+            shouldStartMemoryArchive(
+                safeViewEnabled = graphSettings.memoryUniverseSafeView,
+                consecutiveUnfinished = renderHealth.consecutiveUnfinishedCount(),
+            )
+        }
         val edgeStyles = graphSettings.graphEdgeStyles[memoryId].orEmpty()
         val galaxyRepository = koinInject<MemoryGalaxyRepository>()
         val libraryGalaxies by remember(galaxyRepository, memoryId) {
@@ -157,7 +166,12 @@ internal fun MemoryStarMap(
         var yaw by rememberSaveable { mutableFloatStateOf(-0.34f) }
         var pitch by rememberSaveable { mutableFloatStateOf(.56f) }
         var zoom by rememberSaveable { mutableFloatStateOf(1f) }
-        var displayMode by rememberSaveable(memoryId) { mutableStateOf(MemoryDisplayMode.SKY) }
+        var displayMode by rememberSaveable(memoryId) {
+            mutableStateOf(if (fallbackOnEntry) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY)
+        }
+        var showSafeNotice by rememberSaveable(memoryId) { mutableStateOf(fallbackOnEntry) }
+        var renderAttempt by remember(memoryId) { mutableIntStateOf(0) }
+        var renderedAttempt by remember(memoryId) { mutableIntStateOf(-1) }
         var widthPx by remember { mutableIntStateOf(0) }
         var heightPx by remember { mutableIntStateOf(0) }
         var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -166,8 +180,43 @@ internal fun MemoryStarMap(
         var editTopic by remember { mutableStateOf("") }
         var editStatement by remember { mutableStateOf("") }
         var editDate by remember { mutableStateOf<LocalDate?>(null) }
-        val context = LocalContext.current
         val zone = remember { ZoneId.systemDefault() }
+
+        LaunchedEffect(memoryId, graphSettings.memoryUniverseSafeView) {
+            if (shouldStartMemoryArchive(
+                    safeViewEnabled = graphSettings.memoryUniverseSafeView,
+                    consecutiveUnfinished = renderHealth.consecutiveUnfinishedCount(),
+                )
+            ) {
+                displayMode = MemoryDisplayMode.ARCHIVE
+                showSafeNotice = true
+            }
+        }
+        LaunchedEffect(memoryId, displayMode) {
+            if (displayMode == MemoryDisplayMode.SKY) {
+                renderHealth.markPending()
+                renderAttempt += 1
+            }
+        }
+        LaunchedEffect(memoryId, displayMode, renderAttempt, widthPx, heightPx) {
+            val attempt = renderAttempt
+            if (
+                displayMode == MemoryDisplayMode.SKY &&
+                attempt > 0 &&
+                renderedAttempt != attempt &&
+                widthPx > 0 &&
+                heightPx > 0
+            ) {
+                // The first callback starts a frame containing the sized Canvas; the second runs
+                // only after that frame has had a chance to draw.
+                withFrameNanos { }
+                withFrameNanos { }
+                if (displayMode == MemoryDisplayMode.SKY && renderAttempt == attempt) {
+                    renderHealth.markRendered()
+                    renderedAttempt = attempt
+                }
+            }
+        }
 
         val projected = remember(
             groups, widthPx, heightPx, yaw, pitch, zoom, multiGalaxyOverview, primaryGalaxyByAtom
@@ -875,10 +924,44 @@ internal fun MemoryStarMap(
                 mode = displayMode,
                 onChange = { next ->
                     if (next == MemoryDisplayMode.ARCHIVE) changeGalaxy(null)
+                    if (next == MemoryDisplayMode.SKY) showSafeNotice = false
                     displayMode = next
                 },
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
             )
+            if (showSafeNotice && displayMode == MemoryDisplayMode.ARCHIVE) {
+                Column(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(start = 14.dp, end = 14.dp, top = 50.dp)
+                        .background(p.paper.copy(alpha = .94f), RoundedCornerShape(14.dp))
+                        .testTag("memory.sky.safe.notice")
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    IText(
+                        SAFE_FALLBACK_MESSAGE,
+                        t.bodySmall,
+                        color = p.ink,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        QuietAction(
+                            "重试星图",
+                            onClick = {
+                                renderHealth.clearForRetry()
+                                showSafeNotice = false
+                                displayMode = MemoryDisplayMode.SKY
+                            },
+                            modifier = Modifier.testTag("memory.sky.safe.retry"),
+                        )
+                        QuietAction(
+                            "关闭",
+                            onClick = { showSafeNotice = false },
+                            modifier = Modifier.testTag("memory.sky.safe.dismiss"),
+                            color = p.ink2,
+                        )
+                    }
+                }
+            }
             // The overview's chrome must leave the hit-test tree when AtomDetails owns the screen.
             overviewChrome()
         }

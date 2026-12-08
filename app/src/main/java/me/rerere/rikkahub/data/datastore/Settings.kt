@@ -98,6 +98,8 @@ data class Settings(
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
     val styleProfile: StyleProfile = StyleProfile(),
     val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
+    val memoryUniverseV2: Boolean = false,
+    val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,
     val graphEdgeStyles: Map<String, Map<String, GraphEdgeStyle>> = emptyMap(),

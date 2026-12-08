@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_44_45_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_45_46_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_46_47_Test
 import me.rerere.rikkahub.data.sync.BackupManagerTest
+import me.rerere.rikkahub.ui.pages.software.SkyRenderHealthTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
 
@@ -31,6 +32,7 @@ import org.junit.runners.Suite
     MemoryGalaxyDAOTest::class,
     GalaxyRecallInvarianceTest::class,
     MemoryUniverseFixturesTest::class,
+    SkyRenderHealthTest::class,
     SharedStateDAOTest::class,
     DynamicPostDAOTest::class,
     ObjectReferenceDAOTest::class,

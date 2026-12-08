@@ -26,6 +26,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
+import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import org.koin.android.ext.android.inject
 
@@ -46,6 +47,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
             finish()
             return
         }
+        SkyRenderHealth(this).clearForRetry()
         val atomCount = intent.getIntExtra(EXTRA_ATOM_COUNT, 100)
         val prepareOnly = intent.getBooleanExtra(EXTRA_PREPARE_ONLY, false)
 
