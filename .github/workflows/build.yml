@@ -151,6 +151,10 @@ jobs:
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
 
+      - name: Verify memory v53 formatting and lint
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        run: ./gradlew spotlessCheck :app:lintGithubDebug
+
       - name: Stage device test APKs
         run: |
           mkdir -p device-apks

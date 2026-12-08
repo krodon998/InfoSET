@@ -14,7 +14,10 @@ internal object PreMigrationBackup {
     private const val ROOT = "pre-migration"
 
     fun protectIfNeeded(context: Context) {
-        val database = context.getDatabasePath(SQLiteConfiguration.DATABASE_NAME)
+        protectDatabaseIfNeeded(context, context.getDatabasePath(SQLiteConfiguration.DATABASE_NAME))
+    }
+
+    internal fun protectDatabaseIfNeeded(context: Context, database: File) {
         if (!database.isFile) return
         try {
             val version = userVersion(context, database)

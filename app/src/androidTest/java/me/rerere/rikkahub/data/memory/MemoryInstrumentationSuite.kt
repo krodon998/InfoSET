@@ -59,6 +59,7 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.db.migrations.Migration_51_52_Test::class,
     me.rerere.rikkahub.data.db.migrations.Migration_52_53_Test::class,
     me.rerere.rikkahub.data.sync.MemoryV53RestoreTest::class,
+    me.rerere.rikkahub.data.db.PreMigrationBackupTest::class,
     BackupManagerTest::class,
 )
 class MemoryDataInstrumentationSuite

@@ -4,6 +4,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
@@ -22,7 +23,7 @@ class MemoryV53RestoreTest {
     )
 
     @Test
-    fun d17_wholeV52DatabaseOpensAndMigratesToV53() {
+    fun d17_wholeV52DatabaseOpensAndMigratesToV53() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "whole-v52-" + UUID.randomUUID()
         try {
@@ -45,7 +46,7 @@ class MemoryV53RestoreTest {
     }
 
     @Test
-    fun d17_selectiveV52MemoryRestoreLeavesNewUniverseTablesEmpty() {
+    fun d17_selectiveV52MemoryRestoreLeavesNewUniverseTablesEmpty() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val backupName = "selected-v52-" + UUID.randomUUID()
         val liveName = "selected-live-v53-" + UUID.randomUUID()
