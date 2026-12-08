@@ -6,8 +6,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.memory.universe.CrossLibrary
+import me.rerere.rikkahub.data.memory.universe.GalaxySplitGroup
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.projectMemoryStars
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -20,88 +25,110 @@ import org.junit.runner.RunWith
 class MemoryGalaxyDAOTest {
     private lateinit var database: AppDatabase
     private lateinit var atoms: AtomicMemoryRepository
+    private lateinit var service: MemoryGalaxyService
     private lateinit var galaxies: MemoryGalaxyRepository
     private var now = 100L
 
     @Before
     fun setUp() {
-        database = Room.inMemoryDatabaseBuilder(
-            InstrumentationRegistry.getInstrumentation().targetContext,
-            AppDatabase::class.java,
-        ).allowMainThreadQueries().build()
+        database =
+            Room.inMemoryDatabaseBuilder(
+                InstrumentationRegistry.getInstrumentation().targetContext,
+                AppDatabase::class.java,
+            ).allowMainThreadQueries().build()
         atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao()) { now++ }
-        galaxies = MemoryGalaxyRepository(database.memoryGalaxyDao(), database.memoryAtomDao()) { now++ }
+        service = MemoryGalaxyService(database, clock = { now++ })
+        galaxies =
+            MemoryGalaxyRepository(
+                database.memoryGalaxyDao(),
+                database.memoryAtomDao(),
+                service,
+            ) { now++ }
     }
 
     @After
     fun tearDown() = database.close()
 
     @Test
-    fun oneAtomCanBelongToManyGalaxiesAndSurvivesGalaxyDelete() = runBlocking {
+    fun oneAtomCanBelongToManyGalaxiesAndSurvivesGalaxyLifecycle() = runBlocking<Unit> {
         val atom = atoms.create("memory-a", "A stable memory")
-        val first = galaxies.create("memory-a", "People", "user:self", id = "g-people")
-        val second = galaxies.create("memory-a", "Projects", "user:self", id = "g-projects")
-
-        galaxies.setAtomMemberships(
+        service.create("memory-a", UniverseActor.User, "People", id = "g-people")
+        service.create("memory-a", UniverseActor.User, "Projects", id = "g-projects")
+        service.setMemberships(
+            library = "memory-a",
+            actor = UniverseActor.User,
             atomId = atom.id,
-            galaxyIds = setOf(first.id, second.id),
-            actorId = "user:self",
+            galaxyIds = setOf("g-people", "g-projects"),
         )
 
-        val dir = java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "galaxy-test-" + java.util.UUID.randomUUID())
-        try {
-            val transfers = me.rerere.rikkahub.data.repository.GalaxyTransferService(database, dir)
-            val receipt = transfers.transfer("memory-a", "actor", first.id, second.id, null, null).first
-            assertTrue(database.memoryGalaxyDao().getGalaxy(first.id) == null)
-            assertTrue(runCatching { transfers.undo("memory-a", "another", receipt) }.isFailure)
-            transfers.undo("memory-a", "actor", receipt)
-            transfers.undo("memory-a", "actor", receipt)
-            val other = atoms.create("memory-a", "second member")
-            galaxies.addAtomToGalaxy(other.id, first.id, "actor")
-            val (undo, split) = transfers.transfer("memory-a", "actor", first.id, null, "New cluster", setOf(other.id))
-            assertEquals(listOf(other.id), database.memoryGalaxyDao().getMembershipsForGalaxy(split).map { it.atomId })
-            transfers.undo("memory-a", "actor", undo)
-            galaxies.removeAtomFromGalaxy(other.id, first.id)
-        } finally {
-            dir.deleteRecursively()
-        }
-        var rows = galaxies.observe("memory-a").first().associateBy { it.id }
-        val projection = me.rerere.rikkahub.data.repository.projectMemoryStars(atoms.getAtoms("memory-a"), rows.values.toList())
-        assertEquals(listOf(atom.id), projection.members[first.id]?.map { it.id })
-        assertEquals(listOf(atom.id), projection.members[second.id]?.map { it.id })
-        assertTrue(projection.unassigned.none { it.id == atom.id })
-        assertEquals(setOf(atom.id), rows.getValue(first.id).atomIds)
-        assertEquals(setOf(atom.id), rows.getValue(second.id).atomIds)
-
-        galaxies.setAtomMemberships(
-            atomId = atom.id,
-            galaxyIds = setOf(second.id),
-            actorId = "user:self",
-        )
-
-        rows = galaxies.observe("memory-a").first().associateBy { it.id }
-        assertTrue(rows.getValue(first.id).atomIds.isEmpty())
-        assertEquals(setOf(atom.id), rows.getValue(second.id).atomIds)
-
-        assertTrue(galaxies.delete(second.id))
+        val merge =
+            service.merge(
+                library = "memory-a",
+                actor = UniverseActor.User,
+                sourceIds = listOf("g-people"),
+                targetId = "g-projects",
+            )
+        assertEquals("MERGED", database.memoryGalaxyDao().getGalaxy("g-people")?.status)
         assertNotNull(database.memoryAtomDao().getAtom(atom.id))
-        assertTrue(galaxies.galaxyIdsForAtom(atom.id).isEmpty())
+        service.undo("memory-a", UniverseActor.User, merge.changeId)
+        assertEquals("ACTIVE", database.memoryGalaxyDao().getGalaxy("g-people")?.status)
+
+        val other = atoms.create("memory-a", "second member")
+        service.assign("memory-a", UniverseActor.User, listOf(other.id), "g-people")
+        val split =
+            service.split(
+                library = "memory-a",
+                actor = UniverseActor.User,
+                galaxyId = "g-people",
+                groups = listOf(GalaxySplitGroup("New cluster", setOf(other.id), id = "g-new")),
+                retireSource = false,
+            )
+        assertEquals(
+            listOf(other.id),
+            database.memoryGalaxyDao().getMembershipsForGalaxy("g-new").map { it.atomId },
+        )
+        service.undo("memory-a", UniverseActor.User, split.changeId)
+        assertEquals("ARCHIVED", database.memoryGalaxyDao().getGalaxy("g-new")?.status)
+
+        var rows = galaxies.observe("memory-a").first().associateBy { it.id }
+        val projection = projectMemoryStars(atoms.getAtoms("memory-a"), rows.values.toList())
+        assertEquals(listOf(atom.id), projection.members["g-people"]?.map { it.id })
+        assertEquals(listOf(atom.id), projection.members["g-projects"]?.map { it.id })
+        assertTrue(projection.unassigned.none { it.id == atom.id })
+
+        service.setMemberships(
+            library = "memory-a",
+            actor = UniverseActor.User,
+            atomId = atom.id,
+            galaxyIds = setOf("g-projects"),
+        )
+        rows = galaxies.observe("memory-a").first().associateBy { it.id }
+        assertTrue(rows.getValue("g-people").atomIds.isEmpty())
+        assertEquals(setOf(atom.id), rows.getValue("g-projects").atomIds)
+
+        service.archive("memory-a", UniverseActor.User, "g-projects")
+        assertNotNull(database.memoryAtomDao().getAtom(atom.id))
+        assertEquals("ARCHIVED", database.memoryGalaxyDao().getGalaxy("g-projects")?.status)
+        assertEquals(setOf("g-projects"), galaxies.galaxyIdsForAtom(atom.id))
+        assertTrue(galaxies.observe("memory-a").first().none { it.id == "g-projects" })
     }
 
     @Test
-    fun membershipCannotCrossMemoryLibraries() = runBlocking {
+    fun membershipCannotCrossMemoryLibraries() = runBlocking<Unit> {
         val atom = atoms.create("memory-a", "A-side memory")
-        val foreign = galaxies.create("memory-b", "Foreign", "actor-b", id = "g-foreign")
+        service.create("memory-b", UniverseActor.User, "Foreign", id = "g-foreign")
 
-        val result = runCatching {
-            galaxies.setAtomMemberships(
-                atomId = atom.id,
-                galaxyIds = setOf(foreign.id),
-                actorId = "user:self",
-            )
-        }
+        val result =
+            runCatching {
+                service.setMemberships(
+                    library = "memory-a",
+                    actor = UniverseActor.User,
+                    atomId = atom.id,
+                    galaxyIds = setOf("g-foreign"),
+                )
+            }
 
-        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is CrossLibrary)
         assertTrue(galaxies.galaxyIdsForAtom(atom.id).isEmpty())
     }
 }

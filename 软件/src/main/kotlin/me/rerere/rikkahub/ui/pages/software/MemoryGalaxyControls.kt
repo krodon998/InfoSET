@@ -17,7 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.model.MemoryAtom
-import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
@@ -32,11 +33,12 @@ internal fun MemoryGalaxyHeader(
     memoryId: String,
     atoms: List<MemoryAtom>,
     repository: MemoryGalaxyRepository = koinInject(),
+    service: MemoryGalaxyService = koinInject(),
 ) {
     val galaxies by remember(repository, memoryId) { repository.observe(memoryId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(repository, memoryId) {
-        repository.ensurePrimaryGalaxies(memoryId)
+    LaunchedEffect(service, memoryId) {
+        service.ensureUniverseBootstrap(memoryId)
     }
     val primaryGalaxies = remember(galaxies) { primaryMemoryGalaxies(galaxies) }
     val assigned = remember(primaryGalaxies) {
@@ -126,11 +128,15 @@ internal fun MemoryGalaxyHeader(
                         editingId?.let { currentId ->
                             scope.launch {
                                 runCatching {
-                                    repository.update(
+                                    val current = galaxies.first { it.id == currentId }
+                                    service.updateDetails(
+                                        library = memoryId,
+                                        actor = UniverseActor.User,
                                         galaxyId = currentId,
                                         name = name,
                                         description = description,
                                         colorKey = colorKey,
+                                        expectedRevision = current.revision,
                                     )
                                 }.onSuccess {
                                     editorOpen = false
@@ -155,11 +161,12 @@ internal fun MemoryGalaxyMembershipEditor(
     modifier: Modifier = Modifier,
     primaryOnly: Boolean = false,
     repository: MemoryGalaxyRepository = koinInject(),
+    service: MemoryGalaxyService = koinInject(),
 ) {
     val galaxies by remember(repository, memoryId) { repository.observe(memoryId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(repository, memoryId) {
-        repository.ensurePrimaryGalaxies(memoryId)
+    LaunchedEffect(service, memoryId) {
+        service.ensureUniverseBootstrap(memoryId)
     }
     val selectableGalaxies = remember(galaxies, primaryOnly) {
         if (primaryOnly) primaryMemoryGalaxies(galaxies) else galaxies
@@ -224,10 +231,12 @@ internal fun MemoryGalaxyMembershipEditor(
                     {
                         scope.launch {
                             runCatching {
-                                repository.setAtomMemberships(
+                                service.setMemberships(
+                                    library = memoryId,
+                                    actor = UniverseActor.User,
                                     atomId = atom.id,
                                     galaxyIds = preservedIds + draft,
-                                    actorId = INFOSET_USER_ACTOR_ID,
+                                    expectedRevisions = galaxies.associate { it.id to it.revision },
                                 )
                             }.onSuccess {
                                 open = false

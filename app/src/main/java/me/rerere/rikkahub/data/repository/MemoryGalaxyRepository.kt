@@ -2,13 +2,15 @@ package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
-import java.util.UUID
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 
 @kotlinx.serialization.Serializable
 data class MemoryGalaxy(
@@ -93,9 +95,16 @@ fun projectMemoryStars(
 class MemoryGalaxyRepository(
     private val dao: MemoryGalaxyDAO,
     private val atomDao: MemoryAtomDAO,
+    private val service: MemoryGalaxyService? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    fun observe(memoryId: String): Flow<List<MemoryGalaxy>> {
+    fun observe(memoryId: String): Flow<List<MemoryGalaxy>> =
+        observeAll(memoryId).map { galaxies -> galaxies.filter { it.status == "ACTIVE" } }
+
+    fun observeReview(memoryId: String): Flow<List<MemoryGalaxy>> =
+        observeAll(memoryId).map { galaxies -> galaxies.filter { it.status == "REVIEW" } }
+
+    fun observeAll(memoryId: String): Flow<List<MemoryGalaxy>> {
         require(memoryId.isNotBlank()) { "memoryId must not be blank" }
         return combine(
             dao.observeGalaxies(memoryId),
@@ -114,163 +123,143 @@ class MemoryGalaxyRepository(
         memoryId: String,
         actorId: String = "infoset:memory-universe",
     ) {
-        require(memoryId.isNotBlank()) { "memoryId must not be blank" }
-        PRIMARY_MEMORY_GALAXIES.forEach { spec ->
-            if (dao.findBySeedKey(memoryId, spec.seedKey) == null) {
-                val now = clock()
-                dao.insertGalaxyIfAbsent(
-                    MemoryGalaxyEntity(
-                        id =
-                        UUID.nameUUIDFromBytes(
-                            "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
-                        )
-                            .toString(),
-                        memoryId = memoryId,
-                        name = spec.name,
-                        description = spec.description,
-                        colorKey = spec.colorKey,
-                        createdByActorId = actorId,
-                        createdAt = now,
-                        updatedAt = now,
-                        seedKey = spec.seedKey,
-                        origin = "SEED",
-                        lockLevel = "CONFIRM",
-                    )
-                )
-            }
-        }
+        require(actorId.isNotBlank())
+        requireService().ensureUniverseBootstrap(memoryId)
     }
 
-    suspend fun create(
+    @Deprecated("use MemoryGalaxyService")
+    internal suspend fun create(
         memoryId: String,
         name: String,
         actorId: String,
         description: String? = null,
         colorKey: String? = null,
-        id: String = UUID.randomUUID().toString(),
+        id: String = java.util.UUID.randomUUID().toString(),
         seedKey: String? = null,
         origin: String = "MANUAL",
         status: String = "ACTIVE",
         lockLevel: String = "OPEN",
     ): MemoryGalaxy {
-        require(memoryId.isNotBlank()) { "memoryId must not be blank" }
-        require(actorId.isNotBlank()) { "actorId must not be blank" }
-        val normalizedName = name.trim()
-        require(normalizedName.isNotEmpty()) { "galaxy name must not be blank" }
-        val now = clock()
-        val entity =
-            MemoryGalaxyEntity(
-                id = id,
-                memoryId = memoryId,
-                name = normalizedName,
-                description = description.normalized(),
-                colorKey = colorKey.normalized(),
-                createdByActorId = actorId,
-                createdAt = now,
-                updatedAt = now,
-                seedKey = seedKey,
-                origin = origin,
-                status = status,
-                lockLevel = lockLevel,
-            )
-        dao.insertGalaxy(entity)
-        return entity.toModel(emptySet())
+        require(seedKey == null && status == "ACTIVE") { "Seed and lifecycle writes use MemoryGalaxyService bootstrap" }
+        require(origin in setOf("MANUAL", "AIRE")) { "legacy create only supports human actors" }
+        val actor = actor(actorId)
+        require(lockLevel == if (actor === UniverseActor.User) "CONFIRM" else "OPEN") {
+            "legacy create cannot override lock policy"
+        }
+        requireService().create(
+            library = memoryId,
+            actor = actor,
+            name = name,
+            description = description,
+            colorKey = colorKey,
+            reason = "legacy repository create",
+            id = id,
+        )
+        return requireNotNull(dao.getGalaxy(id)).toModel(emptySet())
     }
 
-    suspend fun update(
+    @Deprecated("use MemoryGalaxyService")
+    internal suspend fun update(
         galaxyId: String,
         name: String,
         description: String?,
         colorKey: String?,
     ): MemoryGalaxy {
         val current = requireNotNull(dao.getGalaxy(galaxyId)) { "galaxy not found" }
-        val normalizedName = name.trim()
-        require(normalizedName.isNotEmpty()) { "galaxy name must not be blank" }
-        if (current.seedKey != null) {
-            require(normalizedName == current.name) { "primary memory galaxy names are fixed" }
-        }
-        val updated =
-            current.copy(
-                name = normalizedName,
-                description = description.normalized(),
-                colorKey = colorKey.normalized(),
-                updatedAt = clock(),
-            )
-        dao.upsertGalaxy(updated)
-        val atomIds =
-            dao.getMembershipsForGalaxy(galaxyId).mapTo(linkedSetOf()) { it.atomId }
+        requireService().updateDetails(
+            library = current.memoryId,
+            actor = UniverseActor.User,
+            galaxyId = current.id,
+            name = name,
+            description = description,
+            colorKey = colorKey,
+            expectedRevision = current.revision,
+            reason = "legacy repository update",
+        )
+        val updated = requireNotNull(dao.getGalaxy(galaxyId))
+        val atomIds = dao.getMembershipsForGalaxy(galaxyId).mapTo(linkedSetOf()) { it.atomId }
         return updated.toModel(atomIds)
     }
 
-    suspend fun delete(galaxyId: String): Boolean {
+    @Deprecated("use MemoryGalaxyService")
+    internal suspend fun delete(galaxyId: String): Boolean {
         val current = requireNotNull(dao.getGalaxy(galaxyId)) { "galaxy not found" }
-        require(current.seedKey == null) { "primary memory galaxies cannot be deleted" }
-        return dao.deleteGalaxy(galaxyId) == 1
+        requireService().archive(
+            library = current.memoryId,
+            actor = UniverseActor.User,
+            galaxyId = current.id,
+            expectedRevision = current.revision,
+            reason = "legacy repository delete maps to archive",
+        )
+        return dao.getGalaxy(galaxyId)?.status == "ARCHIVED"
     }
 
-    suspend fun setAtomMemberships(
+    @Deprecated("use MemoryGalaxyService")
+    internal suspend fun setAtomMemberships(
         atomId: String,
         galaxyIds: Set<String>,
         actorId: String,
     ) {
-        require(actorId.isNotBlank()) { "actorId must not be blank" }
         val atom = requireNotNull(atomDao.getAtom(atomId)) { "atom not found" }
-        val galaxies =
-            galaxyIds.map { galaxyId ->
-                requireNotNull(dao.getGalaxy(galaxyId)) { "galaxy not found: $galaxyId" }
-            }
-        require(galaxies.all { it.memoryId == atom.memoryId }) {
-            "atom and galaxy must belong to the same memory"
-        }
-        val now = clock()
-        dao.replaceAtomMemberships(
-            atomId = atomId,
-            memberships =
-            galaxies.map { galaxy ->
-                MemoryGalaxyMembershipEntity(
-                    galaxyId = galaxy.id,
-                    atomId = atomId,
-                    addedByActorId = actorId,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            },
+        requireService().setMemberships(
+            library = atom.memoryId,
+            actor = actor(actorId),
+            atomId = atom.id,
+            galaxyIds = galaxyIds,
+            reason = "legacy repository membership replace",
         )
     }
 
-    suspend fun addAtomToGalaxy(
+    @Deprecated("use MemoryGalaxyService")
+    internal suspend fun addAtomToGalaxy(
         atomId: String,
         galaxyId: String,
         actorId: String,
     ): Boolean {
-        require(actorId.isNotBlank()) { "actorId must not be blank" }
         val atom = requireNotNull(atomDao.getAtom(atomId)) { "atom not found" }
-        val galaxy = requireNotNull(dao.getGalaxy(galaxyId)) { "galaxy not found" }
-        require(galaxy.memoryId == atom.memoryId) {
-            "atom and galaxy must belong to the same memory"
-        }
-        val now = clock()
-        return dao.insertMembership(
-            MemoryGalaxyMembershipEntity(
-                galaxyId = galaxyId,
-                atomId = atomId,
-                addedByActorId = actorId,
-                createdAt = now,
-                updatedAt = now,
-            )
-        ) != -1L
+        requireService().assign(
+            library = atom.memoryId,
+            actor = actor(actorId),
+            atomIds = listOf(atom.id),
+            galaxyId = galaxyId,
+            reason = "legacy repository membership add",
+        )
+        return dao.getMembershipsForAtom(atomId).any { it.galaxyId == galaxyId }
     }
 
-    suspend fun removeAtomFromGalaxy(atomId: String, galaxyId: String): Boolean =
-        dao.deleteMembership(galaxyId, atomId) == 1
+    @Deprecated("use MemoryGalaxyService")
+    internal suspend fun removeAtomFromGalaxy(atomId: String, galaxyId: String): Boolean {
+        val atom = requireNotNull(atomDao.getAtom(atomId)) { "atom not found" }
+        requireService().unassign(
+            library = atom.memoryId,
+            actor = UniverseActor.User,
+            atomIds = listOf(atom.id),
+            galaxyId = galaxyId,
+            reason = "legacy repository membership remove",
+        )
+        return dao.getMembershipsForAtom(atomId).none { it.galaxyId == galaxyId }
+    }
 
     suspend fun galaxyIdsForAtom(atomId: String): Set<String> =
         dao.getMembershipsForAtom(atomId).mapTo(linkedSetOf()) { it.galaxyId }
 
+    suspend fun membershipsForAtom(atomId: String): List<MemoryGalaxyMembershipEntity> =
+        dao.getMembershipsForAtom(atomId)
+
+    /**
+     * Library-level reset is the one physical Galaxy deletion business path.
+     * Individual Galaxy deletion does not exist; legacy delete maps to archive.
+     */
     suspend fun deleteAll(memoryId: String): Int {
         require(memoryId.isNotBlank()) { "memoryId must not be blank" }
         return dao.deleteGalaxies(memoryId)
     }
+
+    private fun requireService(): MemoryGalaxyService =
+        requireNotNull(service) { "MemoryGalaxyService is required for galaxy writes" }
+
+    private fun actor(actorId: String): UniverseActor =
+        if (actorId == INFOSET_USER_ACTOR_ID) UniverseActor.User else UniverseActor.Aire(actorId)
 }
 
 private fun MemoryGalaxyEntity.toModel(atomIds: Set<String>) =

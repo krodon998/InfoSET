@@ -39,7 +39,7 @@ class MemoryGalaxyServiceTest {
             AppDatabase::class.java,
         ).allowMainThreadQueries().build()
         atoms = AtomicMemoryRepository(db.memoryAtomDao(), db.objectReferenceDao()) { now++ }
-        repository = MemoryGalaxyRepository(dao, db.memoryAtomDao()) { now++ }
+        repository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), service) { now++ }
         service = MemoryGalaxyService(db, clock = { now++ })
     }
 
@@ -277,13 +277,13 @@ class MemoryGalaxyServiceTest {
 
     @Test
     fun d14_d19_seedIdentitySurvivesRenameArchiveRestoreMergeAndSplit() = runBlocking<Unit> {
-        repository.ensurePrimaryGalaxies(library)
+        service.ensureUniverseBootstrap(library)
         val original = requireNotNull(dao.findBySeedKey(library, "current_focus"))
         service.rename(library, user, original.id, "Renamed focus")
         assertEquals(original.id, (service.resolve(library, original.name) as GalaxyResolution.Resolved).galaxy.id)
         service.archive(library, user, original.id)
         assertNull(service.seedRole(library, "current_focus"))
-        repository.ensurePrimaryGalaxies(library)
+        service.ensureUniverseBootstrap(library)
         assertEquals("ARCHIVED", row(original.id).status)
         service.restoreDefaultSeeds(library)
         assertEquals("Renamed focus", row(original.id).name)
@@ -293,7 +293,7 @@ class MemoryGalaxyServiceTest {
         val b = atoms.create(library, "b")
         service.assign(library, user, listOf(a.id, b.id), original.id)
         service.merge(library, user, listOf(original.id), "target")
-        repository.ensurePrimaryGalaxies(library)
+        service.ensureUniverseBootstrap(library)
         service.restoreDefaultSeeds(library)
         assertEquals("MERGED", row(original.id).status)
         assertEquals("current_focus", row(original.id).seedKey)
@@ -369,4 +369,73 @@ class MemoryGalaxyServiceTest {
         assertEquals("MERGED", row("review2").status)
         assertEquals("ARCHIVED", row("review3").status)
     }
+
+    @Test
+    fun d12_chainedUndoRunsNewestFirstInOneTransaction() = runBlocking<Unit> {
+        create("cascade", "original")
+        val first = service.rename(library, user, "cascade", "one")
+        val second = service.rename(library, user, "cascade", "two")
+        val receipt = service.undo(library, user, first.changeId, cascade = true)
+        assertEquals("original", row("cascade").name)
+        assertNotNull(universe.change(first.changeId)?.undoneByChangeId)
+        assertNotNull(universe.change(second.changeId)?.undoneByChangeId)
+        assertEquals("UNDO", universe.change(receipt.changeId)?.kind)
+    }
+
+    @Test
+    fun p2_confirmProposalCanBeAcceptedOrRejectedOnlyThroughService() = runBlocking<Unit> {
+        create("confirm-source", "Confirm source")
+        create("open-target", "Open target", actor = aire)
+        val request =
+            runCatching {
+                service.merge(
+                    library = library,
+                    actor = aire,
+                    sourceIds = listOf("confirm-source"),
+                    targetId = "open-target",
+                    reason = "same long-running subject",
+                )
+            }.exceptionOrNull()
+        assertTrue(request is NeedsUserConfirmation)
+        val proposalId = (request as NeedsUserConfirmation).proposalId
+        val accepted = service.acceptProposal(library, user, proposalId)
+        assertEquals("MERGED", row("confirm-source").status)
+        assertEquals("ACCEPTED", universe.proposal(proposalId)?.status)
+        assertEquals(accepted.changeId, universe.proposal(proposalId)?.appliedChangeId)
+
+        create("reject-source", "Reject source")
+        create("reject-target", "Reject target", actor = aire)
+        val rejectRequest =
+            runCatching {
+                service.merge(
+                    library = library,
+                    actor = aire,
+                    sourceIds = listOf("reject-source"),
+                    targetId = "reject-target",
+                    reason = "candidate merge",
+                )
+            }.exceptionOrNull() as NeedsUserConfirmation
+        val rejected = service.rejectProposal(library, user, rejectRequest.proposalId, "keep separate")
+        assertEquals("REJECTED", universe.proposal(rejectRequest.proposalId)?.status)
+        assertEquals("ACTIVE", row("reject-source").status)
+        assertEquals("REJECT_PROPOSAL", universe.change(rejected.changeId)?.kind)
+        assertTrue(
+            runCatching {
+                service.acceptProposal(library, auto, rejectRequest.proposalId)
+            }.exceptionOrNull() is ActorNotAllowed
+        )
+    }
+
+    @Test
+    fun p2_bootstrapIsProcessIdempotentAndWritesOneMigrationReceipt() = runBlocking<Unit> {
+        service.ensureUniverseBootstrap(library)
+        val first = dao.getGalaxies(library)
+        service.ensureUniverseBootstrap(library)
+        val second = dao.getGalaxies(library)
+        assertEquals(first, second)
+        assertEquals(6, first.count { it.seedKey != null })
+        assertEquals(1, changes().count { it.kind == "MIGRATION" })
+        assertEquals(1, db.daddyHomeDao().observeRecentAudit(UniverseActor.Migration.id).first().size)
+    }
+
 }

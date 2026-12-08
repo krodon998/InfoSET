@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -91,6 +92,7 @@ class MemoryConsolidator(
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
+    private val memoryGalaxyService: MemoryGalaxyService,
     private val conversationRepo: ConversationRepository,
     private val consolidationDao: MemoryConsolidationDAO,
     private val settingsStore: SettingsStore,
@@ -323,8 +325,15 @@ class MemoryConsolidator(
         val groups = atoms.sortedBy { it.id }.chunked(40).ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
-        val organizationTools = buildMemoryTools(memoryRepository, memoryId) +
-            buildMemoryGalaxyTools(assistants.first(), memoryGalaxyRepository, atomicMemoryRepository, organizeOnly = true)
+        memoryGalaxyService.ensureUniverseBootstrap(memoryId)
+        val organizationTools =
+            buildMemoryTools(memoryRepository, memoryId) +
+                buildMemoryGalaxyTools(
+                    assistant = assistants.first(),
+                    repository = memoryGalaxyRepository,
+                    service = memoryGalaxyService,
+                    organizeOnly = true,
+                )
         val organized = groups.flatMapIndexed { index, group ->
             val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
             val clocks = conversationRepo.sourceClocks(group.filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE }.mapNotNull { it.sourceRef }, assistantIds)

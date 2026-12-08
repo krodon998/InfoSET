@@ -11,6 +11,9 @@ import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostNotifier
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
@@ -91,7 +94,27 @@ val repositoryModule = module {
     }
 
     single {
-        MemoryGalaxyRepository(get(), get())
+        MemoryGalaxyService(get<AppDatabase>())
+    }
+
+    single {
+        MemoryGalaxyRepository(get(), get(), get())
+    }
+
+    single {
+        GalaxyTransferService(
+            get<AppDatabase>(),
+            get(),
+            File(get<Context>().noBackupFilesDir, "galaxy-transfers"),
+        )
+    }
+
+    single {
+        AtomMergeService(
+            get<AppDatabase>(),
+            get(),
+            File(get<Context>().noBackupFilesDir, "atom-merges"),
+        )
     }
 
     single {

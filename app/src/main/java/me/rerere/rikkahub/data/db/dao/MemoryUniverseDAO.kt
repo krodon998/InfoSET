@@ -33,6 +33,9 @@ interface MemoryUniverseDAO {
     suspend fun changes(memoryId: String, limit: Int, offset: Int): List<MemoryGalaxyChangeEntity>
     @Query("SELECT * FROM memory_galaxy_change WHERE id = :id LIMIT 1")
     suspend fun change(id: String): MemoryGalaxyChangeEntity?
+
+    @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId AND kind = :kind ORDER BY rowid LIMIT 1")
+    suspend fun firstChangeOfKind(memoryId: String, kind: String): MemoryGalaxyChangeEntity?
     @Query("UPDATE memory_galaxy_change SET undone_by_change_id = :undoChangeId WHERE id = :changeId")
     suspend fun markChangeUndone(changeId: String, undoChangeId: String): Int
 

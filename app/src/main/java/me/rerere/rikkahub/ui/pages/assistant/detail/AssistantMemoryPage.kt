@@ -74,6 +74,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.RecallPolicy
 import me.rerere.rikkahub.data.datastore.editRecallPolicy
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
@@ -138,11 +139,12 @@ fun AssistantMemoryPage(
     val context = LocalContext.current
     val conversationRepository = koinInject<ConversationRepository>()
     val memoryGalaxyRepository = koinInject<MemoryGalaxyRepository>()
+    val memoryGalaxyService = koinInject<MemoryGalaxyService>()
     val memoryGalaxies by remember(memoryGalaxyRepository, vm.memoryId) {
         memoryGalaxyRepository.observe(vm.memoryId)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(memoryGalaxyRepository, vm.memoryId) {
-        memoryGalaxyRepository.ensurePrimaryGalaxies(vm.memoryId)
+    LaunchedEffect(memoryGalaxyService, vm.memoryId) {
+        memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
     }
     val primaryGalaxies = remember(memoryGalaxies) { primaryMemoryGalaxies(memoryGalaxies) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

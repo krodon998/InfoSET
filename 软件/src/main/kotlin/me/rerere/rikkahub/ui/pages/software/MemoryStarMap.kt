@@ -74,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
@@ -146,11 +147,12 @@ internal fun MemoryStarMap(
         }
         val edgeStyles = graphSettings.graphEdgeStyles[memoryId].orEmpty()
         val galaxyRepository = koinInject<MemoryGalaxyRepository>()
+        val galaxyService = koinInject<MemoryGalaxyService>()
         val libraryGalaxies by remember(galaxyRepository, memoryId) {
             galaxyRepository.observe(memoryId)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
-        LaunchedEffect(galaxyRepository, memoryId) {
-            galaxyRepository.ensurePrimaryGalaxies(memoryId)
+        LaunchedEffect(galaxyService, memoryId) {
+            galaxyService.ensureUniverseBootstrap(memoryId)
         }
         val primaryGalaxies = remember(libraryGalaxies) { primaryMemoryGalaxies(libraryGalaxies) }
         var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
