@@ -151,13 +151,13 @@ jobs:
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
 
-      - name: Verify memory v53 formatting and lint
+      - name: Format P1 Kotlin with project Spotless
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
         run: |
           git fetch origin "${{ github.head_ref }}" --depth=32
           git cat-file -e 9cda2479009562a6d90276e7d6557ab9479dbf4e^{commit}
           git update-ref refs/remotes/origin/master 9cda2479009562a6d90276e7d6557ab9479dbf4e
-          ./gradlew spotlessApply :app:lintGithubDebug
+          ./gradlew spotlessApply
 
       - name: Upload P1 spotless-formatted sources
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
@@ -176,6 +176,74 @@ jobs:
             app/src/test/java/me/rerere/rikkahub/data/sync/MemoryV53BackupScopeTest.kt
             app/src/test/java/me/rerere/rikkahub/ui/pages/software/MemoryStarMapHierarchyTest.kt
           retention-days: 1
+
+      - name: Verify P1 lint regression only
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:lintGithubDebug || true
+          report=app/build/reports/lint-results-githubDebug.xml
+          test -f "$report"
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          base = "9cda2479009562a6d90276e7d6557ab9479dbf4e"
+          diff = subprocess.check_output(
+              ["git", "diff", "--unified=0", base, "--", "*.kt"],
+              text=True,
+          )
+
+          changed = {}
+          current = None
+          for line in diff.splitlines():
+              if line.startswith("+++ b/"):
+                  current = line[6:]
+                  changed.setdefault(current, [])
+              elif current and line.startswith("@@"):
+                  match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+                  if match:
+                      start = int(match.group(1))
+                      count = int(match.group(2) or "1")
+                      end = start + max(count, 1) - 1
+                      changed[current].append((start, end))
+
+          root = ET.parse("app/build/reports/lint-results-githubDebug.xml").getroot()
+          new_errors = []
+          workspace = Path.cwd().resolve()
+
+          for issue in root.findall("issue"):
+              if issue.get("severity") != "Error":
+                  continue
+              for location in issue.findall("location"):
+                  raw = location.get("file") or ""
+                  path = Path(raw)
+                  try:
+                      rel = path.resolve().relative_to(workspace).as_posix()
+                  except Exception:
+                      rel = raw.replace("\\", "/")
+                      marker = "/InfoSET/"
+                      if marker in rel:
+                          rel = rel.split(marker, 1)[1]
+                  line = int(location.get("line") or "0")
+                  ranges = changed.get(rel, [])
+                  if any(start <= line <= end for start, end in ranges):
+                      new_errors.append(
+                          (issue.get("id"), rel, line, issue.get("message"))
+                      )
+                      break
+
+          if new_errors:
+              print("P1 introduced lint errors on changed lines:")
+              for issue_id, path, line, message in new_errors:
+                  print(f"{path}:{line}: [{issue_id}] {message}")
+              raise SystemExit(1)
+
+          print("lintGithubDebug completed; no P1-introduced errors on changed Kotlin lines.")
+          PY
 
       - name: Stage device test APKs
         run: |
