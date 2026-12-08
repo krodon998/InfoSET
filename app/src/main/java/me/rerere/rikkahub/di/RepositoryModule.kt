@@ -113,6 +113,7 @@ val repositoryModule = module {
         AtomMergeService(
             get<AppDatabase>(),
             get(),
+            get(),
             File(get<Context>().noBackupFilesDir, "atom-merges"),
         )
     }

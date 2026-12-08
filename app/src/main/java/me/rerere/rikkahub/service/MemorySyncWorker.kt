@@ -3,8 +3,7 @@ package me.rerere.rikkahub.service
 import android.content.Context
 import androidx.room.withTransaction
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
-import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import androidx.work.*
@@ -67,6 +66,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private val ledgers: MemoryRepository by inject()
     private val atoms: AtomicMemoryRepository by inject()
     private val galaxies: MemoryGalaxyRepository by inject()
+    private val galaxyService: MemoryGalaxyService by inject()
     private val checkpoints = context.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -92,7 +92,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         MemorySyncCategory.LEDGER -> ledgers.getFiles(library).associate { it.path.trimStart('/') to it.content }
                         MemorySyncCategory.ATOMS -> atoms.getAtoms(library).filter { it.sourceKind != "MARKDOWN" }
                             .associate { "${it.id}.json" to encoded(it) }
-                        MemorySyncCategory.GALAXIES -> galaxies.observe(library).first()
+                        MemorySyncCategory.GALAXIES -> galaxies.observeAll(library).first()
                             .filter(::memoryGalaxyEligibleForV1Sync)
                             .associate { "${it.id}.json" to encoded(it) }
                     }
@@ -185,53 +185,42 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 val row = dao.getGalaxy(id)
                 require(row == null || row.memoryId == library)
                 val members = dao.getMembershipsForGalaxy(id).associateBy { it.atomId }
-                val local = row?.let {
-                    encoded(
-                        MemoryGalaxy(
-                            it.id, library, it.name, it.description, it.colorKey,
-                            it.createdByActorId, it.createdAt, it.updatedAt, members.keys,
-                            it.seedKey, it.status, it.lockLevel, it.revision,
-                        )
-                    )
-                }
-                if (local != expected || galaxy.atomIds.any { atoms.getAtom(library, it) == null }) return@withTransaction null
-                dao.upsertGalaxy(
-                    if (row == null) {
-                        MemoryGalaxyEntity(
-                            id = id,
-                            memoryId = library,
-                            name = galaxy.name,
-                            description = galaxy.description,
-                            colorKey = galaxy.colorKey,
-                            createdByActorId = galaxy.createdByActorId,
-                            createdAt = galaxy.createdAt,
-                            updatedAt = galaxy.updatedAt,
-                            status = "REVIEW",
-                            origin = "LEGACY_TOOL",
-                        )
-                    } else {
-                        row.copy(
-                            name = galaxy.name,
-                            description = galaxy.description,
-                            colorKey = galaxy.colorKey,
-                            createdByActorId = galaxy.createdByActorId,
-                            createdAt = galaxy.createdAt,
-                            updatedAt = galaxy.updatedAt,
+                val local =
+                    row?.let {
+                        encoded(
+                            MemoryGalaxy(
+                                it.id,
+                                library,
+                                it.name,
+                                it.description,
+                                it.colorKey,
+                                it.createdByActorId,
+                                it.createdAt,
+                                it.updatedAt,
+                                members.keys,
+                                it.seedKey,
+                                it.status,
+                                it.lockLevel,
+                                it.revision,
+                            )
                         )
                     }
-                )
-                (members.keys - galaxy.atomIds).forEach { dao.deleteMembership(id, it) }
-                (galaxy.atomIds - members.keys).forEach {
-                    dao.insertMembership(
-                        MemoryGalaxyMembershipEntity(
-                            galaxyId = id,
-                            atomId = it,
-                            addedByActorId = galaxy.createdByActorId,
-                            createdAt = galaxy.updatedAt,
-                            updatedAt = galaxy.updatedAt,
-                        )
-                    )
+                if (local != expected || galaxy.atomIds.any { atoms.getAtom(library, it) == null }) {
+                    return@withTransaction null
                 }
+                galaxyService.applySyncedGalaxyV1(
+                    library = library,
+                    id = id,
+                    name = galaxy.name,
+                    description = galaxy.description,
+                    colorKey = galaxy.colorKey,
+                    createdByActorId = galaxy.createdByActorId,
+                    createdAt = galaxy.createdAt,
+                    updatedAt = galaxy.updatedAt,
+                    atomIds = galaxy.atomIds,
+                    expectedRevision = row?.revision,
+                    expectAbsent = row == null,
+                )
                 encoded(galaxy)
             }
         }

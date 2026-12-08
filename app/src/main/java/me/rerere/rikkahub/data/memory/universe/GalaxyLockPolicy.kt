@@ -69,13 +69,13 @@ object GalaxyLockPolicy {
         membership: MemoryGalaxyMembershipEntity? = null,
     ): LockDecision {
         if (galaxy.status == "REVIEW") {
-            return if (
+            return when {
                 actor === UniverseActor.User &&
-                op in setOf(GalaxyOperation.REVIEW_KEEP, GalaxyOperation.MERGE, GalaxyOperation.ARCHIVE)
-            ) {
-                LockDecision.Allow
-            } else {
-                LockDecision.Deny("review_requires_user")
+                    op in setOf(GalaxyOperation.REVIEW_KEEP, GalaxyOperation.MERGE, GalaxyOperation.ARCHIVE) ->
+                    LockDecision.Allow
+                actor is UniverseActor.Sync && op == GalaxyOperation.SYNC_APPLY ->
+                    LockDecision.Allow
+                else -> LockDecision.Deny("review_requires_user")
             }
         }
 

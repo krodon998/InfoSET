@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.GalaxyTransferService
+import me.rerere.rikkahub.data.repository.memoryId
 
 internal fun galaxyTransferTool(
     assistant: Assistant,

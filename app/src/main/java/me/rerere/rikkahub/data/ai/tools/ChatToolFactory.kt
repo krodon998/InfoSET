@@ -64,7 +64,7 @@ data class ChatToolRegistry(
 )
 
 /** Creates the complete tool set for one generation run, including approval resumption. */
-class ChatToolFactory(
+class ChatToolFactory internal constructor(
     private val context: Context,
     private val database: me.rerere.rikkahub.data.db.AppDatabase,
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
@@ -166,12 +166,14 @@ class ChatToolFactory(
                         snapshots = atomSnapshots,
                     )
                 )
-                addAll(buildMemoryGalaxyTools(
-                assistant,
-                memoryGalaxyRepository,
-                atomicMemoryRepository,
-                home = daddyHome,
-            ))
+                addAll(
+                    buildMemoryGalaxyTools(
+                        assistant = assistant,
+                        repository = memoryGalaxyRepository,
+                        service = memoryGalaxyService,
+                        home = daddyHome,
+                    )
+                )
                 addAll(
                     buildActiveMemoryRecallTools(
                         repository = atomicMemoryRepository,

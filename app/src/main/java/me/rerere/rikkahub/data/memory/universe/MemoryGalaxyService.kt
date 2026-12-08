@@ -1331,6 +1331,214 @@ class MemoryGalaxyService(
         return receipt
     }
 
+    internal suspend fun applySyncedGalaxyV1(
+        library: String,
+        id: String,
+        name: String,
+        description: String?,
+        colorKey: String?,
+        createdByActorId: String,
+        createdAt: Long,
+        updatedAt: Long,
+        atomIds: Set<String>,
+        expectedRevision: Int?,
+        expectAbsent: Boolean,
+    ): ChangeReceipt =
+        database.withTransaction {
+            require(library.isNotBlank() && id.isNotBlank() && name.isNotBlank())
+            val current = galaxyDao.getGalaxy(id)
+            if (expectAbsent) {
+                check(current == null) { "galaxy appeared while applying sync" }
+            } else {
+                val row = current ?: throw NotFound(id)
+                if (row.memoryId != library) throw CrossLibrary(id, library, row.memoryId)
+                checkStatus(row, setOf("ACTIVE", "REVIEW"))
+                checkRevision(row, expectedRevision)
+                direct(
+                    Checked(
+                        GalaxyResolution.Resolved(row, listOf(row.id)),
+                        enforce(
+                            UniverseActor.Sync(UniverseActorKind.AIRE, createdByActorId),
+                            GalaxyOperation.SYNC_APPLY,
+                            row,
+                        ),
+                    )
+                )
+            }
+            for (atomId in atomIds) {
+                val atom = atomDao.getAtom(atomId) ?: throw NotFound(atomId)
+                if (atom.memoryId != library) throw CrossLibrary(atomId, library, atom.memoryId)
+            }
+
+            val actor = UniverseActor.Sync(UniverseActorKind.AIRE, createdByActorId)
+            val now = clock()
+            val desired =
+                if (current == null) {
+                    MemoryGalaxyEntity(
+                        id = id,
+                        memoryId = library,
+                        name = name.trim(),
+                        description = normalized(description),
+                        colorKey = normalized(colorKey),
+                        createdByActorId = createdByActorId,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                        origin = "LEGACY_TOOL",
+                        status = "REVIEW",
+                        lockLevel = "OPEN",
+                    )
+                } else {
+                    requireUniqueName(allRows(library).values, name, id)
+                    current.copy(
+                        name = name.trim(),
+                        description = normalized(description),
+                        colorKey = normalized(colorKey),
+                        createdByActorId = createdByActorId,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                    )
+                }
+
+            val rows = allRows(library) + (id to desired)
+            val oldMemberships = galaxyDao.getMembershipsForGalaxy(id)
+            val byAtom = oldMemberships.associateBy { it.atomId }
+            val plan = Mutation()
+            plan.rows[id] = desired
+            for (atomId in (byAtom.keys + atomIds).sorted()) {
+                val oldForAtom = galaxyDao.getMembershipsForAtom(atomId)
+                val syncedMembership =
+                    if (atomId in atomIds) {
+                        byAtom[atomId]
+                            ?.copy(role = "MEMBER", updatedAt = updatedAt)
+                            ?: MemoryGalaxyMembershipEntity(
+                                galaxyId = id,
+                                atomId = atomId,
+                                addedByActorId = createdByActorId,
+                                createdAt = updatedAt,
+                                role = "MEMBER",
+                                origin = "LEGACY",
+                                updatedAt = updatedAt,
+                            )
+                    } else {
+                        null
+                    }
+                val next =
+                    oldForAtom.filterNot { it.galaxyId == id } + listOfNotNull(syncedMembership)
+                plan.members(oldForAtom, normalizeAnchor(next, rows, now))
+            }
+            commit(
+                library = library,
+                kind = "SYNC_RESOLVE",
+                actor = actor,
+                reason = "github_v1_apply",
+                plan = plan,
+                primary = id,
+                basis =
+                    buildJsonObject {
+                        put("sync_version", 1)
+                        put("remote_created_by_actor_id", createdByActorId)
+                    },
+                undoable = false,
+                persistedUpdatedAt = updatedAt,
+            )
+        }
+
+    internal suspend fun moveMembershipsForAtomOperation(
+        library: String,
+        operations: List<AtomMembershipBridgeOperation>,
+        actor: UniverseActor,
+        atomOperationId: String,
+    ): ChangeReceipt {
+        require(library.isNotBlank())
+        require(atomOperationId.isNotBlank())
+        val rows = allRows(library)
+        val touchedAtoms =
+            operations.flatMap { operation ->
+                when (operation) {
+                    is AtomMembershipBridgeOperation.Copy ->
+                        listOf(operation.sourceAtomId, operation.targetAtomId)
+                    is AtomMembershipBridgeOperation.Replace -> listOf(operation.atomId)
+                    is AtomMembershipBridgeOperation.Clear -> listOf(operation.atomId)
+                }
+            }.distinct()
+        val original =
+            touchedAtoms.associateWith { atomId ->
+                atomMembers(library, atomId, rows)
+            }
+        val working = original.mapValuesTo(linkedMapOf()) { (_, memberships) -> memberships.toList() }
+        val now = clock()
+
+        for (operation in operations) {
+            when (operation) {
+                is AtomMembershipBridgeOperation.Copy -> {
+                    require(operation.sourceAtomId != operation.targetAtomId)
+                    val source = working.getValue(operation.sourceAtomId)
+                    val target = working.getValue(operation.targetAtomId)
+                    val targetByGalaxy = target.associateBy { it.galaxyId }.toMutableMap()
+                    val targetHadAnchor =
+                        target.any { member ->
+                            member.role == "ANCHOR" && rows[member.galaxyId]?.status == "ACTIVE"
+                        }
+                    for (sourceMember in source) {
+                        if (sourceMember.galaxyId in targetByGalaxy) continue
+                        targetByGalaxy[sourceMember.galaxyId] =
+                            sourceMember.copy(
+                                atomId = operation.targetAtomId,
+                                addedByActorId = actor.id,
+                                role = if (targetHadAnchor) "MEMBER" else sourceMember.role,
+                                updatedAt = now,
+                            )
+                    }
+                    working[operation.targetAtomId] =
+                        normalizeAnchor(targetByGalaxy.values, rows, now)
+                    if (operation.removeSource) {
+                        working[operation.sourceAtomId] = emptyList()
+                    }
+                }
+
+                is AtomMembershipBridgeOperation.Replace -> {
+                    for (member in operation.memberships) {
+                        val row = rows[member.galaxyId] ?: throw NotFound(member.galaxyId)
+                        if (row.memoryId != library) {
+                            throw CrossLibrary(row.id, library, row.memoryId)
+                        }
+                    }
+                    working[operation.atomId] =
+                        normalizeAnchor(
+                            operation.memberships.map {
+                                it.copy(atomId = operation.atomId, updatedAt = now)
+                            },
+                            rows,
+                            now,
+                        )
+                }
+
+                is AtomMembershipBridgeOperation.Clear -> {
+                    working[operation.atomId] = emptyList()
+                }
+            }
+        }
+
+        val plan = Mutation()
+        for (atomId in touchedAtoms) {
+            plan.members(original.getValue(atomId), working.getValue(atomId))
+        }
+        return commit(
+            library = library,
+            kind = "FOLLOW_ATOM_ID",
+            actor = actor,
+            reason = "atom operation membership bridge",
+            plan = plan,
+            primary = plan.changedIds().firstOrNull(),
+            basis =
+                buildJsonObject {
+                    put("atom_operation_audit_id", atomOperationId)
+                    put("operation_count", operations.size)
+                },
+            undoable = false,
+        )
+    }
+
     internal suspend fun undoLegacyTransfer(
         library: String,
         actor: UniverseActor,
@@ -1465,6 +1673,7 @@ class MemoryGalaxyService(
         proposalId: String? = null,
         undoOfChangeId: String? = null,
         undoable: Boolean = true,
+        persistedUpdatedAt: Long? = null,
     ): ChangeReceipt {
         val changed = plan.changedIds()
         val ids = (changed + listOfNotNull(primary)).sorted()
@@ -1477,10 +1686,15 @@ class MemoryGalaxyService(
             val desired = plan.rows[id] ?: requireNotNull(old) { "missing organization row" }
             require(desired.id == id && desired.memoryId == library)
             if (old == null) {
-                galaxyDao.insertGalaxy(desired.copy(revision = 1, updatedAt = now))
+                galaxyDao.insertGalaxy(
+                    desired.copy(
+                        revision = 1,
+                        updatedAt = persistedUpdatedAt ?: now,
+                    )
+                )
             } else {
                 check(desired.seedKey == old.seedKey) { "seed identity is immutable" }
-                updateRevision(old, desired, now)
+                updateRevision(old, desired, persistedUpdatedAt ?: now)
             }
         }
         for ((key, member) in plan.memberships) {
