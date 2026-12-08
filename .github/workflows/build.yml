@@ -294,8 +294,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git add             app/src/androidTest/java/me/rerere/rikkahub/data/db/PreMigrationBackupTest.kt             app/src/androidTest/java/me/rerere/rikkahub/data/memory/MemoryInstrumentationSuite.kt             app/src/androidTest/java/me/rerere/rikkahub/data/sync/MemoryV53RestoreTest.kt             app/src/main/java/me/rerere/rikkahub/data/db/AppDatabase.kt             app/src/main/java/me/rerere/rikkahub/data/db/PreMigrationBackup.kt             app/src/main/java/me/rerere/rikkahub/data/repository/MemoryGalaxyRepository.kt             app/src/main/java/me/rerere/rikkahub/data/sync/BackupScope.kt             app/src/main/java/me/rerere/rikkahub/data/sync/SelectiveDatabaseRestore.kt             app/src/test/java/me/rerere/rikkahub/data/sync/MemoryV53BackupScopeTest.kt             app/src/test/java/me/rerere/rikkahub/ui/pages/software/MemoryStarMapHierarchyTest.kt             app/schemas/me.rerere.rikkahub.data.db.AppDatabase/53.json
+          generated_patch="$RUNNER_TEMP/p1-generated.patch"
+          git add \
+            app/src/androidTest/java/me/rerere/rikkahub/data/db/PreMigrationBackupTest.kt \
+            app/src/androidTest/java/me/rerere/rikkahub/data/memory/MemoryInstrumentationSuite.kt \
+            app/src/androidTest/java/me/rerere/rikkahub/data/sync/MemoryV53RestoreTest.kt \
+            app/src/main/java/me/rerere/rikkahub/data/db/AppDatabase.kt \
+            app/src/main/java/me/rerere/rikkahub/data/db/PreMigrationBackup.kt \
+            app/src/main/java/me/rerere/rikkahub/data/repository/MemoryGalaxyRepository.kt \
+            app/src/main/java/me/rerere/rikkahub/data/sync/BackupScope.kt \
+            app/src/main/java/me/rerere/rikkahub/data/sync/SelectiveDatabaseRestore.kt \
+            app/src/test/java/me/rerere/rikkahub/data/sync/MemoryV53BackupScopeTest.kt \
+            app/src/test/java/me/rerere/rikkahub/ui/pages/software/MemoryStarMapHierarchyTest.kt \
+            app/schemas/me.rerere.rikkahub.data.db.AppDatabase/53.json
           if ! git diff --cached --quiet; then
+            git diff --cached --binary > "$generated_patch"
+            git reset
+            git fetch origin "${{ github.head_ref }}"
+            git checkout -B "${{ github.head_ref }}" FETCH_HEAD
+            git apply --index "$generated_patch"
             git config user.name "infoset-ci"
             git config user.email "infoset-ci@users.noreply.github.com"
             git commit -m "chore(memory): apply P1 generated schema and formatting"
