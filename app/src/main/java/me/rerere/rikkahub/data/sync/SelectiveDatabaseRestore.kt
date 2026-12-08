@@ -24,6 +24,13 @@ import me.rerere.rikkahub.data.vault.forOrdinaryExport
 import me.rerere.rikkahub.utils.JsonInstant
 
 internal object SelectiveDatabaseRestore {
+    private val LEGACY_MISSING_MEMORY_TABLES =
+        setOf(
+            "memory_galaxy_alias",
+            "memory_galaxy_lineage",
+            "memory_galaxy_change",
+            "memory_galaxy_proposal",
+        )
     // Copy only the selected, known tables into an empty schema. Historical FTS,
     // diagnostic tables and free pages from the source never enter the archive.
     fun exportSelectedApps(context: Context, source: File, destination: File, selectedAppIds: List<String>) {
@@ -205,17 +212,26 @@ internal object SelectiveDatabaseRestore {
         val selectedApps = InfoSetBackupApp.requireKnown(selectedAppIds)
         require(selectedApps.isNotEmpty()) { "Select at least one app to restore" }
         val tables = selectedApps.flatMap(InfoSetBackupApp::tables).distinct()
+        val snapshotVersion = snapshotSchemaVersion(context, backupDatabase)
+        val missingLegacyMemoryTables =
+            if (InfoSetBackupApp.MEMORY in selectedApps && snapshotVersion < 53) {
+                LEGACY_MISSING_MEMORY_TABLES
+            } else {
+                emptySet()
+            }
+        val copyTables = tables.filterNot(missingLegacyMemoryTables::contains)
         open(context, liveDatabase).use { db ->
             db.execSQL("PRAGMA foreign_keys=OFF")
             db.execSQL("ATTACH DATABASE ? AS selected_backup", arrayOf(backupDatabase.absolutePath))
             try {
-                validateTables(db, tables + listOf("object_reference_edge", "object_source_state"))
+                validateMainTables(db, tables + listOf("object_reference_edge", "object_source_state"))
+                validateBackupTables(db, copyTables + listOf("object_reference_edge", "object_source_state"))
                 db.beginTransaction()
                 try {
                     tables.asReversed().forEach { table ->
                         db.execSQL("DELETE FROM ${quoted(table)}")
                     }
-                    tables.forEach { table ->
+                    copyTables.forEach { table ->
                         db.execSQL(
                             "INSERT INTO ${quoted(table)} SELECT * FROM selected_backup.${quoted(table)}"
                         )
@@ -270,15 +286,24 @@ internal object SelectiveDatabaseRestore {
         }
     }
 
-    private fun validateTables(db: SQLiteDatabase, tables: List<String>) {
+    private fun validateMainTables(db: SQLiteDatabase, tables: List<String>) {
         tables.distinct().forEach { table ->
-            for (schema in listOf("main", "selected_backup")) {
-                db.query(
-                    "SELECT 1 FROM $schema.sqlite_master WHERE type='table' AND name=?",
-                    arrayOf(table),
-                ).use { cursor ->
-                    require(cursor.moveToFirst()) { "Backup is missing required table: $table" }
-                }
+            db.query(
+                "SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?",
+                arrayOf(table),
+            ).use { cursor ->
+                require(cursor.moveToFirst()) { "Live database is missing required table: $table" }
+            }
+        }
+    }
+
+    private fun validateBackupTables(db: SQLiteDatabase, tables: List<String>) {
+        tables.distinct().forEach { table ->
+            db.query(
+                "SELECT 1 FROM selected_backup.sqlite_master WHERE type='table' AND name=?",
+                arrayOf(table),
+            ).use { cursor ->
+                require(cursor.moveToFirst()) { "Backup is missing required table: $table" }
             }
         }
     }

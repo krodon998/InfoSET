@@ -23,8 +23,11 @@ import java.io.File
 
 /** Shared schema, migrations and extensions for the app and staged backup validation. */
 internal object AppDatabaseFactory {
-    fun create(context: Context, name: String = SQLiteConfiguration.DATABASE_NAME): AppDatabase =
-        Room.databaseBuilder(context, AppDatabase::class.java, name)
+    fun create(context: Context, name: String = SQLiteConfiguration.DATABASE_NAME): AppDatabase {
+        if (name == SQLiteConfiguration.DATABASE_NAME) {
+            PreMigrationBackup.protectIfNeeded(context)
+        }
+        return Room.databaseBuilder(context, AppDatabase::class.java, name)
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .addMigrations(
                 Migration_6_7,
@@ -52,4 +55,5 @@ internal object AppDatabaseFactory {
             })
             .openHelperFactory(SQLiteConfiguration.openHelperFactory(context))
             .build()
+    }
 }
