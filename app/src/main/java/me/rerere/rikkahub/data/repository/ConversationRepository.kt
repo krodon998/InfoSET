@@ -129,7 +129,16 @@ private class ImportedHistoryPagingSource(
                 is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
             }
             attemptedOffset = offset
-            val pageArgs = arrayOf<Any>(*args, params.loadSize, offset)
+            // Pages are anchored from the newest end: e.g. 200 rows become
+            // [0..7], [8..71], [72..135], [136..199]. The oldest prepend
+            // must load only the short remainder; loading a full page at offset 0
+            // would overlap [8..71], so Paging never exposes the true first rows.
+            val loadSize = if (params is LoadParams.Prepend && offset == 0) {
+                (count % pageSize).takeIf { it > 0 } ?: minOf(pageSize, count)
+            } else {
+                params.loadSize
+            }
+            val pageArgs = arrayOf<Any>(*args, loadSize, offset)
             val rows = dao.importedReaderRows(
                 androidx.sqlite.db.SimpleSQLiteQuery(
                     IMPORTED_HISTORY_SQL + " LIMIT ? OFFSET ?",
