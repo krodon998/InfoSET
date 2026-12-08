@@ -333,6 +333,11 @@ fun ChatPage(
                 return@LaunchedEffect
             }
             if (historyCount > 0) {
+                // The viewport may already be at index 0, so the near-top snapshotFlow can stay
+                // true without emitting again. Explicitly touch the first loaded archive item to
+                // give Paging a prepend access hint, then keep the pending reference alive until
+                // historyCount changes and this effect can resolve the target.
+                archive[0]
                 chatListState.scrollToItem(0)
                 return@LaunchedEffect
             }
