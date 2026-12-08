@@ -312,6 +312,19 @@ jobs:
             git reset
             git fetch origin "${{ github.head_ref }}"
             git checkout -B "${{ github.head_ref }}" FETCH_HEAD
+            git reset --hard FETCH_HEAD
+            git clean -f -- \
+              app/src/androidTest/java/me/rerere/rikkahub/data/db/PreMigrationBackupTest.kt \
+              app/src/androidTest/java/me/rerere/rikkahub/data/memory/MemoryInstrumentationSuite.kt \
+              app/src/androidTest/java/me/rerere/rikkahub/data/sync/MemoryV53RestoreTest.kt \
+              app/src/main/java/me/rerere/rikkahub/data/db/AppDatabase.kt \
+              app/src/main/java/me/rerere/rikkahub/data/db/PreMigrationBackup.kt \
+              app/src/main/java/me/rerere/rikkahub/data/repository/MemoryGalaxyRepository.kt \
+              app/src/main/java/me/rerere/rikkahub/data/sync/BackupScope.kt \
+              app/src/main/java/me/rerere/rikkahub/data/sync/SelectiveDatabaseRestore.kt \
+              app/src/test/java/me/rerere/rikkahub/data/sync/MemoryV53BackupScopeTest.kt \
+              app/src/test/java/me/rerere/rikkahub/ui/pages/software/MemoryStarMapHierarchyTest.kt \
+              app/schemas/me.rerere.rikkahub.data.db.AppDatabase/53.json
             git apply --index "$generated_patch"
             git config user.name "infoset-ci"
             git config user.email "infoset-ci@users.noreply.github.com"
