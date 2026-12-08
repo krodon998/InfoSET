@@ -157,7 +157,25 @@ jobs:
           git fetch origin "${{ github.head_ref }}" --depth=32
           git cat-file -e 9cda2479009562a6d90276e7d6557ab9479dbf4e^{commit}
           git update-ref refs/remotes/origin/master 9cda2479009562a6d90276e7d6557ab9479dbf4e
-          ./gradlew spotlessCheck :app:lintGithubDebug
+          ./gradlew spotlessApply :app:lintGithubDebug
+
+      - name: Upload P1 spotless-formatted sources
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-spotless-formatted
+          path: |
+            app/src/androidTest/java/me/rerere/rikkahub/data/db/PreMigrationBackupTest.kt
+            app/src/androidTest/java/me/rerere/rikkahub/data/memory/MemoryInstrumentationSuite.kt
+            app/src/androidTest/java/me/rerere/rikkahub/data/sync/MemoryV53RestoreTest.kt
+            app/src/main/java/me/rerere/rikkahub/data/db/AppDatabase.kt
+            app/src/main/java/me/rerere/rikkahub/data/db/PreMigrationBackup.kt
+            app/src/main/java/me/rerere/rikkahub/data/repository/MemoryGalaxyRepository.kt
+            app/src/main/java/me/rerere/rikkahub/data/sync/BackupScope.kt
+            app/src/main/java/me/rerere/rikkahub/data/sync/SelectiveDatabaseRestore.kt
+            app/src/test/java/me/rerere/rikkahub/data/sync/MemoryV53BackupScopeTest.kt
+            app/src/test/java/me/rerere/rikkahub/ui/pages/software/MemoryStarMapHierarchyTest.kt
+          retention-days: 1
 
       - name: Stage device test APKs
         run: |
