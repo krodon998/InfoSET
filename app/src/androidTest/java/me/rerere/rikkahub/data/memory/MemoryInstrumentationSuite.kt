@@ -30,6 +30,7 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.db.dao.MessageTimelinePageTest::class,
     MemoryAtomDAOTest::class,
     MemoryGalaxyDAOTest::class,
+    me.rerere.rikkahub.data.db.dao.MemoryGalaxyV53DAOTest::class,
     GalaxyRecallInvarianceTest::class,
     MemoryUniverseFixturesTest::class,
     SkyRenderHealthTest::class,
@@ -56,6 +57,8 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.db.migrations.Migration_47_48_Test::class,
     me.rerere.rikkahub.data.db.migrations.Migration_50_51_Test::class,
     me.rerere.rikkahub.data.db.migrations.Migration_51_52_Test::class,
+    me.rerere.rikkahub.data.db.migrations.Migration_52_53_Test::class,
+    me.rerere.rikkahub.data.sync.MemoryV53RestoreTest::class,
     BackupManagerTest::class,
 )
 class MemoryDataInstrumentationSuite

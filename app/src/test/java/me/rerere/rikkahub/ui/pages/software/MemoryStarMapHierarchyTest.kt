@@ -26,10 +26,12 @@ class MemoryStarMapHierarchyTest {
         val first = MemoryGalaxy(
             id = "g-first", memoryId = "m", name = "First", description = null, colorKey = null,
             createdByActorId = "actor", createdAt = 1L, updatedAt = 1L, atomIds = setOf("a", "b"),
+            seedKey = "about_yin",
         )
         val second = MemoryGalaxy(
             id = "g-second", memoryId = "m", name = "Second", description = null, colorKey = null,
             createdByActorId = "actor", createdAt = 2L, updatedAt = 2L, atomIds = setOf("a"),
+            seedKey = "about_aire",
         )
         val primary = memoryPrimaryGalaxyByAtom(listOf(second, first))
         assertEquals("g-first", primary["a"])
@@ -45,10 +47,12 @@ class MemoryStarMapHierarchyTest {
         val now = MemoryGalaxy(
             id = "now", memoryId = "m", name = "当前关注", description = null, colorKey = "cyan",
             createdByActorId = "actor", createdAt = 1L, updatedAt = 1L, atomIds = emptySet(),
+            seedKey = "current_focus",
         )
         val yin = MemoryGalaxy(
             id = "yin", memoryId = "m", name = "关于隐", description = null, colorKey = "blue",
             createdByActorId = "actor", createdAt = 2L, updatedAt = 2L, atomIds = emptySet(),
+            seedKey = "about_yin",
         )
 
         assertEquals(listOf("关于隐", "当前关注"), primaryMemoryGalaxies(listOf(topic, now, yin)).map { it.name })
