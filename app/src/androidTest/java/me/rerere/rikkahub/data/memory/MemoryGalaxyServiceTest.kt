@@ -628,4 +628,52 @@ class MemoryGalaxyServiceTest {
         }
     }
 
+
+    @Test
+    fun d20_syncV1CreatesReviewAndNeverPromotesItToActive() = runBlocking<Unit> {
+        val atom = atoms.create(library, "sync review atom")
+        val first =
+            service.applySyncedGalaxyV1(
+                library = library,
+                id = "sync-review",
+                name = "Remote historical",
+                description = "first",
+                colorKey = "blue",
+                createdByActorId = "remote:aire",
+                createdAt = 10,
+                updatedAt = 20,
+                atomIds = setOf(atom.id),
+                expectedRevision = null,
+                expectAbsent = true,
+            )
+        val created = row("sync-review")
+        assertEquals("REVIEW", created.status)
+        assertEquals(1, created.revision)
+        assertEquals("MEMBER", dao.getMembershipsForGalaxy("sync-review").single().role)
+        assertNull(anchor(atom.id))
+        assertEquals("SYNC", universe.change(first.changeId)?.actorKind)
+
+        val second =
+            service.applySyncedGalaxyV1(
+                library = library,
+                id = "sync-review",
+                name = "Remote historical renamed",
+                description = "second",
+                colorKey = "violet",
+                createdByActorId = "remote:aire",
+                createdAt = 10,
+                updatedAt = 30,
+                atomIds = setOf(atom.id),
+                expectedRevision = created.revision,
+                expectAbsent = false,
+            )
+        val updated = row("sync-review")
+        assertEquals("REVIEW", updated.status)
+        assertEquals("Remote historical renamed", updated.name)
+        assertEquals("second", updated.description)
+        assertEquals(2, updated.revision)
+        assertNull(anchor(atom.id))
+        assertTrue(universe.change(second.changeId)?.basisJson.orEmpty().contains("\"sync_version\":1"))
+    }
+
 }

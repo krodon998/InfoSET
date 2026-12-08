@@ -999,6 +999,10 @@ class MessageFtsManagerTest {
         open()
         val restored = invoke(undo)
         assertEquals(restored, invoke(undo))
+        assertTrue(
+            database.memoryUniverseDao().changes(library, 100, 0)
+                .any { it.kind == "FOLLOW_ATOM_ID" && it.basisJson.orEmpty().contains(restored) }
+        )
         assertEquals(target.statement, atoms().getAtom(library, target.id)?.statement)
         assertEquals(donor.statement, atoms().getAtom(library, donor.id)?.statement)
         assertEquals(listOf(donor.id), atoms().getAtom(library, related.id)?.relations)
@@ -1027,7 +1031,12 @@ class MessageFtsManagerTest {
         atoms().upsert(dependent.copy(relations = emptyList()))
         database.close()
         open()
-        assertEquals(invoke(undoSplit, split = true), invoke(undoSplit, split = true))
+        val restoredSplit = invoke(undoSplit, split = true)
+        assertEquals(restoredSplit, invoke(undoSplit, split = true))
+        assertTrue(
+            database.memoryUniverseDao().changes(library, 100, 0)
+                .any { it.kind == "FOLLOW_ATOM_ID" && it.basisJson.orEmpty().contains(restoredSplit) }
+        )
         assertEquals(donor.statement, atoms().getAtom(library, donor.id)?.statement)
         assertEquals("TOMBSTONED", atoms().getAtom(library, part.id)?.state?.name)
         assertTrue(galaxies().galaxyIdsForAtom(part.id).isEmpty())

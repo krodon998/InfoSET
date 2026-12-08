@@ -1513,20 +1513,22 @@ class MemoryGalaxyService(
                 }
 
                 is AtomMembershipBridgeOperation.Replace -> {
-                    for (member in operation.memberships) {
-                        val row = rows[member.galaxyId] ?: throw NotFound(member.galaxyId)
-                        if (row.memoryId != library) {
-                            throw CrossLibrary(row.id, library, row.memoryId)
+                    val restored =
+                        operation.memberships.map { member ->
+                            val row = rows[member.galaxyId] ?: throw NotFound(member.galaxyId)
+                            if (row.memoryId != library) {
+                                throw CrossLibrary(row.id, library, row.memoryId)
+                            }
+                            member.copy(atomId = operation.atomId)
                         }
-                    }
+                    val anchors = restored.filter { it.role == "ANCHOR" }
+                    require(anchors.size <= 1) { "atom membership snapshot contains multiple anchors" }
                     working[operation.atomId] =
-                        normalizeAnchor(
-                            operation.memberships.map {
-                                it.copy(atomId = operation.atomId, updatedAt = now)
-                            },
-                            rows,
-                            now,
-                        )
+                        if (anchors.any { rows[it.galaxyId]?.status != "ACTIVE" }) {
+                            normalizeAnchor(restored, rows, now)
+                        } else {
+                            restored
+                        }
                 }
 
                 is AtomMembershipBridgeOperation.Clear -> {
