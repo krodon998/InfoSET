@@ -131,4 +131,8 @@ data class MemoryRecallCandidateEntity(
     val injected: Boolean,
     @ColumnInfo("token_cost")
     val tokenCost: Int,
+    @ColumnInfo("state_at_selection")
+    val stateAtSelection: String? = null,
+    @ColumnInfo("relation_score")
+    val relationScore: Double? = null,
 )

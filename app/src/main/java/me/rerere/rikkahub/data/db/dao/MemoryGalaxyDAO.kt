@@ -43,6 +43,12 @@ interface MemoryGalaxyDAO {
     )
     suspend fun findByName(memoryId: String, name: String): MemoryGalaxyEntity?
 
+    @Query("SELECT * FROM memory_galaxy WHERE memory_id = :memoryId AND seed_key = :seedKey LIMIT 1")
+    suspend fun findBySeedKey(memoryId: String, seedKey: String): MemoryGalaxyEntity?
+
+    @Query("SELECT * FROM memory_galaxy WHERE memory_id = :memoryId ORDER BY created_at, id")
+    suspend fun getGalaxies(memoryId: String): List<MemoryGalaxyEntity>
+
     @Query(
         "SELECT * FROM memory_galaxy_membership WHERE galaxy_id = :galaxyId " +
             "ORDER BY created_at, atom_id"

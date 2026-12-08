@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
+import me.rerere.rikkahub.data.db.dao.MemoryUniverseDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
@@ -56,6 +57,11 @@ import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
+import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationNodeEntity
@@ -81,7 +87,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-const val APP_DATABASE_VERSION = 52
+const val APP_DATABASE_VERSION = 53
 
 @Database(
     entities = [
@@ -103,6 +109,11 @@ const val APP_DATABASE_VERSION = 52
         MemoryAtomEntity::class,
         MemoryGalaxyEntity::class,
         MemoryGalaxyMembershipEntity::class,
+        MemoryGalaxyAliasEntity::class,
+        MemoryGalaxyLineageEntity::class,
+        MemoryGalaxyChangeEntity::class,
+        MemoryGalaxyProposalEntity::class,
+        MemoryUniverseEventEntity::class,
         MemoryRecallTraceEntity::class,
         MemoryRecallCandidateEntity::class,
         ActorCapabilityGrantEntity::class,
@@ -205,6 +216,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun memoryAtomDao(): MemoryAtomDAO
 
     abstract fun memoryGalaxyDao(): MemoryGalaxyDAO
+
+    abstract fun memoryUniverseDao(): MemoryUniverseDAO
 
     abstract fun daddyHomeDao(): DaddyHomeDAO
 
