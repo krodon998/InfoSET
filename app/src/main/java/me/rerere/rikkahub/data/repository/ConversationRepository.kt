@@ -565,7 +565,43 @@ class ConversationRepository(
         page.map { row -> row.toMessageNode(false) }
     }
 
-    fun importedHistory(assistantId: Uuid, current: Uuid, hidden: Set<String> = emptySet()): Flow<PagingData<MessageNode>> {
+    suspend fun importedHistoryPageStart(
+        assistantId: Uuid,
+        current: Uuid,
+        hidden: Set<String> = emptySet(),
+        targetMessageId: Uuid,
+    ): Int? {
+        val baseArgs = arrayOf<Any>(
+            current.toString(),
+            assistantId.toString(),
+            current.toString(),
+            JsonInstant.encodeToString(hidden),
+        )
+        val offset = messageNodeDAO.importedReaderCount(
+            androidx.sqlite.db.SimpleSQLiteQuery(
+                IMPORTED_HISTORY_OFFSET_SQL,
+                arrayOf<Any>(*baseArgs, current.toString(), targetMessageId.toString()),
+            )
+        )
+        if (offset < 0) return null
+        val count = messageNodeDAO.importedReaderCount(
+            androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, baseArgs)
+        )
+        val pageSize = 64
+        val oldestRemainder = count % pageSize
+        return if (offset < oldestRemainder) {
+            0
+        } else {
+            oldestRemainder + ((offset - oldestRemainder) / pageSize) * pageSize
+        }
+    }
+
+    fun importedHistory(
+        assistantId: Uuid,
+        current: Uuid,
+        hidden: Set<String> = emptySet(),
+        initialKey: Int? = null,
+    ): Flow<PagingData<MessageNode>> {
         val args = arrayOf<Any>(
             current.toString(),
             assistantId.toString(),
@@ -580,6 +616,7 @@ class ConversationRepository(
                 prefetchDistance = 1,
                 enablePlaceholders = false,
             ),
+            initialKey = initialKey,
         ) {
             ImportedHistoryPagingSource(
                 dao = messageNodeDAO,
@@ -1932,6 +1969,36 @@ private const val IMPORTED_HISTORY_BASE_SQL = """
 
 internal const val IMPORTED_HISTORY_COUNT_SQL =
     IMPORTED_HISTORY_BASE_SQL + " SELECT COUNT(*) FROM ranked WHERE copyNumber = 1"
+
+internal const val IMPORTED_HISTORY_OFFSET_SQL = IMPORTED_HISTORY_BASE_SQL + """
+    , ordered AS (
+        SELECT r.*,
+            ROW_NUMBER() OVER (
+                ORDER BY r.timeKey ASC,
+                         COALESCE(json_extract(r.origin,'$.sourceOrder'), 0) ASC,
+                         r.conversation_id ASC, r.node_index ASC, r.id ASC
+            ) - 1 AS globalOffset
+        FROM ranked r
+        WHERE r.copyNumber = 1
+    )
+    SELECT COALESCE((
+        SELECT o.globalOffset
+        FROM ordered o
+        JOIN message_node n ON n.id = o.id
+        WHERE n.conversation_id = ?
+          AND EXISTS (
+              SELECT 1
+              FROM json_each(
+                  CASE json_type(n.messages)
+                      WHEN 'array' THEN n.messages
+                      ELSE json_extract(n.messages, '$.messages')
+                  END
+              ) message
+              WHERE json_extract(message.value, '$.id') = ?
+          )
+        LIMIT 1
+    ), -1)
+"""
 
 internal const val IMPORTED_HISTORY_SQL = IMPORTED_HISTORY_BASE_SQL + """
     SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
