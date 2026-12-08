@@ -13,6 +13,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import android.net.Uri
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -341,7 +342,8 @@ fun ChatPage(
                     vm.selectMessageNode(node.id, branchIndex)
                     return@LaunchedEffect
                 }
-                chatListState.animateScrollToItem(archiveIndex)
+                Log.i("ChatReplyJump", "loaded target index=$archiveIndex snapshot=${loaded.size} historyCount=$historyCount initialKey=$archiveInitialKey")
+                chatListState.requestScrollToItem(archiveIndex)
                 pendingReply = null
                 return@LaunchedEffect
             }
@@ -353,6 +355,7 @@ fun ChatPage(
                 targetMessageId = reference.targetMessageId,
             )
             if (directPage != null) {
+                Log.i("ChatReplyJump", "directPage=$directPage initialKey=$archiveInitialKey snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount")
                 if (archiveInitialKey != directPage) {
                     archiveInitialKey = directPage
                     return@LaunchedEffect
@@ -362,7 +365,8 @@ fun ChatPage(
                         node.messages.any { it.id == reference.targetMessageId }
                     }
                 }.first { it >= 0 }
-                chatListState.animateScrollToItem(targetIndex)
+                Log.i("ChatReplyJump", "target became available index=$targetIndex snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount")
+                chatListState.requestScrollToItem(targetIndex)
                 pendingReply = null
                 return@LaunchedEffect
             }
