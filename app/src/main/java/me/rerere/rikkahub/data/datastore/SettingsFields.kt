@@ -193,6 +193,8 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(GRAPH_EDGE_STYLES, Settings::graphEdgeStyles) { copy(graphEdgeStyles = it) },
         json(TIMELINE_HIDDEN_WINDOWS, Settings::timelineHiddenWindows) { copy(timelineHiddenWindows = it) },
         json(MEMORY_SYNC, Settings::memorySync) { copy(memorySync = it) },
+        plain(MEMORY_UNIVERSE_V2, Settings::memoryUniverseV2) { copy(memoryUniverseV2 = it) },
+        plain(MEMORY_UNIVERSE_SAFE_VIEW, Settings::memoryUniverseSafeView) { copy(memoryUniverseSafeView = it) },
         json(CONTEXT_CONFIGURATION, Settings::contextConfiguration) { copy(contextConfiguration = it) },
 
         // 赞助提醒
