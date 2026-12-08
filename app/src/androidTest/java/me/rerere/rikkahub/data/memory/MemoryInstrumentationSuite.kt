@@ -1,14 +1,14 @@
 package me.rerere.rikkahub.data.memory
 
+import me.rerere.rikkahub.data.db.dao.CrossAppOperationDAOTest
+import me.rerere.rikkahub.data.db.dao.DaddyHomeDAOTest
+import me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest
 import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAOTest
-import me.rerere.rikkahub.data.db.dao.CrossAppOperationDAOTest
-import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest
 import me.rerere.rikkahub.data.db.dao.NavigationOriginDAOTest
+import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest
 import me.rerere.rikkahub.data.db.dao.RecoveryScheduleDAOTest
-import me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest
 import me.rerere.rikkahub.data.db.dao.SharedStateDAOTest
-import me.rerere.rikkahub.data.db.dao.DaddyHomeDAOTest
 import me.rerere.rikkahub.data.db.migrations.Migration_34_37_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_38_39_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_39_40_Test

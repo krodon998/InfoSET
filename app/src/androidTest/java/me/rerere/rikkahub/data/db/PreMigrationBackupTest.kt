@@ -3,15 +3,15 @@ package me.rerere.rikkahub.data.db
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
-import java.io.File
-import java.security.MessageDigest
-import java.util.UUID
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 
 class PreMigrationBackupTest {
     @get:Rule

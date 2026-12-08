@@ -15,6 +15,9 @@ class MemoryV53BackupScopeTest {
         assertTrue("memory_galaxy_change" in tables)
         assertTrue("memory_galaxy_proposal" in tables)
         assertFalse("memory_universe_event" in tables)
-        assertEquals(4, tables.count { it.startsWith("memory_galaxy_") && it !in setOf("memory_galaxy", "memory_galaxy_membership") })
+        assertEquals(4, tables.count {
+            it.startsWith("memory_galaxy_") &&
+                it !in setOf("memory_galaxy", "memory_galaxy_membership")
+        })
     }
 }

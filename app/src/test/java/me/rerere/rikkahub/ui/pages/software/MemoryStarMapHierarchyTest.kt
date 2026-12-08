@@ -1,12 +1,12 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import me.rerere.rikkahub.data.repository.projectMemoryStars
-import me.rerere.rikkahub.data.model.MemoryAtom
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MemoryStarMapHierarchyTest {

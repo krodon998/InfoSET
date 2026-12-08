@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.repository
 
-import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
@@ -9,6 +8,7 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import java.util.UUID
 
 @kotlinx.serialization.Serializable
 data class MemoryGalaxy(
@@ -124,10 +124,10 @@ class MemoryGalaxyRepository(
                     colorKey = spec.colorKey,
                     actorId = actorId,
                     id =
-                        UUID.nameUUIDFromBytes(
-                                "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
-                            )
-                            .toString(),
+                    UUID.nameUUIDFromBytes(
+                        "infoset-primary-galaxy:$memoryId:${spec.name}".toByteArray()
+                    )
+                        .toString(),
                     seedKey = spec.seedKey,
                     origin = "SEED",
                     lockLevel = "CONFIRM",
@@ -221,15 +221,15 @@ class MemoryGalaxyRepository(
         dao.replaceAtomMemberships(
             atomId = atomId,
             memberships =
-                galaxies.map { galaxy ->
-                    MemoryGalaxyMembershipEntity(
-                        galaxyId = galaxy.id,
-                        atomId = atomId,
-                        addedByActorId = actorId,
-                        createdAt = now,
-                        updatedAt = now,
-                    )
-                },
+            galaxies.map { galaxy ->
+                MemoryGalaxyMembershipEntity(
+                    galaxyId = galaxy.id,
+                    atomId = atomId,
+                    addedByActorId = actorId,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            },
         )
     }
 

@@ -146,7 +146,8 @@ data class InfoSetBackupManifest(
         if (!requested.isAllApps) return false
         if (selection.isAllApps) return true
         val preHabitatIds = InfoSetBackupApp.allIds.toSet() - InfoSetBackupApp.HABITAT.appId
-        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 && selection.appIds.toSet() == preHabitatIds
+        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 &&
+            selection.appIds.toSet() == preHabitatIds
     }
 
     init {

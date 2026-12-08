@@ -2,9 +2,6 @@ package me.rerere.rikkahub.data.sync
 
 import android.content.Context
 import android.database.Cursor
-import java.io.DataOutputStream
-import java.io.OutputStream
-import java.security.MessageDigest
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
 import kotlinx.serialization.json.JsonArray
@@ -15,13 +12,16 @@ import kotlinx.serialization.json.jsonObject
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.db.fts.MESSAGE_FTS_PENDING_TABLE
-import java.io.File
 import me.rerere.rikkahub.data.db.migrations.migrateMessagesElement
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.decodeMessageNodePayload
 import me.rerere.rikkahub.data.repository.encodeMessageNodePayload
 import me.rerere.rikkahub.data.vault.forOrdinaryExport
 import me.rerere.rikkahub.utils.JsonInstant
+import java.io.DataOutputStream
+import java.io.File
+import java.io.OutputStream
+import java.security.MessageDigest
 
 internal object SelectiveDatabaseRestore {
     private val LEGACY_MISSING_MEMORY_TABLES =
@@ -31,6 +31,7 @@ internal object SelectiveDatabaseRestore {
             "memory_galaxy_change",
             "memory_galaxy_proposal",
         )
+
     // Copy only the selected, known tables into an empty schema. Historical FTS,
     // diagnostic tables and free pages from the source never enter the archive.
     fun exportSelectedApps(context: Context, source: File, destination: File, selectedAppIds: List<String>) {
@@ -106,7 +107,9 @@ internal object SelectiveDatabaseRestore {
                 val nodes = JsonInstant.parseToJsonElement(raw).jsonArray.map { element ->
                     val fields = element.jsonObject
                     val messages = migrateMessagesElement(fields.getValue("messages"))
-                    val node = JsonInstant.decodeFromJsonElement<MessageNode>(JsonObject(fields + ("messages" to messages)))
+                    val node = JsonInstant.decodeFromJsonElement<MessageNode>(
+                        JsonObject(fields + ("messages" to messages))
+                    )
                     node.copy(messages = node.messages.map { it.forOrdinaryExport() })
                 }
                 JsonInstant.encodeToString(nodes)
@@ -131,8 +134,10 @@ internal object SelectiveDatabaseRestore {
                 bytes += length
             }
         }
-        val config = SQLiteConfiguration.configure(context,
-            SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY))
+        val config = SQLiteConfiguration.configure(
+            context,
+            SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY)
+        )
         SQLiteDatabase.openDatabase(config, null) { error("Invalid selected app database") }.use { db ->
             DataOutputStream(sink).use { out ->
                 fun writeBytes(value: ByteArray) {
@@ -180,7 +185,10 @@ internal object SelectiveDatabaseRestore {
     }
 
     private fun rewriteExportColumn(
-        db: SQLiteDatabase, table: String, column: String, predicate: String = "1",
+        db: SQLiteDatabase,
+        table: String,
+        column: String,
+        predicate: String = "1",
         project: (String) -> String,
     ) {
         db.beginTransaction()
@@ -193,7 +201,10 @@ internal object SelectiveDatabaseRestore {
                 ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: break
                 lastRow = row.first
                 val safe = project(row.second)
-                if (safe != row.second) db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf<Any>(safe, lastRow))
+                if (safe !=
+                    row.second) {
+                    db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf<Any>(safe, lastRow))
+                }
             }
             db.setTransactionSuccessful()
         } finally {

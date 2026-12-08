@@ -4,10 +4,10 @@ import android.content.Context
 import android.util.Log
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
-import java.io.File
-import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 
 internal object PreMigrationBackup {
     private const val TAG = "PreMigrationBackup"
@@ -24,10 +24,10 @@ internal object PreMigrationBackup {
             if (version >= APP_DATABASE_VERSION) return
             val files =
                 listOf(
-                        database,
-                        File(database.path + "-wal"),
-                        File(database.path + "-shm"),
-                    )
+                    database,
+                    File(database.path + "-wal"),
+                    File(database.path + "-shm"),
+                )
                     .filter(File::isFile)
             val totalSize = files.sumOf(File::length)
             val root = File(context.noBackupFilesDir, ROOT)
@@ -87,8 +87,8 @@ internal object PreMigrationBackup {
                 SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY),
             )
         return SQLiteDatabase.openDatabase(configuration, null) {
-                error("Cannot open database read-only")
-            }
+            error("Cannot open database read-only")
+        }
             .use { db ->
                 db.query("PRAGMA user_version").use { cursor ->
                     check(cursor.moveToFirst())
