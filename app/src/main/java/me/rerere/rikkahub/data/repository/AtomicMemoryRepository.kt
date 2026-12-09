@@ -315,6 +315,19 @@ class AtomicMemoryRepository(
         updatedAt = clock(),
     )
 
+    /**
+     * A Markdown rewrite changes the statement-derived id. Keep the old fact and path intact so
+     * FOLLOW_ATOM_ID can compare the two immutable facts; ordinary source deletion still uses
+     * [tombstone] above and removes semantic content.
+     */
+    private fun markdownRewriteTombstone(atom: MemoryAtom): MemoryAtom =
+        atom.copy(
+            activation = 0.0,
+            state = MemoryAtomState.TOMBSTONED,
+            pinned = false,
+            updatedAt = clock(),
+        )
+
     suspend fun deleteAll(memoryId: String) {
         getAtoms(memoryId).forEach { atom ->
             objectReferenceDao.deleteOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id)
@@ -406,7 +419,7 @@ class AtomicMemoryRepository(
                     sourceObjectType = source.objectType,
                     sourceObjectIds = listOf(file.path),
                 )
-                dao.upsertAtom(tombstone(old.toModel()).toEntity())
+                dao.upsertAtom(markdownRewriteTombstone(old.toModel()).toEntity())
             }
         return atoms.size
     }

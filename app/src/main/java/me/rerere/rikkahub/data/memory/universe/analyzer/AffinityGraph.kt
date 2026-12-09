@@ -19,6 +19,7 @@ data class RecallCoOccurrence(
     val atomA: String,
     val atomB: String,
     val count: Long,
+    val destination: String? = null,
 )
 
 enum class SourceAffinityKind {
@@ -82,7 +83,7 @@ object AffinityGraphBuilder {
         val byId = atoms.associateBy { it.id }
         val coRecallCounts = linkedMapOf<Pair<String, String>, Long>()
         input.coRecall.forEach { occurrence ->
-            if (occurrence.count <= 0L) return@forEach
+            if (occurrence.count <= 0L || occurrence.destination == "RECALL_INSPECTOR") return@forEach
             val key = pairKey(occurrence.atomA, occurrence.atomB)
             if (key.first !in byId || key.second !in byId || key.first == key.second) return@forEach
             coRecallCounts[key] = (coRecallCounts[key] ?: 0L) + occurrence.count

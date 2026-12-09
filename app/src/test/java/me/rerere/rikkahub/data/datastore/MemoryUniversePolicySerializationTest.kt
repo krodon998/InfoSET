@@ -38,6 +38,7 @@ class MemoryUniversePolicySerializationTest {
         assertEquals(20, analyzer.maxLabelPropagationRounds)
         assertEquals(0.15, analyzer.labelStickiness, 0.0)
         assertEquals(180, analyzer.coRecallWindowDays)
+        assertEquals(0.82, analyzer.followAtomMinSimilarity, 0.0)
     }
 
     @Test

@@ -46,6 +46,28 @@ class AffinityGraphTest {
         assertTrue(graph.neighborsOf("c").none { it.atomId == "d" })
     }
 
+
+    @Test
+    fun inspectorCoRecallNeverContributesAffinity() {
+        val graph =
+            AffinityGraphBuilder.build(
+                AffinityGraphInput(
+                    atoms = listOf(atom("a"), atom("b")),
+                    coRecall =
+                        listOf(
+                            RecallCoOccurrence(
+                                atomA = "a",
+                                atomB = "b",
+                                count = 99,
+                                destination = "RECALL_INSPECTOR",
+                            )
+                        ),
+                )
+            )
+        assertTrue(graph.neighborsOf("a").isEmpty())
+        assertTrue(graph.neighborsOf("b").isEmpty())
+    }
+
     @Test
     fun timeProximityAddsNoAffinityAndSparseOrderIsDeterministic() {
         val sameDay = (0..14).map { index ->

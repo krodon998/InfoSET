@@ -80,7 +80,9 @@ jobs:
             --tests me.rerere.rikkahub.data.repository.AtomicMemoryDormancyTest \
             --tests me.rerere.rikkahub.data.datastore.MemoryUniversePolicySerializationTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.AffinityGraphTest \
-            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ClusterDetectorTest
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ClusterDetectorTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ProposalPlannerTest
 
       - name: Test InfoSET shell and mailbox
         id: shell_tests

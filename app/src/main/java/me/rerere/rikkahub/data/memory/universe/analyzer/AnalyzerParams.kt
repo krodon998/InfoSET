@@ -14,6 +14,7 @@ data class UniverseAnalyzerParams(
     val labelStickiness: Double = 0.15,
     val coRecallWindowDays: Int = 180,
     val embeddingEnabled: Boolean = true,
+    val followAtomMinSimilarity: Double = 0.82,
 ) {
     init {
         require(hysteresisCohesionGap >= 0.0)
@@ -21,6 +22,7 @@ data class UniverseAnalyzerParams(
         require(maxLabelPropagationRounds > 0)
         require(labelStickiness >= 0.0)
         require(coRecallWindowDays > 0)
+        require(followAtomMinSimilarity in 0.0..1.0)
     }
 }
 
