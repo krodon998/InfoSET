@@ -49,6 +49,174 @@ class MemoryUniverseBenchmark {
     @Test
     fun newSky5000Atoms() = benchmark(5_000, useV2 = true)
 
+    @Test
+    fun p8ScaleEvidenceScreenshots() {
+        val packageName =
+            InstrumentationRegistry.getArguments().getString("targetAppId")
+                ?: error("targetAppId not passed as instrumentation runner arg")
+
+        rule.measureRepeated(
+            packageName = packageName,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.None(),
+            iterations = 1,
+            setupBlock = {
+                device.executeShellCommand("mkdir -p /sdcard/Download/InfoSET-native-preview")
+            },
+            measureBlock = {
+                for (count in listOf(100, 1_000, 5_000)) {
+                    pressHome()
+                    startActivityAndWait(
+                        benchmarkIntent(
+                            packageName = packageName,
+                            atomCount = count,
+                            prepareOnly = true,
+                            useV2 = true,
+                        )
+                    )
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.benchmark.prepared")),
+                            30_000,
+                        )
+                    ) {
+                        "P8 screenshot fixture did not prepare for " + count
+                    }
+                    pressHome()
+                    startActivityAndWait(
+                        benchmarkIntent(
+                            packageName = packageName,
+                            atomCount = count,
+                            prepareOnly = false,
+                            useV2 = true,
+                        )
+                    )
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.galaxy.canvas")),
+                            20_000,
+                        )
+                    )
+                    Thread.sleep(350)
+                    device.executeShellCommand(
+                        "screencap -p /sdcard/Download/InfoSET-native-preview/" +
+                            "InfoSET-Memory-P8-" +
+                            count +
+                            "-atoms.png"
+                    )
+                }
+            },
+        )
+    }
+
+    @Test
+    fun p8OverviewStateEvidenceScreenshots() {
+        val packageName =
+            InstrumentationRegistry.getArguments().getString("targetAppId")
+                ?: error("targetAppId not passed as instrumentation runner arg")
+
+        rule.measureRepeated(
+            packageName = packageName,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.None(),
+            iterations = 1,
+            setupBlock = {
+                device.executeShellCommand("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                device.executeShellCommand("settings put system font_scale 1.0")
+                device.executeShellCommand("settings put global animator_duration_scale 1.0")
+                device.executeShellCommand("settings put global transition_animation_scale 1.0")
+                device.executeShellCommand("settings put global window_animation_scale 1.0")
+            },
+            measureBlock = {
+                fun startEvidence() {
+                    startActivityAndWait(
+                        benchmarkIntent(
+                            packageName = packageName,
+                            atomCount = 100,
+                            prepareOnly = false,
+                            useV2 = true,
+                            p8Evidence = true,
+                        )
+                    )
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.galaxy.canvas")),
+                            20_000,
+                        )
+                    )
+                    Thread.sleep(350)
+                    device.waitForIdle()
+                }
+
+                fun capture(name: String) {
+                    device.executeShellCommand(
+                        "screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-" +
+                            name +
+                            ".png"
+                    )
+                }
+
+                pressHome()
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = 100,
+                        prepareOnly = true,
+                        useV2 = true,
+                        p8Evidence = true,
+                    )
+                )
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.benchmark.prepared")),
+                        30_000,
+                    )
+                )
+
+                pressHome()
+                startEvidence()
+                val specialNames =
+                    listOf(
+                        "Memory-P8-12-galaxy-300-drifting",
+                        "Memory-P8-current-focus-near-field",
+                        "Memory-P8-dormant-far",
+                        "Memory-P8-ring-galaxy",
+                        "Memory-P8-tidal-bridge",
+                        "Memory-P8-review-only-drifting",
+                    )
+                specialNames.forEach(::capture)
+
+                device.executeShellCommand("settings put system font_scale 2.0")
+                device.executeShellCommand("am force-stop " + packageName)
+                startEvidence()
+                capture("Memory-P8-font-200")
+
+                device.executeShellCommand("settings put system font_scale 1.0")
+                device.executeShellCommand("settings put global animator_duration_scale 0")
+                device.executeShellCommand("settings put global transition_animation_scale 0")
+                device.executeShellCommand("settings put global window_animation_scale 0")
+                device.executeShellCommand("am force-stop " + packageName)
+                startEvidence()
+                capture("Memory-P8-reduced-motion")
+
+                device.executeShellCommand("cmd uimode night yes")
+                device.executeShellCommand("am force-stop " + packageName)
+                startEvidence()
+                capture("Memory-P8-night-host")
+
+                device.executeShellCommand("cmd uimode night no")
+                device.executeShellCommand("am force-stop " + packageName)
+                startEvidence()
+                capture("Memory-P8-day-host")
+
+                device.executeShellCommand("settings put system font_scale 1.0")
+                device.executeShellCommand("settings put global animator_duration_scale 1.0")
+                device.executeShellCommand("settings put global transition_animation_scale 1.0")
+                device.executeShellCommand("settings put global window_animation_scale 1.0")
+            },
+        )
+    }
+
     private fun benchmark(
         atomCount: Int,
         useV2: Boolean,
@@ -119,6 +287,7 @@ class MemoryUniverseBenchmark {
         atomCount: Int,
         prepareOnly: Boolean,
         useV2: Boolean,
+        p8Evidence: Boolean = false,
     ) =
         Intent().apply {
             setClassName(packageName, "me.rerere.rikkahub.benchmark.MemoryUniverseBenchmarkActivity")
@@ -126,6 +295,7 @@ class MemoryUniverseBenchmark {
             putExtra("atomCount", atomCount)
             putExtra("prepareOnly", prepareOnly)
             putExtra("useV2", useV2)
+            putExtra("p8Evidence", p8Evidence)
         }
 
     private fun enterAnyGalaxy(device: UiDevice, canvas: UiObject2): Boolean {
