@@ -38,16 +38,30 @@ fun Modifier.universePointerInput(
     return this
         .pointerInput(Unit) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
+                val first = awaitFirstDown(requireUnconsumed = false)
                 runtime.twoFinger = false
                 runtime.autoEnterTriggered = false
+                runtime.dragged = false
+                val startX = first.position.x
+                val startY = first.position.y
+                val touchSlopSquared = viewConfiguration.touchSlop * viewConfiguration.touchSlop
                 gestureStartState.value()
                 do {
                     val event = awaitPointerEvent()
                     runtime.twoFinger = event.changes.count { it.pressed } >= 2
+                    if (!runtime.dragged) {
+                        event.changes
+                            .firstOrNull { it.id == first.id }
+                            ?.let { change ->
+                                val dx = change.position.x - startX
+                                val dy = change.position.y - startY
+                                if (dx * dx + dy * dy > touchSlopSquared) {
+                                    runtime.dragged = true
+                                }
+                            }
+                    }
                 } while (event.changes.any { it.pressed })
                 runtime.twoFinger = false
-                runtime.autoEnterTriggered = false
                 gestureEndState.value()
             }
         }
@@ -97,7 +111,7 @@ fun Modifier.universePointerInput(
                     if (galaxy >= 0) galaxyLongPressState.value(galaxy)
                 },
                 onTap = { point ->
-                    if (!enabledState.value) return@detectTapGestures
+                    if (!enabledState.value || runtime.dragged) return@detectTapGestures
                     if (focusedState.value == null) {
                         val galaxy = hitIndex.hitGalaxy(point.x, point.y)
                         if (galaxy >= 0) {
@@ -118,4 +132,7 @@ private class GestureRuntime {
 
     @Volatile
     var autoEnterTriggered: Boolean = false
+
+    @Volatile
+    var dragged: Boolean = false
 }
