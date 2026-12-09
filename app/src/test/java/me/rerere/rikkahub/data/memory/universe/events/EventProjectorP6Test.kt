@@ -1,10 +1,10 @@
 package me.rerere.rikkahub.data.memory.universe.events
 
-import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class EventProjectorP6Test {
     @Test
@@ -262,22 +262,25 @@ class EventProjectorP6Test {
                 id = "merge-1",
                 kind = "MERGE",
                 before =
-                    EventGalaxySnapshot(
-                        galaxies = listOf(galaxy("source", "ACTIVE"), galaxy("target", "ACTIVE")),
-                    ),
+                EventGalaxySnapshot(
+                    galaxies = listOf(galaxy("source", "ACTIVE"), galaxy("target", "ACTIVE")),
+                ),
                 after =
-                    EventGalaxySnapshot(
-                        galaxies =
-                            listOf(
-                                galaxy("source", "MERGED", redirect = "target"),
-                                galaxy("target", "ACTIVE"),
-                            ),
+                EventGalaxySnapshot(
+                    galaxies =
+                    listOf(
+                        galaxy("source", "MERGED", redirect = "target"),
+                        galaxy("target", "ACTIVE"),
                     ),
+                ),
                 affected = 6,
             )
         val mergeOnly =
             EventProjector.project(EventProjectorInput(LIBRARY, BASE, changes = listOf(merge, merge)))
-        assertEquals(listOf("merge:merge-1"), mergeOnly.filter { it.kind == UniverseEventKind.GALAXY_MERGE }.map { it.id })
+        assertEquals(
+            listOf("merge:merge-1"),
+            mergeOnly.filter { it.kind == UniverseEventKind.GALAXY_MERGE }.map { it.id }
+        )
 
         val undoMerge =
             galaxyChange(
@@ -303,19 +306,22 @@ class EventProjectorP6Test {
                 kind = "SPLIT",
                 before = EventGalaxySnapshot(galaxies = listOf(galaxy("parent", "ACTIVE"))),
                 after =
-                    EventGalaxySnapshot(
-                        galaxies =
-                            listOf(
-                                galaxy("parent", "SPLIT"),
-                                galaxy("child-a", "ACTIVE"),
-                                galaxy("child-b", "ACTIVE"),
-                            ),
+                EventGalaxySnapshot(
+                    galaxies =
+                    listOf(
+                        galaxy("parent", "SPLIT"),
+                        galaxy("child-a", "ACTIVE"),
+                        galaxy("child-b", "ACTIVE"),
                     ),
+                ),
                 affected = 5,
             )
         val splitOnly =
             EventProjector.project(EventProjectorInput(LIBRARY, BASE, changes = listOf(split, split)))
-        assertEquals(listOf("split:split-1"), splitOnly.filter { it.kind == UniverseEventKind.GALAXY_SPLIT }.map { it.id })
+        assertEquals(
+            listOf("split:split-1"),
+            splitOnly.filter { it.kind == UniverseEventKind.GALAXY_SPLIT }.map { it.id }
+        )
 
         val undoSplit =
             galaxyChange(
@@ -323,14 +329,14 @@ class EventProjectorP6Test {
                 kind = "UNDO",
                 before = split.after,
                 after =
-                    EventGalaxySnapshot(
-                        galaxies =
-                            listOf(
-                                galaxy("parent", "ACTIVE"),
-                                galaxy("child-a", "ARCHIVED"),
-                                galaxy("child-b", "ARCHIVED"),
-                            ),
+                EventGalaxySnapshot(
+                    galaxies =
+                    listOf(
+                        galaxy("parent", "ACTIVE"),
+                        galaxy("child-a", "ARCHIVED"),
+                        galaxy("child-b", "ARCHIVED"),
                     ),
+                ),
                 galaxyIds = listOf("parent", "child-a", "child-b"),
                 undoOfChangeId = split.id,
                 undoOfKind = "SPLIT",
@@ -351,17 +357,17 @@ class EventProjectorP6Test {
                 id = "review-merge",
                 kind = "MERGE",
                 before =
-                    EventGalaxySnapshot(
-                        galaxies = listOf(galaxy("source", "REVIEW"), galaxy("target", "ACTIVE")),
-                    ),
+                EventGalaxySnapshot(
+                    galaxies = listOf(galaxy("source", "REVIEW"), galaxy("target", "ACTIVE")),
+                ),
                 after =
-                    EventGalaxySnapshot(
-                        galaxies =
-                            listOf(
-                                galaxy("source", "MERGED", redirect = "target"),
-                                galaxy("target", "ACTIVE"),
-                            ),
+                EventGalaxySnapshot(
+                    galaxies =
+                    listOf(
+                        galaxy("source", "MERGED", redirect = "target"),
+                        galaxy("target", "ACTIVE"),
                     ),
+                ),
             )
         val archivedSplit =
             galaxyChange(
@@ -369,9 +375,9 @@ class EventProjectorP6Test {
                 kind = "SPLIT",
                 before = EventGalaxySnapshot(galaxies = listOf(galaxy("parent", "ARCHIVED"))),
                 after =
-                    EventGalaxySnapshot(
-                        galaxies = listOf(galaxy("parent", "SPLIT"), galaxy("child", "ACTIVE")),
-                    ),
+                EventGalaxySnapshot(
+                    galaxies = listOf(galaxy("parent", "SPLIT"), galaxy("child", "ACTIVE")),
+                ),
             )
 
         val events =
@@ -548,13 +554,13 @@ class EventProjectorP6Test {
                 id = "merge",
                 kind = "MERGE",
                 before =
-                    EventGalaxySnapshot(
-                        galaxies = listOf(galaxy("s", "ACTIVE"), galaxy("t", "ACTIVE")),
-                    ),
+                EventGalaxySnapshot(
+                    galaxies = listOf(galaxy("s", "ACTIVE"), galaxy("t", "ACTIVE")),
+                ),
                 after =
-                    EventGalaxySnapshot(
-                        galaxies = listOf(galaxy("s", "MERGED", "t"), galaxy("t", "ACTIVE")),
-                    ),
+                EventGalaxySnapshot(
+                    galaxies = listOf(galaxy("s", "MERGED", "t"), galaxy("t", "ACTIVE")),
+                ),
             )
         val audit =
             audit(
