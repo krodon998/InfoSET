@@ -190,6 +190,57 @@ interface MemoryAtomDAO {
 
     @Query(
         """
+        SELECT *
+        FROM memory_atom
+        WHERE memory_id = :memoryId
+          AND created_at >= :fromInclusive
+          AND created_at <= :throughInclusive
+        ORDER BY created_at, id
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun eventAtomsCreated(
+        memoryId: String,
+        fromInclusive: Long,
+        throughInclusive: Long,
+        limit: Int,
+        offset: Int,
+    ): List<MemoryAtomEntity>
+
+    @Query(
+        """
+        SELECT trace.id AS trace_id,
+               candidate.atom_id AS atom_id,
+               candidate.injected AS injected,
+               candidate.lexical_score AS lexical_score,
+               COALESCE(candidate.relation_score, 0.0) AS relation_score,
+               candidate.state_at_selection AS state_at_selection,
+               trace.mode AS mode,
+               trace.created_at AS created_at,
+               trace.destination AS destination,
+               trace.query AS query,
+               trace.conversation_id AS conversation_id
+        FROM memory_recall_candidate candidate
+        JOIN memory_recall_trace trace ON trace.id = candidate.trace_id
+        WHERE trace.memory_id = :memoryId
+          AND trace.created_at >= :fromInclusive
+          AND trace.created_at <= :throughInclusive
+          AND trace.destination != 'RECALL_INSPECTOR'
+          AND candidate.injected = 1
+        ORDER BY trace.created_at, trace.id, candidate.atom_id
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun eventRecallRows(
+        memoryId: String,
+        fromInclusive: Long,
+        throughInclusive: Long,
+        limit: Int,
+        offset: Int,
+    ): List<MemoryEventRecallRow>
+
+    @Query(
+        """
         SELECT c1.atom_id AS atom_a, c2.atom_id AS atom_b, COUNT(*) AS co_count
         FROM memory_recall_candidate c1
         JOIN memory_recall_candidate c2
@@ -248,4 +299,19 @@ data class MemoryRecallCoOccurrenceRow(
     @ColumnInfo("atom_a") val atomA: String,
     @ColumnInfo("atom_b") val atomB: String,
     @ColumnInfo("co_count") val count: Long,
+)
+
+
+data class MemoryEventRecallRow(
+    @ColumnInfo("trace_id") val traceId: String,
+    @ColumnInfo("atom_id") val atomId: String,
+    val injected: Boolean,
+    @ColumnInfo("lexical_score") val lexicalScore: Double,
+    @ColumnInfo("relation_score") val relationScore: Double,
+    @ColumnInfo("state_at_selection") val stateAtSelection: String?,
+    val mode: String,
+    @ColumnInfo("created_at") val createdAt: Long,
+    val destination: String,
+    val query: String,
+    @ColumnInfo("conversation_id") val conversationId: String?,
 )
