@@ -1,14 +1,14 @@
 package me.rerere.rikkahub.data.memory.universe.events
 
-import java.time.Instant
-import java.time.ZoneId
-import kotlin.math.max
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.max
 
 data class EventAtomSource(
     val id: String,
@@ -208,12 +208,12 @@ object EventProjector {
                     sourceId = ids.first(),
                     intensity = intensityFor(UniverseEventKind.STARBURST, ids.size),
                     payloadJson =
-                        payload(
-                            "source" to JsonPrimitive(key.source),
-                            "atomIds" to ids.jsonArray(),
-                            "count" to JsonPrimitive(ids.size),
-                            "hourBucket" to JsonPrimitive(key.hourBucket),
-                        ),
+                    payload(
+                        "source" to JsonPrimitive(key.source),
+                        "atomIds" to ids.jsonArray(),
+                        "count" to JsonPrimitive(ids.size),
+                        "hourBucket" to JsonPrimitive(key.hourBucket),
+                    ),
                 )
         }
 
@@ -240,15 +240,15 @@ object EventProjector {
                     sourceId = atom.id,
                     intensity = intensityFor(UniverseEventKind.IGNITE, 1),
                     payloadJson =
-                        payload(
-                            "atomId" to JsonPrimitive(atom.id),
-                            "createdAt" to JsonPrimitive(atom.createdAt),
-                            "sourceKind" to JsonPrimitive(atom.sourceKind ?: "UNKNOWN"),
-                            "sourceRef" to JsonPrimitive(atom.sourceRef ?: ""),
-                            "creatorType" to JsonPrimitive(creatorType),
-                            "actorId" to JsonPrimitive(audit?.actorId ?: ""),
-                            "auditId" to JsonPrimitive(audit?.id ?: ""),
-                        ),
+                    payload(
+                        "atomId" to JsonPrimitive(atom.id),
+                        "createdAt" to JsonPrimitive(atom.createdAt),
+                        "sourceKind" to JsonPrimitive(atom.sourceKind ?: "UNKNOWN"),
+                        "sourceRef" to JsonPrimitive(atom.sourceRef ?: ""),
+                        "creatorType" to JsonPrimitive(creatorType),
+                        "actorId" to JsonPrimitive(audit?.actorId ?: ""),
+                        "auditId" to JsonPrimitive(audit?.id ?: ""),
+                    ),
                 )
         }
         return events
@@ -319,13 +319,13 @@ object EventProjector {
             sourceId = change.id,
             intensity = intensityFor(UniverseEventKind.GALAXY_BORN, born.size),
             payloadJson =
-                payload(
-                    "galaxyIds" to born.jsonArray(),
-                    "actorKind" to JsonPrimitive(change.actorKind),
-                    "actorId" to JsonPrimitive(change.actorId),
-                    "reason" to JsonPrimitive(change.reason ?: ""),
-                    "proposalKind" to JsonPrimitive(change.proposalKind ?: ""),
-                ),
+            payload(
+                "galaxyIds" to born.jsonArray(),
+                "actorKind" to JsonPrimitive(change.actorKind),
+                "actorId" to JsonPrimitive(change.actorId),
+                "reason" to JsonPrimitive(change.reason ?: ""),
+                "proposalKind" to JsonPrimitive(change.proposalKind ?: ""),
+            ),
         )
     }
 
@@ -382,14 +382,14 @@ object EventProjector {
             sourceId = change.id,
             intensity = intensityFor(UniverseEventKind.CAPTURE, capturedAtoms.size),
             payloadJson =
-                payload(
-                    "atomIds" to capturedAtoms.jsonArray(),
-                    "galaxyIds" to targetGalaxies.jsonArray(),
-                    "count" to JsonPrimitive(capturedAtoms.size),
-                    "actorKind" to JsonPrimitive(change.actorKind),
-                    "actorId" to JsonPrimitive(change.actorId),
-                    "reason" to JsonPrimitive(change.reason ?: ""),
-                ),
+            payload(
+                "atomIds" to capturedAtoms.jsonArray(),
+                "galaxyIds" to targetGalaxies.jsonArray(),
+                "count" to JsonPrimitive(capturedAtoms.size),
+                "actorKind" to JsonPrimitive(change.actorKind),
+                "actorId" to JsonPrimitive(change.actorId),
+                "reason" to JsonPrimitive(change.reason ?: ""),
+            ),
         )
     }
 
@@ -425,14 +425,14 @@ object EventProjector {
                 sourceId = change.id,
                 intensity = intensityFor(UniverseEventKind.GALAXY_MERGE, change.affectedAtomCount),
                 payloadJson =
-                    payload(
-                        "sourceGalaxyIds" to mergedSources.map { it.id }.jsonArray(),
-                        "targetGalaxyId" to JsonPrimitive(target),
-                        "affectedCount" to JsonPrimitive(change.affectedAtomCount),
-                        "actorKind" to JsonPrimitive(change.actorKind),
-                        "actorId" to JsonPrimitive(change.actorId),
-                        "reason" to JsonPrimitive(change.reason ?: ""),
-                    ),
+                payload(
+                    "sourceGalaxyIds" to mergedSources.map { it.id }.jsonArray(),
+                    "targetGalaxyId" to JsonPrimitive(target),
+                    "affectedCount" to JsonPrimitive(change.affectedAtomCount),
+                    "actorKind" to JsonPrimitive(change.actorKind),
+                    "actorId" to JsonPrimitive(change.actorId),
+                    "reason" to JsonPrimitive(change.reason ?: ""),
+                ),
             )
         } else {
             val beforeIds = change.before.galaxies.mapTo(hashSetOf()) { it.id }
@@ -461,15 +461,15 @@ object EventProjector {
                 sourceId = change.id,
                 intensity = intensityFor(UniverseEventKind.GALAXY_SPLIT, childIds.size),
                 payloadJson =
-                    payload(
-                        "sourceGalaxyId" to JsonPrimitive(source),
-                        "childGalaxyIds" to childIds.jsonArray(),
-                        "affectedCount" to JsonPrimitive(change.affectedAtomCount),
-                        "actorKind" to JsonPrimitive(change.actorKind),
-                        "actorId" to JsonPrimitive(change.actorId),
-                        "reason" to JsonPrimitive(change.reason ?: ""),
-                        "operation" to JsonPrimitive(change.kind),
-                    ),
+                payload(
+                    "sourceGalaxyId" to JsonPrimitive(source),
+                    "childGalaxyIds" to childIds.jsonArray(),
+                    "affectedCount" to JsonPrimitive(change.affectedAtomCount),
+                    "actorKind" to JsonPrimitive(change.actorKind),
+                    "actorId" to JsonPrimitive(change.actorId),
+                    "reason" to JsonPrimitive(change.reason ?: ""),
+                    "operation" to JsonPrimitive(change.kind),
+                ),
             )
         }
     }
@@ -500,14 +500,14 @@ object EventProjector {
             sourceId = change.id,
             intensity = intensityFor(kind, ids.size),
             payloadJson =
-                payload(
-                    "galaxyIds" to ids.jsonArray(),
-                    "undoOfChangeId" to JsonPrimitive(change.undoOfChangeId),
-                    "undoOfKind" to JsonPrimitive(change.undoOfKind ?: ""),
-                    "actorKind" to JsonPrimitive(change.actorKind),
-                    "actorId" to JsonPrimitive(change.actorId),
-                    "reason" to JsonPrimitive(change.reason ?: ""),
-                ),
+            payload(
+                "galaxyIds" to ids.jsonArray(),
+                "undoOfChangeId" to JsonPrimitive(change.undoOfChangeId),
+                "undoOfKind" to JsonPrimitive(change.undoOfKind ?: ""),
+                "actorKind" to JsonPrimitive(change.actorKind),
+                "actorId" to JsonPrimitive(change.actorId),
+                "reason" to JsonPrimitive(change.reason ?: ""),
+            ),
         )
     }
 
@@ -553,13 +553,13 @@ object EventProjector {
                     sourceId = row.traceId,
                     intensity = intensityFor(UniverseEventKind.COMET, 1),
                     payloadJson =
-                        payload(
-                            "traceId" to JsonPrimitive(row.traceId),
-                            "atomId" to JsonPrimitive(row.atomId),
-                            "query" to JsonPrimitive(row.query),
-                            "mode" to JsonPrimitive(row.mode),
-                            "sourceTime" to JsonPrimitive(row.createdAt),
-                        ),
+                    payload(
+                        "traceId" to JsonPrimitive(row.traceId),
+                        "atomId" to JsonPrimitive(row.atomId),
+                        "query" to JsonPrimitive(row.query),
+                        "mode" to JsonPrimitive(row.mode),
+                        "sourceTime" to JsonPrimitive(row.createdAt),
+                    ),
                 )
             lastByAtom[row.atomId] = row.createdAt
         }
@@ -597,12 +597,12 @@ object EventProjector {
                     sourceId = recent.maxWith(compareBy<EventRecallSource>({ it.createdAt }, { it.traceId })).traceId,
                     intensity = ratio.coerceIn(0.0, 1.0),
                     payloadJson =
-                        payload(
-                            "atomId" to JsonPrimitive(atomId),
-                            "recentCount" to JsonPrimitive(recent.size),
-                            "baselineWeeklyAverage" to JsonPrimitive(baselineWeeklyAverage),
-                            "bucket" to JsonPrimitive(bucket),
-                        ),
+                    payload(
+                        "atomId" to JsonPrimitive(atomId),
+                        "recentCount" to JsonPrimitive(recent.size),
+                        "baselineWeeklyAverage" to JsonPrimitive(baselineWeeklyAverage),
+                        "bucket" to JsonPrimitive(bucket),
+                    ),
                 )
             }
     }
@@ -659,14 +659,14 @@ object EventProjector {
                             sourceId = candidate.traceId,
                             intensity = candidate.relationScore.coerceIn(0.0, 1.0),
                             payloadJson =
-                                payload(
-                                    "traceId" to JsonPrimitive(candidate.traceId),
-                                    "atomA" to JsonPrimitive(candidate.atomId),
-                                    "atomB" to JsonPrimitive(anchor.atomId),
-                                    "relationScore" to JsonPrimitive(candidate.relationScore),
-                                    "query" to JsonPrimitive(candidate.query),
-                                    "sourceTime" to JsonPrimitive(candidate.createdAt),
-                                ),
+                            payload(
+                                "traceId" to JsonPrimitive(candidate.traceId),
+                                "atomA" to JsonPrimitive(candidate.atomId),
+                                "atomB" to JsonPrimitive(anchor.atomId),
+                                "relationScore" to JsonPrimitive(candidate.relationScore),
+                                "query" to JsonPrimitive(candidate.query),
+                                "sourceTime" to JsonPrimitive(candidate.createdAt),
+                            ),
                         )
                     lastByPair[pair] = candidate.createdAt
                 }
@@ -712,12 +712,12 @@ object EventProjector {
                 sourceId = audit.id,
                 intensity = intensityFor(kind, related.size.coerceAtLeast(1)),
                 payloadJson =
-                    payload(
-                        "targetAtomId" to JsonPrimitive(target),
-                        "relatedAtomIds" to related.jsonArray(),
-                        "actorId" to JsonPrimitive(audit.actorId),
-                        "executionSource" to JsonPrimitive(audit.executionSource),
-                    ),
+                payload(
+                    "targetAtomId" to JsonPrimitive(target),
+                    "relatedAtomIds" to related.jsonArray(),
+                    "actorId" to JsonPrimitive(audit.actorId),
+                    "executionSource" to JsonPrimitive(audit.executionSource),
+                ),
             )
         }
     }
@@ -769,17 +769,17 @@ object EventProjector {
                     sourceKind = SOURCE_ATOM,
                     sourceId = atom.id,
                     intensity =
-                        max(
-                            atom.importance ?: 0.0,
-                            if (atom.pinned || atom.id in usAtoms) 0.7 else 0.0,
-                        ).coerceIn(0.0, 1.0),
+                    max(
+                        atom.importance ?: 0.0,
+                        if (atom.pinned || atom.id in usAtoms) 0.7 else 0.0,
+                    ).coerceIn(0.0, 1.0),
                     payloadJson =
-                        payload(
-                            "atomId" to JsonPrimitive(atom.id),
-                            "years" to JsonPrimitive(candidate.years),
-                            "occurredAt" to JsonPrimitive(candidate.occurredAt),
-                            "year" to JsonPrimitive(today.year),
-                        ),
+                    payload(
+                        "atomId" to JsonPrimitive(atom.id),
+                        "years" to JsonPrimitive(candidate.years),
+                        "occurredAt" to JsonPrimitive(candidate.occurredAt),
+                        "year" to JsonPrimitive(today.year),
+                    ),
                 )
             }
             .toList()
