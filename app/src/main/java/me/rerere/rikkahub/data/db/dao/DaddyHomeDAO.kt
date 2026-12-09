@@ -96,6 +96,32 @@ interface DaddyHomeDAO {
     @Query("SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE id = :id AND actor_id = :actor AND action = :action AND result = 'SUCCEEDED')")
     suspend fun hasLetterChange(id: String, actor: String, action: String): Boolean
 
+    @Query(
+        """
+        SELECT * FROM actor_audit_event
+        WHERE source_ref = :memoryId
+          AND occurred_at >= :fromInclusive
+          AND occurred_at <= :throughInclusive
+          AND action IN (
+            'memory_atom_merge',
+            'memory_atom_split',
+            'memory_atom_undo_merge',
+            'memory_atom_undo_split',
+            'memory_atom_consolidate_create',
+            'memory_atom_consolidate_update'
+          )
+        ORDER BY occurred_at, id
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun atomEventAudits(
+        memoryId: String,
+        fromInclusive: Long,
+        throughInclusive: Long,
+        limit: Int,
+        offset: Int,
+    ): List<ActorAuditEventEntity>
+
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
 
