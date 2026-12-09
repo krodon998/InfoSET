@@ -218,7 +218,7 @@ interface MemoryAtomDAO {
                trace.mode AS mode,
                trace.created_at AS created_at,
                trace.destination AS destination,
-               trace.query AS query,
+               trace.query AS trace_query,
                trace.conversation_id AS conversation_id
         FROM memory_recall_candidate candidate
         JOIN memory_recall_trace trace ON trace.id = candidate.trace_id
@@ -301,7 +301,6 @@ data class MemoryRecallCoOccurrenceRow(
     @ColumnInfo("co_count") val count: Long,
 )
 
-
 data class MemoryEventRecallRow(
     @ColumnInfo("trace_id") val traceId: String,
     @ColumnInfo("atom_id") val atomId: String,
@@ -312,6 +311,6 @@ data class MemoryEventRecallRow(
     val mode: String,
     @ColumnInfo("created_at") val createdAt: Long,
     val destination: String,
-    val query: String,
+    @ColumnInfo("trace_query") val query: String,
     @ColumnInfo("conversation_id") val conversationId: String?,
 )
