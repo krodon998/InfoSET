@@ -88,27 +88,27 @@ class EventProjectorTest {
                 kind = "ASSIGN",
                 before = snapshot(galaxy("g1", "ACTIVE")),
                 after =
-                    snapshot(
-                        galaxy("g1", "ACTIVE"),
-                        memberships = listOf(member("a", "g1"), member("b", "g1")),
-                    ),
+                snapshot(
+                    galaxy("g1", "ACTIVE"),
+                    memberships = listOf(member("a", "g1"), member("b", "g1")),
+                ),
             )
         val alreadyActive =
             change(
                 id = "assign-second",
                 kind = "ASSIGN",
                 before =
-                    snapshot(
-                        galaxy("g1", "ACTIVE"),
-                        galaxy("g2", "ACTIVE"),
-                        memberships = listOf(member("a", "g1")),
-                    ),
+                snapshot(
+                    galaxy("g1", "ACTIVE"),
+                    galaxy("g2", "ACTIVE"),
+                    memberships = listOf(member("a", "g1")),
+                ),
                 after =
-                    snapshot(
-                        galaxy("g1", "ACTIVE"),
-                        galaxy("g2", "ACTIVE"),
-                        memberships = listOf(member("a", "g1"), member("a", "g2")),
-                    ),
+                snapshot(
+                    galaxy("g1", "ACTIVE"),
+                    galaxy("g2", "ACTIVE"),
+                    memberships = listOf(member("a", "g1"), member("a", "g2")),
+                ),
             )
         val reviewOnly =
             change(
