@@ -545,7 +545,6 @@ private fun DrawScope.drawTidalBridges(
 }
 
 private fun DrawScope.drawDust(
-private fun DrawScope.drawDust(
     scene: Scene,
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
