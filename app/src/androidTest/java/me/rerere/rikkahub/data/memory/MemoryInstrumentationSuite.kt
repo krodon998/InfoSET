@@ -68,6 +68,7 @@ class MemoryDataInstrumentationSuite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     MemoryDataInstrumentationSuite::class,
+    me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorComposeTest::class,
     me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest::class,
 )
 class MemoryInstrumentationSuite
