@@ -130,4 +130,61 @@ class HitIndexTest {
             dustGalaxyIndex = IntArray(0),
         )
     }
+
+    @Test
+    fun nearestGalaxyUsesZoomCentroidInsteadOfFirstGalaxy() {
+        val scene =
+            Scene(
+                sourceVersion = 1L,
+                viewport = UniverseViewport(600f, 400f),
+                mode = UniverseSceneMode.OVERVIEW,
+                focusedGalaxyId = null,
+                galaxyIds = arrayOf("left", "right"),
+                galaxyNames = arrayOf("Left", "Right"),
+                galaxyWorldX = floatArrayOf(-.55f, .55f),
+                galaxyWorldY = floatArrayOf(0f, 0f),
+                galaxyWorldZ = floatArrayOf(0f, 0f),
+                galaxyExtent = floatArrayOf(.2f, .2f),
+                galaxyColorBuckets = byteArrayOf(0, 1),
+                galaxyMemberCounts = intArrayOf(0, 0),
+                galaxyLabelIndices = intArrayOf(0, 1),
+                starAtomIds = emptyArray(),
+                starWorldX = floatArrayOf(),
+                starWorldY = floatArrayOf(),
+                starWorldZ = floatArrayOf(),
+                starBaseRadius = floatArrayOf(),
+                starAlpha = floatArrayOf(),
+                starColorBuckets = byteArrayOf(),
+                starFlags = intArrayOf(),
+                starGalaxyIndex = intArrayOf(),
+                relationFromStar = intArrayOf(),
+                relationToStar = intArrayOf(),
+                secondaryMembershipStar = intArrayOf(),
+                secondaryMembershipGalaxy = intArrayOf(),
+                dustWorldX = floatArrayOf(),
+                dustWorldY = floatArrayOf(),
+                dustWorldZ = floatArrayOf(),
+                dustSizeBuckets = byteArrayOf(),
+                dustGalaxyIndex = intArrayOf(),
+            )
+        val projection = ProjectionBuffer()
+        UniverseProjection.project(
+            scene = scene,
+            width = 600f,
+            height = 400f,
+            yaw = 0f,
+            pitch = 0f,
+            zoom = 1f,
+            targetX = 0f,
+            targetY = 0f,
+            targetZ = 0f,
+            out = projection,
+        )
+        val index = HitIndex()
+        index.rebuild(600f, 400f, 48f, projection)
+
+        assertEquals(1, index.nearestGalaxy(projection.galaxyX[1], projection.galaxyY[1]))
+        assertEquals(0, index.nearestGalaxy(projection.galaxyX[0], projection.galaxyY[0]))
+    }
+
 }

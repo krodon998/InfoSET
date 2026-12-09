@@ -44,6 +44,7 @@ object SceneBuilder {
         val galaxyFlags = IntArray(galaxyCount)
         val galaxyColorBuckets = ByteArray(galaxyCount)
         val galaxyMemberCounts = IntArray(galaxyCount)
+        val galaxyUnreadEventCounts = IntArray(galaxyCount)
         val galaxyNames = Array(galaxyCount) { "" }
         val maxMemberCount =
             galaxies.maxOfOrNull { snapshot.membersByGalaxy[it.id].orEmpty().size } ?: 0
@@ -137,6 +138,10 @@ object SceneBuilder {
             galaxyFlags[index] = flags
             galaxyColorBuckets[index] = galaxyColorBucket(galaxy.colorKey, galaxy.id)
             galaxyMemberCounts[index] = members.size
+            galaxyUnreadEventCounts[index] =
+                snapshot.events.count {
+                    it.seenAt == null && it.subjectId == galaxy.id
+                }
             galaxyNames[index] = galaxy.name
         }
 
@@ -393,6 +398,7 @@ object SceneBuilder {
             galaxyExtent = galaxyExtent,
             galaxyColorBuckets = galaxyColorBuckets,
             galaxyMemberCounts = galaxyMemberCounts,
+            galaxyUnreadEventCounts = galaxyUnreadEventCounts,
             galaxyLabelIndices = IntArray(galaxyCount) { it },
             starAtomIds = Array(stars.size) { stars[it].atom.id },
             starWorldX = FloatArray(stars.size) { stars[it].world.x },

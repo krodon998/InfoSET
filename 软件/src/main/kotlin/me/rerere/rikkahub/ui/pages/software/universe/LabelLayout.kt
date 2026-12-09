@@ -41,6 +41,7 @@ object LabelLayout {
         bounds: LabelRect,
         blocked: List<LabelRect>,
         gap: Float,
+        maxLeaderDistance: Float = Float.POSITIVE_INFINITY,
     ): List<PositionedLabel> {
         val placed = ArrayList<PositionedLabel>(candidates.size)
         candidates
@@ -62,6 +63,9 @@ object LabelLayout {
                 var result: PositionedLabel? = null
                 offsets.forEach offsetLoop@{ (offsetX, offsetY) ->
                     if (result != null) return@offsetLoop
+                    val leaderDistance =
+                        kotlin.math.sqrt(offsetX * offsetX + offsetY * offsetY)
+                    if (leaderDistance > maxLeaderDistance) return@offsetLoop
                     val centerX = candidate.anchorX + offsetX
                     val centerY = candidate.anchorY + offsetY
                     val rect =

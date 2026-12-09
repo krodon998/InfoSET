@@ -35,6 +35,7 @@ data class Scene(
     val galaxyExtent: FloatArray,
     val galaxyColorBuckets: ByteArray,
     val galaxyMemberCounts: IntArray,
+    val galaxyUnreadEventCounts: IntArray = IntArray(galaxyIds.size),
     val galaxyLabelIndices: IntArray,
     val starAtomIds: Array<String>,
     val starWorldX: FloatArray,
