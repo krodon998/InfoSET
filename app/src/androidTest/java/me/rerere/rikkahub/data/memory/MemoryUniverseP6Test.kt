@@ -301,15 +301,15 @@ class MemoryUniverseP6Test {
                 repository = atoms,
                 memoryId = library,
                 chatSourcesByMessageId =
-                    mapOf(
-                        createMessage to AtomicMemoryRepository.chatSourceRef("conversation-p6", createMessage),
-                        updateMessage to AtomicMemoryRepository.chatSourceRef("conversation-p6", updateMessage),
-                    ),
+                mapOf(
+                    createMessage to AtomicMemoryRepository.chatSourceRef("conversation-p6", createMessage),
+                    updateMessage to AtomicMemoryRepository.chatSourceRef("conversation-p6", updateMessage),
+                ),
                 actorByMessageId =
-                    mapOf(
-                        createMessage to "assistant:p6",
-                        updateMessage to "assistant:p6",
-                    ),
+                mapOf(
+                    createMessage to "assistant:p6",
+                    updateMessage to "assistant:p6",
+                ),
                 database = db,
             )
         val write = tools.single { it.name == "memory_atom_consolidate" }
