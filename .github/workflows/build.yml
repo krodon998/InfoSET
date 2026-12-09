@@ -89,7 +89,7 @@ jobs:
             --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorTest \
             --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorP6Test
 
-      - name: Verify P7 renderer JVM acceptance
+      - name: Verify P7/P8 renderer JVM acceptance
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
           chmod +x gradlew
@@ -103,7 +103,17 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.software.universe.RenderBudgetTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseRendererStateTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseRendererAllocationTest \
-            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderDegradationReachabilityTest
+            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderDegradationReachabilityTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.GalaxyLayoutCacheTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.GalaxyMorphologyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.CouplingTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.OverviewSceneP8Test \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.CameraFlightTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSearchTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.AmbientRotationPolicyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.P8EmptyStateTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.P8LabelAcceptanceTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticsTest
 
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
@@ -787,10 +797,18 @@ jobs:
           }
           if not required_p5 <= p5_cases:
               raise SystemExit("P5 universe acceptance cases were not executed: " + str(sorted(required_p5 - p5_cases)))
+          p8_ui_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".MemoryUniverseP8ComposeTest")}
+          required_p8_ui = {
+              "u11_reducedMotionStartsZeroAmbientFrameCallbacks",
+              "u12_semanticsOnlyCanEnterGalaxyThenOpenAtom",
+          }
+          if not required_p8_ui <= p8_ui_cases:
+              raise SystemExit("P8 Compose acceptance cases were not executed: " + str(sorted(required_p8_ui - p8_ui_cases)))
           f5_log = Path("app/build/outputs/software-preview/suite-steps.txt")
           if not f5_log.exists() or "F5_ANALYZER_MS=" not in f5_log.read_text(encoding="utf-8", errors="replace"):
               raise SystemExit("P5 F5 analyzer timing evidence was not recorded")
-          if totals["tests"] < 130 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
+          if totals["tests"] < 132 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
