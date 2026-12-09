@@ -31,8 +31,12 @@ class EventRunner(
 ) {
     private val codec = GalaxyChangeCodec()
 
-    suspend fun run(memoryId: String): EventRunResult {
-        val now = clock()
+    suspend fun run(memoryId: String): EventRunResult = runAt(memoryId, clock())
+
+    private suspend fun runAt(
+        memoryId: String,
+        now: Long,
+    ): EventRunResult {
         val settings = settingsStore.awaitLoaded()
         val watermark = settings.memoryUniverseEventWatermarks[memoryId] ?: (now - REBUILD_WINDOW_MS)
         val through = now
@@ -173,7 +177,7 @@ class EventRunner(
                     current.memoryUniverseEventWatermarks + (memoryId to reset)
             )
         }
-        val result = run(memoryId)
+        val result = runAt(memoryId, now)
         database.memoryUniverseDao().markAllEventsSeen(memoryId, now)
         return result
     }
