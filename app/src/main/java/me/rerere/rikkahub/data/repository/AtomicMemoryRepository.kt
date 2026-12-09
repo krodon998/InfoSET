@@ -2,24 +2,24 @@ package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
-import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
-import me.rerere.rikkahub.data.model.RecallWeights
-import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.MemoryRecallFeedback
+import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.model.MemoryRecallResult
+import me.rerere.rikkahub.data.model.RecallWeights
 import java.security.MessageDigest
 import kotlin.uuid.Uuid
 
@@ -84,8 +84,14 @@ class AtomicMemoryRepository(
         }
         for ((kind, ref) in current.sources - saved.sources) {
             val edge = requireNotNull(encodeSource(kind, ref))
-            objectReferenceDao.deleteOwnerSourceEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id,
-                edge.appId, edge.objectType, listOf(edge.objectId))
+            objectReferenceDao.deleteOwnerSourceEdges(
+                MEMORY_APP_ID,
+                MEMORY_ATOM_OBJECT_TYPE,
+                atom.id,
+                edge.appId,
+                edge.objectType,
+                listOf(edge.objectId)
+            )
         }
         if (saved.scope != current.scope) setScope(atom, saved.scope)
         return restored
@@ -101,11 +107,19 @@ class AtomicMemoryRepository(
 
     private suspend fun setScope(atom: MemoryAtom, scope: String) {
         if (scope == "library") {
-            objectReferenceDao.deleteOwnerSlot(atom.memoryId, MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id, "recall_scope")
+            objectReferenceDao.deleteOwnerSlot(
+                atom.memoryId,
+                MEMORY_APP_ID,
+                MEMORY_ATOM_OBJECT_TYPE,
+                atom.id,
+                "recall_scope"
+            )
             return
         }
-        require(':' in scope && scope.substringBefore(':') in setOf("assistant", "conversation", "project") &&
-            scope.substringAfter(':').isNotBlank())
+        require(
+            ':' in scope && scope.substringBefore(':') in setOf("assistant", "conversation", "project") &&
+                scope.substringAfter(':').isNotBlank()
+        )
         objectReferenceDao.replaceOwnerSlot(ObjectReferenceEdgeEntity(
             id = "atom_scope_" + digest(atom.id), ownerActorId = atom.memoryId, ownerAppId = MEMORY_APP_ID,
             ownerObjectType = MEMORY_ATOM_OBJECT_TYPE, ownerObjectId = atom.id, slotKey = "recall_scope",
@@ -361,7 +375,8 @@ class AtomicMemoryRepository(
                 positiveFeedbackCount = old?.positiveFeedbackCount ?: 0,
                 negativeFeedbackCount = old?.negativeFeedbackCount ?: 0,
                 state = old?.state ?: MemoryAtomState.ACTIVE.name,
-                pinned = old?.pinned ?: (file.path == MemoryFile.PROFILE_PATH || file.path == MemoryFile.PREFERENCES_PATH),
+                pinned =
+                old?.pinned ?: (file.path == MemoryFile.PROFILE_PATH || file.path == MemoryFile.PREFERENCES_PATH),
                 createdAt = old?.createdAt ?: importedAt,
                 updatedAt = if (old?.statement == statement) old.updatedAt else importedAt,
             )
@@ -540,7 +555,11 @@ class AtomicMemoryRepository(
         if (includeAtoms) refreshDormancy(memoryId, now)
         val scopes = recallScopes(memoryId)
         val effectiveKeys = scopeKeys + listOfNotNull(conversationId?.let { "conversation:$it" })
-        val scopeStamp = if (scopes.isEmpty()) "" else digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
+        val scopeStamp = if (scopes.isEmpty()) {
+            ""
+        } else {
+            digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
+        }
         val traceId = traceKey?.let { stableTraceId(memoryId, mode, it + scopeStamp) } ?: Uuid.random().toString()
         dao.getTrace(traceId)?.let { return it.toRecallResult() }
         val atoms = if (!includeAtoms) {
@@ -559,7 +578,10 @@ class AtomicMemoryRepository(
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
-            topK = topK, threshold = threshold, weights = weights, now = now,
+            topK = topK,
+            threshold = threshold,
+            weights = weights,
+            now = now,
         )
         val (stored, retainedIds) = dao.recordAndReadAccess(
             trace = MemoryRecallTraceEntity(
@@ -613,8 +635,10 @@ class AtomicMemoryRepository(
                 if (sourceFilter != null) {
                     val evidence = sourcesOf(memoryId, atom.id)
                     if (filters.conversationRef != null && evidence.none { (kind, ref) ->
-                        kind == CHAT_SOURCE && ref.substringBefore('#') == filters.conversationRef
-                    }) continue
+                            kind == CHAT_SOURCE && ref.substringBefore('#') == filters.conversationRef
+                        }) {
+                        continue
+                    }
                     val sourceMatches = evidence.any { (kind, ref) ->
                         ref == sourceFilter ||
                             (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
@@ -650,7 +674,12 @@ class AtomicMemoryRepository(
             if (next != atom.state) {
                 // Preserve updatedAt: dormancy is derived state, not a semantic edit.
                 dao.updateDormancy(
-                    atom.id, atom.state.name, next.name, atom.updatedAt, atom.lastRecalledAt, atom.lastSurfacedAt,
+                    atom.id,
+                    atom.state.name,
+                    next.name,
+                    atom.updatedAt,
+                    atom.lastRecalledAt,
+                    atom.lastSurfacedAt,
                 )
             }
         }
@@ -728,9 +757,13 @@ private val atomJson = Json { ignoreUnknownKeys = true }
 
 private fun List<String>.toJsonOrNull(): String? = takeIf { it.isNotEmpty() }?.let(atomJson::encodeToString)
 
-private fun String?.toStringList(): List<String> = if (this.isNullOrBlank()) emptyList() else runCatching {
-    atomJson.decodeFromString<List<String>>(this)
-}.getOrDefault(emptyList())
+private fun String?.toStringList(): List<String> = if (this.isNullOrBlank()) {
+    emptyList()
+} else {
+    runCatching {
+        atomJson.decodeFromString<List<String>>(this)
+    }.getOrDefault(emptyList())
+}
 
 private data class AtomSourceDescriptor(
     val appId: String,
@@ -842,23 +875,28 @@ private fun MemoryAtomEntity.toModel() = MemoryAtom(
 
 private fun String.normalizedForIdentity() = replace(Regex("\\s+"), " ").trim()
 
-
 private fun MemoryRecallFilters.matches(atom: MemoryAtom): Boolean {
     exactPhrase?.takeIf { it.isNotBlank() }?.let { phrase ->
         if (!atom.statement.contains(phrase, ignoreCase = true) &&
             atom.sourceExcerpt?.contains(phrase, ignoreCase = true) != true
-        ) return false
+        ) {
+            return false
+        }
     }
     person?.takeIf { it.isNotBlank() }?.let { value ->
         if (atom.people.none { it.contains(value, ignoreCase = true) } &&
             !atom.statement.contains(value, ignoreCase = true)
-        ) return false
+        ) {
+            return false
+        }
     }
     topic?.takeIf { it.isNotBlank() }?.let { value ->
         if (atom.topic?.contains(value, ignoreCase = true) != true &&
             atom.tags.none { it.contains(value, ignoreCase = true) } &&
             !atom.statement.contains(value, ignoreCase = true)
-        ) return false
+        ) {
+            return false
+        }
     }
     occurredFrom?.let { from ->
         if (atom.occurredAt == null || atom.occurredAt < from) return false

@@ -1,10 +1,10 @@
 package me.rerere.rikkahub.data.ai
 
-import me.rerere.rikkahub.data.model.RecallWeights
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallCandidate
 import me.rerere.rikkahub.data.model.MemoryRecallFilterReason
+import me.rerere.rikkahub.data.model.RecallWeights
 import kotlin.math.max
 
 object AtomicMemoryRecallEngine {

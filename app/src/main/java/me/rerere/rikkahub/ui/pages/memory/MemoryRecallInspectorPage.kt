@@ -186,6 +186,8 @@ private fun CandidateCard(candidate: RecallInspectionCandidate) {
                         "lexical " + candidate.lexicalScore.score(),
                         "activation " + candidate.activationScore.score(),
                         "importance " + candidate.importanceScore.score(),
+                        "relation " + candidate.relationScore.score(),
+                        candidate.stateAtSelection?.name,
                         candidate.tokenCost.toString() + " tokens",
                     ).joinToString(" · ")
                 )

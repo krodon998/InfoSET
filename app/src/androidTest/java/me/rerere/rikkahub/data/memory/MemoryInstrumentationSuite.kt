@@ -32,6 +32,8 @@ import org.junit.runners.Suite
     MemoryGalaxyDAOTest::class,
     me.rerere.rikkahub.data.db.dao.MemoryGalaxyV53DAOTest::class,
     GalaxyRecallInvarianceTest::class,
+    me.rerere.rikkahub.data.repository.MemoryRecallP4Test::class,
+    me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorComposeTest::class,
     MemoryGalaxyServiceTest::class,
     MemoryUniverseFixturesTest::class,
     SkyRenderHealthTest::class,
@@ -68,7 +70,6 @@ class MemoryDataInstrumentationSuite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     MemoryDataInstrumentationSuite::class,
-    me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorComposeTest::class,
     me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest::class,
 )
 class MemoryInstrumentationSuite

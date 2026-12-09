@@ -3,9 +3,11 @@ package me.rerere.rikkahub.ui.pages.memory
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -85,7 +87,9 @@ class MemoryRecallInspectorComposeTest {
         compose.onNodeWithText(
             context.getString(R.string.memory_recall_legacy_inspector_notice)
         ).assertIsDisplayed()
-        compose.onNode(hasText("legacy cue") and hasClickAction()).performClick()
+        compose.onNode(
+            hasClickAction() and hasAnyDescendant(hasText("legacy cue"))
+        ).performClick()
         compose.runOnIdle {
             assertEquals(trace.id, inspectedId)
         }

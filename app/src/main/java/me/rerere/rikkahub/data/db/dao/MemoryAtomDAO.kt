@@ -56,7 +56,12 @@ interface MemoryAtomDAO {
             "AND last_surfaced_at IS :surfacedAt"
     )
     suspend fun updateDormancy(
-        id: String, expected: String, next: String, updatedAt: Long, recalledAt: Long?, surfacedAt: Long?,
+        id: String,
+        expected: String,
+        next: String,
+        updatedAt: Long,
+        recalledAt: Long?,
+        surfacedAt: Long?,
     ): Int
 
     @Upsert
@@ -147,8 +152,11 @@ interface MemoryAtomDAO {
     ): Pair<MemoryRecallTraceEntity, Set<String>> {
         val inserted = recordAccess(trace, candidates, injectedAtomIds)
         val stored = checkNotNull(getTrace(trace.id))
-        val retained = if (inserted) candidates.map { it.atomId }.toSet() - deletedCandidateIds(trace.id).toSet()
-        else emptySet()
+        val retained = if (inserted) {
+            candidates.map { it.atomId }.toSet() - deletedCandidateIds(trace.id).toSet()
+        } else {
+            emptySet()
+        }
         return stored to retained
     }
 
@@ -168,11 +176,12 @@ interface MemoryAtomDAO {
     @Query("DELETE FROM memory_recall_trace WHERE id = :traceId AND memory_id = :memoryId")
     suspend fun deleteTrace(memoryId: String, traceId: String): Int
 
-
     @Query("SELECT * FROM memory_recall_candidate WHERE trace_id = :traceId ORDER BY rank, atom_id")
     suspend fun getCandidates(traceId: String): List<MemoryRecallCandidateEntity>
 
-    @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND filtered_reason = 'SOURCE_DELETED'")
+    @Query(
+        "SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND filtered_reason = 'SOURCE_DELETED'"
+    )
     suspend fun deletedCandidateIds(traceId: String): List<String>
 
     @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND injected = 1")

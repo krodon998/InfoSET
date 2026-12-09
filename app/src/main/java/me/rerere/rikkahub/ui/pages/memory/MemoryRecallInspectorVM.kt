@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallCandidate
 import me.rerere.rikkahub.data.model.MemoryRecallFeedback
 import me.rerere.rikkahub.data.model.MemoryRecallResult
@@ -21,6 +22,8 @@ data class RecallInspectionCandidate(
     val lexicalScore: Double,
     val activationScore: Double,
     val importanceScore: Double,
+    val relationScore: Double,
+    val stateAtSelection: MemoryAtomState?,
     val filteredReason: String?,
     val injected: Boolean,
     val tokenCost: Int,
@@ -121,6 +124,8 @@ private fun MemoryRecallCandidate.toInspectionCandidate() = RecallInspectionCand
     lexicalScore = lexicalScore,
     activationScore = activationScore,
     importanceScore = importanceScore,
+    relationScore = relationScore,
+    stateAtSelection = stateAtSelection,
     filteredReason = filteredReason?.name,
     injected = injected,
     tokenCost = tokenCost,
@@ -134,6 +139,10 @@ private fun MemoryRecallCandidateEntity.toInspectionCandidate() = RecallInspecti
     lexicalScore = lexicalScore,
     activationScore = activationScore,
     importanceScore = importanceScore,
+    relationScore = relationScore ?: 0.0,
+    stateAtSelection = stateAtSelection?.let { value ->
+        runCatching { MemoryAtomState.valueOf(value) }.getOrNull()
+    },
     filteredReason = filteredReason,
     injected = injected,
     tokenCost = tokenCost,
