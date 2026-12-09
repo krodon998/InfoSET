@@ -269,24 +269,31 @@ class MemoryUniverseBenchmark {
                     checkNotNull(
                         device.wait(
                             Until.findObject(By.res("memory.galaxy.canvas")),
-                            3_000,
+                            15_000,
                         )
                     )
                 canvas.pinchOpen(0.35f)
 
-                val refreshed =
-                    checkNotNull(
-                        device.wait(
-                            Until.findObject(By.res("memory.galaxy.canvas")),
-                            3_000,
+                val autoEntered =
+                    device.wait(Until.findObject(By.text("返回全部星系")), 1_500)
+                        ?: device.wait(Until.findObject(By.descContains("返回全部星系")), 1_500)
+                val entered =
+                    autoEntered != null ||
+                        enterAnyGalaxy(
+                            device,
+                            checkNotNull(
+                                device.wait(
+                                    Until.findObject(By.res("memory.galaxy.canvas")),
+                                    15_000,
+                                )
+                            ),
                         )
-                    )
-                if (enterAnyGalaxy(device, refreshed)) {
+                if (entered) {
                     val focused =
                         checkNotNull(
                             device.wait(
                                 Until.findObject(By.res("memory.galaxy.canvas")),
-                                3_000,
+                                15_000,
                             )
                         )
                     val focusedBounds = focused.visibleBounds
@@ -336,11 +343,12 @@ class MemoryUniverseBenchmark {
                     b.left + (b.width() * xf).toInt(),
                     b.top + (b.height() * yf).toInt(),
                 )
-                Thread.sleep(120)
+                val back =
+                    device.wait(Until.findObject(By.text("返回全部星系")), 1_200)
+                        ?: device.wait(Until.findObject(By.descContains("返回全部星系")), 1_200)
                 if (
-                    device.hasObject(By.descContains("单星系观察")) ||
-                    device.hasObject(By.text("返回全部星系")) ||
-                    device.hasObject(By.descContains("返回全部星系"))
+                    back != null ||
+                    device.hasObject(By.descContains("单星系观察"))
                 ) {
                     return true
                 }
