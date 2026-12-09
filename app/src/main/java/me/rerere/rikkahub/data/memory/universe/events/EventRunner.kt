@@ -74,7 +74,7 @@ class EventRunner(
                     now = now,
                     fromInclusive = watermark,
                     atoms = createdRows.map { row -> row.toEventSource(factsById[row.id]) },
-                    atomFacts = atomFacts.map(MemoryAtom::toEventSource),
+                    atomFacts = atomFacts.map { it.toEventSource() },
                     recalls =
                         recalls.map { row ->
                             EventRecallSource(
