@@ -98,6 +98,7 @@ class SettingsFieldsTest {
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(emptyMap<String, Set<String>>(), settings.timelineHiddenWindows)
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
+        assertEquals(emptyMap<String, MemoryUniversePolicy>(), settings.memoryUniversePolicies)
         assertEquals(false, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
@@ -148,6 +149,7 @@ private val SAMPLE = Settings(
     infoOsSettings = InfoOsSettings(boldText = true),
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
     memorySync = mapOf("sample" to MemorySyncPolicy(true, listOf(MemorySyncCategory.LEDGER), 23, 6)),
+    memoryUniversePolicies = mapOf("sample" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF)),
     memoryUniverseV2 = true,
     memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
@@ -226,6 +228,7 @@ private val STORED_KEYS = setOf(
     "info_os_settings",
     "model_routing_policy",
     "memory_sync",
+    "memory_universe_policies",
     "memory_universe_v2",
     "memory_universe_safe_view",
     "timeline_hidden_windows",

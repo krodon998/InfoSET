@@ -193,6 +193,7 @@ class SettingsStore internal constructor(
         val GRAPH_EDGE_STYLES = stringPreferencesKey("graph_edge_styles")
         val TIMELINE_HIDDEN_WINDOWS = stringPreferencesKey("timeline_hidden_windows")
         val MEMORY_SYNC = stringPreferencesKey("memory_sync")
+        val MEMORY_UNIVERSE_POLICIES = stringPreferencesKey("memory_universe_policies")
         val MEMORY_UNIVERSE_V2 = booleanPreferencesKey("memory_universe_v2")
         val MEMORY_UNIVERSE_SAFE_VIEW = booleanPreferencesKey("memory_universe_safe_view")
         val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")

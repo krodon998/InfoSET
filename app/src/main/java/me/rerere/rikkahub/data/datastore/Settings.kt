@@ -2,9 +2,14 @@ package me.rerere.rikkahub.data.datastore
 
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.OpeningPreferences
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
@@ -22,6 +27,7 @@ import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.model.StyleProfile
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerParams
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -98,6 +104,7 @@ data class Settings(
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
     val styleProfile: StyleProfile = StyleProfile(),
     val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
+    val memoryUniversePolicies: Map<String, MemoryUniversePolicy> = emptyMap(),
     val memoryUniverseV2: Boolean = false,
     val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
@@ -110,6 +117,45 @@ data class Settings(
         fun dummy() = Settings(init = true)
     }
 }
+
+@Serializable(with = UniverseAutoModeSerializer::class)
+enum class UniverseAutoMode {
+    OFF,
+    SUGGEST,
+}
+
+object UniverseAutoModeSerializer : KSerializer<UniverseAutoMode> {
+    override val descriptor =
+        PrimitiveSerialDescriptor("UniverseAutoMode", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: UniverseAutoMode) {
+        encoder.encodeString(value.name)
+    }
+
+    override fun deserialize(decoder: Decoder): UniverseAutoMode {
+        val raw = decoder.decodeString()
+        return UniverseAutoMode.entries.firstOrNull { it.name == raw.uppercase() }
+            ?: UniverseAutoMode.SUGGEST
+    }
+}
+
+@Serializable
+enum class AmbientMotion {
+    AUTO,
+    OFF,
+}
+
+@Serializable
+data class MemoryUniversePolicy(
+    val autoMode: UniverseAutoMode = UniverseAutoMode.SUGGEST,
+    val calibrationUntil: Long? = null,
+    val analyzer: UniverseAnalyzerParams = UniverseAnalyzerParams(),
+    val manualHoldDays: Int = 30,
+    val proposalTtlDays: Int = 21,
+    val rejectionCooldownDays: Int = 60,
+    val eventsEnabled: Boolean = true,
+    val ambientMotion: AmbientMotion = AmbientMotion.AUTO,
+)
 
 @Serializable
 enum class AutonomousActivityKind {

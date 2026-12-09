@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.db.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -187,6 +188,24 @@ interface MemoryAtomDAO {
     @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND injected = 1")
     suspend fun getInjectedAtomIds(traceId: String): List<String>
 
+    @Query(
+        """
+        SELECT c1.atom_id AS atom_a, c2.atom_id AS atom_b, COUNT(*) AS co_count
+        FROM memory_recall_candidate c1
+        JOIN memory_recall_candidate c2
+          ON c1.trace_id = c2.trace_id AND c1.atom_id < c2.atom_id
+        JOIN memory_recall_trace trace ON trace.id = c1.trace_id
+        WHERE trace.memory_id = :memoryId
+          AND trace.created_at >= :since
+          AND trace.destination != 'RECALL_INSPECTOR'
+          AND c1.injected = 1
+          AND c2.injected = 1
+        GROUP BY c1.atom_id, c2.atom_id
+        ORDER BY c1.atom_id, c2.atom_id
+        """
+    )
+    suspend fun analyzerCoRecallPairs(memoryId: String, since: Long): List<MemoryRecallCoOccurrenceRow>
+
     @Query("UPDATE memory_recall_trace SET feedback = :feedback WHERE id = :traceId")
     suspend fun updateTraceFeedback(traceId: String, feedback: String)
 
@@ -224,3 +243,10 @@ interface MemoryAtomDAO {
         updateTraceFeedback(traceId, feedback)
     }
 }
+
+
+data class MemoryRecallCoOccurrenceRow(
+    @ColumnInfo("atom_a") val atomA: String,
+    @ColumnInfo("atom_b") val atomB: String,
+    @ColumnInfo("co_count") val count: Long,
+)
