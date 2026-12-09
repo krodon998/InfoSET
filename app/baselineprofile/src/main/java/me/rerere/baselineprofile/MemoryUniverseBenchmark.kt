@@ -11,6 +11,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,13 +23,22 @@ class MemoryUniverseBenchmark {
     val rule = MacrobenchmarkRule()
 
     @Test
-    fun oldSky100Atoms() = benchmark(100, useV2 = false)
+    fun oldSky100Atoms() {
+        assumeFalse(ciV2Only())
+        benchmark(100, useV2 = false)
+    }
 
     @Test
-    fun oldSky1000Atoms() = benchmark(1_000, useV2 = false)
+    fun oldSky1000Atoms() {
+        assumeFalse(ciV2Only())
+        benchmark(1_000, useV2 = false)
+    }
 
     @Test
-    fun oldSky5000Atoms() = benchmark(5_000, useV2 = false)
+    fun oldSky5000Atoms() {
+        assumeFalse(ciV2Only())
+        benchmark(5_000, useV2 = false)
+    }
 
     @Test
     fun newSky100Atoms() = benchmark(100, useV2 = true)
@@ -50,7 +60,7 @@ class MemoryUniverseBenchmark {
             packageName = packageName,
             metrics = listOf(FrameTimingMetric()),
             compilationMode = CompilationMode.None(),
-            iterations = 3,
+            iterations = if (ciV2Only()) 1 else 3,
             setupBlock = {
                 pressHome()
                 startActivityAndWait(
@@ -100,6 +110,9 @@ class MemoryUniverseBenchmark {
             },
         )
     }
+
+    private fun ciV2Only(): Boolean =
+        InstrumentationRegistry.getArguments().getString("p7CiV2Only") == "true"
 
     private fun benchmarkIntent(
         packageName: String,
