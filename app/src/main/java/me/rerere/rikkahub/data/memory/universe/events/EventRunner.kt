@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.memory.universe.events
 
-import java.time.ZoneId
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -14,6 +13,7 @@ import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.utils.JsonInstant
+import java.time.ZoneId
 
 data class EventRunResult(
     val watermarkBefore: Long,
@@ -37,7 +37,7 @@ class SettingsEventWatermarkStore(
         settingsStore.update { current ->
             current.copy(
                 memoryUniverseEventWatermarks =
-                    current.memoryUniverseEventWatermarks + (memoryId to value)
+                current.memoryUniverseEventWatermarks + (memoryId to value)
             )
         }
     }
@@ -100,36 +100,36 @@ class EventRunner(
                     atoms = createdRows.map { row -> row.toEventSource(factsById[row.id]) },
                     atomFacts = atomFacts.map { it.toEventSource() },
                     recalls =
-                        recalls.map { row ->
-                            EventRecallSource(
-                                traceId = row.traceId,
-                                atomId = row.atomId,
-                                injected = row.injected,
-                                lexicalScore = row.lexicalScore,
-                                relationScore = row.relationScore,
-                                stateAtSelection = row.stateAtSelection,
-                                mode = row.mode,
-                                createdAt = row.createdAt,
-                                destination = row.destination,
-                                query = row.query,
-                                conversationId = row.conversationId,
-                            )
-                        },
+                    recalls.map { row ->
+                        EventRecallSource(
+                            traceId = row.traceId,
+                            atomId = row.atomId,
+                            injected = row.injected,
+                            lexicalScore = row.lexicalScore,
+                            relationScore = row.relationScore,
+                            stateAtSelection = row.stateAtSelection,
+                            mode = row.mode,
+                            createdAt = row.createdAt,
+                            destination = row.destination,
+                            query = row.query,
+                            conversationId = row.conversationId,
+                        )
+                    },
                     changes = changes.map { row -> row.toEventSource() },
                     audits =
-                        audits.map { row ->
-                            EventAtomAuditSource(
-                                id = row.id,
-                                action = row.action,
-                                actorId = row.actorId,
-                                executionSource = row.executionSource,
-                                sourceRef = row.sourceRef,
-                                targetRef = row.targetRef,
-                                result = row.result,
-                                detail = row.detail,
-                                occurredAt = row.occurredAt,
-                            )
-                        },
+                    audits.map { row ->
+                        EventAtomAuditSource(
+                            id = row.id,
+                            action = row.action,
+                            actorId = row.actorId,
+                            executionSource = row.executionSource,
+                            sourceRef = row.sourceRef,
+                            targetRef = row.targetRef,
+                            result = row.result,
+                            detail = row.detail,
+                            occurredAt = row.occurredAt,
+                        )
+                    },
                     currentMemberships = usMemberships,
                     usSeedGalaxyId = usGalaxy?.id,
                     existingEvents = existing,
@@ -300,8 +300,8 @@ class EventRunner(
             affectedAtomCount = affectedAtomCount,
             createdAt = createdAt,
             galaxyIds =
-                runCatching { JsonInstant.decodeFromString<List<String>>(galaxyIdsJson) }
-                    .getOrDefault(emptyList()),
+            runCatching { JsonInstant.decodeFromString<List<String>>(galaxyIdsJson) }
+                .getOrDefault(emptyList()),
             proposalId = proposalId,
             proposalKind = proposalKind,
             undoOfChangeId = undoOfChangeId,
@@ -312,20 +312,20 @@ class EventRunner(
     private fun GalaxyChangeSnapshot.toEventSnapshot() =
         EventGalaxySnapshot(
             galaxies =
-                galaxies.map {
-                    EventGalaxyRef(
-                        id = it.id,
-                        status = it.status,
-                        redirectToId = it.redirectToId,
-                    )
-                },
+            galaxies.map {
+                EventGalaxyRef(
+                    id = it.id,
+                    status = it.status,
+                    redirectToId = it.redirectToId,
+                )
+            },
             memberships =
-                memberships.map {
-                    EventMembershipRef(
-                        atomId = it.atomId,
-                        galaxyId = it.galaxyId,
-                    )
-                },
+            memberships.map {
+                EventMembershipRef(
+                    atomId = it.atomId,
+                    galaxyId = it.galaxyId,
+                )
+            },
         )
 
     private fun MemoryAtomEntity.toEventSource(fact: MemoryAtom?): EventAtomSource =
