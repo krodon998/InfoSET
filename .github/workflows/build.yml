@@ -931,8 +931,26 @@ jobs:
           script: |
             chmod +x gradlew
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            mkdir -p p8-screenshot-evidence
+            adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
+            for name in \
+              Memory-P8-100-atoms \
+              Memory-P8-1000-atoms \
+              Memory-P8-5000-atoms \
+              Memory-P8-12-galaxy-300-drifting \
+              Memory-P8-current-focus-near-field \
+              Memory-P8-dormant-far \
+              Memory-P8-ring-galaxy \
+              Memory-P8-tidal-bridge \
+              Memory-P8-review-only-drifting \
+              Memory-P8-font-200 \
+              Memory-P8-reduced-motion \
+              Memory-P8-night-host \
+              Memory-P8-day-host; do
+              test -s "p8-screenshot-evidence/InfoSET-${name}.png"
+            done
 
-      - name: Upload P7 macrobenchmark results
+      - name: Upload P7/P8 macrobenchmark results
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -940,6 +958,7 @@ jobs:
           path: |
             app/baselineprofile/build/outputs/androidTest-results/connected/
             app/baselineprofile/build/reports/androidTests/connected/
+            p8-screenshot-evidence/
           if-no-files-found: warn
           retention-days: 7
   set-journey:
