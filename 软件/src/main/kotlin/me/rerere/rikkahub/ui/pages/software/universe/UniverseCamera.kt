@@ -48,6 +48,13 @@ class UniverseCamera(
         zoom = (zoom * factor).coerceIn(0.58f, 2.4f)
     }
 
+    fun ambientRotate(deltaSeconds: Float) {
+        if (deltaSeconds <= 0f) return
+        val fullTurn = 2f * PI.toFloat()
+        yaw += AmbientRotationPolicy.radiansForSeconds(deltaSeconds)
+        if (yaw > PI.toFloat()) yaw -= fullTurn
+    }
+
     fun panOverview(
         panX: Float,
         panY: Float,

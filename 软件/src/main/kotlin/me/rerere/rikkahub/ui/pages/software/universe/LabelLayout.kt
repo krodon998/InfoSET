@@ -98,3 +98,17 @@ object LabelLayout {
 
     const val IDLE_LAYOUT_DELAY_MS = 150L
 }
+
+
+data class OverviewLabelPresentation(
+    val showLeaderLines: Boolean,
+    val showMeta: Boolean,
+)
+
+fun overviewLabelPresentation(fontScale: Float): OverviewLabelPresentation {
+    val compact = fontScale <= 1.3f
+    return OverviewLabelPresentation(
+        showLeaderLines = compact,
+        showMeta = compact,
+    )
+}
