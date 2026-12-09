@@ -853,6 +853,78 @@ jobs:
           retention-days: 7
 
 
+  p7-macrobenchmark:
+    name: P7 macrobenchmark / API 35 emulator
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare version metadata
+        run: |
+          echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
+          echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run P7 old/new macrobenchmark
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 4096
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          script: |
+            chmod +x gradlew
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark
+
+      - name: Upload P7 macrobenchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p7-macrobenchmark-api35
+          path: |
+            app/baselineprofile/build/outputs/androidTest-results/connected/
+            app/baselineprofile/build/reports/androidTests/connected/
+          if-no-files-found: warn
+          retention-days: 7
   set-journey:
     name: SET API 35 / ${{ matrix.journey }}
     env:
