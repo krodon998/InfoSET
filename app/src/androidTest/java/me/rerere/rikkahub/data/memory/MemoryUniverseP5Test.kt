@@ -102,22 +102,22 @@ class MemoryUniverseP5Test {
                 id = "p5-birth",
                 kind = UniverseProposalKind.BIRTH,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "BIRTH",
-                        sourceIds = emptyList(),
-                        atomIds = birthAtoms.map { it.id },
-                        reason = "accept analyzer birth",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "BIRTH",
+                    sourceIds = emptyList(),
+                    atomIds = birthAtoms.map { it.id },
+                    reason = "accept analyzer birth",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = birthAtoms.map { it.id },
-                        substantiveSize = 5,
-                        cohesion = 0.8,
-                        distinctDays = 5,
-                        distinctSources = 3,
-                        spanDays = 10,
-                        runsObserved = 3,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = birthAtoms.map { it.id },
+                    substantiveSize = 5,
+                    cohesion = 0.8,
+                    distinctDays = 5,
+                    distinctSources = 3,
+                    spanDays = 10,
+                    runsObserved = 3,
+                ),
             )
         val birth = service.acceptProposal(library, user, birthId)
         val deterministic =
@@ -148,22 +148,22 @@ class MemoryUniverseP5Test {
                 id = "p5-birth-aire",
                 kind = UniverseProposalKind.BIRTH,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "BIRTH",
-                        sourceIds = emptyList(),
-                        atomIds = aireBirthAtoms.map { it.id },
-                        reason = "Aire accepts analyzer birth",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "BIRTH",
+                    sourceIds = emptyList(),
+                    atomIds = aireBirthAtoms.map { it.id },
+                    reason = "Aire accepts analyzer birth",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = aireBirthAtoms.map { it.id },
-                        substantiveSize = 5,
-                        cohesion = 0.8,
-                        distinctDays = 5,
-                        distinctSources = 3,
-                        spanDays = 10,
-                        runsObserved = 3,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = aireBirthAtoms.map { it.id },
+                    substantiveSize = 5,
+                    cohesion = 0.8,
+                    distinctDays = 5,
+                    distinctSources = 3,
+                    spanDays = 10,
+                    runsObserved = 3,
+                ),
             )
         val aireBirth = service.acceptProposal(library, aire, aireBirthId)
         val aireBorn = requireNotNull(dao.getGalaxy(requireNotNull(aireBirth.galaxyId)))
@@ -183,20 +183,20 @@ class MemoryUniverseP5Test {
                 id = "p5-capture",
                 kind = UniverseProposalKind.CAPTURE,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "CAPTURE",
-                        sourceIds = emptyList(),
-                        targetId = "capture-target",
-                        atomIds = listOf(drift.id),
-                        expectedRevisions = mapOf("capture-target" to targetBefore.revision),
-                        reason = "accept analyzer capture",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "CAPTURE",
+                    sourceIds = emptyList(),
+                    targetId = "capture-target",
+                    atomIds = listOf(drift.id),
+                    expectedRevisions = mapOf("capture-target" to targetBefore.revision),
+                    reason = "accept analyzer capture",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = listOf(drift.id),
-                        affinity = 1.4,
-                        affinityRatio = 2.0,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = listOf(drift.id),
+                    affinity = 1.4,
+                    affinityRatio = 2.0,
+                ),
             )
         service.acceptProposal(library, user, captureId)
         val captured = dao.getMembershipsForAtom(drift.id).single()
@@ -249,19 +249,19 @@ class MemoryUniverseP5Test {
                 id = "p5-follow",
                 kind = UniverseProposalKind.FOLLOW_ATOM_ID,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "FOLLOW_ATOM_ID",
-                        sourceIds = listOf("follow-target"),
-                        oldAtomId = old.id,
-                        newAtomId = newer.id,
-                        expectedRevisions = mapOf("follow-target" to followRevision),
-                        reason = "accept follow atom id",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "FOLLOW_ATOM_ID",
+                    sourceIds = listOf("follow-target"),
+                    oldAtomId = old.id,
+                    newAtomId = newer.id,
+                    expectedRevisions = mapOf("follow-target" to followRevision),
+                    reason = "accept follow atom id",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = listOf(old.id, newer.id),
-                        similarity = 0.9,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = listOf(old.id, newer.id),
+                    similarity = 0.9,
+                ),
             )
         val oldStatement = requireNotNull(atoms.getAtom(library, old.id)).statement
         val newStatement = requireNotNull(atoms.getAtom(library, newer.id)).statement
@@ -331,13 +331,13 @@ class MemoryUniverseP5Test {
                 id = "p5-auto-denied",
                 kind = UniverseProposalKind.CAPTURE,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "CAPTURE",
-                        sourceIds = emptyList(),
-                        targetId = "open",
-                        atomIds = listOf(atom.id),
-                        expectedRevisions = mapOf("open" to revision),
-                    ),
+                PendingGalaxyOperation(
+                    kind = "CAPTURE",
+                    sourceIds = emptyList(),
+                    targetId = "open",
+                    atomIds = listOf(atom.id),
+                    expectedRevisions = mapOf("open" to revision),
+                ),
                 basis = UniverseProposalBasis(memberIds = listOf(atom.id), affinity = 1.2, affinityRatio = 2.0),
             )
         val error =
@@ -366,20 +366,20 @@ class MemoryUniverseP5Test {
                 id = "p5-confirm-needs-user",
                 kind = UniverseProposalKind.CAPTURE,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "CAPTURE",
-                        sourceIds = emptyList(),
-                        targetId = "confirm-target",
-                        atomIds = listOf(confirmAtom.id),
-                        expectedRevisions = mapOf("confirm-target" to confirmRevision),
-                        reason = "confirm boundary",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "CAPTURE",
+                    sourceIds = emptyList(),
+                    targetId = "confirm-target",
+                    atomIds = listOf(confirmAtom.id),
+                    expectedRevisions = mapOf("confirm-target" to confirmRevision),
+                    reason = "confirm boundary",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = listOf(confirmAtom.id),
-                        affinity = 1.3,
-                        affinityRatio = 2.0,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = listOf(confirmAtom.id),
+                    affinity = 1.3,
+                    affinityRatio = 2.0,
+                ),
             )
         val confirmError =
             runCatching {
@@ -401,18 +401,20 @@ class MemoryUniverseP5Test {
         val off =
             Settings(
                 memoryUniversePolicies =
-                    mapOf(
-                        library to
-                            MemoryUniversePolicy(
-                                autoMode = UniverseAutoMode.OFF,
-                                calibrationUntil = now - DAY_MS,
-                            )
-                    )
+                mapOf(
+                    library to
+                        MemoryUniversePolicy(
+                            autoMode = UniverseAutoMode.OFF,
+                            calibrationUntil = now - DAY_MS,
+                        )
+                )
             )
         val afterCalibration = off.ensureMemoryUniversePolicy(library, now + 100L * DAY_MS)
         assertEquals(UniverseAutoMode.OFF, afterCalibration.memoryUniversePolicies.getValue(library).autoMode)
-        assertEquals(off.memoryUniversePolicies.getValue(library).calibrationUntil,
-            afterCalibration.memoryUniversePolicies.getValue(library).calibrationUntil)
+        assertEquals(
+            off.memoryUniversePolicies.getValue(library).calibrationUntil,
+            afterCalibration.memoryUniversePolicies.getValue(library).calibrationUntil
+        )
     }
 
     @Test
@@ -431,14 +433,14 @@ class MemoryUniverseP5Test {
                 id = "p5-race",
                 kind = UniverseProposalKind.CAPTURE,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "CAPTURE",
-                        sourceIds = emptyList(),
-                        targetId = "race-target",
-                        atomIds = listOf(atom.id),
-                        expectedRevisions = mapOf("race-target" to revision),
-                        reason = "race",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "CAPTURE",
+                    sourceIds = emptyList(),
+                    targetId = "race-target",
+                    atomIds = listOf(atom.id),
+                    expectedRevisions = mapOf("race-target" to revision),
+                    reason = "race",
+                ),
                 basis = UniverseProposalBasis(memberIds = listOf(atom.id), affinity = 1.3, affinityRatio = 2.2),
             )
 
@@ -484,17 +486,17 @@ class MemoryUniverseP5Test {
                 firstSeenAt = now,
                 lastSeenAt = now,
                 payload =
-                    UniverseProposalPayload(
-                        targetId = "life-g",
-                        atomIds = listOf("atom-expire"),
-                        expectedRevisions = mapOf("life-g" to 1),
-                    ),
+                UniverseProposalPayload(
+                    targetId = "life-g",
+                    atomIds = listOf("atom-expire"),
+                    expectedRevisions = mapOf("life-g" to 1),
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = listOf("atom-expire"),
-                        affinity = 1.2,
-                        affinityRatio = 2.0,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = listOf("atom-expire"),
+                    affinity = 1.2,
+                    affinityRatio = 2.0,
+                ),
             )
         persistence.reconcile(
             library,
@@ -525,10 +527,10 @@ class MemoryUniverseP5Test {
                 fingerprint = "life-stale",
                 lastSeenAt = now + 23L * DAY_MS,
                 payload =
-                    first.payload.copy(
-                        atomIds = listOf("atom-stale"),
-                        expectedRevisions = mapOf("life-g" to 1),
-                    ),
+                first.payload.copy(
+                    atomIds = listOf("atom-stale"),
+                    expectedRevisions = mapOf("life-g" to 1),
+                ),
                 basis = first.basis.copy(memberIds = listOf("atom-stale")),
             )
         persistence.reconcile(
@@ -552,7 +554,6 @@ class MemoryUniverseP5Test {
         )
         assertEquals("STALE", requireNotNull(universe.proposal(stale.id)).status)
     }
-
 
     @Test
     fun p5_r3_analyzerAndProposalAcceptanceNeverChangeGoldenRecallOrBehaviorRows() = runBlocking<Unit> {
@@ -593,22 +594,22 @@ class MemoryUniverseP5Test {
                 id = "r3-birth",
                 kind = UniverseProposalKind.BIRTH,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "BIRTH",
-                        sourceIds = emptyList(),
-                        atomIds = golden.take(5).map { it.id },
-                        reason = "r3 birth",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "BIRTH",
+                    sourceIds = emptyList(),
+                    atomIds = golden.take(5).map { it.id },
+                    reason = "r3 birth",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = golden.take(5).map { it.id },
-                        substantiveSize = 5,
-                        cohesion = 0.9,
-                        distinctDays = 5,
-                        distinctSources = 3,
-                        spanDays = 9,
-                        runsObserved = 3,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = golden.take(5).map { it.id },
+                    substantiveSize = 5,
+                    cohesion = 0.9,
+                    distinctDays = 5,
+                    distinctSources = 3,
+                    spanDays = 9,
+                    runsObserved = 3,
+                ),
             )
         service.acceptProposal(library, user, birthId)
         assertEquals(
@@ -642,20 +643,20 @@ class MemoryUniverseP5Test {
                 id = "r3-capture",
                 kind = UniverseProposalKind.CAPTURE,
                 operation =
-                    PendingGalaxyOperation(
-                        kind = "CAPTURE",
-                        sourceIds = emptyList(),
-                        targetId = "r3-capture-target",
-                        atomIds = listOf(drift.id),
-                        expectedRevisions = mapOf("r3-capture-target" to targetRevision),
-                        reason = "r3 capture",
-                    ),
+                PendingGalaxyOperation(
+                    kind = "CAPTURE",
+                    sourceIds = emptyList(),
+                    targetId = "r3-capture-target",
+                    atomIds = listOf(drift.id),
+                    expectedRevisions = mapOf("r3-capture-target" to targetRevision),
+                    reason = "r3 capture",
+                ),
                 basis =
-                    UniverseProposalBasis(
-                        memberIds = listOf(drift.id),
-                        affinity = 1.2,
-                        affinityRatio = 2.0,
-                    ),
+                UniverseProposalBasis(
+                    memberIds = listOf(drift.id),
+                    affinity = 1.2,
+                    affinityRatio = 2.0,
+                ),
             )
         service.acceptProposal(library, user, captureId)
         assertEquals(
@@ -700,11 +701,11 @@ class MemoryUniverseP5Test {
         atoms.syncMarkdownFile(
             memoryId = library,
             file =
-                MemoryFile(
-                    path = path,
-                    content = "- 长期项目的世界观角色设定与主要关系已经整理完成",
-                    updatedAt = now,
-                ),
+            MemoryFile(
+                path = path,
+                content = "- 长期项目的世界观角色设定与主要关系已经整理完成",
+                updatedAt = now,
+            ),
             importedAt = now++,
         )
         val old =
@@ -726,11 +727,11 @@ class MemoryUniverseP5Test {
         atoms.syncMarkdownFile(
             memoryId = library,
             file =
-                MemoryFile(
-                    path = path,
-                    content = "- 长期项目世界观的角色设定与主要关系已经整理完成",
-                    updatedAt = now + DAY_MS,
-                ),
+            MemoryFile(
+                path = path,
+                content = "- 长期项目世界观的角色设定与主要关系已经整理完成",
+                updatedAt = now + DAY_MS,
+            ),
             importedAt = now++,
         )
         val afterRewrite = atoms.getAtoms(library)

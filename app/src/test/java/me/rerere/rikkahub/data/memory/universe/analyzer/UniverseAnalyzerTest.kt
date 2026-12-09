@@ -85,22 +85,22 @@ class UniverseAnalyzerTest {
         val review =
             original.copy(
                 galaxies =
-                    listOf(
-                        GalaxyAnalysisSnapshot(
-                            id = "review-only",
-                            status = "REVIEW",
-                            revision = 4,
-                            lockLevel = "CONFIRM",
-                        )
-                    ),
+                listOf(
+                    GalaxyAnalysisSnapshot(
+                        id = "review-only",
+                        status = "REVIEW",
+                        revision = 4,
+                        lockLevel = "CONFIRM",
+                    )
+                ),
                 memberships =
-                    original.atoms.mapIndexed { index, atom ->
-                        ActiveGalaxyMembership(
-                            atomId = atom.id,
-                            galaxyId = "review-only",
-                            role = if (index == 0) "ANCHOR" else "MEMBER",
-                        )
-                    },
+                original.atoms.mapIndexed { index, atom ->
+                    ActiveGalaxyMembership(
+                        atomId = atom.id,
+                        galaxyId = "review-only",
+                        role = if (index == 0) "ANCHOR" else "MEMBER",
+                    )
+                },
             )
         val first = UniverseAnalyzer.analyze(review, emptyList(), emptyList(), MemoryUniversePolicy(), BASE + 12 * DAY)
         val second =
@@ -135,14 +135,14 @@ class UniverseAnalyzerTest {
                 memoryId = LIBRARY,
                 atoms = listOf(a, b),
                 coRecall =
-                    listOf(
-                        RecallCoOccurrence(
-                            atomA = a.id,
-                            atomB = b.id,
-                            count = 50,
-                            destination = "RECALL_INSPECTOR",
-                        )
-                    ),
+                listOf(
+                    RecallCoOccurrence(
+                        atomA = a.id,
+                        atomB = b.id,
+                        count = 50,
+                        destination = "RECALL_INSPECTOR",
+                    )
+                ),
             )
         val r9 =
             UniverseAnalyzer.analyze(
@@ -183,7 +183,6 @@ class UniverseAnalyzerTest {
             again.proposals.map { it.kind to it.fingerprint },
         )
     }
-
 
     @Test
     fun calibrationSafeDryRunFixtureProducesOnlySyntheticMetrics() {
@@ -232,21 +231,21 @@ class UniverseAnalyzerTest {
         return UniverseAnalysisInput(
             memoryId = LIBRARY,
             atoms =
-                ids.mapIndexed { index, id ->
-                    atom(
-                        id = id,
-                        day = days[index],
-                        relations = ids.filter { it != id },
-                    )
-                },
+            ids.mapIndexed { index, id ->
+                atom(
+                    id = id,
+                    day = days[index],
+                    relations = ids.filter { it != id },
+                )
+            },
             sources =
-                ids.mapIndexed { index, id ->
-                    SourceAffinityRef(
-                        atomId = id,
-                        kind = SourceAffinityKind.CONVERSATION,
-                        sourceId = "conversation:" + (index % 4),
-                    )
-                },
+            ids.mapIndexed { index, id ->
+                SourceAffinityRef(
+                    atomId = id,
+                    kind = SourceAffinityKind.CONVERSATION,
+                    sourceId = "conversation:" + (index % 4),
+                )
+            },
         )
     }
 

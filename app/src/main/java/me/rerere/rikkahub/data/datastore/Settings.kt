@@ -1,7 +1,5 @@
 package me.rerere.rikkahub.data.datastore
 
-import me.rerere.rikkahub.data.opening.OpeningDestination
-import me.rerere.rikkahub.data.opening.OpeningPreferences
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -14,21 +12,23 @@ import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
-import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
+import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerParams
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
-import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.model.StyleProfile
-import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
-import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerParams
+import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.opening.OpeningDestination
+import me.rerere.rikkahub.data.opening.OpeningPreferences
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -247,7 +247,6 @@ data class InfoOsSettings(
     val appLocalSearchStates: List<AppLocalSearchState> = emptyList(),
     val opening: OpeningPreferences = OpeningPreferences(),
 )
-
 
 fun InfoOsSettings.effectiveModes(): Set<InfoSetMode> =
     enabledModes.ifEmpty { InfoSetMode.entries.toSet() }

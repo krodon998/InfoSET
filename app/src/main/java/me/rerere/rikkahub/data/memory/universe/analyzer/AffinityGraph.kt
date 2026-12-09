@@ -106,25 +106,25 @@ object AffinityGraphBuilder {
                     source = sourceAffinity(sourceRefs[left.id].orEmpty(), sourceRefs[right.id].orEmpty()),
                     tags = sharedIdfAffinity(left.tags.normalizedSet(), right.tags.normalizedSet(), tagIdf, 0.4),
                     people =
-                        sharedIdfAffinity(
-                            left.people.normalizedSet(),
-                            right.people.normalizedSet(),
-                            peopleIdf,
-                            0.4,
-                        ),
+                    sharedIdfAffinity(
+                        left.people.normalizedSet(),
+                        right.people.normalizedSet(),
+                        peopleIdf,
+                        0.4,
+                    ),
                     topic =
-                        sharedIdfAffinity(
-                            left.topic.normalizedSet(),
-                            right.topic.normalizedSet(),
-                            topicIdf,
-                            0.3,
-                        ),
+                    sharedIdfAffinity(
+                        left.topic.normalizedSet(),
+                        right.topic.normalizedSet(),
+                        topicIdf,
+                        0.3,
+                    ),
                     embedding =
-                        if (params.embeddingEnabled) {
-                            embeddingAffinity(input.embeddings[left.id], input.embeddings[right.id])
-                        } else {
-                            0.0
-                        },
+                    if (params.embeddingEnabled) {
+                        embeddingAffinity(input.embeddings[left.id], input.embeddings[right.id])
+                    } else {
+                        0.0
+                    },
                 )
                 if (signals.total <= 0.0) continue
                 full.getOrPut(left.id, ::mutableListOf).add(AffinityNeighbor(right.id, signals.total, signals))

@@ -65,14 +65,14 @@ object UniverseAnalyzer {
             nebulae = planning.nebulae,
             observations = planning.observations,
             metrics =
-                UniverseAnalysisMetrics(
-                    atomCount = graph.atomIds.size,
-                    activeGalaxyCount = activeGalaxyIds.size,
-                    edgeCount = edgeCount,
-                    clusterCount = detection.clusters.size,
-                    proposalCount = planning.proposals.size,
-                    nebulaCount = planning.nebulae.size,
-                ),
+            UniverseAnalysisMetrics(
+                atomCount = graph.atomIds.size,
+                activeGalaxyCount = activeGalaxyIds.size,
+                edgeCount = edgeCount,
+                clusterCount = detection.clusters.size,
+                proposalCount = planning.proposals.size,
+                nebulaCount = planning.nebulae.size,
+            ),
         )
     }
 

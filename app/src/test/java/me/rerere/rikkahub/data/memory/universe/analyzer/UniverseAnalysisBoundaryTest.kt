@@ -4,12 +4,12 @@ import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.UniverseAutoMode
 import me.rerere.rikkahub.data.datastore.ensureMemoryUniversePolicy
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicy
 import me.rerere.rikkahub.data.memory.universe.GalaxyOperation
 import me.rerere.rikkahub.data.memory.universe.LockDecision
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
-import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -28,13 +28,13 @@ class UniverseAnalysisBoundaryTest {
         val existing =
             Settings(
                 memoryUniversePolicies =
-                    mapOf(
-                        "test:library" to
-                            MemoryUniversePolicy(
-                                autoMode = UniverseAutoMode.OFF,
-                                calibrationUntil = 1234L,
-                            )
-                    )
+                mapOf(
+                    "test:library" to
+                        MemoryUniversePolicy(
+                            autoMode = UniverseAutoMode.OFF,
+                            calibrationUntil = 1234L,
+                        )
+                )
             )
         val after = existing.ensureMemoryUniversePolicy("test:library", now + 100L * DAY_MS)
         assertSame(existing, after)

@@ -179,26 +179,26 @@ class ProposalPlannerTest {
                 memoryId = LIBRARY,
                 atoms = (members1 + members2).mapIndexed { index, id -> atom(id, index) },
                 galaxies =
-                    listOf(
-                        GalaxyAnalysisSnapshot("g1", "ACTIVE", 1),
-                        GalaxyAnalysisSnapshot("g2", "ACTIVE", 1),
-                    ),
+                listOf(
+                    GalaxyAnalysisSnapshot("g1", "ACTIVE", 1),
+                    GalaxyAnalysisSnapshot("g2", "ACTIVE", 1),
+                ),
                 memberships =
-                    members1.map { ActiveGalaxyMembership(it, "g1") } +
-                        members2.map { ActiveGalaxyMembership(it, "g2") },
+                members1.map { ActiveGalaxyMembership(it, "g1") } +
+                    members2.map { ActiveGalaxyMembership(it, "g2") },
             )
         val lowGraph =
             AffinityGraph(
                 atomIds = listOf("a", "b", "c", "d", "e", "outside"),
                 neighbors =
-                    mapOf(
-                        "a" to listOf(n("b", 1.0), n("outside", 5.0)),
-                        "b" to listOf(n("a", 1.0), n("outside", 5.0)),
-                        "c" to listOf(n("d", 1.0), n("outside", 5.0)),
-                        "d" to listOf(n("c", 1.0), n("outside", 5.0)),
-                        "e" to listOf(n("a", 1.0), n("outside", 5.0)),
-                        "outside" to listOf(n("a", 5.0), n("b", 5.0), n("c", 5.0), n("d", 5.0), n("e", 5.0)),
-                    ),
+                mapOf(
+                    "a" to listOf(n("b", 1.0), n("outside", 5.0)),
+                    "b" to listOf(n("a", 1.0), n("outside", 5.0)),
+                    "c" to listOf(n("d", 1.0), n("outside", 5.0)),
+                    "d" to listOf(n("c", 1.0), n("outside", 5.0)),
+                    "e" to listOf(n("a", 1.0), n("outside", 5.0)),
+                    "outside" to listOf(n("a", 5.0), n("b", 5.0), n("c", 5.0), n("d", 5.0), n("e", 5.0)),
+                ),
             )
         val previous = listOf(mergeObservation(members1 + members2, 2, BASE, BASE + 8 * DAY))
         val low =
@@ -217,13 +217,13 @@ class ProposalPlannerTest {
             AffinityGraph(
                 atomIds = listOf("a", "b", "c", "d", "e"),
                 neighbors =
-                    mapOf(
-                        "a" to listOf(n("b", 1.0), n("c", 1.0), n("d", 1.0), n("e", 1.0)),
-                        "b" to listOf(n("a", 1.0), n("c", 1.0)),
-                        "c" to listOf(n("a", 1.0), n("b", 1.0)),
-                        "d" to listOf(n("a", 1.0)),
-                        "e" to listOf(n("a", 1.0)),
-                    ),
+                mapOf(
+                    "a" to listOf(n("b", 1.0), n("c", 1.0), n("d", 1.0), n("e", 1.0)),
+                    "b" to listOf(n("a", 1.0), n("c", 1.0)),
+                    "c" to listOf(n("a", 1.0), n("b", 1.0)),
+                    "d" to listOf(n("a", 1.0)),
+                    "e" to listOf(n("a", 1.0)),
+                ),
             )
         val high =
             ProposalPlanner.plan(
@@ -268,9 +268,9 @@ class ProposalPlannerTest {
             AffinityGraph(
                 atomIds = (groupA + groupB + outside).sorted(),
                 neighbors =
-                    (groupA + groupB + outside).associateWith { id ->
-                        neighbors[id].orEmpty().sortedBy { it.atomId }
-                    },
+                (groupA + groupB + outside).associateWith { id ->
+                    neighbors[id].orEmpty().sortedBy { it.atomId }
+                },
             )
         val input =
             UniverseAnalysisInput(
@@ -315,12 +315,12 @@ class ProposalPlannerTest {
             UniverseAnalysisInput(
                 memoryId = LIBRARY,
                 atoms =
-                    listOf(
-                        atom("dead", 0).copy(
-                            state = MemoryAtomState.TOMBSTONED,
-                            activation = 0.0,
-                        )
-                    ),
+                listOf(
+                    atom("dead", 0).copy(
+                        state = MemoryAtomState.TOMBSTONED,
+                        activation = 0.0,
+                    )
+                ),
                 galaxies = listOf(GalaxyAnalysisSnapshot("g-archive", "ACTIVE", 2)),
                 memberships = listOf(ActiveGalaxyMembership("dead", "g-archive", "ANCHOR")),
             )
@@ -375,8 +375,8 @@ class ProposalPlannerTest {
         return UniverseAnalysisInput(
             memoryId = LIBRARY,
             atoms =
-                members.mapIndexed { index, id -> atom(id, index) } +
-                    atom("drift", 4, relations = listOf("g-a", "g-b")),
+            members.mapIndexed { index, id -> atom(id, index) } +
+                atom("drift", 4, relations = listOf("g-a", "g-b")),
             galaxies = listOf(GalaxyAnalysisSnapshot("g1", "ACTIVE", 3)),
             memberships = members.mapIndexed { index, id ->
                 ActiveGalaxyMembership(id, "g1", if (index == 0) "ANCHOR" else "MEMBER")
@@ -391,13 +391,13 @@ class ProposalPlannerTest {
             memoryId = LIBRARY,
             atoms = atoms,
             galaxies =
-                listOf(
-                    GalaxyAnalysisSnapshot("g1", "ACTIVE", 3, manualHoldUntil = manualHoldUntil),
-                    GalaxyAnalysisSnapshot("g2", "ACTIVE", 4),
-                ),
+            listOf(
+                GalaxyAnalysisSnapshot("g1", "ACTIVE", 3, manualHoldUntil = manualHoldUntil),
+                GalaxyAnalysisSnapshot("g2", "ACTIVE", 4),
+            ),
             memberships =
-                listOf("a", "b", "c", "d").map { ActiveGalaxyMembership(it, "g1") } +
-                    listOf("a", "b", "c", "e").map { ActiveGalaxyMembership(it, "g2") },
+            listOf("a", "b", "c", "d").map { ActiveGalaxyMembership(it, "g1") } +
+                listOf("a", "b", "c", "e").map { ActiveGalaxyMembership(it, "g2") },
         )
     }
 
@@ -425,13 +425,13 @@ class ProposalPlannerTest {
         return UniverseAnalysisInput(
             memoryId = LIBRARY,
             atoms =
-                ids.mapIndexed { index, id ->
-                    atom(id, dayOffset + days[index], relations = ids.filter { it != id })
-                },
+            ids.mapIndexed { index, id ->
+                atom(id, dayOffset + days[index], relations = ids.filter { it != id })
+            },
             sources =
-                ids.mapIndexed { index, id ->
-                    SourceAffinityRef(id, SourceAffinityKind.CONVERSATION, "$prefix-conversation:" + (index % 4))
-                },
+            ids.mapIndexed { index, id ->
+                SourceAffinityRef(id, SourceAffinityKind.CONVERSATION, "$prefix-conversation:" + (index % 4))
+            },
         )
     }
 

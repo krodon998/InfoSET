@@ -244,7 +244,6 @@ interface MemoryAtomDAO {
     }
 }
 
-
 data class MemoryRecallCoOccurrenceRow(
     @ColumnInfo("atom_a") val atomA: String,
     @ColumnInfo("atom_b") val atomB: String,

@@ -46,7 +46,6 @@ class AffinityGraphTest {
         assertTrue(graph.neighborsOf("c").none { it.atomId == "d" })
     }
 
-
     @Test
     fun inspectorCoRecallNeverContributesAffinity() {
         val graph =
@@ -54,14 +53,14 @@ class AffinityGraphTest {
                 AffinityGraphInput(
                     atoms = listOf(atom("a"), atom("b")),
                     coRecall =
-                        listOf(
-                            RecallCoOccurrence(
-                                atomA = "a",
-                                atomB = "b",
-                                count = 99,
-                                destination = "RECALL_INSPECTOR",
-                            )
-                        ),
+                    listOf(
+                        RecallCoOccurrence(
+                            atomA = "a",
+                            atomB = "b",
+                            count = 99,
+                            destination = "RECALL_INSPECTOR",
+                        )
+                    ),
                 )
             )
         assertTrue(graph.neighborsOf("a").isEmpty())
@@ -75,11 +74,11 @@ class AffinityGraphTest {
             atom(
                 id = id,
                 relations =
-                    if (index == 0) {
-                        (1..14).map { "n%02d".format(it) }
-                    } else {
-                        emptyList()
-                    },
+                if (index == 0) {
+                    (1..14).map { "n%02d".format(it) }
+                } else {
+                    emptyList()
+                },
                 occurredAt = 1_700_000_000_000L,
             )
         }
@@ -89,7 +88,10 @@ class AffinityGraphTest {
         assertEquals(first, second)
         assertEquals(12, first.neighborsOf("n00").size)
         val ordered = first.neighborsOf("n00")
-        assertEquals(ordered.sortedWith(compareByDescending<AffinityNeighbor> { it.weight }.thenBy { it.atomId }), ordered)
+        assertEquals(
+            ordered.sortedWith(compareByDescending<AffinityNeighbor> { it.weight }.thenBy { it.atomId }),
+            ordered
+        )
 
         val noSharedFacts = listOf(
             atom("x", occurredAt = 1_700_000_000_000L),

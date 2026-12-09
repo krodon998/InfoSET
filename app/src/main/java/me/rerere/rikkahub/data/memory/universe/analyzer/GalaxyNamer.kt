@@ -47,8 +47,8 @@ class GalaxyNamer(
         val executor = runtime
         if (
             executor != null &&
-                settings != null &&
-                settings.enabledModelCandidates(ModelOperation.MEMORY_ORGANIZE).isNotEmpty()
+            settings != null &&
+            settings.enabledModelCandidates(ModelOperation.MEMORY_ORGANIZE).isNotEmpty()
         ) {
             try {
                 val checkpoint = "memory-galaxy-name:$proposalId"

@@ -8,17 +8,17 @@ import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
-import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.ContextConfiguration
 import me.rerere.rikkahub.data.ai.ContextSlot
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalKind
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.StyleProfile
 import me.rerere.rikkahub.data.model.Tag
-import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
-import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalKind
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.search.SearchCommonOptions
@@ -56,14 +56,18 @@ class SettingsFieldsTest {
         val first = Assistant(id = id(20))
         val second = Assistant(id = id(21))
         val inherited = AutonomousActivityPolicy(maxActivitiesPerDay = 3)
-        val original = Settings(assistantId = first.id, assistants = listOf(first, second), autonomousActivityPolicy = inherited)
+        val original =
+            Settings(assistantId = first.id, assistants = listOf(first, second), autonomousActivityPolicy = inherited)
         assertEquals(inherited, original.activityPolicyFor(second.id))
 
         val edited = original.updateActivityPolicy(second.id) { it.copy(maxActivitiesPerDay = 8) }
         val restored = mutablePreferencesOf().apply { putSettings(edited) }.toSettings()
 
         assertEquals(inherited, restored.activityPolicyFor())
-        assertEquals(inherited.copy(maxActivitiesPerDay = 8), restored.copy(assistantId = second.id).activityPolicyFor())
+        assertEquals(
+            inherited.copy(maxActivitiesPerDay = 8),
+            restored.copy(assistantId = second.id).activityPolicyFor()
+        )
         assertEquals(inherited, restored.autonomousActivityPolicy)
     }
 
@@ -154,20 +158,20 @@ private val SAMPLE = Settings(
     memorySync = mapOf("sample" to MemorySyncPolicy(true, listOf(MemorySyncCategory.LEDGER), 23, 6)),
     memoryUniversePolicies = mapOf("sample" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF)),
     memoryUniverseAnalyzerObservations =
-        mapOf(
-            "sample" to
-                listOf(
-                    PreviousProposalSnapshot(
-                        kind = UniverseProposalKind.BIRTH,
-                        fingerprint = "fixture",
-                        status = "OBSERVING",
-                        memberIds = setOf("a", "b"),
-                        runsObserved = 2,
-                        firstSeenAt = 100L,
-                        lastSeenAt = 200L,
-                    )
+    mapOf(
+        "sample" to
+            listOf(
+                PreviousProposalSnapshot(
+                    kind = UniverseProposalKind.BIRTH,
+                    fingerprint = "fixture",
+                    status = "OBSERVING",
+                    memberIds = setOf("a", "b"),
+                    runsObserved = 2,
+                    firstSeenAt = 100L,
+                    lastSeenAt = 200L,
                 )
-        ),
+            )
+    ),
     memoryUniverseV2 = true,
     memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),

@@ -10,7 +10,7 @@ fun Settings.ensureMemoryUniversePolicy(
     if (memoryId in memoryUniversePolicies) return this
     return copy(
         memoryUniversePolicies =
-            memoryUniversePolicies +
-                (memoryId to MemoryUniversePolicy(calibrationUntil = now + UNIVERSE_CALIBRATION_MS))
+        memoryUniversePolicies +
+            (memoryId to MemoryUniversePolicy(calibrationUntil = now + UNIVERSE_CALIBRATION_MS))
     )
 }

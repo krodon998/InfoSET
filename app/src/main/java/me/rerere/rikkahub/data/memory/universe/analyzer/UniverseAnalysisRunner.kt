@@ -108,11 +108,11 @@ class UniverseAnalysisRunner(
             settingsStore.update { current ->
                 current.copy(
                     memoryUniverseAnalyzerObservations =
-                        if (next.isEmpty()) {
-                            current.memoryUniverseAnalyzerObservations - memoryId
-                        } else {
-                            current.memoryUniverseAnalyzerObservations + (memoryId to next)
-                        }
+                    if (next.isEmpty()) {
+                        current.memoryUniverseAnalyzerObservations - memoryId
+                    } else {
+                        current.memoryUniverseAnalyzerObservations + (memoryId to next)
+                    }
                 )
             }
         }
@@ -252,15 +252,15 @@ class RoomUniverseAnalysisSource(
             memoryId = memoryId,
             atoms = atomRows,
             galaxies =
-                galaxies.map {
-                    GalaxyAnalysisSnapshot(
-                        id = it.id,
-                        status = it.status,
-                        revision = it.revision,
-                        lockLevel = it.lockLevel,
-                        manualHoldUntil = it.manualHoldUntil,
-                    )
-                },
+            galaxies.map {
+                GalaxyAnalysisSnapshot(
+                    id = it.id,
+                    status = it.status,
+                    revision = it.revision,
+                    lockLevel = it.lockLevel,
+                    manualHoldUntil = it.manualHoldUntil,
+                )
+            },
             memberships = memberships,
             coRecall = coRecall,
             sources = sources,
@@ -276,10 +276,10 @@ class RoomUniverseAnalysisSource(
                     kind = change.kind,
                     actorKind = change.actorKind,
                     galaxyIds =
-                        JsonInstant.decodeFromString<List<String>>(change.galaxyIdsJson).toSet(),
+                    JsonInstant.decodeFromString<List<String>>(change.galaxyIdsJson).toSet(),
                     memberIds =
-                        (before.memberships + after.memberships)
-                            .mapTo(linkedSetOf()) { it.atomId },
+                    (before.memberships + after.memberships)
+                        .mapTo(linkedSetOf()) { it.atomId },
                     occurredAt = change.createdAt,
                 )
             }.getOrNull()
@@ -414,12 +414,12 @@ class RoomUniverseProposalPersistence(
             sourceIds = payload.sourceIds,
             targetId = payload.targetId,
             groups =
-                payload.groups.map {
-                    GalaxySplitGroup(
-                        name = it.name,
-                        atomIds = it.atomIds.toSet(),
-                    )
-                },
+            payload.groups.map {
+                GalaxySplitGroup(
+                    name = it.name,
+                    atomIds = it.atomIds.toSet(),
+                )
+            },
             retireSource = payload.retireSource,
             reason = "universe analyzer proposal",
             expectedRevisions = payload.expectedRevisions,

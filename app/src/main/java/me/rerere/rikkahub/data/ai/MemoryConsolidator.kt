@@ -28,8 +28,8 @@ import me.rerere.rikkahub.data.ai.prompts.MemoryConsolidationConversation
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryOrganizationPrompt
-import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.MEMORY_UNIVERSE_PROPOSALS_TOOL
+import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
@@ -350,10 +350,10 @@ class MemoryConsolidator(
                         organizeOnly = true,
                     )
                 ).also { tools ->
-                    check(tools.none { it.name == MEMORY_UNIVERSE_PROPOSALS_TOOL }) {
-                        "background consolidation must never receive the proposal management tool"
-                    }
+                check(tools.none { it.name == MEMORY_UNIVERSE_PROPOSALS_TOOL }) {
+                    "background consolidation must never receive the proposal management tool"
                 }
+            }
         val organized = groups.flatMapIndexed { index, group ->
             val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
             val clocks = conversationRepo.sourceClocks(group.filter {

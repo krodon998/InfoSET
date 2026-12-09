@@ -66,7 +66,7 @@ object ProposalPlanner {
                 UniverseProposalPayload(
                     atomIds = memberIds,
                     expectedRevisions =
-                        involvedGalaxies.associateWith { galaxyById.getValue(it).revision }.toSortedMap(),
+                    involvedGalaxies.associateWith { galaxyById.getValue(it).revision }.toSortedMap(),
                 )
             val basis =
                 UniverseProposalBasis(
@@ -80,10 +80,10 @@ object ProposalPlanner {
                     maxOverlap = metrics.maxOverlap,
                     runsObserved = persistence.runs,
                     facts =
-                        mapOf(
-                            "drifting_members" to driftingCount.toString(),
-                            "active_galaxies_touched" to involvedGalaxies.size.toString(),
-                        ),
+                    mapOf(
+                        "drifting_members" to driftingCount.toString(),
+                        "active_galaxies_touched" to involvedGalaxies.size.toString(),
+                    ),
                 )
             val candidate =
                 proposal(
@@ -115,19 +115,19 @@ object ProposalPlanner {
                         lastSeenAt = now,
                         metrics = metrics,
                         reason =
-                            when {
-                                blocked -> "suppressed"
-                                !structurallyNew -> "already_organized"
-                                metrics.substantiveSize < policy.analyzer.birth.minSubstantiveSize -> "too_small"
-                                metrics.cohesion < policy.analyzer.birth.minCohesion -> "low_cohesion"
-                                metrics.distinctDays < policy.analyzer.birth.minDistinctDays -> "too_few_days"
-                                metrics.distinctSources < policy.analyzer.birth.minDistinctSources -> "too_few_sources"
-                                metrics.spanDays < policy.analyzer.birth.minSpanDays -> "short_atom_span"
-                                metrics.maxOverlap > policy.analyzer.birth.maxOverlap -> "overlaps_active_galaxy"
-                                persistence.runs < policy.analyzer.birth.persistenceRuns -> "persistence_runs"
-                                persistence.observedSpanDays < policy.analyzer.birth.minSpanDays -> "persistence_span"
-                                else -> "not_ready"
-                            },
+                        when {
+                            blocked -> "suppressed"
+                            !structurallyNew -> "already_organized"
+                            metrics.substantiveSize < policy.analyzer.birth.minSubstantiveSize -> "too_small"
+                            metrics.cohesion < policy.analyzer.birth.minCohesion -> "low_cohesion"
+                            metrics.distinctDays < policy.analyzer.birth.minDistinctDays -> "too_few_days"
+                            metrics.distinctSources < policy.analyzer.birth.minDistinctSources -> "too_few_sources"
+                            metrics.spanDays < policy.analyzer.birth.minSpanDays -> "short_atom_span"
+                            metrics.maxOverlap > policy.analyzer.birth.maxOverlap -> "overlaps_active_galaxy"
+                            persistence.runs < policy.analyzer.birth.persistenceRuns -> "persistence_runs"
+                            persistence.observedSpanDays < policy.analyzer.birth.minSpanDays -> "persistence_span"
+                            else -> "not_ready"
+                        },
                     )
             }
         }
@@ -183,14 +183,14 @@ object ProposalPlanner {
 
         return ProposalPlanningResult(
             proposals =
-                proposals.distinctBy { it.kind to it.fingerprint }
-                    .sortedWith(compareBy<AnalyzerProposal>({ it.kind.name }, { it.fingerprint })),
+            proposals.distinctBy { it.kind to it.fingerprint }
+                .sortedWith(compareBy<AnalyzerProposal>({ it.kind.name }, { it.fingerprint })),
             nebulae =
-                nebulae.distinctBy { it.fingerprint }
-                    .sortedWith(compareBy<AnalyzerNebula>({ it.clusterLabel }, { it.fingerprint })),
+            nebulae.distinctBy { it.fingerprint }
+                .sortedWith(compareBy<AnalyzerNebula>({ it.clusterLabel }, { it.fingerprint })),
             observations =
-                observations.distinctBy { it.kind to it.fingerprint }
-                    .sortedWith(compareBy<PreviousProposalSnapshot>({ it.kind.name }, { it.fingerprint })),
+            observations.distinctBy { it.kind to it.fingerprint }
+                .sortedWith(compareBy<PreviousProposalSnapshot>({ it.kind.name }, { it.fingerprint })),
         )
     }
 
@@ -215,7 +215,9 @@ object ProposalPlanner {
                         if (heldOrFixed(galaxy, now)) return@mapNotNull null
                         val affinity = affinityToMembers(atom.id, membersByGalaxy[galaxy.id].orEmpty(), graph)
                         galaxy to affinity
-                    }.sortedWith(compareByDescending<Pair<GalaxyAnalysisSnapshot, Double>> { it.second }.thenBy { it.first.id })
+                    }.sortedWith(
+                        compareByDescending<Pair<GalaxyAnalysisSnapshot, Double>> { it.second }.thenBy { it.first.id }
+                    )
                 val best = ranked.firstOrNull() ?: return@forEach
                 val second = ranked.getOrNull(1)?.second ?: 0.0
                 val ratio = if (second <= 0.0) Double.POSITIVE_INFINITY else best.second / second
@@ -298,7 +300,9 @@ object ProposalPlanner {
 
                 val target =
                     listOf(left to leftMembers.size, right to rightMembers.size)
-                        .sortedWith(compareByDescending<Pair<GalaxyAnalysisSnapshot, Int>> { it.second }.thenBy { it.first.id })
+                        .sortedWith(
+                            compareByDescending<Pair<GalaxyAnalysisSnapshot, Int>> { it.second }.thenBy { it.first.id }
+                        )
                         .first().first
                 val source = if (target.id == left.id) right else left
                 val persistence =
@@ -322,7 +326,7 @@ object ProposalPlanner {
                             targetId = target.id,
                             atomIds = union.sorted(),
                             expectedRevisions =
-                                mapOf(source.id to source.revision, target.id to target.revision).toSortedMap(),
+                            mapOf(source.id to source.revision, target.id to target.revision).toSortedMap(),
                         ),
                         UniverseProposalBasis(
                             memberIds = union.sorted(),
@@ -351,7 +355,7 @@ object ProposalPlanner {
                         targetId = target.id,
                         atomIds = union.sorted(),
                         expectedRevisions =
-                            mapOf(source.id to source.revision, target.id to target.revision).toSortedMap(),
+                        mapOf(source.id to source.revision, target.id to target.revision).toSortedMap(),
                     )
                 val basis =
                     UniverseProposalBasis(
@@ -468,7 +472,9 @@ object ProposalPlanner {
             }
 
             val groups =
-                validGroups.sortedWith(compareByDescending<List<String>> { it.size }.thenBy { it.firstOrNull().orEmpty() })
+                validGroups.sortedWith(
+                    compareByDescending<List<String>> { it.size }.thenBy { it.firstOrNull().orEmpty() }
+                )
                     .mapIndexed { index, atomIds -> ProposalGroup("子星系 " + (index + 1), atomIds) }
             val payload =
                 UniverseProposalPayload(
@@ -648,10 +654,19 @@ object ProposalPlanner {
         val days =
             substantive.map { ((it.occurredAt ?: it.createdAt) / DAY_MS) }.toSet()
         val span =
-            if (days.isEmpty()) 0 else (days.maxOrNull()!! - days.minOrNull()!!).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (days.isEmpty()) {
+                0
+            } else {
+                (days.maxOrNull()!! - days.minOrNull()!!).coerceAtMost(
+                    Int.MAX_VALUE.toLong()
+                ).toInt()
+            }
         val sources =
             input.sources.asSequence()
-                .filter { it.atomId in memberIds && it.kind in setOf(SourceAffinityKind.CONVERSATION, SourceAffinityKind.MARKDOWN) }
+                .filter {
+                    it.atomId in memberIds &&
+                        it.kind in setOf(SourceAffinityKind.CONVERSATION, SourceAffinityKind.MARKDOWN)
+                }
                 .map { it.kind to it.sourceId }
                 .toSet()
         val overlap =
@@ -872,9 +887,9 @@ object ProposalPlanner {
         return AffinityGraph(
             atomIds = ids,
             neighbors =
-                ids.associateWith { atomId ->
-                    graph.neighborsOf(atomId).filter { it.atomId in members }
-                },
+            ids.associateWith { atomId ->
+                graph.neighborsOf(atomId).filter { it.atomId in members }
+            },
         )
     }
 
