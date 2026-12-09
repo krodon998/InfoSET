@@ -17,6 +17,8 @@ import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.StyleProfile
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalKind
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.search.SearchCommonOptions
@@ -99,6 +101,7 @@ class SettingsFieldsTest {
         assertEquals(emptyMap<String, Set<String>>(), settings.timelineHiddenWindows)
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
         assertEquals(emptyMap<String, MemoryUniversePolicy>(), settings.memoryUniversePolicies)
+        assertEquals(emptyMap<String, List<PreviousProposalSnapshot>>(), settings.memoryUniverseAnalyzerObservations)
         assertEquals(false, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
@@ -150,6 +153,21 @@ private val SAMPLE = Settings(
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
     memorySync = mapOf("sample" to MemorySyncPolicy(true, listOf(MemorySyncCategory.LEDGER), 23, 6)),
     memoryUniversePolicies = mapOf("sample" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF)),
+    memoryUniverseAnalyzerObservations =
+        mapOf(
+            "sample" to
+                listOf(
+                    PreviousProposalSnapshot(
+                        kind = UniverseProposalKind.BIRTH,
+                        fingerprint = "fixture",
+                        status = "OBSERVING",
+                        memberIds = setOf("a", "b"),
+                        runsObserved = 2,
+                        firstSeenAt = 100L,
+                        lastSeenAt = 200L,
+                    )
+                )
+        ),
     memoryUniverseV2 = true,
     memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
@@ -229,6 +247,7 @@ private val STORED_KEYS = setOf(
     "model_routing_policy",
     "memory_sync",
     "memory_universe_policies",
+    "memory_universe_analyzer_observations",
     "memory_universe_v2",
     "memory_universe_safe_view",
     "timeline_hidden_windows",

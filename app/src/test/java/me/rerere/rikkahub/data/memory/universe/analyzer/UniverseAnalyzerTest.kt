@@ -47,7 +47,7 @@ class UniverseAnalyzerTest {
         val first =
             UniverseAnalyzer.analyze(input, emptyList(), emptyList(), MemoryUniversePolicy(), firstNow)
         assertTrue(first.proposals.none { it.kind == UniverseProposalKind.BIRTH })
-        val firstObservation = first.nebulae.single().asObservation()
+        val firstObservation = first.observations.single { it.kind == UniverseProposalKind.BIRTH }
 
         val secondNow = BASE + 16 * DAY
         val second =
@@ -60,7 +60,7 @@ class UniverseAnalyzerTest {
             )
         assertTrue(second.proposals.none { it.kind == UniverseProposalKind.BIRTH })
         assertEquals(2, second.nebulae.single().runsObserved)
-        val secondObservation = second.nebulae.single().asObservation()
+        val secondObservation = second.observations.single { it.kind == UniverseProposalKind.BIRTH }
 
         val thirdNow = BASE + 20 * DAY
         val third =
@@ -106,7 +106,7 @@ class UniverseAnalyzerTest {
         val second =
             UniverseAnalyzer.analyze(
                 review,
-                listOf(first.nebulae.single().asObservation()),
+                listOf(first.observations.single { it.kind == UniverseProposalKind.BIRTH }),
                 emptyList(),
                 MemoryUniversePolicy(),
                 BASE + 16 * DAY,
@@ -114,7 +114,7 @@ class UniverseAnalyzerTest {
         val third =
             UniverseAnalyzer.analyze(
                 review,
-                listOf(second.nebulae.single().asObservation()),
+                listOf(second.observations.single { it.kind == UniverseProposalKind.BIRTH }),
                 emptyList(),
                 MemoryUniversePolicy(),
                 BASE + 20 * DAY,

@@ -79,10 +79,13 @@ jobs:
             --tests me.rerere.rikkahub.data.ai.AtomicMemoryRecallObservationTest \
             --tests me.rerere.rikkahub.data.repository.AtomicMemoryDormancyTest \
             --tests me.rerere.rikkahub.data.datastore.MemoryUniversePolicySerializationTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.AffinityGraphTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.ClusterDetectorTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerTest \
-            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ProposalPlannerTest
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ProposalPlannerTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisBoundaryTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamerTest
 
       - name: Test InfoSET shell and mailbox
         id: shell_tests
@@ -617,6 +620,17 @@ jobs:
           }
           if not required_p4_ui <= p4_ui_cases:
               raise SystemExit("P4 inspector Compose cases were not executed: " + str(sorted(required_p4_ui - p4_ui_cases)))
+          p5_cases = {case.get("name", "").split("[")[0] for case in cases
+                      if case.get("classname", "").endswith(".MemoryUniverseP5Test")}
+          required_p5 = {
+              "p5_acceptsBirthCaptureAndFollowAtomIdWithoutRewritingAtoms",
+              "p5_d20_reviewMembershipIsIgnoredByAnalyzerInput",
+              "p5_d21_autoCannotAcceptAndConsolidationToolSetHasNoProposalTool",
+              "p5_t6_userAndAireRaceSameProposalOnlyOneStructuralChangeSucceeds",
+              "p5_runnerProposalLifecycleExpiresAndStalesPendingPayloads",
+          }
+          if not required_p5 <= p5_cases:
+              raise SystemExit("P5 universe acceptance cases were not executed: " + str(sorted(required_p5 - p5_cases)))
           if totals["tests"] < 130 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY

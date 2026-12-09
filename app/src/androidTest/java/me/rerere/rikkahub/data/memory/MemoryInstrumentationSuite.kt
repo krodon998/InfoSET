@@ -35,6 +35,7 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.repository.MemoryRecallP4Test::class,
     me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorComposeTest::class,
     MemoryGalaxyServiceTest::class,
+    MemoryUniverseP5Test::class,
     MemoryUniverseFixturesTest::class,
     SkyRenderHealthTest::class,
     SharedStateDAOTest::class,
