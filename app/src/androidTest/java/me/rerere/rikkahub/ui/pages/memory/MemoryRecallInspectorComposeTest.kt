@@ -91,7 +91,8 @@ class MemoryRecallInspectorComposeTest {
             context.getString(R.string.memory_recall_legacy_inspector_notice)
         ).assertIsDisplayed()
         compose.onNode(
-            hasClickAction() and hasAnyDescendant(hasText("legacy cue"))
+            hasClickAction() and hasAnyDescendant(hasText("legacy cue")),
+            useUnmergedTree = true,
         ).performClick()
         compose.runOnIdle {
             assertEquals(trace.id, inspectedId)
