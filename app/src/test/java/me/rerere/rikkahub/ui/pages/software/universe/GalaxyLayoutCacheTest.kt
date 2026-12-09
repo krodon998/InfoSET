@@ -93,11 +93,23 @@ class GalaxyLayoutCacheTest {
                 strength = 1.0,
             )
 
-        val pulled = cache.resolve(requests, listOf(bridge))
+        val pulled =
+            cache.resolve(
+                requests = requests,
+                couplings = listOf(bridge),
+                couplingRevision = 1L,
+            )
         val after = distance(checkNotNull(pulled["a"]), checkNotNull(pulled["b"]))
+        val rebuiltSameRevision =
+            cache.resolve(
+                requests = requests,
+                couplings = listOf(bridge),
+                couplingRevision = 1L,
+            )
 
         assertTrue(after < before)
         assertTrue((before - after) / before <= 0.050001f)
+        assertEquals(pulled, rebuiltSameRevision)
     }
 
     @Test
