@@ -75,7 +75,7 @@ object UniverseSearch {
                     UniverseSearchResult(
                         kind = UniverseSearchKind.ATOM,
                         id = atom.id,
-                        title = atom.topic?.takeIf(String::isNotBlank) ?: atom.statement,
+                        title = atom.topic?.takeIf { it.isNotBlank() } ?: atom.statement,
                         subtitle =
                             atom.statement.takeIf {
                                 atom.topic != null && it != atom.topic

@@ -16,4 +16,23 @@ class UniverseCameraTest {
         assertTrue(focused.yaw > 0f)
         assertTrue(focused.pitch < 0f)
     }
+
+    @Test
+    fun overviewPanMovesTargetWithoutChangingOrbitDirection() {
+        val camera = UniverseCamera(initialYaw = -.34f, initialPitch = .56f)
+        val yaw = camera.yaw
+        val pitch = camera.pitch
+
+        camera.panOverview(
+            panX = 80f,
+            panY = -40f,
+            viewportMinPx = 400f,
+        )
+
+        assertTrue(camera.targetX < 0f)
+        assertTrue(camera.targetY > 0f)
+        assertTrue(camera.yaw == yaw)
+        assertTrue(camera.pitch == pitch)
+    }
+
 }

@@ -584,7 +584,9 @@ fun MemoryUniverseScreen(
                                     labels = emptyList()
                                 },
                                 onGestureEnd = {
-                                    motion.moving = false
+                                    if (flightRuntime.job == null) {
+                                        motion.moving = false
+                                    }
                                     labelEpoch += 1
                                 },
                             )
@@ -654,6 +656,8 @@ fun MemoryUniverseScreen(
                                             .padding(end = 12.dp, bottom = 30.dp)
                                             .clickable {
                                                 stopFlight()
+                                                pendingGalaxyEntryId = null
+                                                pendingAtomNavigation = null
                                                 focused = null
                                                 selectedId = null
                                                 camera.applyPose(
@@ -705,6 +709,8 @@ fun MemoryUniverseScreen(
                         onChange = { next ->
                             if (next == MemoryDisplayMode.ARCHIVE) {
                                 stopFlight()
+                                pendingGalaxyEntryId = null
+                                pendingAtomNavigation = null
                                 focused = null
                                 selectedId = null
                                 camera.applyPose(
