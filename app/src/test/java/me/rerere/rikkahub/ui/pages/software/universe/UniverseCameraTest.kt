@@ -34,5 +34,4 @@ class UniverseCameraTest {
         assertTrue(camera.yaw == yaw)
         assertTrue(camera.pitch == pitch)
     }
-
 }

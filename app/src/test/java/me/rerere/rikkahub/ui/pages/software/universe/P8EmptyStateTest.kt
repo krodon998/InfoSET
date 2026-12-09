@@ -85,14 +85,14 @@ class P8EmptyStateTest {
             viewport = UniverseViewport(360f, 720f),
             mode = UniverseSceneMode.OVERVIEW,
             overviewInputs =
-                OverviewSceneInputs(
-                    galaxyPositions =
-                        snapshot.activeGalaxies.associate { galaxy ->
-                            galaxy.id to GalaxyLayoutPoint(0f, 0f)
-                        },
-                    currentFocusGalaxyId = "seed",
-                    nowMillis = NOW,
-                ),
+            OverviewSceneInputs(
+                galaxyPositions =
+                snapshot.activeGalaxies.associate { galaxy ->
+                    galaxy.id to GalaxyLayoutPoint(0f, 0f)
+                },
+                currentFocusGalaxyId = "seed",
+                nowMillis = NOW,
+            ),
         )
 
     private fun atom(id: String) =

@@ -80,39 +80,39 @@ class UniverseSearchTest {
         buildUniverseSnapshot(
             memoryId = LIBRARY,
             atoms =
-                listOf(
-                    atom("statement", statement = "special statement memory"),
-                    atom("topic", statement = "memory", topic = "Nebula Topic"),
-                    atom("tags", statement = "memory", tags = listOf("rare-tag")),
-                    atom("people", statement = "memory", people = listOf("Ada")),
-                    atom("multi", statement = "memory"),
-                    atom("member", statement = "memory"),
-                    atom("drift", statement = "memory"),
-                ),
+            listOf(
+                atom("statement", statement = "special statement memory"),
+                atom("topic", statement = "memory", topic = "Nebula Topic"),
+                atom("tags", statement = "memory", tags = listOf("rare-tag")),
+                atom("people", statement = "memory", people = listOf("Ada")),
+                atom("multi", statement = "memory"),
+                atom("member", statement = "memory"),
+                atom("drift", statement = "memory"),
+            ),
             galaxies =
-                listOf(
-                    galaxy("g-main", "Current Work"),
-                    galaxy("g-other", "Other"),
-                ),
+            listOf(
+                galaxy("g-main", "Current Work"),
+                galaxy("g-other", "Other"),
+            ),
             memberships =
-                listOf(
-                    membership("g-main", "multi", "ANCHOR"),
-                    membership("g-other", "multi"),
-                    membership("g-other", "member"),
-                ),
+            listOf(
+                membership("g-main", "multi", "ANCHOR"),
+                membership("g-other", "multi"),
+                membership("g-other", "member"),
+            ),
             events = emptyList(),
             proposals = emptyList(),
             aliases =
-                listOf(
-                    MemoryGalaxyAliasEntity(
-                        memoryId = LIBRARY,
-                        galaxyId = "g-main",
-                        alias = "Old Focus",
-                        aliasKey = "old focus",
-                        kind = "FORMER_NAME",
-                        createdAt = 1L,
-                    ),
+            listOf(
+                MemoryGalaxyAliasEntity(
+                    memoryId = LIBRARY,
+                    galaxyId = "g-main",
+                    alias = "Old Focus",
+                    aliasKey = "old focus",
+                    kind = "FORMER_NAME",
+                    createdAt = 1L,
                 ),
+            ),
         )
 
     private fun atom(

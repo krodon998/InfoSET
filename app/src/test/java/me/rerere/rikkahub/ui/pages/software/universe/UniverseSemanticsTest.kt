@@ -37,11 +37,11 @@ class UniverseSemanticsTest {
                 viewport = UniverseViewport(360f, 720f),
                 mode = UniverseSceneMode.OVERVIEW,
                 overviewInputs =
-                    OverviewSceneInputs(
-                        galaxyPositions = positions,
-                        currentFocusGalaxyId = "g-01",
-                        nowMillis = NOW,
-                    ),
+                OverviewSceneInputs(
+                    galaxyPositions = positions,
+                    currentFocusGalaxyId = "g-01",
+                    nowMillis = NOW,
+                ),
             )
 
         val items =
@@ -72,11 +72,11 @@ class UniverseSemanticsTest {
                 atoms = atoms,
                 galaxies = listOf(galaxy("focus"), galaxy("other-g")),
                 memberships =
-                    listOf(
-                        membership("focus", "plain", "ANCHOR"),
-                        membership("focus", "pinned"),
-                        membership("other-g", "other", "ANCHOR"),
-                    ),
+                listOf(
+                    membership("focus", "plain", "ANCHOR"),
+                    membership("focus", "pinned"),
+                    membership("other-g", "other", "ANCHOR"),
+                ),
                 events = emptyList(),
                 proposals = emptyList(),
             )

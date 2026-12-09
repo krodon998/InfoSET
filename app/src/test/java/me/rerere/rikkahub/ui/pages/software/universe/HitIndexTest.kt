@@ -186,5 +186,4 @@ class HitIndexTest {
         assertEquals(1, index.nearestGalaxy(projection.galaxyX[1], projection.galaxyY[1]))
         assertEquals(0, index.nearestGalaxy(projection.galaxyX[0], projection.galaxyY[0]))
     }
-
 }

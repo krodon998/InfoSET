@@ -18,23 +18,23 @@ class OverviewSceneP8Test {
             buildUniverseSnapshot(
                 memoryId = LIBRARY,
                 atoms =
-                    listOf(
-                        atom("active", NOW - days(2)),
-                        atom("review-only", NOW - days(3)),
-                        atom("both", NOW - days(4)),
-                    ),
+                listOf(
+                    atom("active", NOW - days(2)),
+                    atom("review-only", NOW - days(3)),
+                    atom("both", NOW - days(4)),
+                ),
                 galaxies =
-                    listOf(
-                        galaxy("active-g", "ACTIVE", NOW - days(200)),
-                        galaxy("review-g", "REVIEW", NOW - days(100)),
-                    ),
+                listOf(
+                    galaxy("active-g", "ACTIVE", NOW - days(200)),
+                    galaxy("review-g", "REVIEW", NOW - days(100)),
+                ),
                 memberships =
-                    listOf(
-                        membership("active-g", "active", "ANCHOR"),
-                        membership("review-g", "review-only"),
-                        membership("active-g", "both", "ANCHOR"),
-                        membership("review-g", "both"),
-                    ),
+                listOf(
+                    membership("active-g", "active", "ANCHOR"),
+                    membership("review-g", "review-only"),
+                    membership("active-g", "both", "ANCHOR"),
+                    membership("review-g", "both"),
+                ),
                 events = emptyList(),
                 proposals = emptyList(),
             )
@@ -44,10 +44,10 @@ class OverviewSceneP8Test {
                 viewport = UniverseViewport(360f, 720f),
                 mode = UniverseSceneMode.OVERVIEW,
                 overviewInputs =
-                    OverviewSceneInputs(
-                        galaxyPositions = mapOf("active-g" to GalaxyLayoutPoint(0f, 0f)),
-                        nowMillis = NOW,
-                    ),
+                OverviewSceneInputs(
+                    galaxyPositions = mapOf("active-g" to GalaxyLayoutPoint(0f, 0f)),
+                    nowMillis = NOW,
+                ),
             )
 
         assertEquals(listOf("active-g"), scene.galaxyIds.toList())
@@ -106,24 +106,24 @@ class OverviewSceneP8Test {
                 memoryId = LIBRARY,
                 atoms = atoms,
                 galaxies =
-                    listOf(
-                        galaxy("focus", "ACTIVE", NOW - days(300), seedKey = "current_focus"),
-                        galaxy("dormant", "ACTIVE", NOW - days(300)),
-                    ),
+                listOf(
+                    galaxy("focus", "ACTIVE", NOW - days(300), seedKey = "current_focus"),
+                    galaxy("dormant", "ACTIVE", NOW - days(300)),
+                ),
                 memberships = memberships,
                 events = emptyList(),
                 proposals = emptyList(),
                 lineage =
-                    listOf(
-                        MemoryGalaxyLineageEntity(
-                            memoryId = LIBRARY,
-                            parentId = "old-topic",
-                            childId = "dormant",
-                            kind = "MERGE",
-                            changeId = "merge-1",
-                            createdAt = NOW - days(7),
-                        ),
+                listOf(
+                    MemoryGalaxyLineageEntity(
+                        memoryId = LIBRARY,
+                        parentId = "old-topic",
+                        childId = "dormant",
+                        kind = "MERGE",
+                        changeId = "merge-1",
+                        createdAt = NOW - days(7),
                     ),
+                ),
             )
         val bridges = Coupling.bridgeCandidates(snapshot)
         val scene =
@@ -132,16 +132,16 @@ class OverviewSceneP8Test {
                 viewport = UniverseViewport(360f, 720f),
                 mode = UniverseSceneMode.OVERVIEW,
                 overviewInputs =
-                    OverviewSceneInputs(
-                        galaxyPositions =
-                            mapOf(
-                                "focus" to GalaxyLayoutPoint(-.35f, 0f),
-                                "dormant" to GalaxyLayoutPoint(.35f, 0f),
-                            ),
-                        currentFocusGalaxyId = "focus",
-                        nowMillis = NOW,
-                        bridges = bridges,
+                OverviewSceneInputs(
+                    galaxyPositions =
+                    mapOf(
+                        "focus" to GalaxyLayoutPoint(-.35f, 0f),
+                        "dormant" to GalaxyLayoutPoint(.35f, 0f),
                     ),
+                    currentFocusGalaxyId = "focus",
+                    nowMillis = NOW,
+                    bridges = bridges,
+                ),
             )
 
         val focus = scene.galaxyIds.indexOf("focus")
@@ -168,24 +168,24 @@ class OverviewSceneP8Test {
                 memoryId = LIBRARY,
                 atoms = emptyList(),
                 galaxies =
-                    listOf(
-                        galaxy("parent", "ACTIVE", NOW - days(200)),
-                        galaxy("child", "ACTIVE", NOW - days(1)),
-                    ),
+                listOf(
+                    galaxy("parent", "ACTIVE", NOW - days(200)),
+                    galaxy("child", "ACTIVE", NOW - days(1)),
+                ),
                 memberships = emptyList(),
                 events = emptyList(),
                 proposals = emptyList(),
                 lineage =
-                    listOf(
-                        MemoryGalaxyLineageEntity(
-                            memoryId = LIBRARY,
-                            parentId = "parent",
-                            childId = "child",
-                            kind = "SPIN_OFF",
-                            changeId = "split-1",
-                            createdAt = NOW - days(1),
-                        ),
+                listOf(
+                    MemoryGalaxyLineageEntity(
+                        memoryId = LIBRARY,
+                        parentId = "parent",
+                        childId = "child",
+                        kind = "SPIN_OFF",
+                        changeId = "split-1",
+                        createdAt = NOW - days(1),
                     ),
+                ),
             )
 
         val child = galaxyLayoutRequests(snapshot).single { it.galaxyId == "child" }
