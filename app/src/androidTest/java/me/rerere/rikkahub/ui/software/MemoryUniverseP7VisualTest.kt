@@ -159,7 +159,7 @@ class MemoryUniverseP7VisualTest {
                         abs(a.red - b.red) +
                             abs(a.green - b.green) +
                             abs(a.blue - b.blue)
-                    ) / 3f
+                        ) / 3f
                 totalDifference += diff
                 if (diff > 0.12f) changed += 1
                 samples += 1
