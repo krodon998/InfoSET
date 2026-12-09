@@ -146,7 +146,6 @@ object SceneBuilder {
         }
 
         val stars = mutableListOf<StarBuild>()
-        val stars = mutableListOf<StarBuild>()
         val ownerByAtom =
             if (mode == UniverseSceneMode.OVERVIEW) {
                 snapshot.activeMembershipsByAtom.mapValues { (_, memberships) ->
@@ -273,7 +272,6 @@ object SceneBuilder {
         }
 
         val starIndexByAtom = stars.mapIndexed { index, star -> star.atom.id to index }.toMap()
-        val starIndexByAtom = stars.mapIndexed { index, star -> star.atom.id to index }.toMap()
         val bridgeBuilds =
             if (p8Overview) {
                 overviewInputs!!.bridges.mapNotNull { bridge ->
@@ -384,7 +382,6 @@ object SceneBuilder {
             }
         }
 
-        return Scene(
         return Scene(
             sourceVersion = snapshot.version,
             viewport = viewport,
@@ -641,7 +638,6 @@ private fun overviewGalaxyScale(
     return .16f + .42f * ratio
 }
 
-private fun galaxyLocalToWorld(
 private fun galaxyLocalToWorld(
     galaxyId: String,
     origin: WorldPoint,
