@@ -22,11 +22,32 @@ data class EventRunResult(
     val inserted: Int,
 )
 
+interface EventWatermarkStore {
+    suspend fun get(memoryId: String, defaultValue: Long): Long
+    suspend fun set(memoryId: String, value: Long)
+}
+
+class SettingsEventWatermarkStore(
+    private val settingsStore: SettingsStore,
+) : EventWatermarkStore {
+    override suspend fun get(memoryId: String, defaultValue: Long): Long =
+        settingsStore.awaitLoaded().memoryUniverseEventWatermarks[memoryId] ?: defaultValue
+
+    override suspend fun set(memoryId: String, value: Long) {
+        settingsStore.update { current ->
+            current.copy(
+                memoryUniverseEventWatermarks =
+                    current.memoryUniverseEventWatermarks + (memoryId to value)
+            )
+        }
+    }
+}
+
 class EventRunner(
     private val database: AppDatabase,
     private val atoms: AtomicMemoryRepository,
     private val galaxyService: MemoryGalaxyService,
-    private val settingsStore: SettingsStore,
+    private val watermarks: EventWatermarkStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val codec = GalaxyChangeCodec()
@@ -37,8 +58,7 @@ class EventRunner(
         memoryId: String,
         now: Long,
     ): EventRunResult {
-        val settings = settingsStore.awaitLoaded()
-        val watermark = settings.memoryUniverseEventWatermarks[memoryId] ?: (now - REBUILD_WINDOW_MS)
+        val watermark = watermarks.get(memoryId, now - REBUILD_WINDOW_MS)
         val through = now
         val atomFacts = atoms.getAtoms(memoryId)
         val factsById = atomFacts.associateBy { it.id }
@@ -152,12 +172,7 @@ class EventRunner(
             }.maxOrNull()
         val nextWatermark = maxOf(watermark, sourceMax ?: watermark)
 
-        settingsStore.update { current ->
-            current.copy(
-                memoryUniverseEventWatermarks =
-                    current.memoryUniverseEventWatermarks + (memoryId to nextWatermark)
-            )
-        }
+        watermarks.set(memoryId, nextWatermark)
 
         return EventRunResult(
             watermarkBefore = watermark,
@@ -171,12 +186,7 @@ class EventRunner(
         val now = clock()
         database.memoryUniverseDao().clearEvents(memoryId)
         val reset = now - REBUILD_WINDOW_MS
-        settingsStore.update { current ->
-            current.copy(
-                memoryUniverseEventWatermarks =
-                    current.memoryUniverseEventWatermarks + (memoryId to reset)
-            )
-        }
+        watermarks.set(memoryId, reset)
         val result = runAt(memoryId, now)
         database.memoryUniverseDao().markAllEventsSeen(memoryId, now)
         return result
