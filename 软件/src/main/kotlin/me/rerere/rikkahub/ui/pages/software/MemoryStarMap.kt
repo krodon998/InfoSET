@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software
 
 import android.app.DatePickerDialog
 import android.graphics.Paint
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -73,8 +74,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
@@ -148,11 +152,18 @@ internal fun MemoryStarMap(
         val edgeStyles = graphSettings.graphEdgeStyles[memoryId].orEmpty()
         val galaxyRepository = koinInject<MemoryGalaxyRepository>()
         val galaxyService = koinInject<MemoryGalaxyService>()
+        val eventRunner = koinInject<EventRunner>()
         val libraryGalaxies by remember(galaxyRepository, memoryId) {
             galaxyRepository.observe(memoryId)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
-        LaunchedEffect(galaxyService, memoryId) {
+        LaunchedEffect(galaxyService, eventRunner, memoryId) {
             galaxyService.ensureUniverseBootstrap(memoryId)
+            withContext(Dispatchers.Default) {
+                runCatching { eventRunner.run(memoryId) }
+                    .onFailure { failure ->
+                        Log.w("MemoryUniverse", "event projection on entry failed for $memoryId", failure)
+                    }
+            }
         }
         val primaryGalaxies = remember(libraryGalaxies) { primaryMemoryGalaxies(libraryGalaxies) }
         var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
