@@ -107,6 +107,7 @@ data class Settings(
     val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
     val memoryUniversePolicies: Map<String, MemoryUniversePolicy> = emptyMap(),
     val memoryUniverseAnalyzerObservations: Map<String, List<PreviousProposalSnapshot>> = emptyMap(),
+    val memoryUniverseEventWatermarks: Map<String, Long> = emptyMap(),
     val memoryUniverseV2: Boolean = false,
     val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
