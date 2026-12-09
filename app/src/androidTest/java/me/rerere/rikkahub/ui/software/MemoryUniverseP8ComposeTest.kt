@@ -79,12 +79,15 @@ class MemoryUniverseP8ComposeTest {
                             )
                         )
                     }
-                UniverseSemanticsLayer(items) { item ->
-                    when (item.kind) {
-                        UniverseSemanticKind.GALAXY -> focused = true
-                        UniverseSemanticKind.ATOM -> atomOpened = true
-                    }
-                }
+                UniverseSemanticsLayer(
+                    items = items,
+                    onActivate = { item ->
+                        when (item.kind) {
+                            UniverseSemanticKind.GALAXY -> focused = true
+                            UniverseSemanticKind.ATOM -> atomOpened = true
+                        }
+                    },
+                )
             }
         }
 
