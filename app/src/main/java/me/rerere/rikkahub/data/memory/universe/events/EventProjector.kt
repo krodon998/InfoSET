@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.memory.universe.events
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.max
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -784,7 +785,7 @@ object EventProjector {
 
     private fun Long.floorHour(): Long = this / HOUR_MS
 
-    private fun List<String>.jsonArray() = JsonArray(map(::JsonPrimitive))
+    private fun List<String>.jsonArray() = JsonArray(map { JsonPrimitive(it) })
 
     private fun payload(vararg values: Pair<String, JsonElement>): String =
         buildJsonObject {
