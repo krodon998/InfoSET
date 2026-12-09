@@ -192,11 +192,11 @@ internal class GalaxySyncV2Codec(
         require(change.id.isNotBlank() && change.memoryId.isNotBlank())
         return value.copy(
             change =
-                change.copy(
-                    basisJson = canonicalSyncBasis(change.basisJson),
-                    beforeJson = normalizeSnapshot(change.beforeJson),
-                    afterJson = normalizeSnapshot(change.afterJson),
-                )
+            change.copy(
+                basisJson = canonicalSyncBasis(change.basisJson),
+                beforeJson = normalizeSnapshot(change.beforeJson),
+                afterJson = normalizeSnapshot(change.afterJson),
+            )
         )
     }
 
