@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.memory.universe
 
 import androidx.compose.runtime.Immutable
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
@@ -92,6 +93,7 @@ data class UniverseSnapshot(
     val pendingProposals: List<UniverseProposal>,
     val searchTextByAtomId: Map<String, String>,
     val version: Long,
+    val aliasesByGalaxy: Map<String, List<String>> = emptyMap(),
 ) {
     companion object {
         fun empty(memoryId: String): UniverseSnapshot =
@@ -113,6 +115,7 @@ data class UniverseSnapshot(
                 pendingProposals = emptyList(),
                 searchTextByAtomId = emptyMap(),
                 version = 0L,
+                aliasesByGalaxy = emptyMap(),
             )
     }
 }
@@ -128,6 +131,7 @@ internal fun buildUniverseSnapshot(
     events: List<MemoryUniverseEventEntity>,
     proposals: List<MemoryGalaxyProposalEntity>,
     lineage: List<MemoryGalaxyLineageEntity> = emptyList(),
+    aliases: List<MemoryGalaxyAliasEntity> = emptyList(),
 ): UniverseSnapshot {
     val visibleAtoms =
         atoms
@@ -234,6 +238,20 @@ internal fun buildUniverseSnapshot(
             .map(MemoryGalaxyLineageEntity::toSnapshot)
             .toList()
 
+    val aliasesByGalaxy =
+        aliases
+            .asSequence()
+            .filter { it.memoryId == memoryId && it.galaxyId in galaxyById }
+            .sortedWith(
+                compareBy<MemoryGalaxyAliasEntity>(
+                    { it.galaxyId },
+                    { it.createdAt },
+                    { it.aliasKey },
+                )
+            )
+            .groupBy(MemoryGalaxyAliasEntity::galaxyId)
+            .mapValues { (_, values) -> values.map { it.alias }.distinct() }
+
     val stableEvents =
         events
             .asSequence()
@@ -283,12 +301,14 @@ internal fun buildUniverseSnapshot(
         events = stableEvents,
         pendingProposals = pendingProposals,
         searchTextByAtomId = searchTextByAtomId,
+        aliasesByGalaxy = aliasesByGalaxy,
         version =
         stableVersion(
             visibleAtoms = visibleAtoms,
             galaxies = allGalaxies,
             memberships = stableMemberships,
             lineage = stableLineage,
+            aliasesByGalaxy = aliasesByGalaxy,
             events = stableEvents,
             proposals = pendingProposals,
         ),
@@ -362,6 +382,7 @@ private fun stableVersion(
     galaxies: List<UniverseGalaxy>,
     memberships: List<UniverseMembership>,
     lineage: List<UniverseLineage>,
+    aliasesByGalaxy: Map<String, List<String>>,
     events: List<UniverseEvent>,
     proposals: List<UniverseProposal>,
 ): Long {
@@ -398,6 +419,10 @@ private fun stableVersion(
         mix(it.kind)
         mix(it.changeId)
         mix(it.createdAt)
+    }
+    aliasesByGalaxy.toSortedMap().forEach { (galaxyId, values) ->
+        mix(galaxyId)
+        values.sorted().forEach(::mix)
     }
     events.forEach {
         mix(it.id)

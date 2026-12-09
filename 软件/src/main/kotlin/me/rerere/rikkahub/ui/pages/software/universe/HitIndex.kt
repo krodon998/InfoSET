@@ -75,6 +75,27 @@ class HitIndex {
         return best
     }
 
+    fun nearestGalaxy(
+        x: Float,
+        y: Float,
+    ): Int {
+        var best = -1
+        var bestDistance2 = Float.POSITIVE_INFINITY
+        for (index in 0 until galaxyCount) {
+            val dx = galaxyX[index] - x
+            val dy = galaxyY[index] - y
+            val distance2 = dx * dx + dy * dy
+            if (
+                distance2 < bestDistance2 ||
+                (distance2 == bestDistance2 && (best < 0 || index < best))
+            ) {
+                best = index
+                bestDistance2 = distance2
+            }
+        }
+        return best
+    }
+
     fun hitStar(
         x: Float,
         y: Float,

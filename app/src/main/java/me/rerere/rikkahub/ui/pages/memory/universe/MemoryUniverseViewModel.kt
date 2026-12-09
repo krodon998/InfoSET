@@ -53,16 +53,26 @@ class MemoryUniverseViewModel(
                 universeDao.lineage(memoryId)
             }
 
+    private val aliases =
+        database.invalidationTracker
+            .createFlow("memory_galaxy_alias")
+            .conflate()
+            .mapLatest {
+                universeDao.aliases(memoryId)
+            }
+
     private val topology =
         combine(
             galaxyDao.observeGalaxies(memoryId),
             galaxyDao.observeMemberships(memoryId),
             lineage,
-        ) { galaxyRows, membershipRows, lineageRows ->
+            aliases,
+        ) { galaxyRows, membershipRows, lineageRows, aliasRows ->
             TopologyInput(
                 galaxies = galaxyRows.map { it.galaxy },
                 memberships = membershipRows,
                 lineage = lineageRows,
+                aliases = aliasRows,
             )
         }
 
@@ -78,6 +88,7 @@ class MemoryUniverseViewModel(
                 galaxies = topologyRows.galaxies,
                 memberships = topologyRows.memberships,
                 lineage = topologyRows.lineage,
+                aliases = topologyRows.aliases,
                 events = eventRows,
                 proposals = proposalRows,
             )
@@ -94,6 +105,7 @@ class MemoryUniverseViewModel(
                         events = input.events,
                         proposals = input.proposals,
                         lineage = input.lineage,
+                        aliases = input.aliases,
                     )
                 }
             }
@@ -107,6 +119,7 @@ class MemoryUniverseViewModel(
         val galaxies: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity>,
         val memberships: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity>,
         val lineage: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity>,
+        val aliases: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity>,
     )
 
     private data class SnapshotInput(
@@ -114,6 +127,7 @@ class MemoryUniverseViewModel(
         val galaxies: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity>,
         val memberships: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity>,
         val lineage: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity>,
+        val aliases: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity>,
         val events: List<me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity>,
         val proposals: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity>,
     )

@@ -15,6 +15,8 @@ interface MemoryUniverseDAO {
     suspend fun aliasesForGalaxy(galaxyId: String): List<MemoryGalaxyAliasEntity>
     @Query("SELECT * FROM memory_galaxy_alias WHERE memory_id = :memoryId AND alias_key = :aliasKey ORDER BY created_at DESC, galaxy_id")
     suspend fun aliasesByKey(memoryId: String, aliasKey: String): List<MemoryGalaxyAliasEntity>
+    @Query("SELECT * FROM memory_galaxy_alias WHERE memory_id = :memoryId ORDER BY created_at, galaxy_id, alias_key")
+    suspend fun aliases(memoryId: String): List<MemoryGalaxyAliasEntity>
 
     @Query("DELETE FROM memory_galaxy_alias WHERE galaxy_id = :galaxyId AND alias_key = :aliasKey")
     suspend fun deleteAlias(galaxyId: String, aliasKey: String): Int

@@ -48,6 +48,36 @@ class UniverseCamera(
         zoom = (zoom * factor).coerceIn(0.58f, 2.4f)
     }
 
+    fun panOverview(
+        panX: Float,
+        panY: Float,
+        viewportMinPx: Float,
+    ) {
+        if (viewportMinPx <= 0f) return
+        val worldPerPx = 1f / (viewportMinPx * 0.43f * zoom.coerceAtLeast(0.58f))
+        targetX -= panX * worldPerPx
+        targetY -= panY * worldPerPx
+    }
+
+    fun pose(): CameraPose =
+        CameraPose(
+            yaw = yaw,
+            pitch = pitch,
+            zoom = zoom,
+            targetX = targetX,
+            targetY = targetY,
+            targetZ = targetZ,
+        )
+
+    fun applyPose(pose: CameraPose) {
+        yaw = pose.yaw
+        pitch = pose.pitch
+        zoom = pose.zoom.coerceIn(0.58f, 2.4f)
+        targetX = pose.targetX
+        targetY = pose.targetY
+        targetZ = pose.targetZ
+    }
+
     fun target(
         x: Float,
         y: Float,
