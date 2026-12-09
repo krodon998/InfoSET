@@ -43,7 +43,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -99,7 +99,7 @@ class MemoryConsolidator(
     private val memoryGalaxyService: MemoryGalaxyService,
     private val universeAnalysisRunner: UniverseAnalysisRunner,
     private val eventRunner: EventRunner,
-    private val consolidationAuditDao: DaddyHomeDAO,
+    private val database: AppDatabase,
     private val conversationRepo: ConversationRepository,
     private val consolidationDao: MemoryConsolidationDAO,
     private val settingsStore: SettingsStore,
@@ -237,7 +237,7 @@ class MemoryConsolidator(
             memoryId = memoryId,
             chatSourcesByMessageId = chatSourcesByMessageId,
             actorByMessageId = consolidationActorByMessageId,
-            auditDao = consolidationAuditDao,
+            database = database,
         ) +
             buildMemoryTools(memoryRepository, memoryId)
                 .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
