@@ -124,6 +124,9 @@ interface MemoryAtomDAO {
         candidates: List<MemoryRecallCandidateEntity>,
         injectedAtomIds: List<String>,
     ): Boolean {
+        require(trace.mode != MemoryAccessMode.SIMULATION.name) {
+            "SIMULATION recall results are in-memory only"
+        }
         if (insertTrace(trace) == -1L) return false
         if (candidates.isNotEmpty()) insertCandidates(candidates)
         if (injectedAtomIds.isNotEmpty()) {

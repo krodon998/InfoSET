@@ -460,6 +460,49 @@ class AtomicMemoryRepository(
         threshold = threshold,
     )
 
+    suspend fun simulate(
+        memoryId: String,
+        query: String,
+        tokenBudget: Int,
+        filters: MemoryRecallFilters = MemoryRecallFilters(),
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        scopeKeys: Set<String> = emptySet(),
+    ): MemoryRecallResult {
+        val now = clock()
+        val scopes = recallScopes(memoryId)
+        val atoms = filterRecallAtoms(
+            memoryId = memoryId,
+            atoms = getAtoms(memoryId).map { atom -> atom.copy(state = deriveDormancy(atom, now)) },
+            scopes = scopes,
+            effectiveKeys = scopeKeys,
+            filters = filters,
+        )
+        val selection = AtomicMemoryRecallEngine.recall(
+            atoms = atoms,
+            query = query,
+            tokenBudget = tokenBudget,
+            allowNonLexicalMatch = query.isBlank(),
+            topK = topK,
+            threshold = threshold,
+            weights = weights,
+            now = now,
+        )
+        return MemoryRecallResult(
+            traceId = "simulation:" + Uuid.random().toString(),
+            memoryId = memoryId,
+            query = query,
+            createdAt = now,
+            tokenBudget = tokenBudget,
+            injectedContent = selection.content,
+            injectedTokens = selection.tokens,
+            destination = "RECALL_INSPECTOR",
+            candidates = selection.candidates,
+            mode = MemoryAccessMode.SIMULATION,
+        )
+    }
+
     /** Compatibility entry point for callers compiled against recall v1. New code should choose a mode explicitly. */
     suspend fun recall(
         memoryId: String,
@@ -500,24 +543,16 @@ class AtomicMemoryRepository(
         val scopeStamp = if (scopes.isEmpty()) "" else digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
         val traceId = traceKey?.let { stableTraceId(memoryId, mode, it + scopeStamp) } ?: Uuid.random().toString()
         dao.getTrace(traceId)?.let { return it.toRecallResult() }
-        val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
-        val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
-        val atoms = if (!includeAtoms) emptyList() else buildList {
-            for (atom in getAtoms(memoryId)) {
-                if (scopes[atom.id]?.let { it !in effectiveKeys } == true || !contentFilters.matches(atom)) continue
-                if (sourceFilter != null) {
-                    val evidence = sourcesOf(memoryId, atom.id)
-                    if (filters.conversationRef != null && evidence.none { (kind, ref) ->
-                        kind == CHAT_SOURCE && ref.substringBefore('#') == filters.conversationRef
-                    }) continue
-                    val sourceMatches = evidence.any { (kind, ref) ->
-                        ref == sourceFilter ||
-                            (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
-                    }
-                    if (!sourceMatches) continue
-                }
-                add(atom)
-            }
+        val atoms = if (!includeAtoms) {
+            emptyList()
+        } else {
+            filterRecallAtoms(
+                memoryId = memoryId,
+                atoms = getAtoms(memoryId),
+                scopes = scopes,
+                effectiveKeys = effectiveKeys,
+                filters = filters,
+            )
         }
         val selection = AtomicMemoryRecallEngine.recall(
             atoms = atoms,
@@ -553,12 +588,42 @@ class AtomicMemoryRepository(
                     filteredReason = candidate.filteredReason?.name,
                     injected = candidate.injected,
                     tokenCost = candidate.tokenCost,
+                    stateAtSelection = candidate.stateAtSelection?.name,
+                    relationScore = candidate.relationScore,
                 )
             },
             injectedAtomIds = selection.candidates.filter { it.injected }.map { it.atom.id },
         )
         // A concurrent writer may have deleted a selected atom or committed this trace key first.
         return stored.toRecallResult().copy(candidates = selection.candidates.filter { it.atom.id in retainedIds })
+    }
+
+    private suspend fun filterRecallAtoms(
+        memoryId: String,
+        atoms: List<MemoryAtom>,
+        scopes: Map<String, String>,
+        effectiveKeys: Set<String>,
+        filters: MemoryRecallFilters,
+    ): List<MemoryAtom> {
+        val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
+        val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
+        return buildList {
+            for (atom in atoms) {
+                if (scopes[atom.id]?.let { it !in effectiveKeys } == true || !contentFilters.matches(atom)) continue
+                if (sourceFilter != null) {
+                    val evidence = sourcesOf(memoryId, atom.id)
+                    if (filters.conversationRef != null && evidence.none { (kind, ref) ->
+                        kind == CHAT_SOURCE && ref.substringBefore('#') == filters.conversationRef
+                    }) continue
+                    val sourceMatches = evidence.any { (kind, ref) ->
+                        ref == sourceFilter ||
+                            (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
+                    }
+                    if (!sourceMatches) continue
+                }
+                add(atom)
+            }
+        }
     }
 
     private fun MemoryRecallTraceEntity.toRecallResult(): MemoryRecallResult =

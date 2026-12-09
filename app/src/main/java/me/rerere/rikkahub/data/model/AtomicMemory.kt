@@ -59,6 +59,7 @@ enum class MemoryAccessMode {
     LEGACY_RECALL,
     PASSIVE_SURFACE,
     ACTIVE_RECALL,
+    SIMULATION,
 }
 
 enum class MemoryRecallFeedback {
