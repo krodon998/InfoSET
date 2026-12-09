@@ -83,6 +83,8 @@ data class MemoryRecallCandidate(
     val lexicalScore: Double,
     val activationScore: Double,
     val importanceScore: Double,
+    val relationScore: Double = 0.0,
+    val stateAtSelection: MemoryAtomState? = null,
     val filteredReason: MemoryRecallFilterReason? = null,
     val injected: Boolean = false,
     val tokenCost: Int = 0,

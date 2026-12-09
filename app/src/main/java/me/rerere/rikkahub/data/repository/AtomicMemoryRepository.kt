@@ -580,18 +580,8 @@ class AtomicMemoryRepository(
      * do not need a second decay clock. Pinned atoms stay active; tombstones never wake.
      */
     private suspend fun refreshDormancy(memoryId: String, now: Long) {
-        val coolingAfter = 45L * DAY_MS
-        val dormantAfter = 120L * DAY_MS
         getAtoms(memoryId).forEach { atom ->
-            if (atom.pinned || atom.state == MemoryAtomState.TOMBSTONED) return@forEach
-            val lastTouch = listOfNotNull(atom.lastRecalledAt, atom.lastSurfacedAt, atom.updatedAt).maxOrNull()
-                ?: atom.createdAt
-            val age = (now - lastTouch).coerceAtLeast(0L)
-            val next = when {
-                age >= dormantAfter -> MemoryAtomState.DORMANT
-                age >= coolingAfter -> MemoryAtomState.COOLING
-                else -> MemoryAtomState.ACTIVE
-            }
+            val next = deriveDormancy(atom, now)
             if (next != atom.state) {
                 // Preserve updatedAt: dormancy is derived state, not a semantic edit.
                 dao.updateDormancy(
@@ -616,7 +606,6 @@ class AtomicMemoryRepository(
         const val MARKDOWN_SOURCE = "MARKDOWN"
         const val CHAT_SOURCE = "CHAT"
         const val SOURCE_DELETED_STATEMENT = "[来源消息已永久删除]"
-        private const val DAY_MS = 24L * 60 * 60 * 1000
 
         fun chatSourceRef(conversationId: String, messageId: String): String =
             "$conversationId#$messageId"
@@ -632,6 +621,23 @@ class AtomicMemoryRepository(
         private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray())
             .joinToString("") { "%02x".format(it) }
+    }
+}
+
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+internal fun deriveDormancy(
+    atom: MemoryAtom,
+    now: Long,
+): MemoryAtomState {
+    if (atom.pinned || atom.state == MemoryAtomState.TOMBSTONED) return atom.state
+    val lastTouch = listOfNotNull(atom.lastRecalledAt, atom.lastSurfacedAt, atom.updatedAt).maxOrNull()
+        ?: atom.createdAt
+    val age = (now - lastTouch).coerceAtLeast(0L)
+    return when {
+        age >= 120L * DAY_MS -> MemoryAtomState.DORMANT
+        age >= 45L * DAY_MS -> MemoryAtomState.COOLING
+        else -> MemoryAtomState.ACTIVE
     }
 }
 

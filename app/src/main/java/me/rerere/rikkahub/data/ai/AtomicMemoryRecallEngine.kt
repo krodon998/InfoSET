@@ -95,6 +95,8 @@ object AtomicMemoryRecallEngine {
                 lexicalScore = scored.lexical,
                 activationScore = scored.activation,
                 importanceScore = scored.importance,
+                relationScore = scored.relation,
+                stateAtSelection = scored.atom.state,
                 filteredReason = reason,
                 injected = injected,
                 tokenCost = if (injected) tokens else 0,
