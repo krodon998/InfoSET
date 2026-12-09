@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
-import kotlin.math.max
 import kotlin.math.min
 
 data class CameraPose(
@@ -38,11 +37,17 @@ class CameraFlight(
         if (reducedMotion || durationMs <= 0L) {
             return CameraFlightSample(end, finished = true)
         }
-        val raw = (elapsedMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0).toFloat()
+        if (elapsedMs <= 0L) {
+            return CameraFlightSample(start, finished = false)
+        }
+        if (elapsedMs >= durationMs) {
+            return CameraFlightSample(end, finished = true)
+        }
+        val raw = elapsedMs.toFloat() / durationMs.toFloat()
         val eased = raw * raw * (3f - 2f * raw)
         return CameraFlightSample(
             pose = interpolate(start, end, eased),
-            finished = raw >= 1f,
+            finished = false,
         )
     }
 
