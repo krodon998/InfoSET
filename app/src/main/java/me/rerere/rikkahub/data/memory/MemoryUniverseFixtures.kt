@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
@@ -20,6 +21,7 @@ internal object MemoryUniverseFixtures {
     private const val ACTOR = "infoset:benchmark"
     private const val DAY_MS = 86_400_000L
     private const val BASE_TIME = 1_800_000_000_000L
+    const val P8_EVIDENCE_MEMORY_ID = "bench:p8-evidence"
     private val supportedSizes = setOf(100, 1_000, 5_000)
     private val json = Json
 
@@ -162,6 +164,184 @@ internal object MemoryUniverseFixtures {
         }
 
         return Installed(memoryId, atomCount, galaxyIds)
+    }
+
+    suspend fun installP8OverviewEvidence(db: AppDatabase): Installed {
+        val memoryId = P8_EVIDENCE_MEMORY_ID
+        val atomDao = db.memoryAtomDao()
+        val galaxyDao = db.memoryGalaxyDao()
+        val universeDao = db.memoryUniverseDao()
+        val now = System.currentTimeMillis()
+
+        universeDao.clearEvents(memoryId)
+        galaxyDao.deleteGalaxies(memoryId)
+        atomDao.deleteAtoms(memoryId)
+
+        val galaxyIds =
+            List(12) { index ->
+                memoryId + ":galaxy:" + index.toString().padStart(2, '0')
+            }
+        galaxyIds.forEachIndexed { index, id ->
+            galaxyDao.upsertGalaxy(
+                MemoryGalaxyEntity(
+                    id = id,
+                    memoryId = memoryId,
+                    name =
+                        when (index) {
+                            0 -> "当前关注 · P8"
+                            1 -> "沉寂远场"
+                            2 -> "融合环"
+                            3 -> "桥左岸"
+                            4 -> "桥右岸"
+                            else -> "P8 星系 " + index
+                        },
+                    description = "P8 overview deterministic evidence",
+                    colorKey =
+                        listOf(
+                            "cyan",
+                            "violet",
+                            "gold",
+                            "blue",
+                            "silver",
+                            "cobalt",
+                        )[index % 6],
+                    createdByActorId = ACTOR,
+                    createdAt = now - (120L - index) * DAY_MS,
+                    updatedAt = now - index * 1_000L,
+                    seedKey = if (index == 0) "current_focus" else null,
+                    origin = "BENCHMARK",
+                    status = "ACTIVE",
+                    formHint = null,
+                )
+            )
+        }
+
+        val reviewGalaxyId = memoryId + ":review"
+        galaxyDao.upsertGalaxy(
+            MemoryGalaxyEntity(
+                id = reviewGalaxyId,
+                memoryId = memoryId,
+                name = "历史待整理",
+                description = "P8 REVIEW-only evidence",
+                colorKey = "silver",
+                createdByActorId = ACTOR,
+                createdAt = now - 90L * DAY_MS,
+                updatedAt = now,
+                origin = "BENCHMARK",
+                status = "REVIEW",
+            )
+        )
+
+        val activeAtoms =
+            List(120) { index ->
+                val galaxyIndex = index / 10
+                val id = memoryId + ":member:" + index.toString().padStart(3, '0')
+                val related =
+                    when (index) {
+                        33 -> listOf(memoryId + ":member:44")
+                        44 -> listOf(memoryId + ":member:33")
+                        else -> emptyList()
+                    }
+                MemoryAtomEntity(
+                    id = id,
+                    memoryId = memoryId,
+                    statement = "P8 synthetic galaxy memory " + index,
+                    occurredAt = now - (index % 80) * DAY_MS,
+                    topic = "P8 galaxy " + galaxyIndex,
+                    importance = 0.35 + (index % 6) * 0.10,
+                    stability = if (galaxyIndex == 1) 0.92 else 0.68,
+                    confidence = 0.92,
+                    relationsJson =
+                        related.takeIf { it.isNotEmpty() }?.let {
+                            json.encodeToString(it)
+                        },
+                    recallCount = if (galaxyIndex == 0) 4 else 0,
+                    lastRecalledAt =
+                        if (galaxyIndex == 0) {
+                            now - (index % 3) * DAY_MS
+                        } else {
+                            null
+                        },
+                    state = if (galaxyIndex == 1) "DORMANT" else "ACTIVE",
+                    pinned = index % 37 == 0,
+                    createdAt = now - (index % 100) * DAY_MS,
+                    updatedAt = now - (index % 5) * 1_000L,
+                )
+            }
+
+        val driftingAtoms =
+            List(300) { index ->
+                MemoryAtomEntity(
+                    id = memoryId + ":free:" + index.toString().padStart(3, '0'),
+                    memoryId = memoryId,
+                    statement = "P8 drifting memory " + index,
+                    occurredAt = now - (index % 60) * DAY_MS,
+                    topic = "漂流 " + index,
+                    importance = 0.20 + (index % 7) * 0.10,
+                    stability = 0.55,
+                    confidence = 0.9,
+                    state = "ACTIVE",
+                    pinned = index % 113 == 0,
+                    createdAt = now - (index % 70) * DAY_MS,
+                    updatedAt = now - (index % 11) * 1_000L,
+                )
+            }
+        atomDao.upsertAtoms(activeAtoms + driftingAtoms)
+
+        activeAtoms.forEachIndexed { index, atom ->
+            val galaxyIndex = index / 10
+            galaxyDao.upsertMembership(
+                MemoryGalaxyMembershipEntity(
+                    galaxyId = galaxyIds[galaxyIndex],
+                    atomId = atom.id,
+                    addedByActorId = ACTOR,
+                    createdAt = now + index,
+                    role = if (index % 10 == 0) "ANCHOR" else "MEMBER",
+                    origin = "BENCHMARK",
+                )
+            )
+        }
+
+        listOf(30, 31, 32).forEachIndexed { offset, atomIndex ->
+            galaxyDao.upsertMembership(
+                MemoryGalaxyMembershipEntity(
+                    galaxyId = galaxyIds[4],
+                    atomId = activeAtoms[atomIndex].id,
+                    addedByActorId = ACTOR,
+                    createdAt = now + 10_000L + offset,
+                    role = "MEMBER",
+                    origin = "BENCHMARK",
+                )
+            )
+        }
+
+        galaxyDao.upsertMembership(
+            MemoryGalaxyMembershipEntity(
+                galaxyId = reviewGalaxyId,
+                atomId = driftingAtoms.first().id,
+                addedByActorId = ACTOR,
+                createdAt = now + 20_000L,
+                role = "MEMBER",
+                origin = "BENCHMARK",
+            )
+        )
+
+        universeDao.insertLineageIfAbsent(
+            MemoryGalaxyLineageEntity(
+                memoryId = memoryId,
+                parentId = memoryId + ":merged-source",
+                childId = galaxyIds[2],
+                kind = "MERGE",
+                changeId = memoryId + ":merge-change",
+                createdAt = now - 7L * DAY_MS,
+            )
+        )
+
+        return Installed(
+            memoryId = memoryId,
+            atomCount = activeAtoms.size + driftingAtoms.size,
+            galaxyIds = galaxyIds,
+        )
     }
 
     private fun atomId(memoryId: String, index: Int) = memoryId + ":atom:" + index
