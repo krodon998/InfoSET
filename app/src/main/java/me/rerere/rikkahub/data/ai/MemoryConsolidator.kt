@@ -43,6 +43,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
 import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -51,6 +52,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.entity.MemoryConsolidationEntity
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -96,6 +98,8 @@ class MemoryConsolidator(
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val memoryGalaxyService: MemoryGalaxyService,
     private val universeAnalysisRunner: UniverseAnalysisRunner,
+    private val eventRunner: EventRunner,
+    private val consolidationAuditDao: DaddyHomeDAO,
     private val conversationRepo: ConversationRepository,
     private val consolidationDao: MemoryConsolidationDAO,
     private val settingsStore: SettingsStore,
@@ -218,11 +222,22 @@ class MemoryConsolidator(
                 }
             }
             .toMap()
+        val consolidationActorByMessageId = batches
+            .flatMap { batch ->
+                batch.pending.turns.flatMap { turn ->
+                    turn.messages.map { indexed ->
+                        indexed.value.id.toString() to batch.conversation.assistantId.toString()
+                    }
+                }
+            }
+            .toMap()
         // MemoryAtom is canonical. Markdown remains a compatibility/manual-review adapter.
         val extractionTools = buildMemoryConsolidationAtomTools(
             repository = atomicMemoryRepository,
             memoryId = memoryId,
             chatSourcesByMessageId = chatSourcesByMessageId,
+            actorByMessageId = consolidationActorByMessageId,
+            auditDao = consolidationAuditDao,
         ) +
             buildMemoryTools(memoryRepository, memoryId)
                 .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
@@ -400,6 +415,11 @@ class MemoryConsolidator(
             universeAnalysisRunner.run(memoryId)
         }.onFailure { failure ->
             Logging.log(TAG, "universe analysis after consolidation failed for $memoryId: $failure")
+        }
+        runCatching {
+            eventRunner.run(memoryId)
+        }.onFailure { failure ->
+            Logging.log(TAG, "universe event projection after consolidation failed for $memoryId: $failure")
         }
         return consolidation
     }
