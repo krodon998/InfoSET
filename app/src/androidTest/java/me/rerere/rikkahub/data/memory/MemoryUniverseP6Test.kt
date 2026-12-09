@@ -5,6 +5,13 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
@@ -283,6 +290,74 @@ class MemoryUniverseP6Test {
                 }
                 .none { it.sourceId.startsWith("inspector") }
         )
+    }
+
+    @Test
+    fun p6_backgroundConsolidationCreateAndUpdateWriteMinimalAssistantAudit() = runBlocking<Unit> {
+        val createMessage = "message-create"
+        val updateMessage = "message-update"
+        val tools =
+            buildMemoryConsolidationAtomTools(
+                repository = atoms,
+                memoryId = library,
+                chatSourcesByMessageId =
+                    mapOf(
+                        createMessage to AtomicMemoryRepository.chatSourceRef("conversation-p6", createMessage),
+                        updateMessage to AtomicMemoryRepository.chatSourceRef("conversation-p6", updateMessage),
+                    ),
+                actorByMessageId =
+                    mapOf(
+                        createMessage to "assistant:p6",
+                        updateMessage to "assistant:p6",
+                    ),
+                database = db,
+            )
+        val write = tools.single { it.name == "memory_atom_consolidate" }
+
+        val createdOutput =
+            write.execute(
+                buildJsonObject {
+                    put("source_message_id", createMessage)
+                    put("statement", "durable consolidation fact")
+                }
+            ).single() as UIMessagePart.Text
+        val atomId =
+            Json.parseToJsonElement(createdOutput.text)
+                .jsonObject
+                .getValue("atom_id")
+                .jsonPrimitive
+                .content
+
+        write.execute(
+            buildJsonObject {
+                put("atom_id", atomId)
+                put("source_message_id", updateMessage)
+                put("statement", "updated durable consolidation fact")
+            }
+        )
+
+        val audits =
+            db.daddyHomeDao().atomEventAudits(
+                memoryId = library,
+                fromInclusive = 0L,
+                throughInclusive = Long.MAX_VALUE,
+                limit = 100,
+                offset = 0,
+            )
+        val createAudit = audits.single { it.action == "memory_atom_consolidate_create" }
+        val updateAudit = audits.single { it.action == "memory_atom_consolidate_update" }
+
+        assertEquals("assistant:p6", createAudit.actorId)
+        assertEquals("assistant:p6", updateAudit.actorId)
+        assertEquals("BACKGROUND_CONSOLIDATION", createAudit.executionSource)
+        assertEquals("BACKGROUND_CONSOLIDATION", updateAudit.executionSource)
+        assertEquals(atomId, createAudit.targetRef)
+        assertEquals(atomId, updateAudit.targetRef)
+        assertTrue(requireNotNull(createAudit.detail).contains(createMessage))
+        assertTrue(requireNotNull(updateAudit.detail).contains(updateMessage))
+        assertTrue(requireNotNull(createAudit.detail).contains("conversation-p6"))
+        assertTrue(!requireNotNull(createAudit.detail).contains("durable consolidation fact"))
+        assertEquals("updated durable consolidation fact", requireNotNull(atoms.getAtom(library, atomId)).statement)
     }
 
     @Test
