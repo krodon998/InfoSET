@@ -123,9 +123,6 @@ class MemoryUniverseBenchmark {
             setupBlock = {
                 device.executeShellCommand("mkdir -p /sdcard/Download/InfoSET-native-preview")
                 device.executeShellCommand("settings put system font_scale 1.0")
-                device.executeShellCommand("settings put global animator_duration_scale 1.0")
-                device.executeShellCommand("settings put global transition_animation_scale 1.0")
-                device.executeShellCommand("settings put global window_animation_scale 1.0")
             },
             measureBlock = {
                 fun startEvidence() {
@@ -175,6 +172,22 @@ class MemoryUniverseBenchmark {
 
                 pressHome()
                 startEvidence()
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.textContains("GLOBAL · 12 GALAXIES · 300 FREE")),
+                        10_000,
+                    )
+                ) {
+                    "P8 evidence fixture did not stay at 12 active galaxies / 300 drifting stars"
+                }
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.universe.review.count")),
+                        10_000,
+                    )
+                ) {
+                    "P8 REVIEW count evidence was not reachable"
+                }
                 val specialNames =
                     listOf(
                         "Memory-P8-12-galaxy-300-drifting",
@@ -210,9 +223,6 @@ class MemoryUniverseBenchmark {
                 capture("Memory-P8-day-host")
 
                 device.executeShellCommand("settings put system font_scale 1.0")
-                device.executeShellCommand("settings put global animator_duration_scale 1.0")
-                device.executeShellCommand("settings put global transition_animation_scale 1.0")
-                device.executeShellCommand("settings put global window_animation_scale 1.0")
             },
         )
     }
