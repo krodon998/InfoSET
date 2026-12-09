@@ -863,7 +863,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, github-mcp]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, memory-p7-parity, github-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -876,7 +876,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library'
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &

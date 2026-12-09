@@ -89,3 +89,16 @@ Connected execution result: pending benchmark device.
 - Safe-view fallback remains in `MemoryUniverseScreen`.
 - P6 `EventRunner` bootstrap is untouched.
 - No Galaxy morphology, P8 visual redesign, CameraFlight, search, TalkBack redesign, P9 scoring, P11 management UI, P12 EventDirector, Analyzer, Recall, Galaxy Service, DB schema, release APK, signing, or publishing work is included.
+
+
+## Old/new screenshot parity
+
+`MemoryUniverseP7VisualTest` is an API 35 emulator journey that creates one deterministic memory library, captures the legacy `MemoryStarMap` and V2 `MemoryUniverseScreen` at the same initial camera, and compares the captured canvas pixels.
+
+The gate allows local anti-aliasing and halo-sprite approximation while rejecting structural drift:
+
+- sampled significant-pixel ratio < 25%
+- mean RGB difference < 0.08
+- identical captured canvas dimensions
+
+The journey also saves `InfoSET-Memory-P7-old.png` and `InfoSET-Memory-P7-new.png` into the CI artifact for manual inspection.

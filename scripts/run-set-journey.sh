@@ -22,6 +22,7 @@ case "$1" in
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
   branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
   memory-library) class=ConverterJourneyTest; method=memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle ;;
+  memory-p7-parity) class=MemoryUniverseP7VisualTest; method=oldAndNewEngineKeepTheSameScreenshotStructure ;;
   assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
   vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
@@ -32,7 +33,7 @@ esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I MemorySource:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I MemorySource:I P7Parity:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
@@ -133,6 +134,7 @@ case "$1" in
   mailbox) pictures=(Mail-sent Mail-inbox) ;;
   moment-photo) pictures=(Moment-photo Moment-missing) ;;
   moment-reply) pictures=(Home) ;;
+  memory-p7-parity) pictures=(Memory-P7-old Memory-P7-new) ;;
   *) pictures=() ;;
 esac
 for picture in "${pictures[@]}"; do
