@@ -208,7 +208,15 @@ internal object MemoryUniverseFixtures {
                     createdByActorId = ACTOR,
                     createdAt = now - (120L - index) * DAY_MS,
                     updatedAt = now - index * 1_000L,
-                    seedKey = if (index == 0) "current_focus" else null,
+                    seedKey =
+                        listOf(
+                            "current_focus",
+                            "about_yin",
+                            "about_aire",
+                            "us",
+                            "others",
+                            "long_arcs",
+                        ).getOrNull(index),
                     origin = "BENCHMARK",
                     status = "ACTIVE",
                     formHint = null,
