@@ -9,9 +9,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -290,8 +290,8 @@ private fun DrawScope.drawGalaxies(
             dstOffset = IntOffset((nucleus.x - glow).roundToInt(), (nucleus.y - glow).roundToInt()),
             dstSize = IntSize(spriteSize, spriteSize),
             alpha =
-                (if (scene.mode == UniverseSceneMode.OVERVIEW) 0.55f else 0.72f) *
-                    layerAlpha,
+            (if (scene.mode == UniverseSceneMode.OVERVIEW) 0.55f else 0.72f) *
+                layerAlpha,
         )
 
         val drawSpiral =
@@ -345,13 +345,13 @@ private fun DrawScope.drawGalaxies(
                     path = path,
                     color = tint.copy(alpha = armAlpha),
                     style =
-                        Stroke(
-                            if (scene.mode == UniverseSceneMode.OVERVIEW) {
-                                thinStroke
-                            } else {
-                                thinStroke * 1.45f
-                            },
-                        ),
+                    Stroke(
+                        if (scene.mode == UniverseSceneMode.OVERVIEW) {
+                            thinStroke
+                        } else {
+                            thinStroke * 1.45f
+                        },
+                    ),
                 )
             }
         }
@@ -419,13 +419,13 @@ private fun DrawScope.drawGalaxies(
                 shape,
                 tint.copy(alpha = shapeAlpha * layerAlpha),
                 style =
-                    Stroke(
-                        if (morphology == GalaxyMorphologyCode.RING) {
-                            thinStroke * 1.55f
-                        } else {
-                            thinStroke
-                        },
-                    ),
+                Stroke(
+                    if (morphology == GalaxyMorphologyCode.RING) {
+                        thinStroke * 1.55f
+                    } else {
+                        thinStroke
+                    },
+                ),
             )
         }
 
@@ -474,9 +474,13 @@ private fun DrawScope.drawGalaxies(
                 .coerceAtLeast(2.dp.toPx())
         val coreAlpha =
             (
-                if (flags and GalaxySceneFlags.CURRENT_FOCUS != 0) .78f
-                else if (scene.mode == UniverseSceneMode.OVERVIEW) .58f
-                else .76f
+                if (flags and GalaxySceneFlags.CURRENT_FOCUS != 0) {
+                    .78f
+                } else if (scene.mode == UniverseSceneMode.OVERVIEW) {
+                    .58f
+                } else {
+                    .76f
+                }
                 ) * layerAlpha
         drawCircle(
             color = tint.copy(alpha = coreAlpha),

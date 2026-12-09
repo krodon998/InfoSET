@@ -1,7 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
-import java.util.Locale
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import java.util.Locale
 
 enum class UniverseSearchKind {
     GALAXY,
@@ -59,9 +59,9 @@ object UniverseSearch {
                         id = galaxy.id,
                         title = galaxy.name,
                         subtitle =
-                            aliases.firstOrNull {
-                                it.lowercase(Locale.ROOT).contains(normalized)
-                            },
+                        aliases.firstOrNull {
+                            it.lowercase(Locale.ROOT).contains(normalized)
+                        },
                         score = score,
                     )
             }
@@ -77,9 +77,9 @@ object UniverseSearch {
                         id = atom.id,
                         title = atom.topic?.takeIf { it.isNotBlank() } ?: atom.statement,
                         subtitle =
-                            atom.statement.takeIf {
-                                atom.topic != null && it != atom.topic
-                            },
+                        atom.statement.takeIf {
+                            atom.topic != null && it != atom.topic
+                        },
                         score = score + if (atom.pinned) 10 else 0,
                     )
             }

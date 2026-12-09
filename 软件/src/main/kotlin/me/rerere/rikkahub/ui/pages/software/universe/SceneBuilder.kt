@@ -102,7 +102,7 @@ object SceneBuilder {
                             earliestMemberAt = members.minOfOrNull(::memoryVisualTime),
                             latestMemberAt = members.maxOfOrNull(::memoryVisualTime),
                             meanStability =
-                                members.mapNotNull { it.stability }.takeIf { it.isNotEmpty() }?.average(),
+                            members.mapNotNull { it.stability }.takeIf { it.isNotEmpty() }?.average(),
                             cohesion = null,
                             recentMergeAt = recentMergeAt,
                             formHint = galaxy.formHint,
@@ -260,12 +260,12 @@ object SceneBuilder {
                         index = index,
                         count = displayedDrifting.size,
                         affinityGalaxy =
-                            affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxies::get),
+                        affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxies::get),
                         affinityOrigin = affinityOrigin,
                         affinityExtent =
-                            affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyExtent::get) ?: 0f,
+                        affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyExtent::get) ?: 0f,
                         depthBias =
-                            affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyDepthBias::get) ?: 0f,
+                        affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyDepthBias::get) ?: 0f,
                         reviewOnly = reviewOnly,
                     )
             }
@@ -371,11 +371,11 @@ object SceneBuilder {
                     DustBuild(
                         world = world,
                         sizeBucket =
-                            when {
-                                dustIndex % 11 == 0 -> 2
-                                dustIndex % 5 == 0 -> 1
-                                else -> 0
-                            },
+                        when {
+                            dustIndex % 11 == 0 -> 2
+                            dustIndex % 5 == 0 -> 1
+                            else -> 0
+                        },
                         galaxyIndex = galaxyIndex,
                         depthBias = galaxyDepthBias[galaxyIndex],
                     )

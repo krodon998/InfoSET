@@ -1,12 +1,12 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
-import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -192,7 +192,7 @@ class GalaxyLayoutCache(
             CacheState(
                 positions = positions,
                 couplingRevision =
-                    root["couplingRevision"]?.jsonPrimitive?.content?.toLongOrNull(),
+                root["couplingRevision"]?.jsonPrimitive?.content?.toLongOrNull(),
             )
         }.getOrDefault(CacheState())
     }
@@ -279,7 +279,6 @@ class GalaxyLayoutCache(
         }
     }
 }
-
 
 fun galaxyLayoutRequests(snapshot: UniverseSnapshot): List<GalaxyLayoutRequest> {
     val lineageByChild = snapshot.lineage.groupBy { it.childId }

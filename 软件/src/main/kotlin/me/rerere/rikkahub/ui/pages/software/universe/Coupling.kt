@@ -87,18 +87,18 @@ object Coupling {
 
         return bridgeCandidates(
             evidence =
-                evidence.map { (pair, item) ->
-                    CouplingEvidence(
-                        galaxyA = pair.first,
-                        galaxyB = pair.second,
-                        sharedAtomIds = item.sharedAtomIds,
-                        crossRelations = item.crossRelations.values.toList(),
-                    )
-                },
+            evidence.map { (pair, item) ->
+                CouplingEvidence(
+                    galaxyA = pair.first,
+                    galaxyB = pair.second,
+                    sharedAtomIds = item.sharedAtomIds,
+                    crossRelations = item.crossRelations.values.toList(),
+                )
+            },
             galaxySizes =
-                snapshot.activeGalaxies.associate { galaxy ->
-                    galaxy.id to snapshot.membersByGalaxy[galaxy.id].orEmpty().size
-                },
+            snapshot.activeGalaxies.associate { galaxy ->
+                galaxy.id to snapshot.membersByGalaxy[galaxy.id].orEmpty().size
+            },
         )
     }
 

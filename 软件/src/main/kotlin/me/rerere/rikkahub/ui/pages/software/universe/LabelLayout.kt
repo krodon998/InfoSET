@@ -99,7 +99,6 @@ object LabelLayout {
     const val IDLE_LAYOUT_DELAY_MS = 150L
 }
 
-
 data class OverviewLabelPresentation(
     val showLeaderLines: Boolean,
     val showMeta: Boolean,
