@@ -187,36 +187,36 @@ internal object MemoryUniverseFixtures {
                     id = id,
                     memoryId = memoryId,
                     name =
-                        when (index) {
-                            0 -> "当前关注 · P8"
-                            1 -> "沉寂远场"
-                            2 -> "融合环"
-                            3 -> "桥左岸"
-                            4 -> "桥右岸"
-                            else -> "P8 星系 " + index
-                        },
+                    when (index) {
+                        0 -> "当前关注 · P8"
+                        1 -> "沉寂远场"
+                        2 -> "融合环"
+                        3 -> "桥左岸"
+                        4 -> "桥右岸"
+                        else -> "P8 星系 " + index
+                    },
                     description = "P8 overview deterministic evidence",
                     colorKey =
-                        listOf(
-                            "cyan",
-                            "violet",
-                            "gold",
-                            "blue",
-                            "silver",
-                            "cobalt",
-                        )[index % 6],
+                    listOf(
+                        "cyan",
+                        "violet",
+                        "gold",
+                        "blue",
+                        "silver",
+                        "cobalt",
+                    )[index % 6],
                     createdByActorId = ACTOR,
                     createdAt = now - (120L - index) * DAY_MS,
                     updatedAt = now - index * 1_000L,
                     seedKey =
-                        listOf(
-                            "current_focus",
-                            "about_yin",
-                            "about_aire",
-                            "us",
-                            "others",
-                            "long_arcs",
-                        ).getOrNull(index),
+                    listOf(
+                        "current_focus",
+                        "about_yin",
+                        "about_aire",
+                        "us",
+                        "others",
+                        "long_arcs",
+                    ).getOrNull(index),
                     origin = "BENCHMARK",
                     status = "ACTIVE",
                     formHint = null,
@@ -260,16 +260,16 @@ internal object MemoryUniverseFixtures {
                     stability = if (galaxyIndex == 1) 0.92 else 0.68,
                     confidence = 0.92,
                     relationsJson =
-                        related.takeIf { it.isNotEmpty() }?.let {
-                            json.encodeToString(it)
-                        },
+                    related.takeIf { it.isNotEmpty() }?.let {
+                        json.encodeToString(it)
+                    },
                     recallCount = if (galaxyIndex == 0) 4 else 0,
                     lastRecalledAt =
-                        if (galaxyIndex == 0) {
-                            now - (index % 3) * DAY_MS
-                        } else {
-                            null
-                        },
+                    if (galaxyIndex == 0) {
+                        now - (index % 3) * DAY_MS
+                    } else {
+                        null
+                    },
                     state = if (galaxyIndex == 1) "DORMANT" else "ACTIVE",
                     pinned = index % 37 == 0,
                     createdAt = now - (index % 100) * DAY_MS,

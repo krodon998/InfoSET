@@ -1,11 +1,11 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
-import java.nio.file.Files
-import kotlin.math.hypot
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
+import kotlin.math.hypot
 
 class GalaxyLayoutCacheTest {
     private val root = Files.createTempDirectory("p8-layout").toFile()

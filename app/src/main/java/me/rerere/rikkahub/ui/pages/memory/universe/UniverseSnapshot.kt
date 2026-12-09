@@ -1,8 +1,8 @@
 package me.rerere.rikkahub.ui.pages.memory.universe
 
 import androidx.compose.runtime.Immutable
-import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity

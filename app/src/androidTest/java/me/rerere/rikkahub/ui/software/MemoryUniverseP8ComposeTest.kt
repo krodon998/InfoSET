@@ -32,10 +32,10 @@ class MemoryUniverseP8ComposeTest {
             InfosetVisualTheme(
                 night = true,
                 env =
-                    InfosetEnv(
-                        active = true,
-                        reducedMotion = true,
-                    ),
+                InfosetEnv(
+                    active = true,
+                    reducedMotion = true,
+                ),
             ) {
                 UniverseAmbientRotationEffect(
                     enabled = true,
@@ -94,6 +94,7 @@ class MemoryUniverseP8ComposeTest {
         compose
             .onNodeWithContentDescription("星系 测试星系，1 条记忆")
             .performClick()
+        compose.waitForIdle()
         compose
             .onNodeWithContentDescription("记忆 测试记忆")
             .performClick()

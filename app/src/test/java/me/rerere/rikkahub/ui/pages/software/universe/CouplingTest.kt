@@ -53,13 +53,13 @@ class CouplingTest {
         val exactlyThreshold =
             Coupling.bridgeCandidates(
                 evidence =
-                    listOf(
-                        CouplingEvidence(
-                            galaxyA = "a",
-                            galaxyB = "b",
-                            sharedAtomIds = setOf("s1", "s2", "s3"),
-                        ),
+                listOf(
+                    CouplingEvidence(
+                        galaxyA = "a",
+                        galaxyB = "b",
+                        sharedAtomIds = setOf("s1", "s2", "s3"),
                     ),
+                ),
                 galaxySizes = mapOf("a" to 20, "b" to 20),
             )
         assertTrue(exactlyThreshold.isEmpty())
@@ -67,19 +67,19 @@ class CouplingTest {
         val candidates =
             Coupling.bridgeCandidates(
                 evidence =
-                    listOf(
-                        CouplingEvidence(
-                            galaxyA = "a",
-                            galaxyB = "b",
-                            sharedAtomIds = setOf("shared"),
-                            crossRelations =
-                                listOf(
-                                    CrossGalaxyRelationEvidence("a1", "b1"),
-                                    CrossGalaxyRelationEvidence("a2", "b2"),
-                                    CrossGalaxyRelationEvidence("a2", "b2"),
-                                ),
+                listOf(
+                    CouplingEvidence(
+                        galaxyA = "a",
+                        galaxyB = "b",
+                        sharedAtomIds = setOf("shared"),
+                        crossRelations =
+                        listOf(
+                            CrossGalaxyRelationEvidence("a1", "b1"),
+                            CrossGalaxyRelationEvidence("a2", "b2"),
+                            CrossGalaxyRelationEvidence("a2", "b2"),
                         ),
                     ),
+                ),
                 galaxySizes = mapOf("a" to 10, "b" to 10),
             )
 
@@ -106,12 +106,12 @@ class CouplingTest {
             Coupling.bridgeCandidates(
                 evidence = evidence.reversed(),
                 galaxySizes =
-                    buildMap {
-                        put("root", 10)
-                        repeat(10) { index ->
-                            put("g" + index.toString().padStart(2, '0'), 10)
-                        }
-                    },
+                buildMap {
+                    put("root", 10)
+                    repeat(10) { index ->
+                        put("g" + index.toString().padStart(2, '0'), 10)
+                    }
+                },
             )
 
         assertEquals(8, candidates.size)
