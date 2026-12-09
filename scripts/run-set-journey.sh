@@ -23,6 +23,7 @@ case "$1" in
   branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
   memory-library) class=ConverterJourneyTest; method=memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle ;;
   memory-p7-parity) class=MemoryUniverseP7VisualTest; method=oldAndNewEngineKeepTheSameScreenshotStructure ;;
+  memory-p8-overview) class=MemoryUniverseP8JourneyTest; method=u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree ;;
   assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
   vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
@@ -135,6 +136,7 @@ case "$1" in
   moment-photo) pictures=(Moment-photo Moment-missing) ;;
   moment-reply) pictures=(Home) ;;
   memory-p7-parity) pictures=(Memory-P7-old Memory-P7-new) ;;
+  memory-p8-overview) pictures=(Memory-P8-overview Memory-P8-current-focus Memory-P8-focused Memory-P8-atom-detail Memory-P8-returned-overview) ;;
   *) pictures=() ;;
 esac
 for picture in "${pictures[@]}"; do
