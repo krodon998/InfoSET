@@ -52,6 +52,13 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         val atomCount = intent.getIntExtra(EXTRA_ATOM_COUNT, 100)
         val prepareOnly = intent.getBooleanExtra(EXTRA_PREPARE_ONLY, false)
         val useV2 = intent.getBooleanExtra(EXTRA_USE_V2, false)
+        val p8Evidence = intent.getBooleanExtra(EXTRA_P8_EVIDENCE, false)
+        val memoryId =
+            if (p8Evidence) {
+                MemoryUniverseFixtures.P8_EVIDENCE_MEMORY_ID
+            } else {
+                "bench:" + atomCount
+            }
 
         setContent {
             RikkahubTheme {
@@ -67,7 +74,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
                         prepareOnly -> Text("prepared", Modifier.testTag("memory.benchmark.prepared"))
                         useV2 ->
                             MemoryUniverseScreen(
-                                memoryId = "bench:" + atomCount,
+                                memoryId = memoryId,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         else ->
@@ -82,9 +89,15 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
-            MemoryUniverseFixtures.install(database, atomCount)
-            val loaded = atomsRepository.getAtoms("bench:" + atomCount)
-                .filter { it.state != MemoryAtomState.TOMBSTONED }
+            if (p8Evidence) {
+                MemoryUniverseFixtures.installP8OverviewEvidence(database)
+            } else {
+                MemoryUniverseFixtures.install(database, atomCount)
+            }
+            val loaded =
+                atomsRepository
+                    .getAtoms(memoryId)
+                    .filter { it.state != MemoryAtomState.TOMBSTONED }
             withContext(Dispatchers.Main) { atoms = loaded }
         }
     }
@@ -93,5 +106,6 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         const val EXTRA_ATOM_COUNT = "atomCount"
         const val EXTRA_PREPARE_ONLY = "prepareOnly"
         const val EXTRA_USE_V2 = "useV2"
+        const val EXTRA_P8_EVIDENCE = "p8Evidence"
     }
 }
