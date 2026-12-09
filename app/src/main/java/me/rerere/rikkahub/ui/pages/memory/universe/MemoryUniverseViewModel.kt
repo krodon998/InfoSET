@@ -1,0 +1,95 @@
+package me.rerere.rikkahub.ui.pages.memory.universe
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+
+@OptIn(FlowPreview::class)
+class MemoryUniverseViewModel(
+    private val memoryId: String,
+    atoms: AtomicMemoryRepository,
+    database: AppDatabase,
+) : ViewModel() {
+    private val galaxyDao = database.memoryGalaxyDao()
+    private val universeDao = database.memoryUniverseDao()
+
+    private val events =
+        database.invalidationTracker
+            .createFlow("memory_universe_event")
+            .conflate()
+            .mapLatest {
+                universeDao.events(
+                    memoryId = memoryId,
+                    through = Long.MAX_VALUE,
+                    limit = Int.MAX_VALUE,
+                    offset = 0,
+                )
+            }
+
+    private val proposals =
+        database.invalidationTracker
+            .createFlow("memory_galaxy_proposal")
+            .conflate()
+            .mapLatest {
+                universeDao.proposalsForAnalysis(memoryId)
+            }
+
+    val snapshot: StateFlow<UniverseSnapshot> =
+        combine(
+            atoms.observeAtoms(memoryId),
+            galaxyDao.observeGalaxies(memoryId),
+            galaxyDao.observeMemberships(memoryId),
+            events,
+            proposals,
+        ) { atomRows, galaxyRows, membershipRows, eventRows, proposalRows ->
+            SnapshotInput(
+                atoms = atomRows,
+                galaxies = galaxyRows.map { it.galaxy },
+                memberships = membershipRows,
+                events = eventRows,
+                proposals = proposalRows,
+            )
+        }
+            .debounce(SNAPSHOT_DEBOUNCE_MS)
+            .conflate()
+            .mapLatest { input ->
+                withContext(Dispatchers.Default) {
+                    buildUniverseSnapshot(
+                        memoryId = memoryId,
+                        atoms = input.atoms,
+                        galaxies = input.galaxies,
+                        memberships = input.memberships,
+                        events = input.events,
+                        proposals = input.proposals,
+                    )
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+                initialValue = UniverseSnapshot.empty(memoryId),
+            )
+
+    private data class SnapshotInput(
+        val atoms: List<me.rerere.rikkahub.data.model.MemoryAtom>,
+        val galaxies: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity>,
+        val memberships: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity>,
+        val events: List<me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity>,
+        val proposals: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity>,
+    )
+
+    private companion object {
+        const val SNAPSHOT_DEBOUNCE_MS = 150L
+    }
+}
