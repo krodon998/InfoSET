@@ -81,6 +81,24 @@ interface MemoryUniverseDAO {
     suspend fun updateProposalStatus(id: String, status: String, decidedAt: Long?, actorId: String?, note: String?, appliedChangeId: String?, updatedAt: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEvent(event: MemoryUniverseEventEntity): Long
+    @Query(
+        """
+        SELECT * FROM memory_universe_event
+        WHERE memory_id = :memoryId
+          AND occurred_at >= :sinceInclusive
+          AND occurred_at <= :throughInclusive
+        ORDER BY occurred_at, id
+        """
+    )
+    suspend fun eventsSinceForProjection(
+        memoryId: String,
+        sinceInclusive: Long,
+        throughInclusive: Long,
+    ): List<MemoryUniverseEventEntity>
+
+    @Query("UPDATE memory_universe_event SET seen_at = :seenAt WHERE memory_id = :memoryId")
+    suspend fun markAllEventsSeen(memoryId: String, seenAt: Long): Int
+
     @Query("SELECT * FROM memory_universe_event WHERE memory_id = :memoryId AND occurred_at <= :through ORDER BY occurred_at DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun events(memoryId: String, through: Long, limit: Int, offset: Int): List<MemoryUniverseEventEntity>
     @Query("UPDATE memory_universe_event SET seen_at = :seenAt WHERE id = :id")
