@@ -20,6 +20,8 @@ interface MemoryUniverseDAO {
     suspend fun deleteAlias(galaxyId: String, aliasKey: String): Int
 
     @Insert suspend fun insertLineage(lineage: MemoryGalaxyLineageEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLineageIfAbsent(lineage: MemoryGalaxyLineageEntity): Long
     @Query("SELECT * FROM memory_galaxy_lineage WHERE parent_id = :parentId ORDER BY created_at, child_id")
     suspend fun lineageByParent(parentId: String): List<MemoryGalaxyLineageEntity>
     @Query("SELECT * FROM memory_galaxy_lineage WHERE child_id = :childId ORDER BY created_at, parent_id")

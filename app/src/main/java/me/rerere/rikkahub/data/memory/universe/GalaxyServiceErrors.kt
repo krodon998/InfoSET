@@ -58,3 +58,7 @@ class AmbiguousGalaxyName(val name: String, val candidateIds: List<String>) :
 
 class InvalidGalaxyState(val galaxyId: String, val status: String) :
     GalaxyServiceException("invalid galaxy state: " + galaxyId + " (" + status + ")")
+
+
+class SyncConflictPending(val galaxyId: String) :
+    GalaxyServiceException("galaxy has a pending sync conflict: " + galaxyId)

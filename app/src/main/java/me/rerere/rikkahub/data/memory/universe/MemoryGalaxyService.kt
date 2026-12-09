@@ -6,7 +6,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +21,8 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxyChangeSyncFileV2
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictPayload
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncFileV2
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
 import me.rerere.rikkahub.data.repository.PRIMARY_MEMORY_GALAXIES
@@ -341,6 +345,9 @@ class MemoryGalaxyService(
         allowed: Set<String> = setOf("ACTIVE"),
     ): Checked {
         val result = resolved(library, id)
+        if (actor is UniverseActor.Auto && hasPendingSyncConflict(library, result.galaxy.id)) {
+            throw SyncConflictPending(result.galaxy.id)
+        }
         val decision = enforce(actor, operation, result.galaxy)
         checkStatus(result.galaxy, allowed)
         checkRevision(result.galaxy, expected)
@@ -1436,6 +1443,383 @@ class MemoryGalaxyService(
         return receipt
     }
 
+    private suspend fun syncFileFor(row: MemoryGalaxyEntity): GalaxySyncFileV2 =
+        syncV2Codec.galaxyFile(
+            galaxy = row,
+            memberships = galaxyDao.getMembershipsForGalaxy(row.id),
+            aliases = universeDao.aliasesForGalaxy(row.id),
+        )
+
+    private suspend fun hasPendingSyncConflict(
+        library: String,
+        galaxyId: String,
+    ): Boolean =
+        universeDao.proposalsByStatus(library, "PENDING")
+            .asSequence()
+            .filter { it.kind == "SYNC_CONFLICT" }
+            .mapNotNull {
+                runCatching { json.decodeFromString<GalaxySyncConflictPayload>(it.payloadJson) }
+                    .getOrNull()
+            }
+            .any { it.local.galaxy.id == galaxyId || it.remote.galaxy.id == galaxyId }
+
+    internal suspend fun recordSyncConflict(
+        library: String,
+        local: GalaxySyncFileV2?,
+        remote: GalaxySyncFileV2,
+        source: GalaxySyncSource,
+        localHash: String?,
+        remoteHash: String,
+    ): String =
+        database.withTransaction {
+            require(library.isNotBlank() && remoteHash.isNotBlank())
+            require(remote.galaxy.memoryId == library)
+            val localFile =
+                local
+                    ?: galaxyDao.getGalaxy(remote.galaxy.id)?.takeIf { it.memoryId == library }?.let { syncFileFor(it) }
+                    ?: remote.galaxy.seedKey
+                        ?.let { galaxyDao.findBySeedKey(library, it) }
+                        ?.takeIf { it.id != remote.galaxy.id }
+                        ?.let { syncFileFor(it) }
+                    ?: galaxyDao.getGalaxies(library)
+                        .firstOrNull {
+                            it.id != remote.galaxy.id &&
+                                it.status in visibleStatuses &&
+                                aliasKey(it.name) == aliasKey(remote.galaxy.name)
+                        }
+                        ?.let { syncFileFor(it) }
+                    ?: error("sync conflict has no local organization fact")
+            require(localFile.galaxy.memoryId == library)
+            val canonicalLocal = syncV2Codec.encodeGalaxy(localFile)
+            val canonicalRemote = syncV2Codec.encodeGalaxy(remote)
+            val effectiveLocalHash =
+                localHash
+                    ?: java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(canonicalLocal.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+            val fingerprint =
+                UUID.nameUUIDFromBytes(
+                    (
+                        "sync-conflict:" +
+                            library +
+                            ":" +
+                            remote.galaxy.id +
+                            ":" +
+                            listOf(effectiveLocalHash, remoteHash).sorted().joinToString(":")
+                    ).toByteArray(Charsets.UTF_8)
+                ).toString()
+            val existing = universeDao.proposalByFingerprint(library, "SYNC_CONFLICT", fingerprint)
+            if (existing != null) return@withTransaction existing.id
+
+            val id = idFactory()
+            val now = clock()
+            val payload = json.encodeToString(GalaxySyncConflictPayload(localFile, remote))
+            val basis =
+                buildJsonObject {
+                    put("binding", source.bindingId)
+                    put("branch", source.branch)
+                    put("path", source.path)
+                    put("localHash", effectiveLocalHash)
+                    put("remoteHash", remoteHash)
+                    put("syncedFrom", "github")
+                }
+            universeDao.upsertProposal(
+                MemoryGalaxyProposalEntity(
+                    id = id,
+                    memoryId = library,
+                    kind = "SYNC_CONFLICT",
+                    status = "PENDING",
+                    fingerprint = fingerprint,
+                    payloadJson = payload,
+                    basisJson = basis.toString(),
+                    score = 1.0,
+                    runsObserved = 1,
+                    firstSeenAt = now,
+                    lastSeenAt = now,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+            auditDao.upsertAuditEvent(
+                ActorAuditEventEntity(
+                    id = "memory-galaxy-sync-conflict:" + id,
+                    actorId = "github-sync-v2",
+                    action = "MEMORY_GALAXY_SYNC_CONFLICT",
+                    capability = "MEMORY_WRITE",
+                    executionSource = "MEMORY_SYNC",
+                    sourceRef = library,
+                    targetRef = remote.galaxy.id,
+                    result = "NEEDS_USER",
+                    detail = source.path,
+                    occurredAt = now,
+                )
+            )
+            id
+        }
+
+    internal suspend fun resolvedSyncConflictChoice(
+        library: String,
+        galaxyId: String,
+        remoteHash: String,
+    ): GalaxySyncConflictChoice? =
+        database.withTransaction {
+            var offset = 0
+            while (true) {
+                val batch = universeDao.changes(library, limit = 200, offset = offset)
+                if (batch.isEmpty()) return@withTransaction null
+                for (change in batch) {
+                    if (change.kind != "SYNC_RESOLVE") continue
+                    val basis =
+                        runCatching {
+                            change.basisJson?.let { json.parseToJsonElement(it).jsonObject }
+                        }.getOrNull() ?: continue
+                    if (basis["sync_remote_hash"]?.jsonPrimitive?.contentOrNull != remoteHash) continue
+                    if (basis["sync_conflict_galaxy_id"]?.jsonPrimitive?.contentOrNull != galaxyId) continue
+                    val choice = basis["sync_choice"]?.jsonPrimitive?.contentOrNull ?: continue
+                    return@withTransaction runCatching { GalaxySyncConflictChoice.valueOf(choice) }.getOrNull()
+                }
+                offset += batch.size
+                if (batch.size < 200) return@withTransaction null
+            }
+        }
+
+    suspend fun resolveSyncConflict(
+        proposalId: String,
+        choice: GalaxySyncConflictChoice,
+    ): ChangeReceipt {
+        var result: ChangeReceipt? = null
+        database.withTransaction {
+            val proposal = universeDao.proposal(proposalId) ?: throw NotFound(proposalId)
+            require(proposal.kind == "SYNC_CONFLICT") { "proposal is not a sync conflict" }
+            require(proposal.status == "PENDING") { "proposal is already decided" }
+            val payload = json.decodeFromString<GalaxySyncConflictPayload>(proposal.payloadJson)
+            val basis = json.parseToJsonElement(proposal.basisJson).jsonObject
+            val library = proposal.memoryId
+            val localId = payload.local.galaxy.id
+            val remoteId = payload.remote.galaxy.id
+            val current = galaxyDao.getGalaxy(localId) ?: throw NotFound(localId)
+            if (current.memoryId != library) throw CrossLibrary(current.id, library, current.memoryId)
+            if (current.revision != payload.local.galaxy.revision) {
+                universeDao.updateProposalStatus(
+                    id = proposal.id,
+                    status = "STALE",
+                    decidedAt = clock(),
+                    actorId = UniverseActor.User.id,
+                    note = "local revision changed",
+                    appliedChangeId = null,
+                    updatedAt = clock(),
+                )
+                throw StaleRevision(current.id, payload.local.galaxy.revision, current.revision)
+            }
+
+            val resolutionBasis =
+                buildJsonObject {
+                    put("proposal_id", proposal.id)
+                    put("sync_choice", choice.name)
+                    put("sync_conflict_galaxy_id", remoteId)
+                    basis["localHash"]?.let { put("sync_local_hash", it) }
+                    basis["remoteHash"]?.let { put("sync_remote_hash", it) }
+                    basis["binding"]?.let { put("binding", it) }
+                    basis["branch"]?.let { put("branch", it) }
+                    basis["path"]?.let { put("path", it) }
+                }
+
+            val receipt =
+                when (choice) {
+                    GalaxySyncConflictChoice.KEEP_LOCAL -> {
+                        val plan = Mutation()
+                        plan.rows[current.id] = current
+                        commit(
+                            library = library,
+                            kind = "SYNC_RESOLVE",
+                            actor = UniverseActor.User,
+                            reason = "sync conflict: keep local",
+                            plan = plan,
+                            primary = current.id,
+                            basis = resolutionBasis,
+                            proposalId = proposal.id,
+                            undoable = false,
+                        )
+                    }
+
+                    GalaxySyncConflictChoice.TAKE_REMOTE -> {
+                        require(localId == remoteId) { "remote seed identity cannot replace another record" }
+                        require(current.seedKey == payload.remote.galaxy.seedKey) {
+                            "seed identity is immutable"
+                        }
+                        val before = captureSnapshot(library, listOf(current.id))
+                        val applied =
+                            applySyncedGalaxyV2(
+                                library = library,
+                                file = payload.remote,
+                                expectedRevision = current.revision,
+                                source =
+                                    GalaxySyncSource(
+                                        bindingId = basis["binding"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                        branch = basis["branch"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                        path = basis["path"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                    ),
+                            )
+                        check(applied == GalaxySyncV2ApplyResult.APPLIED) { "remote sync state is no longer applicable" }
+                        applyLatestRemoteLineage(library, current.id)
+                        val after = captureSnapshot(library, listOf(current.id))
+                        recordDirectSyncResolve(
+                            library = library,
+                            proposalId = proposal.id,
+                            galaxyId = current.id,
+                            before = before,
+                            after = after,
+                            basis = resolutionBasis,
+                            reason = "sync conflict: take remote",
+                        )
+                    }
+
+                    GalaxySyncConflictChoice.UNION_MEMBERSHIPS -> {
+                        require(localId == remoteId) { "membership union requires the same galaxy id" }
+                        require(current.seedKey == payload.remote.galaxy.seedKey) {
+                            "seed identity is immutable"
+                        }
+                        val rows = allRows(library)
+                        val now = clock()
+                        val plan = Mutation()
+                        plan.rows[current.id] = current
+                        val localMembers = galaxyDao.getMembershipsForGalaxy(current.id).associateBy { it.atomId }
+                        val remoteMembers = payload.remote.memberships.associateBy { it.atomId }
+                        for (atomId in (localMembers.keys + remoteMembers.keys).sorted()) {
+                            val remoteMember = remoteMembers[atomId]
+                            if (remoteMember != null) {
+                                val atom = atomDao.getAtom(atomId) ?: throw NotFound(atomId)
+                                if (atom.memoryId != library) throw CrossLibrary(atom.id, library, atom.memoryId)
+                            }
+                            val oldForAtom = galaxyDao.getMembershipsForAtom(atomId)
+                            val selected = localMembers[atomId] ?: remoteMember ?: continue
+                            val next =
+                                oldForAtom.filterNot { it.galaxyId == current.id } +
+                                    selected.copy(galaxyId = current.id, updatedAt = maxOf(selected.updatedAt, now))
+                            val preferred =
+                                current.id.takeIf {
+                                    (localMembers[atomId]?.role == "ANCHOR") ||
+                                        (localMembers[atomId] == null && remoteMember?.role == "ANCHOR")
+                                }
+                            plan.members(oldForAtom, normalizeAnchor(next, rows, now, preferred))
+                        }
+                        commit(
+                            library = library,
+                            kind = "SYNC_RESOLVE",
+                            actor = UniverseActor.User,
+                            reason = "sync conflict: union memberships",
+                            plan = plan,
+                            primary = current.id,
+                            basis = resolutionBasis,
+                            proposalId = proposal.id,
+                            undoable = false,
+                        )
+                    }
+                }
+
+            universeDao.updateProposalStatus(
+                id = proposal.id,
+                status = "ACCEPTED",
+                decidedAt = clock(),
+                actorId = UniverseActor.User.id,
+                note = choice.name,
+                appliedChangeId = receipt.changeId,
+                updatedAt = clock(),
+            )
+            result = receipt.copy(proposalId = proposal.id)
+        }
+        return requireNotNull(result)
+    }
+
+    private suspend fun recordDirectSyncResolve(
+        library: String,
+        proposalId: String,
+        galaxyId: String,
+        before: GalaxyChangeSnapshot,
+        after: GalaxyChangeSnapshot,
+        basis: JsonObject,
+        reason: String,
+    ): ChangeReceipt {
+        val id = idFactory()
+        val now = clock()
+        universeDao.insertChange(
+            MemoryGalaxyChangeEntity(
+                id = id,
+                memoryId = library,
+                kind = "SYNC_RESOLVE",
+                actorKind = UniverseActor.User.kind.name,
+                actorId = UniverseActor.User.id,
+                reason = reason,
+                basisJson = basis.toString(),
+                beforeJson = codec.encode(before),
+                afterJson = codec.encode(after),
+                galaxyIdsJson = json.encodeToString(listOf(galaxyId)),
+                affectedAtomCount = changedAtoms(before, after).size,
+                proposalId = proposalId,
+                createdAt = now,
+            )
+        )
+        auditDao.upsertAuditEvent(
+            ActorAuditEventEntity(
+                id = "memory-galaxy:" + id,
+                actorId = UniverseActor.User.id,
+                action = "MEMORY_GALAXY_SYNC_RESOLVE",
+                capability = "MEMORY_WRITE",
+                executionSource = UniverseActor.User.executionSource,
+                sourceRef = library,
+                targetRef = galaxyId,
+                result = "SUCCEEDED",
+                detail = proposalId,
+                occurredAt = now,
+            )
+        )
+        return ChangeReceipt(
+            changeId = id,
+            galaxyId = galaxyId,
+            proposalId = proposalId,
+            summary = "SYNC_RESOLVE",
+            undoable = false,
+        )
+    }
+
+    private suspend fun applyLatestRemoteLineage(
+        library: String,
+        galaxyId: String,
+    ) {
+        var offset = 0
+        var latest: GalaxyChangeSnapshot? = null
+        while (true) {
+            val batch = universeDao.changes(library, limit = 200, offset = offset)
+            if (batch.isEmpty()) break
+            for (change in batch) {
+                val basis =
+                    runCatching {
+                        change.basisJson?.let { json.parseToJsonElement(it).jsonObject }
+                    }.getOrNull()
+                if (basis?.containsKey("syncedFrom") != true) continue
+                val ids =
+                    runCatching { json.decodeFromString<List<String>>(change.galaxyIdsJson) }
+                        .getOrDefault(emptyList())
+                if (galaxyId !in ids) continue
+                latest = runCatching { codec.decode(change.afterJson) }.getOrNull()
+                if (latest != null) break
+            }
+            if (latest != null || batch.size < 200) break
+            offset += batch.size
+        }
+        val desired = latest?.lineage?.filter { it.parentId == galaxyId || it.childId == galaxyId } ?: return
+        val existing =
+            (universeDao.lineageByParent(galaxyId) + universeDao.lineageByChild(galaxyId))
+                .distinct()
+        val desiredKeys = desired.map { Triple(it.parentId, it.childId, it.changeId) }.toSet()
+        for (edge in existing) {
+            if (Triple(edge.parentId, edge.childId, edge.changeId) !in desiredKeys) {
+                universeDao.deleteLineage(edge.parentId, edge.childId, edge.changeId)
+            }
+        }
+        for (edge in desired) universeDao.insertLineageIfAbsent(edge)
+    }
+
     internal suspend fun applySyncedGalaxyV2(
         library: String,
         file: GalaxySyncFileV2,
@@ -1568,6 +1952,24 @@ class MemoryGalaxyService(
                     )
                 }
             universeDao.insertChange(remote.copy(basisJson = importedBasis.toString()))
+            val affectedIds =
+                runCatching { json.decodeFromString<List<String>>(remote.galaxyIdsJson) }
+                    .getOrDefault(emptyList())
+            val blocked = affectedIds.any { hasPendingSyncConflict(library, it) }
+            if (!blocked) {
+                val before = codec.decode(remote.beforeJson)
+                val after = codec.decode(remote.afterJson)
+                val afterKeys =
+                    after.lineage
+                        .map { Triple(it.parentId, it.childId, it.changeId) }
+                        .toSet()
+                for (edge in before.lineage) {
+                    if (Triple(edge.parentId, edge.childId, edge.changeId) !in afterKeys) {
+                        universeDao.deleteLineage(edge.parentId, edge.childId, edge.changeId)
+                    }
+                }
+                for (edge in after.lineage) universeDao.insertLineageIfAbsent(edge)
+            }
 
             val syncActor = UniverseActor.Sync(UniverseActorKind.SYNC, "github-sync-v2")
             auditDao.upsertAuditEvent(

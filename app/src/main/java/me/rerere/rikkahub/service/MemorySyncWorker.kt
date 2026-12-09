@@ -7,6 +7,7 @@ import me.rerere.rikkahub.data.memory.universe.GalaxySyncSource
 import me.rerere.rikkahub.data.memory.universe.GalaxySyncV2ApplyResult
 import me.rerere.rikkahub.data.memory.universe.GalaxySyncV2ChangeImportResult
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Layout
 import me.rerere.rikkahub.data.model.MemoryAtom
@@ -157,14 +158,53 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         fun record(localHash: String?, remoteHash: String?) {
                             check(checkpoints.edit().putString(key, remoteHash).putString("local/$key", localHash).commit())
                         }
-                        val action =
+                        val baseAction =
                             if (galaxyKind == GalaxySyncV2PathKind.CHANGE) {
                                 appendOnlyGalaxyChangeAction(local, remote)
                             } else {
                                 memorySyncAction(oldLocal, oldRemote, local, remote)
                             }
+                        val resolvedChoice =
+                            if (
+                                galaxyKind == GalaxySyncV2PathKind.GALAXY &&
+                                    remote != null &&
+                                    local != remote
+                            ) {
+                                val galaxyId = file.substringAfter("galaxies/").removeSuffix(".json")
+                                galaxyService.resolvedSyncConflictChoice(library, galaxyId, remote)
+                            } else {
+                                null
+                            }
+                        val action =
+                            if (
+                                resolvedChoice == GalaxySyncConflictChoice.KEEP_LOCAL ||
+                                    resolvedChoice == GalaxySyncConflictChoice.UNION_MEMBERSHIPS
+                            ) {
+                                MemorySyncAction.PUSH
+                            } else {
+                                baseAction
+                            }
                         when (action) {
-                            MemorySyncAction.CONFLICT -> conflicts.add(path)
+                            MemorySyncAction.CONFLICT -> {
+                                if (
+                                    galaxyKind == GalaxySyncV2PathKind.GALAXY &&
+                                        content != null &&
+                                        remote != null
+                                ) {
+                                    val data = github.readTextFile(binding.id, path, revision)
+                                    check(data.sha == remote && gitBlobId(data.text) == remote)
+                                    home.requireCapability(DaddyCapability.MEMORY_WRITE)
+                                    galaxyService.recordSyncConflict(
+                                        library = library,
+                                        local = galaxyV2Codec.decodeGalaxy(content),
+                                        remote = galaxyV2Codec.decodeGalaxy(data.text),
+                                        source = GalaxySyncSource(binding.id, branch, path),
+                                        localHash = local,
+                                        remoteHash = remote,
+                                    )
+                                }
+                                conflicts.add(path)
+                            }
                             MemorySyncAction.PUSH -> {
                                 home.requireCapability(DaddyCapability.MEMORY_READ)
                                 github.writeTextFile(binding.id, path, requireNotNull(content), "同步${category.label}", branch, remote)
@@ -178,8 +218,8 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                                         check(data.sha == remote && gitBlobId(data.text) == remote)
                                         home.requireCapability(DaddyCapability.MEMORY_WRITE)
                                         if (permitted()) {
-                                            val saved =
-                                                if (category == MemorySyncCategory.GALAXIES) {
+                                            if (category == MemorySyncCategory.GALAXIES) {
+                                                val outcome =
                                                     applyGalaxyV2Download(
                                                         library = library,
                                                         file = file,
@@ -192,12 +232,31 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                                                                 path = path,
                                                             ),
                                                     )
+                                                if (outcome.saved == null) {
+                                                    if (
+                                                        outcome.conflict &&
+                                                            galaxyKind == GalaxySyncV2PathKind.GALAXY
+                                                    ) {
+                                                        galaxyService.recordSyncConflict(
+                                                            library = library,
+                                                            local = content?.let(galaxyV2Codec::decodeGalaxy),
+                                                            remote = galaxyV2Codec.decodeGalaxy(data.text),
+                                                            source = GalaxySyncSource(binding.id, branch, path),
+                                                            localHash = local,
+                                                            remoteHash = remote,
+                                                        )
+                                                    }
+                                                    conflicts.add(path)
                                                 } else {
-                                                    applyDownload(library, category, file, content, data.text)
+                                                    record(gitBlobId(outcome.saved), remote)
+                                                    pulled++
                                                 }
-                                            if (saved == null) conflicts.add(path) else {
-                                                record(gitBlobId(saved), remote)
-                                                pulled++
+                                            } else {
+                                                val saved = applyDownload(library, category, file, content, data.text)
+                                                if (saved == null) conflicts.add(path) else {
+                                                    record(gitBlobId(saved), remote)
+                                                    pulled++
+                                                }
                                             }
                                         }
                                     }
@@ -268,13 +327,18 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         )
     }
 
+    private data class GalaxyV2DownloadOutcome(
+        val saved: String?,
+        val conflict: Boolean = false,
+    )
+
     private suspend fun applyGalaxyV2Download(
         library: String,
         file: String,
         expected: String?,
         text: String,
         source: GalaxySyncSource,
-    ): String? =
+    ): GalaxyV2DownloadOutcome =
         when (galaxySyncV2PathKind(file)) {
             GalaxySyncV2PathKind.GALAXY -> {
                 val remote = galaxyV2Codec.decodeGalaxy(text)
@@ -282,8 +346,12 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 require(remote.galaxy.id == id && remote.galaxy.memoryId == library)
                 val expectedRevision = expected?.let { galaxyV2Codec.decodeGalaxy(it).galaxy.revision }
                 when (galaxyService.applySyncedGalaxyV2(library, remote, expectedRevision, source)) {
-                    GalaxySyncV2ApplyResult.APPLIED -> currentGalaxyV2Content(library, id)
-                    GalaxySyncV2ApplyResult.CONFLICT, GalaxySyncV2ApplyResult.MISSING_ATOMS -> null
+                    GalaxySyncV2ApplyResult.APPLIED ->
+                        GalaxyV2DownloadOutcome(currentGalaxyV2Content(library, id))
+                    GalaxySyncV2ApplyResult.CONFLICT ->
+                        GalaxyV2DownloadOutcome(null, conflict = true)
+                    GalaxySyncV2ApplyResult.MISSING_ATOMS ->
+                        GalaxyV2DownloadOutcome(null)
                 }
             }
 
@@ -293,12 +361,14 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 require(remote.change.id == id && remote.change.memoryId == library)
                 when (galaxyService.importSyncedChange(library, remote, source)) {
                     GalaxySyncV2ChangeImportResult.IMPORTED,
-                    GalaxySyncV2ChangeImportResult.IDENTICAL -> galaxyV2Codec.encodeChange(remote)
-                    GalaxySyncV2ChangeImportResult.CONFLICT -> null
+                    GalaxySyncV2ChangeImportResult.IDENTICAL ->
+                        GalaxyV2DownloadOutcome(galaxyV2Codec.encodeChange(remote))
+                    GalaxySyncV2ChangeImportResult.CONFLICT ->
+                        GalaxyV2DownloadOutcome(null, conflict = true)
                 }
             }
 
-            null -> null
+            null -> GalaxyV2DownloadOutcome(null)
         }
 
     private suspend fun applyDownload(

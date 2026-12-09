@@ -17,6 +17,8 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.*
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -75,6 +77,150 @@ class MemoryGalaxyServiceTest {
     }
 
     private suspend fun changes() = universe.changes(library, 1000, 0)
+
+    @Test
+    fun p3_syncConflictIsIdempotentBlocksAutoAndProtectsSeedIdentity() = runBlocking<Unit> {
+        service.ensureUniverseBootstrap(library)
+        val seed = requireNotNull(dao.findBySeedKey(library, "about_yin"))
+        val codec = GalaxySyncV2Codec()
+        val localFile =
+            codec.galaxyFile(
+                seed,
+                dao.getMembershipsForGalaxy(seed.id),
+                universe.aliasesForGalaxy(seed.id),
+            )
+        val remoteFile = localFile.copy(galaxy = seed.copy(seedKey = null, name = "Remote renamed seed"))
+        assertEquals(
+            GalaxySyncV2ApplyResult.CONFLICT,
+            service.applySyncedGalaxyV2(
+                library,
+                remoteFile,
+                seed.revision,
+                GalaxySyncSource("binding", "branch", "galaxies/${seed.id}.json"),
+            ),
+        )
+        val first =
+            service.recordSyncConflict(
+                library,
+                localFile,
+                remoteFile,
+                GalaxySyncSource("binding", "branch", "galaxies/${seed.id}.json"),
+                "local-hash",
+                "remote-hash",
+            )
+        val second =
+            service.recordSyncConflict(
+                library,
+                localFile,
+                remoteFile,
+                GalaxySyncSource("binding", "branch", "galaxies/${seed.id}.json"),
+                "local-hash",
+                "remote-hash",
+            )
+        assertEquals(first, second)
+        assertEquals(
+            1,
+            universe.proposalsByStatus(library, "PENDING").count { it.kind == "SYNC_CONFLICT" },
+        )
+
+        val atom = atoms.create(library, "blocked auto membership")
+        val failure =
+            runCatching {
+                service.assign(library, auto, listOf(atom.id), seed.id, reason = "auto")
+            }.exceptionOrNull()
+        assertTrue(failure is SyncConflictPending)
+        assertEquals("about_yin", row(seed.id).seedKey)
+    }
+
+    @Test
+    fun p3_resolveSyncConflictSupportsKeepRemoteAndMembershipUnion() = runBlocking<Unit> {
+        val codec = GalaxySyncV2Codec()
+
+        suspend fun conflict(
+            id: String,
+            remoteName: String,
+            remoteMembers: List<MemoryGalaxyMembershipEntity> = emptyList(),
+        ): String {
+            create(id, "Local $id")
+            val local = row(id)
+            val localFile =
+                codec.galaxyFile(
+                    local,
+                    dao.getMembershipsForGalaxy(id),
+                    universe.aliasesForGalaxy(id),
+                )
+            val remoteFile =
+                codec.galaxyFile(
+                    local.copy(name = remoteName),
+                    remoteMembers,
+                    emptyList(),
+                )
+            return service.recordSyncConflict(
+                library,
+                localFile,
+                remoteFile,
+                GalaxySyncSource("binding", "branch", "galaxies/$id.json"),
+                "local-$id",
+                "remote-$id",
+            )
+        }
+
+        val keep = conflict("keep", "Remote keep")
+        val keepReceipt = service.resolveSyncConflict(keep, GalaxySyncConflictChoice.KEEP_LOCAL)
+        assertEquals("SYNC_RESOLVE", keepReceipt.summary)
+        assertEquals("Local keep", row("keep").name)
+        assertEquals("ACCEPTED", requireNotNull(universe.proposal(keep)).status)
+        assertEquals(
+            GalaxySyncConflictChoice.KEEP_LOCAL,
+            service.resolvedSyncConflictChoice(library, "keep", "remote-keep"),
+        )
+
+        val take = conflict("take", "Remote take")
+        val takeReceipt = service.resolveSyncConflict(take, GalaxySyncConflictChoice.TAKE_REMOTE)
+        assertEquals("SYNC_RESOLVE", takeReceipt.summary)
+        assertEquals("Remote take", row("take").name)
+        assertEquals("ACCEPTED", requireNotNull(universe.proposal(take)).status)
+
+        create("union", "Local union")
+        val a = atoms.create(library, "local member")
+        val b = atoms.create(library, "remote member")
+        service.assign(library, user, listOf(a.id), "union")
+        val local = row("union")
+        val localMember = dao.getMembershipsForGalaxy("union").single()
+        val remoteMember =
+            MemoryGalaxyMembershipEntity(
+                galaxyId = "union",
+                atomId = b.id,
+                addedByActorId = "remote:user",
+                createdAt = now++,
+                role = "MEMBER",
+                origin = "MANUAL",
+                locked = true,
+                confidence = null,
+                updatedAt = now++,
+            )
+        val localFile =
+            codec.galaxyFile(local, listOf(localMember), universe.aliasesForGalaxy("union"))
+        val remoteFile =
+            codec.galaxyFile(local.copy(name = "Remote ignored"), listOf(remoteMember), emptyList())
+        val unionProposal =
+            service.recordSyncConflict(
+                library,
+                localFile,
+                remoteFile,
+                GalaxySyncSource("binding", "branch", "galaxies/union.json"),
+                "local-union",
+                "remote-union",
+            )
+        service.resolveSyncConflict(unionProposal, GalaxySyncConflictChoice.UNION_MEMBERSHIPS)
+        assertEquals("Local union", row("union").name)
+        assertEquals(setOf(a.id, b.id), dao.getMembershipsForGalaxy("union").map { it.atomId }.toSet())
+        assertTrue(dao.getMembershipsForAtom(a.id).count { it.role == "ANCHOR" } <= 1)
+        assertTrue(dao.getMembershipsForAtom(b.id).count { it.role == "ANCHOR" } <= 1)
+
+        val resolveKinds = changes().filter { it.kind == "SYNC_RESOLVE" }
+        assertTrue(resolveKinds.size >= 3)
+    }
 
     @Test
     fun d7_crudWritesOneChangeAndAdvancesRevision() = runBlocking<Unit> {

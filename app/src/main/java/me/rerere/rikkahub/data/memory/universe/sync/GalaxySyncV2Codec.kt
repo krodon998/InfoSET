@@ -87,6 +87,19 @@ internal data class GalaxyChangeSyncFileV2(
     val change: GalaxyChangeRecordV2,
 )
 
+@Serializable
+internal data class GalaxySyncConflictPayload(
+    val local: GalaxySyncFileV2,
+    val remote: GalaxySyncFileV2,
+)
+
+@Serializable
+enum class GalaxySyncConflictChoice {
+    KEEP_LOCAL,
+    TAKE_REMOTE,
+    UNION_MEMBERSHIPS,
+}
+
 internal object GalaxySyncV2Layout {
     const val ROOT_LABEL = "星系与归属.v2"
     const val CHECKPOINT_NAMESPACE = "galaxy-v2"
