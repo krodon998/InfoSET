@@ -106,6 +106,7 @@ class SettingsFieldsTest {
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
         assertEquals(emptyMap<String, MemoryUniversePolicy>(), settings.memoryUniversePolicies)
         assertEquals(emptyMap<String, List<PreviousProposalSnapshot>>(), settings.memoryUniverseAnalyzerObservations)
+        assertEquals(emptyMap<String, Long>(), settings.memoryUniverseEventWatermarks)
         assertEquals(false, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
@@ -172,6 +173,7 @@ private val SAMPLE = Settings(
                 )
             )
     ),
+    memoryUniverseEventWatermarks = mapOf("sample" to 123456789L),
     memoryUniverseV2 = true,
     memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
@@ -252,6 +254,7 @@ private val STORED_KEYS = setOf(
     "memory_sync",
     "memory_universe_policies",
     "memory_universe_analyzer_observations",
+    "memory_universe_event_watermarks",
     "memory_universe_v2",
     "memory_universe_safe_view",
     "timeline_hidden_windows",
