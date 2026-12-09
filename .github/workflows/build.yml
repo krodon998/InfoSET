@@ -930,9 +930,7 @@ jobs:
           emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: |
             chmod +x gradlew
-            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest \
-              "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky100Atoms,me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky1000Atoms,me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky5000Atoms,me.rerere.baselineprofile.MemoryUniverseBenchmark#p8ScaleEvidenceScreenshots,me.rerere.baselineprofile.MemoryUniverseBenchmark#p8OverviewStateEvidenceScreenshots" \
-              -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky100Atoms,me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky1000Atoms,me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky5000Atoms,me.rerere.baselineprofile.MemoryUniverseBenchmark#p8ScaleEvidenceScreenshots,me.rerere.baselineprofile.MemoryUniverseBenchmark#p8OverviewStateEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             mkdir -p p8-screenshot-evidence
             adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
             for name in \
