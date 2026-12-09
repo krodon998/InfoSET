@@ -71,9 +71,15 @@ class AffinityGraphTest {
     @Test
     fun timeProximityAddsNoAffinityAndSparseOrderIsDeterministic() {
         val sameDay = (0..14).map { index ->
+            val id = "n%02d".format(index)
             atom(
-                id = "n%02d".format(index),
-                tags = listOf("theme"),
+                id = id,
+                relations =
+                    if (index == 0) {
+                        (1..14).map { "n%02d".format(it) }
+                    } else {
+                        emptyList()
+                    },
                 occurredAt = 1_700_000_000_000L,
             )
         }

@@ -92,7 +92,7 @@ class MemoryUniverseP5Test {
             (0 until 5).map { index ->
                 atoms.create(
                     memoryId = library,
-                    statement = "长期世界观主题的第$index条实质记忆内容",
+                    statement = "长期世界观主题的第${index}条实质记忆内容",
                     topic = "世界观",
                     tags = listOf("Infoset", "世界观"),
                 )
@@ -138,7 +138,7 @@ class MemoryUniverseP5Test {
             (0 until 5).map { index ->
                 atoms.create(
                     memoryId = library,
-                    statement = "Aire 接受的新星系实质记忆第$index条",
+                    statement = "Aire 接受的新星系实质记忆第${index}条",
                     topic = "Aire birth",
                     tags = listOf("aire-birth"),
                 )
@@ -812,11 +812,9 @@ class MemoryUniverseP5Test {
 
     @Test
     fun p5_r9_historicalInspectorTracesContributeZeroCoRecall() = runBlocking<Unit> {
-        val dormant =
-            atoms.create(library, "dormant historical inspector atom").let {
-                it.copy(state = MemoryAtomState.DORMANT, activation = 0.4)
-                    .also { changed -> atoms.upsert(changed) }
-            }
+        val dormantCreated = atoms.create(library, "dormant historical inspector atom")
+        val dormant = dormantCreated.copy(state = MemoryAtomState.DORMANT, activation = 0.4)
+        atoms.upsert(dormant)
         val relationOnly = atoms.create(library, "quiet relation-only inspector atom")
         val third = atoms.create(library, "third same-trace inspector atom")
         val atomDao = db.memoryAtomDao()
