@@ -37,8 +37,10 @@ class GalaxyLayoutCache(
     fun resolve(
         requests: Collection<GalaxyLayoutRequest>,
         couplings: Collection<TidalBridgeCandidate> = emptyList(),
+        couplingRevision: Long? = null,
     ): Map<String, GalaxyLayoutPoint> {
-        val positions = readAll().toMutableMap()
+        val cacheState = readState()
+        val positions = cacheState.positions.toMutableMap()
         val ordered =
             requests
                 .distinctBy { it.galaxyId }
@@ -72,8 +74,13 @@ class GalaxyLayoutCache(
             positions[request.galaxyId] = deterministicInitial(request.galaxyId)
         }
 
-        applyCouplingPulls(positions, couplings)
-        writeAll(positions)
+        if (couplingRevision != null && couplingRevision != cacheState.couplingRevision) {
+            applyCouplingPulls(positions, couplings)
+        }
+        writeState(
+            positions = positions,
+            couplingRevision = couplingRevision ?: cacheState.couplingRevision,
+        )
 
         return ordered.associate { request ->
             request.galaxyId to checkNotNull(positions[request.galaxyId])
@@ -81,7 +88,7 @@ class GalaxyLayoutCache(
     }
 
     @Synchronized
-    fun read(): Map<String, GalaxyLayoutPoint> = readAll()
+    fun read(): Map<String, GalaxyLayoutPoint> = readState().positions
 
     @Synchronized
     fun clear() {
@@ -167,27 +174,38 @@ class GalaxyLayoutCache(
         )
     }
 
-    private fun readAll(): Map<String, GalaxyLayoutPoint> {
-        if (!file.isFile) return emptyMap()
+    private fun readState(): CacheState {
+        if (!file.isFile) return CacheState()
         return runCatching {
             val root = Json.parseToJsonElement(file.readText()).jsonObject
-            val positions = root["positions"]?.jsonObject ?: return@runCatching emptyMap()
-            positions.entries
-                .mapNotNull { (id, element) ->
-                    val value = element.jsonObject
-                    val x = value["x"]?.jsonPrimitive?.content?.toFloatOrNull()
-                    val y = value["y"]?.jsonPrimitive?.content?.toFloatOrNull()
-                    if (x == null || y == null) null else id to GalaxyLayoutPoint(x, y)
-                }
-                .toMap()
-        }.getOrDefault(emptyMap())
+            val positionsJson = root["positions"]?.jsonObject ?: emptyMap()
+            val positions =
+                positionsJson.entries
+                    .mapNotNull { (id, element) ->
+                        val value = element.jsonObject
+                        val x = value["x"]?.jsonPrimitive?.content?.toFloatOrNull()
+                        val y = value["y"]?.jsonPrimitive?.content?.toFloatOrNull()
+                        if (x == null || y == null) null else id to GalaxyLayoutPoint(x, y)
+                    }
+                    .toMap()
+            CacheState(
+                positions = positions,
+                couplingRevision =
+                    root["couplingRevision"]?.jsonPrimitive?.content?.toLongOrNull(),
+            )
+        }.getOrDefault(CacheState())
     }
 
-    private fun writeAll(positions: Map<String, GalaxyLayoutPoint>) {
-        file.parentFile?.mkdirs()
+    private fun writeState(
+        positions: Map<String, GalaxyLayoutPoint>,
+        couplingRevision: Long?,
+    ) {
+        val parent = checkNotNull(file.absoluteFile.parentFile)
+        parent.mkdirs()
         val root =
             buildJsonObject {
                 put("version", CACHE_VERSION)
+                couplingRevision?.let { put("couplingRevision", it) }
                 put(
                     "positions",
                     buildJsonObject {
@@ -203,7 +221,7 @@ class GalaxyLayoutCache(
                     },
                 )
             }
-        val temp = File(file.parentFile ?: file.absoluteFile.parentFile, file.name + ".tmp")
+        val temp = File(parent, file.name + ".tmp")
         temp.writeText(root.toString())
         if (!temp.renameTo(file)) {
             file.writeText(temp.readText())
@@ -230,6 +248,11 @@ class GalaxyLayoutCache(
         value: String,
         salt: Int,
     ): Int = (value.hashCode() xor salt) and Int.MAX_VALUE
+
+    private data class CacheState(
+        val positions: Map<String, GalaxyLayoutPoint> = emptyMap(),
+        val couplingRevision: Long? = null,
+    )
 
     companion object {
         private const val CACHE_VERSION = 1
