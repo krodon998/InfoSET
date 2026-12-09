@@ -90,6 +90,10 @@ fun MemoryUniverseScreen(
     val eventRunner = koinInject<EventRunner>()
     val context = LocalContext.current
     val health = remember(context) { SkyRenderHealth(context) }
+    val layoutCache =
+        remember(context.filesDir, memoryId) {
+            GalaxyLayoutCache.forMemory(context.filesDir, memoryId)
+        }
     val fallback =
         remember(memoryId, settings.memoryUniverseSafeView) {
             shouldStartMemoryArchive(
@@ -151,6 +155,55 @@ fun MemoryUniverseScreen(
             val primaryByAtom =
                 remember(archiveGalaxies) { memoryPrimaryGalaxyByAtom(archiveGalaxies) }
 
+            val currentFocusGalaxyId by
+                produceState<String?>(
+                    initialValue = null,
+                    memoryId,
+                    snapshot.version,
+                    galaxyService,
+                ) {
+                    value =
+                        runCatching {
+                            galaxyService.seedRole(memoryId, "current_focus")?.id
+                        }.getOrNull()
+                }
+            val overviewInputs by
+                produceState(
+                    initialValue =
+                        OverviewSceneInputs(
+                            currentFocusGalaxyId = currentFocusGalaxyId,
+                            nowMillis = System.currentTimeMillis(),
+                        ),
+                    snapshot.version,
+                    currentFocusGalaxyId,
+                    layoutCache,
+                ) {
+                    val prepared =
+                        withContext(Dispatchers.Default) {
+                            val bridges = Coupling.bridgeCandidates(snapshot)
+                            Triple(
+                                bridges,
+                                Coupling.revision(bridges),
+                                galaxyLayoutRequests(snapshot),
+                            )
+                        }
+                    val positions =
+                        withContext(Dispatchers.IO) {
+                            layoutCache.resolve(
+                                requests = prepared.third,
+                                couplings = prepared.first,
+                                couplingRevision = prepared.second,
+                            )
+                        }
+                    value =
+                        OverviewSceneInputs(
+                            galaxyPositions = positions,
+                            currentFocusGalaxyId = currentFocusGalaxyId,
+                            nowMillis = System.currentTimeMillis(),
+                            bridges = prepared.first,
+                        )
+                }
+
             LaunchedEffect(memoryId, galaxyService, eventRunner) {
                 galaxyService.ensureUniverseBootstrap(memoryId)
                 withContext(Dispatchers.Default) {
@@ -180,6 +233,7 @@ fun MemoryUniverseScreen(
                     height,
                     sceneMode,
                     focused,
+                    overviewInputs,
                 ) {
                     value =
                         withContext(Dispatchers.Default) {
@@ -190,6 +244,10 @@ fun MemoryUniverseScreen(
                                     UniverseViewport(width.toFloat(), height.toFloat()),
                                     sceneMode,
                                     focused,
+                                    overviewInputs =
+                                        overviewInputs.takeIf {
+                                            sceneMode == UniverseSceneMode.OVERVIEW
+                                        },
                                 )
                             } finally {
                                 Trace.endSection()
@@ -314,6 +372,7 @@ fun MemoryUniverseScreen(
                                 budget = budget,
                                 selectedAtomId = { selectedId },
                                 moving = { motion.moving },
+                                lowGpu = env.lowGpu,
                             ),
                     ) {
                         if (selected == null) {

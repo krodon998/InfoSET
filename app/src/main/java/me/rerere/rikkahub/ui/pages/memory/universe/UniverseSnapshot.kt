@@ -87,7 +87,7 @@ data class UniverseSnapshot(
     val anchorByAtom: Map<String, String>,
     val multiMembershipsByAtom: Map<String, List<String>>,
     val driftingAtoms: List<MemoryAtom>,
-    val lineage: List<UniverseLineage>,
+    val lineage: List<UniverseLineage> = emptyList(),
     val events: List<UniverseEvent>,
     val pendingProposals: List<UniverseProposal>,
     val searchTextByAtomId: Map<String, String>,
