@@ -91,7 +91,9 @@ data class EventHistorySource(
 data class EventProjectorInput(
     val memoryId: String,
     val now: Long,
+    val fromInclusive: Long = Long.MIN_VALUE,
     val atoms: List<EventAtomSource> = emptyList(),
+    val atomFacts: List<EventAtomSource> = emptyList(),
     val recalls: List<EventRecallSource> = emptyList(),
     val changes: List<EventGalaxyChangeSource> = emptyList(),
     val audits: List<EventAtomAuditSource> = emptyList(),
@@ -124,7 +126,14 @@ object EventProjector {
                 .distinctBy { it.id }
                 .sortedWith(compareBy<EventAtomSource>({ it.createdAt }, { it.id }))
                 .toList()
-        val atomsById = atoms.associateBy { it.id }
+        val allAtoms =
+            (input.atomFacts + atoms)
+                .asSequence()
+                .filter { it.memoryId == input.memoryId }
+                .distinctBy { it.id }
+                .sortedWith(compareBy<EventAtomSource>({ it.createdAt }, { it.id }))
+                .toList()
+        val atomsById = allAtoms.associateBy { it.id }
         val realRecalls =
             input.recalls
                 .asSequence()
@@ -144,11 +153,11 @@ object EventProjector {
                 .sortedWith(compareBy<EventAtomAuditSource>({ it.occurredAt }, { it.id }))
 
         val events = buildList {
-            addAll(projectIgniteAndStarburst(input.memoryId, atoms))
+            addAll(projectIgniteAndStarburst(input.memoryId, atoms, audits))
             addAll(projectGalaxyEvents(input.memoryId, changes))
             addAll(projectRecallEvents(input, atomsById, realRecalls))
             addAll(projectAtomAuditEvents(input.memoryId, audits))
-            addAll(projectAnniversaries(input, atoms))
+            addAll(projectAnniversaries(input, allAtoms))
         }
 
         return events
@@ -159,7 +168,16 @@ object EventProjector {
     private fun projectIgniteAndStarburst(
         memoryId: String,
         atoms: List<EventAtomSource>,
+        audits: List<EventAtomAuditSource>,
     ): List<ProjectedUniverseEvent> {
+        val creationAuditByAtom =
+            audits
+                .asSequence()
+                .filter { it.action in CREATION_AUDIT_ACTIONS && !it.targetRef.isNullOrBlank() }
+                .groupBy { requireNotNull(it.targetRef) }
+                .mapValues { (_, rows) ->
+                    rows.maxWith(compareBy<EventAtomAuditSource>({ it.occurredAt }, { it.id }))
+                }
         val grouped =
             atoms.mapNotNull { atom ->
                 atom.normalizedSource()?.let { source ->
@@ -200,6 +218,15 @@ object EventProjector {
         }
 
         atoms.filterNot { it.id in suppressed }.forEach { atom ->
+            val audit = creationAuditByAtom[atom.id]
+            val creatorType =
+                when {
+                    audit?.action == "memory_atom_consolidate_create" -> "BACKGROUND_CONSOLIDATION"
+                    audit != null -> audit.executionSource
+                    atom.sourceKind?.uppercase() == "MARKDOWN" -> "MARKDOWN"
+                    atom.sourceKind?.uppercase() == "CHAT" -> "CHAT_SOURCE"
+                    else -> "UNKNOWN"
+                }
             events +=
                 ProjectedUniverseEvent(
                     id = "ignite:${atom.id}",
@@ -218,6 +245,9 @@ object EventProjector {
                             "createdAt" to JsonPrimitive(atom.createdAt),
                             "sourceKind" to JsonPrimitive(atom.sourceKind ?: "UNKNOWN"),
                             "sourceRef" to JsonPrimitive(atom.sourceRef ?: ""),
+                            "creatorType" to JsonPrimitive(creatorType),
+                            "actorId" to JsonPrimitive(audit?.actorId ?: ""),
+                            "auditId" to JsonPrimitive(audit?.id ?: ""),
                         ),
                 )
         }
@@ -505,6 +535,7 @@ object EventProjector {
         val events = mutableListOf<ProjectedUniverseEvent>()
 
         recalls.forEach { row ->
+            if (row.createdAt < input.fromInclusive) return@forEach
             if (row.stateAtSelection != "DORMANT") return@forEach
             if (row.mode !in REAL_RECALL_MODES) return@forEach
             val last = lastByAtom[row.atomId]
@@ -594,6 +625,7 @@ object EventProjector {
                 .filter { it.lexicalScore == 0.0 && it.relationScore > 0.0 }
                 .sortedBy { it.atomId }
                 .forEach { candidate ->
+                    if (candidate.createdAt < input.fromInclusive) return@forEach
                     val atomA = atomsById[candidate.atomId] ?: return@forEach
                     if (atomA.pinned) return@forEach
                     val anchor =
@@ -822,4 +854,6 @@ object EventProjector {
     private val REAL_RECALL_MODES = setOf("PASSIVE_SURFACE", "ACTIVE_RECALL")
     private val NON_ANIMATED_STATUSES = setOf("REVIEW", "ARCHIVED")
     private val ATOM_UNDO_ACTIONS = setOf("memory_atom_undo_merge", "memory_atom_undo_split")
+    private val CREATION_AUDIT_ACTIONS =
+        setOf("memory_atom_create", "memory_atom_import", "memory_atom_consolidate_create")
 }
