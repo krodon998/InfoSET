@@ -1564,9 +1564,10 @@ class MemoryGalaxyService(
     ): GalaxySyncConflictChoice? =
         database.withTransaction {
             var offset = 0
-            while (true) {
+            var resolved: GalaxySyncConflictChoice? = null
+            while (resolved == null) {
                 val batch = universeDao.changes(library, limit = 200, offset = offset)
-                if (batch.isEmpty()) return@withTransaction null
+                if (batch.isEmpty()) break
                 for (change in batch) {
                     if (change.kind != "SYNC_RESOLVE") continue
                     val basis =
@@ -1576,11 +1577,13 @@ class MemoryGalaxyService(
                     if (basis["sync_remote_hash"]?.jsonPrimitive?.contentOrNull != remoteHash) continue
                     if (basis["sync_conflict_galaxy_id"]?.jsonPrimitive?.contentOrNull != galaxyId) continue
                     val choice = basis["sync_choice"]?.jsonPrimitive?.contentOrNull ?: continue
-                    return@withTransaction runCatching { GalaxySyncConflictChoice.valueOf(choice) }.getOrNull()
+                    resolved = runCatching { GalaxySyncConflictChoice.valueOf(choice) }.getOrNull()
+                    if (resolved != null) break
                 }
                 offset += batch.size
-                if (batch.size < 200) return@withTransaction null
+                if (batch.size < 200) break
             }
+            resolved
         }
 
     suspend fun resolveSyncConflict(
