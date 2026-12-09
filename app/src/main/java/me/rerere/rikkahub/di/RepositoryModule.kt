@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisSource
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseEmbeddingProvider
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalPersistence
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -145,6 +146,15 @@ val repositoryModule = module {
             database = get<AppDatabase>(),
             settingsStore = get(),
             galaxyNamer = get(),
+        )
+    }
+
+    single {
+        EventRunner(
+            database = get<AppDatabase>(),
+            atoms = get(),
+            galaxyService = get(),
+            settingsStore = get(),
         )
     }
 
