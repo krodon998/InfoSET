@@ -102,3 +102,18 @@ The gate allows local anti-aliasing and halo-sprite approximation while rejectin
 - identical captured canvas dimensions
 
 The journey also saves `InfoSET-Memory-P7-old.png` and `InfoSET-Memory-P7-new.png` into the CI artifact for manual inspection.
+
+
+## CI acceptance evidence
+
+Actions #970 on `7f18104077115d029d3125bdb26c9a21acf9429d` established the closing regression baseline before screenshot parity was added:
+
+- P7 renderer JVM acceptance: success
+- P2/P3/P4/P5/P6 JVM acceptance: success
+- memory instrumentation: success
+- Spotless / Kotlin formatting: success
+- lint regression: success
+- Galaxy DAO single-writer boundary: success
+- Android compile / debug instrumentation APK assembly: success
+
+The only red job in #970 was `history-management`, which failed before its test body at the emulator/file-push layer and is recorded as independent of P7.
