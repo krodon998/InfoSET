@@ -26,6 +26,8 @@ interface MemoryUniverseDAO {
     suspend fun lineageByParent(parentId: String): List<MemoryGalaxyLineageEntity>
     @Query("SELECT * FROM memory_galaxy_lineage WHERE child_id = :childId ORDER BY created_at, parent_id")
     suspend fun lineageByChild(childId: String): List<MemoryGalaxyLineageEntity>
+    @Query("SELECT * FROM memory_galaxy_lineage WHERE memory_id = :memoryId ORDER BY created_at, parent_id, child_id, change_id")
+    suspend fun lineage(memoryId: String): List<MemoryGalaxyLineageEntity>
 
     @Query("DELETE FROM memory_galaxy_lineage WHERE parent_id = :parentId AND child_id = :childId AND change_id = :changeId")
     suspend fun deleteLineage(parentId: String, childId: String, changeId: String): Int

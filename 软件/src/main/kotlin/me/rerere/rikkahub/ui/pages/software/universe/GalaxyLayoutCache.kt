@@ -6,6 +6,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -275,6 +276,47 @@ class GalaxyLayoutCache(
             val safeId = memoryId.replace('/', '_').replace('\\', '_')
             val directory = File(filesDir, "memory-universe")
             return GalaxyLayoutCache(File(directory, "layout-" + safeId + ".json"))
+        }
+    }
+}
+
+
+fun galaxyLayoutRequests(snapshot: UniverseSnapshot): List<GalaxyLayoutRequest> {
+    val lineageByChild = snapshot.lineage.groupBy { it.childId }
+    return snapshot.activeGalaxies.map { galaxy ->
+        val spinOff =
+            lineageByChild[galaxy.id]
+                .orEmpty()
+                .filter { it.kind == "SPIN_OFF" }
+                .maxWithOrNull(compareBy({ it.createdAt }, { it.changeId }))
+        if (spinOff != null) {
+            GalaxyLayoutRequest(
+                galaxyId = galaxy.id,
+                kind = GalaxyPlacementKind.SPIN_OFF,
+                parentGalaxyId = spinOff.parentId,
+            )
+        } else {
+            val sourceIds =
+                snapshot.membersByGalaxy[galaxy.id]
+                    .orEmpty()
+                    .asSequence()
+                    .flatMap { atomId ->
+                        snapshot.activeMembershipsByAtom[atomId].orEmpty().asSequence()
+                    }
+                    .map { it.galaxyId }
+                    .filter { it != galaxy.id }
+                    .distinct()
+                    .sorted()
+                    .toList()
+            if (sourceIds.isEmpty()) {
+                GalaxyLayoutRequest(galaxyId = galaxy.id)
+            } else {
+                GalaxyLayoutRequest(
+                    galaxyId = galaxy.id,
+                    kind = GalaxyPlacementKind.BIRTH,
+                    sourceGalaxyIds = sourceIds,
+                )
+            }
         }
     }
 }

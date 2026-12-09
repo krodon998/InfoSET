@@ -104,6 +104,7 @@ object UniverseProjection {
                 pitch = pitch,
                 zoom = zoom,
                 out = scratch,
+                depthBias = scene.galaxyDepthBias[index],
             )
             out.galaxyX[index] = scratch.x
             out.galaxyY[index] = scratch.y
@@ -133,6 +134,7 @@ object UniverseProjection {
                 pitch = pitch,
                 zoom = zoom,
                 out = scratch,
+                depthBias = scene.starDepthBias[index],
             )
             val displayScale =
                 if (scene.mode == UniverseSceneMode.OVERVIEW) 0.82f else 1.06f
@@ -160,6 +162,7 @@ object UniverseProjection {
                 pitch = pitch,
                 zoom = zoom,
                 out = scratch,
+                depthBias = scene.dustDepthBias[index],
             )
             out.dustX[index] = scratch.x
             out.dustY[index] = scratch.y
@@ -177,6 +180,7 @@ object UniverseProjection {
         pitch: Float,
         zoom: Float,
         out: ProjectionScratch,
+        depthBias: Float = 0f,
     ) {
         val cy = cos(yaw)
         val sy = sin(yaw)
@@ -186,7 +190,7 @@ object UniverseProjection {
         val cp = cos(pitch)
         val sp = sin(pitch)
         val y1 = y * cp - z1 * sp
-        val z2 = y * sp + z1 * cp
+        val z2 = y * sp + z1 * cp + depthBias
 
         val perspective = 2.75f
         val depthScale = perspective / (perspective - z2)

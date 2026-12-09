@@ -45,18 +45,39 @@ class MemoryUniverseViewModel(
                 universeDao.proposalsForAnalysis(memoryId)
             }
 
+    private val lineage =
+        database.invalidationTracker
+            .createFlow("memory_galaxy_lineage")
+            .conflate()
+            .mapLatest {
+                universeDao.lineage(memoryId)
+            }
+
+    private val topology =
+        combine(
+            galaxyDao.observeGalaxies(memoryId),
+            galaxyDao.observeMemberships(memoryId),
+            lineage,
+        ) { galaxyRows, membershipRows, lineageRows ->
+            TopologyInput(
+                galaxies = galaxyRows.map { it.galaxy },
+                memberships = membershipRows,
+                lineage = lineageRows,
+            )
+        }
+
     val snapshot: StateFlow<UniverseSnapshot> =
         combine(
             atoms.observeAtoms(memoryId),
-            galaxyDao.observeGalaxies(memoryId),
-            galaxyDao.observeMemberships(memoryId),
+            topology,
             events,
             proposals,
-        ) { atomRows, galaxyRows, membershipRows, eventRows, proposalRows ->
+        ) { atomRows, topologyRows, eventRows, proposalRows ->
             SnapshotInput(
                 atoms = atomRows,
-                galaxies = galaxyRows.map { it.galaxy },
-                memberships = membershipRows,
+                galaxies = topologyRows.galaxies,
+                memberships = topologyRows.memberships,
+                lineage = topologyRows.lineage,
                 events = eventRows,
                 proposals = proposalRows,
             )
@@ -72,6 +93,7 @@ class MemoryUniverseViewModel(
                         memberships = input.memberships,
                         events = input.events,
                         proposals = input.proposals,
+                        lineage = input.lineage,
                     )
                 }
             }
@@ -81,10 +103,17 @@ class MemoryUniverseViewModel(
                 initialValue = UniverseSnapshot.empty(memoryId),
             )
 
+    private data class TopologyInput(
+        val galaxies: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity>,
+        val memberships: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity>,
+        val lineage: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity>,
+    )
+
     private data class SnapshotInput(
         val atoms: List<me.rerere.rikkahub.data.model.MemoryAtom>,
         val galaxies: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity>,
         val memberships: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity>,
+        val lineage: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity>,
         val events: List<me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity>,
         val proposals: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity>,
     )

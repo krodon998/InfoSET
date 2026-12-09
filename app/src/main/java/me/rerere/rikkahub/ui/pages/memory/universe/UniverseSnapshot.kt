@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.memory.universe
 
 import androidx.compose.runtime.Immutable
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
 import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
@@ -35,6 +36,15 @@ data class UniverseMembership(
     val origin: String,
     val locked: Boolean,
     val confidence: Double?,
+)
+
+@Immutable
+data class UniverseLineage(
+    val parentId: String,
+    val childId: String,
+    val kind: String,
+    val changeId: String,
+    val createdAt: Long,
 )
 
 @Immutable
@@ -77,6 +87,7 @@ data class UniverseSnapshot(
     val anchorByAtom: Map<String, String>,
     val multiMembershipsByAtom: Map<String, List<String>>,
     val driftingAtoms: List<MemoryAtom>,
+    val lineage: List<UniverseLineage>,
     val events: List<UniverseEvent>,
     val pendingProposals: List<UniverseProposal>,
     val searchTextByAtomId: Map<String, String>,
@@ -97,6 +108,7 @@ data class UniverseSnapshot(
                 anchorByAtom = emptyMap(),
                 multiMembershipsByAtom = emptyMap(),
                 driftingAtoms = emptyList(),
+                lineage = emptyList(),
                 events = emptyList(),
                 pendingProposals = emptyList(),
                 searchTextByAtomId = emptyMap(),
@@ -115,6 +127,7 @@ internal fun buildUniverseSnapshot(
     memberships: List<MemoryGalaxyMembershipEntity>,
     events: List<MemoryUniverseEventEntity>,
     proposals: List<MemoryGalaxyProposalEntity>,
+    lineage: List<MemoryGalaxyLineageEntity> = emptyList(),
 ): UniverseSnapshot {
     val visibleAtoms =
         atoms
@@ -206,6 +219,21 @@ internal fun buildUniverseSnapshot(
     val driftingAtoms =
         visibleAtoms.filter { activeMembershipsByAtom[it.id].isNullOrEmpty() }
 
+    val stableLineage =
+        lineage
+            .asSequence()
+            .filter { it.memoryId == memoryId }
+            .sortedWith(
+                compareBy<MemoryGalaxyLineageEntity>(
+                    { it.createdAt },
+                    { it.parentId },
+                    { it.childId },
+                    { it.changeId },
+                )
+            )
+            .map(MemoryGalaxyLineageEntity::toSnapshot)
+            .toList()
+
     val stableEvents =
         events
             .asSequence()
@@ -251,6 +279,7 @@ internal fun buildUniverseSnapshot(
         anchorByAtom = anchorByAtom,
         multiMembershipsByAtom = multiMembershipsByAtom,
         driftingAtoms = driftingAtoms,
+        lineage = stableLineage,
         events = stableEvents,
         pendingProposals = pendingProposals,
         searchTextByAtomId = searchTextByAtomId,
@@ -259,6 +288,7 @@ internal fun buildUniverseSnapshot(
             visibleAtoms = visibleAtoms,
             galaxies = allGalaxies,
             memberships = stableMemberships,
+            lineage = stableLineage,
             events = stableEvents,
             proposals = pendingProposals,
         ),
@@ -292,6 +322,15 @@ private fun MemoryGalaxyMembershipEntity.toSnapshot() =
         confidence = confidence,
     )
 
+private fun MemoryGalaxyLineageEntity.toSnapshot() =
+    UniverseLineage(
+        parentId = parentId,
+        childId = childId,
+        kind = kind,
+        changeId = changeId,
+        createdAt = createdAt,
+    )
+
 private fun MemoryUniverseEventEntity.toSnapshot() =
     UniverseEvent(
         id = id,
@@ -322,6 +361,7 @@ private fun stableVersion(
     visibleAtoms: List<MemoryAtom>,
     galaxies: List<UniverseGalaxy>,
     memberships: List<UniverseMembership>,
+    lineage: List<UniverseLineage>,
     events: List<UniverseEvent>,
     proposals: List<UniverseProposal>,
 ): Long {
@@ -351,6 +391,13 @@ private fun stableVersion(
         mix(it.atomId)
         mix(it.role)
         mix(it.origin)
+    }
+    lineage.forEach {
+        mix(it.parentId)
+        mix(it.childId)
+        mix(it.kind)
+        mix(it.changeId)
+        mix(it.createdAt)
     }
     events.forEach {
         mix(it.id)
