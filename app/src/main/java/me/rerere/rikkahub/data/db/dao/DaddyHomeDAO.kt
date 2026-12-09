@@ -103,6 +103,8 @@ interface DaddyHomeDAO {
           AND occurred_at >= :fromInclusive
           AND occurred_at <= :throughInclusive
           AND action IN (
+            'memory_atom_create',
+            'memory_atom_import',
             'memory_atom_merge',
             'memory_atom_split',
             'memory_atom_undo_merge',
