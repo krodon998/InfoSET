@@ -47,53 +47,77 @@ interface DaddyHomeDAO {
         revokedBy: String,
     ): Int
 
-    @Query("SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
-        "AND action = 'archive_undo_relocation' AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1")
+    @Query(
+        "SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
+            "AND action = 'archive_undo_relocation' AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1"
+    )
     suspend fun relocationUndo(owner: String, actor: String, reference: String): String?
 
-    @Query("SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
-        "AND action = :action AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1")
+    @Query(
+        "SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
+            "AND action = :action AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1"
+    )
     suspend fun purgeUndo(owner: String, actor: String, reference: String, action: String): String?
 
-    @Query("SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND action = 'window_selection' ORDER BY occurred_at DESC LIMIT 100")
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND action = 'window_selection' ORDER BY occurred_at DESC LIMIT 100"
+    )
     suspend fun windowRemovalReceipts(owner: String, actor: String): List<ActorAuditEventEntity>
 
-    @Query("SELECT detail FROM actor_audit_event WHERE id = :id AND action = 'window_selection' AND source_ref = :owner")
+    @Query(
+        "SELECT detail FROM actor_audit_event WHERE id = :id AND action = 'window_selection' AND source_ref = :owner"
+    )
     suspend fun windowSelection(id: String, owner: String): String?
 
-    @Query("SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :batch " +
-        "AND action = 'window_remove' AND result = 'SUCCEEDED' ORDER BY target_ref")
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :batch " +
+            "AND action = 'window_remove' AND result = 'SUCCEEDED' ORDER BY target_ref"
+    )
     suspend fun removedWindows(owner: String, actor: String, batch: String): List<ActorAuditEventEntity>
 
-    @Query("SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND id = :id " +
-        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_recall', 'memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_purge', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore', 'memory_atom_merge', 'memory_atom_undo_merge', 'memory_atom_split', 'memory_atom_undo_split', 'memory_atom_batch', 'memory_atom_undo_batch', 'memory_atom_import', 'memory_atom_undo_import', 'memory_atom_provenance', 'memory_atom_undo_provenance')")
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND id = :id " +
+            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_recall', 'memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_purge', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore', 'memory_atom_merge', 'memory_atom_undo_merge', 'memory_atom_split', 'memory_atom_undo_split', 'memory_atom_batch', 'memory_atom_undo_batch', 'memory_atom_import', 'memory_atom_undo_import', 'memory_atom_provenance', 'memory_atom_undo_provenance')"
+    )
     suspend fun atomOperationReceipt(memoryId: String, actor: String, id: String): ActorAuditEventEntity?
 
-    @Query("SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
-        "AND action = 'memory_atom_restore' AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED' LIMIT 1")
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
+            "AND action = 'memory_atom_restore' AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED' LIMIT 1"
+    )
     suspend fun restoredAtomRevision(memoryId: String, actor: String, reference: String): ActorAuditEventEntity?
 
-    @Query("SELECT id FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
-        "AND action = :action AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED' LIMIT 1")
+    @Query(
+        "SELECT id FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
+            "AND action = :action AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED' LIMIT 1"
+    )
     suspend fun restoredAtomChange(memoryId: String, actor: String, reference: String, action: String): String?
 
-    @Query("SELECT * FROM actor_audit_event WHERE id = :id AND source_ref = :library AND actor_id = :actor " +
-        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_read', 'memory_segment_merge', 'memory_segment_split', 'memory_segment_group_undo')")
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE id = :id AND source_ref = :library AND actor_id = :actor " +
+            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_read', 'memory_segment_merge', 'memory_segment_split', 'memory_segment_group_undo')"
+    )
     suspend fun segmentReceipt(library: String, actor: String, id: String): ActorAuditEventEntity?
 
-    @Query("SELECT * FROM actor_audit_event WHERE source_ref = :library AND actor_id = :actor AND target_ref = :path " +
-        "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_group_change') ORDER BY rowid DESC LIMIT 1")
+    @Query(
+        "SELECT * FROM actor_audit_event WHERE source_ref = :library AND actor_id = :actor AND target_ref = :path " +
+            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_segment_write', 'memory_segment_delete', 'memory_segment_undo', 'memory_segment_group_change') ORDER BY rowid DESC LIMIT 1"
+    )
     suspend fun lastSegmentChange(library: String, actor: String, path: String): ActorAuditEventEntity?
 
     @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor AND
         action IN ('historical_import','historical_rollback') LIMIT 1""")
     suspend fun historicalReceipt(id: String, actor: String): ActorAuditEventEntity?
 
-    @Query("SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE id = :id AND actor_id = :actor " +
-        "AND source_ref = :library AND action = :action AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED')")
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE id = :id AND actor_id = :actor " +
+            "AND source_ref = :library AND action = :action AND execution_source = 'CHAT_TOOL' AND result = 'SUCCEEDED')"
+    )
     suspend fun hasGalaxyReceipt(id: String, actor: String, library: String, action: String): Boolean
 
-    @Query("SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE id = :id AND actor_id = :actor AND action = :action AND result = 'SUCCEEDED')")
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE id = :id AND actor_id = :actor AND action = :action AND result = 'SUCCEEDED')"
+    )
     suspend fun hasLetterChange(id: String, actor: String, action: String): Boolean
 
     @Query(
@@ -192,7 +216,6 @@ interface DaddyHomeDAO {
             "AND related_kind = 'assistant' AND related_ref = :assistantId"
     )
     suspend fun deleteAssistantActivity(id: String, actorId: String, assistantId: String): Int
-
 
     @Query(
         "SELECT * FROM activity_journal WHERE actor_id = :actorId AND started_at >= :fromInclusive " +
