@@ -145,6 +145,7 @@ fun MemoryUniverseScreen(
             var renderedAttempt by remember(memoryId) { mutableIntStateOf(-1) }
             var labelEpoch by remember(memoryId) { mutableIntStateOf(0) }
             var labels by remember(memoryId) { mutableStateOf<List<PositionedLabel>>(emptyList()) }
+            var ambientEpoch by remember(memoryId) { mutableIntStateOf(0) }
             var overviewReturnPose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var previewGalaxyId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             var searchOpen by rememberSaveable(memoryId) { mutableStateOf(false) }
@@ -416,6 +417,13 @@ fun MemoryUniverseScreen(
                 }
             }
 
+            UniverseAmbientRotationEffect(
+                enabled = mode == MemoryDisplayMode.SKY && selected == null,
+                moving = motion.moving,
+                interactionEpoch = ambientEpoch,
+                onFrame = camera::ambientRotate,
+            )
+
             LaunchedEffect(memoryId, mode) {
                 if (mode == MemoryDisplayMode.SKY) {
                     health.markPending()
@@ -579,11 +587,13 @@ fun MemoryUniverseScreen(
                                     selectedId = currentScene.starAtomIds.getOrNull(index)
                                 },
                                 onGestureStart = {
+                                    ambientEpoch += 1
                                     stopFlight()
                                     motion.moving = true
                                     labels = emptyList()
                                 },
                                 onGestureEnd = {
+                                    ambientEpoch += 1
                                     if (flightRuntime.job == null) {
                                         motion.moving = false
                                     }
@@ -601,6 +611,30 @@ fun MemoryUniverseScreen(
                                 lowGpu = env.lowGpu,
                             ),
                     ) {
+                        UniverseSemanticsLayer(
+                            items =
+                                remember(
+                                    snapshot.version,
+                                    currentScene,
+                                    focused,
+                                    previewGalaxyId,
+                                ) {
+                                    UniverseSemantics.items(
+                                        snapshot = snapshot,
+                                        scene = currentScene,
+                                        focusedGalaxyId = focused,
+                                        selectedGalaxyId = previewGalaxyId,
+                                    )
+                                },
+                            onActivate = { item ->
+                                ambientEpoch += 1
+                                when (item.kind) {
+                                    UniverseSemanticKind.GALAXY -> startGalaxyEntry(item.id)
+                                    UniverseSemanticKind.ATOM -> selectedId = item.id
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.TopStart),
+                        )
                         if (selected == null) {
                             GalaxyLabels(
                                 scene = currentScene,
@@ -655,6 +689,7 @@ fun MemoryUniverseScreen(
                                             .align(Alignment.BottomEnd)
                                             .padding(end = 12.dp, bottom = 30.dp)
                                             .clickable {
+                                                ambientEpoch += 1
                                                 stopFlight()
                                                 pendingGalaxyEntryId = null
                                                 pendingAtomNavigation = null
@@ -707,6 +742,7 @@ fun MemoryUniverseScreen(
                     MemoryModeSwitch(
                         mode = mode,
                         onChange = { next ->
+                            ambientEpoch += 1
                             if (next == MemoryDisplayMode.ARCHIVE) {
                                 stopFlight()
                                 pendingGalaxyEntryId = null
@@ -733,11 +769,13 @@ fun MemoryUniverseScreen(
                             query = searchQuery,
                             results = searchResults,
                             onToggle = {
+                                ambientEpoch += 1
                                 searchOpen = !searchOpen
                                 if (!searchOpen) searchQuery = ""
                             },
                             onQueryChange = { searchQuery = it },
                             onSelect = { result ->
+                                ambientEpoch += 1
                                 searchOpen = false
                                 searchQuery = ""
                                 when (result.kind) {
@@ -898,8 +936,9 @@ private fun BoxScope.GalaxyLabels(
 ) {
     val palette = Infoset.palette
     val type = Infoset.type
-    val largeFont = fontScale > 1.3f
-    if (!largeFont) {
+    val presentation = overviewLabelPresentation(fontScale)
+    val largeFont = !presentation.showMeta
+    if (presentation.showLeaderLines) {
         Canvas(Modifier.fillMaxSize()) {
             labels.forEach { label ->
                 drawLine(
@@ -932,7 +971,7 @@ private fun BoxScope.GalaxyLabels(
                 color = palette.ink,
                 maxLines = 1,
             )
-            if (!largeFont) {
+            if (presentation.showMeta) {
                 IText(
                     "${scene.galaxyMemberCounts[index]} ATOMS",
                     type.micro.copy(fontSize = 8.sp, lineHeight = 10.sp),
