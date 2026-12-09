@@ -1584,3 +1584,85 @@ internal fun memoryYawAfterHorizontalDrag(currentYaw: Float, dragX: Float): Floa
 /** Focused-galaxy orbit follows the same perceived drag direction as the overview. */
 internal fun memoryGalaxyDragComponent(drag: Float, focused: Boolean): Float =
     if (focused) -drag else drag
+
+/**
+ * P7 parity seam: calls the legacy projection path without changing old MemoryStarMap behavior.
+ * Kept internal so JVM tests can compare the new draw-phase projector against the real legacy math.
+ */
+internal data class P7LegacyProjectedStar(
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+    val depth: Float,
+)
+
+internal fun p7LegacyProjectGalaxyMember(
+    atom: MemoryAtom,
+    index: Int,
+    count: Int,
+    firstTime: Long,
+    lastTime: Long,
+    coreId: String?,
+    galaxyId: String,
+    galaxyIndex: Int,
+    galaxyCount: Int,
+    width: Float,
+    height: Float,
+    yaw: Float,
+    pitch: Float,
+    zoom: Float,
+): P7LegacyProjectedStar {
+    val projected =
+        projectMemoryAtom(
+            atom = atom,
+            index = index,
+            count = count,
+            firstTime = firstTime,
+            lastTime = lastTime,
+            coreId = coreId,
+            origin = galaxyWorldCenter(galaxyId, galaxyIndex, galaxyCount),
+            localScale = galaxyLocalScale(galaxyCount),
+            galaxyId = galaxyId,
+            colorKey = null,
+            width = width,
+            height = height,
+            yaw = yaw,
+            pitch = pitch,
+            zoom = zoom,
+        )
+    return P7LegacyProjectedStar(
+        x = projected.center.x,
+        y = projected.center.y,
+        radius = projected.radius,
+        depth = projected.depth,
+    )
+}
+
+internal fun p7LegacyProjectDrifting(
+    atom: MemoryAtom,
+    index: Int,
+    count: Int,
+    width: Float,
+    height: Float,
+    yaw: Float,
+    pitch: Float,
+    zoom: Float,
+): P7LegacyProjectedStar {
+    val projected =
+        projectUnassignedAtom(
+            atom = atom,
+            index = index,
+            count = count,
+            width = width,
+            height = height,
+            yaw = yaw,
+            pitch = pitch,
+            zoom = zoom,
+        )
+    return P7LegacyProjectedStar(
+        x = projected.center.x,
+        y = projected.center.y,
+        radius = projected.radius,
+        depth = projected.depth,
+    )
+}

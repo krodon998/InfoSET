@@ -1,0 +1,249 @@
+package me.rerere.rikkahub.ui.pages.software.universe
+
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+class ProjectionBuffer(
+    starCapacity: Int = 0,
+    galaxyCapacity: Int = 0,
+    dustCapacity: Int = 0,
+) {
+    var starX = FloatArray(starCapacity)
+        private set
+    var starY = FloatArray(starCapacity)
+        private set
+    var starDepth = FloatArray(starCapacity)
+        private set
+    var starRadius = FloatArray(starCapacity)
+        private set
+    var starVisible = ByteArray(starCapacity)
+        private set
+    var starOrder = IntArray(starCapacity) { it }
+        private set
+
+    var galaxyX = FloatArray(galaxyCapacity)
+        private set
+    var galaxyY = FloatArray(galaxyCapacity)
+        private set
+    var galaxyDepth = FloatArray(galaxyCapacity)
+        private set
+    var galaxyDepthScale = FloatArray(galaxyCapacity)
+        private set
+    var galaxyHitRadius = FloatArray(galaxyCapacity)
+        private set
+    var galaxyVisible = ByteArray(galaxyCapacity)
+        private set
+
+    var dustX = FloatArray(dustCapacity)
+        private set
+    var dustY = FloatArray(dustCapacity)
+        private set
+    var dustVisible = ByteArray(dustCapacity)
+        private set
+
+    internal val scratch = ProjectionScratch()
+
+    fun ensure(scene: Scene) {
+        if (starX.size != scene.starWorldX.size) {
+            starX = FloatArray(scene.starWorldX.size)
+            starY = FloatArray(scene.starWorldX.size)
+            starDepth = FloatArray(scene.starWorldX.size)
+            starRadius = FloatArray(scene.starWorldX.size)
+            starVisible = ByteArray(scene.starWorldX.size)
+            starOrder = IntArray(scene.starWorldX.size) { it }
+        }
+        if (galaxyX.size != scene.galaxyWorldX.size) {
+            galaxyX = FloatArray(scene.galaxyWorldX.size)
+            galaxyY = FloatArray(scene.galaxyWorldX.size)
+            galaxyDepth = FloatArray(scene.galaxyWorldX.size)
+            galaxyDepthScale = FloatArray(scene.galaxyWorldX.size)
+            galaxyHitRadius = FloatArray(scene.galaxyWorldX.size)
+            galaxyVisible = ByteArray(scene.galaxyWorldX.size)
+        }
+        if (dustX.size != scene.dustWorldX.size) {
+            dustX = FloatArray(scene.dustWorldX.size)
+            dustY = FloatArray(scene.dustWorldX.size)
+            dustVisible = ByteArray(scene.dustWorldX.size)
+        }
+    }
+}
+
+internal class ProjectionScratch {
+    var x: Float = 0f
+    var y: Float = 0f
+    var depth: Float = 0f
+    var depthScale: Float = 1f
+}
+
+object UniverseProjection {
+    fun project(
+        scene: Scene,
+        width: Float,
+        height: Float,
+        yaw: Float,
+        pitch: Float,
+        zoom: Float,
+        targetX: Float,
+        targetY: Float,
+        targetZ: Float,
+        out: ProjectionBuffer,
+    ) {
+        out.ensure(scene)
+        val minDimension = min(width, height)
+        val scratch = out.scratch
+
+        scene.galaxyWorldX.indices.forEach { index ->
+            projectPoint(
+                x = scene.galaxyWorldX[index] - targetX,
+                y = scene.galaxyWorldY[index] - targetY,
+                z = scene.galaxyWorldZ[index] - targetZ,
+                width = width,
+                height = height,
+                yaw = yaw,
+                pitch = pitch,
+                zoom = zoom,
+                out = scratch,
+            )
+            out.galaxyX[index] = scratch.x
+            out.galaxyY[index] = scratch.y
+            out.galaxyDepth[index] = scratch.depth
+            out.galaxyDepthScale[index] = scratch.depthScale
+            out.galaxyHitRadius[index] =
+                (
+                    minDimension *
+                        0.43f *
+                        zoom *
+                        scratch.depthScale *
+                        scene.galaxyExtent[index] *
+                        0.72f
+                ).coerceAtLeast(34f)
+            out.galaxyVisible[index] =
+                visible(scratch.x, scratch.y, out.galaxyHitRadius[index], width, height)
+        }
+
+        scene.starWorldX.indices.forEach { index ->
+            projectPoint(
+                x = scene.starWorldX[index] - targetX,
+                y = scene.starWorldY[index] - targetY,
+                z = scene.starWorldZ[index] - targetZ,
+                width = width,
+                height = height,
+                yaw = yaw,
+                pitch = pitch,
+                zoom = zoom,
+                out = scratch,
+            )
+            val displayScale =
+                if (scene.mode == UniverseSceneMode.OVERVIEW) 0.82f else 1.06f
+            val radius =
+                scene.starBaseRadius[index] *
+                    scratch.depthScale.coerceIn(0.72f, 1.38f) *
+                    displayScale
+            out.starX[index] = scratch.x
+            out.starY[index] = scratch.y
+            out.starDepth[index] = scratch.depth
+            out.starRadius[index] = radius
+            out.starVisible[index] = visible(scratch.x, scratch.y, radius * 5f, width, height)
+            out.starOrder[index] = index
+        }
+        sortByDepth(out.starOrder, out.starDepth)
+
+        scene.dustWorldX.indices.forEach { index ->
+            projectPoint(
+                x = scene.dustWorldX[index] - targetX,
+                y = scene.dustWorldY[index] - targetY,
+                z = scene.dustWorldZ[index] - targetZ,
+                width = width,
+                height = height,
+                yaw = yaw,
+                pitch = pitch,
+                zoom = zoom,
+                out = scratch,
+            )
+            out.dustX[index] = scratch.x
+            out.dustY[index] = scratch.y
+            out.dustVisible[index] = visible(scratch.x, scratch.y, 4f, width, height)
+        }
+    }
+
+    internal fun projectPoint(
+        x: Float,
+        y: Float,
+        z: Float,
+        width: Float,
+        height: Float,
+        yaw: Float,
+        pitch: Float,
+        zoom: Float,
+        out: ProjectionScratch,
+    ) {
+        val cy = cos(yaw)
+        val sy = sin(yaw)
+        val x1 = x * cy + z * sy
+        val z1 = -x * sy + z * cy
+
+        val cp = cos(pitch)
+        val sp = sin(pitch)
+        val y1 = y * cp - z1 * sp
+        val z2 = y * sp + z1 * cp
+
+        val perspective = 2.75f
+        val depthScale = perspective / (perspective - z2)
+        val screenScale = min(width, height) * 0.43f * zoom * depthScale
+        out.x = width / 2f + x1 * screenScale
+        out.y = height / 2f + y1 * screenScale
+        out.depth = z2
+        out.depthScale = depthScale
+    }
+
+    private fun visible(
+        x: Float,
+        y: Float,
+        radius: Float,
+        width: Float,
+        height: Float,
+    ): Byte =
+        if (
+            x + radius >= 0f &&
+                y + radius >= 0f &&
+                x - radius <= width &&
+                y - radius <= height
+        ) {
+            1
+        } else {
+            0
+        }
+
+    private fun sortByDepth(
+        order: IntArray,
+        depths: FloatArray,
+    ) {
+        if (order.size < 2) return
+        quickSort(order, depths, 0, order.lastIndex)
+    }
+
+    private fun quickSort(
+        order: IntArray,
+        depths: FloatArray,
+        left: Int,
+        right: Int,
+    ) {
+        var low = left
+        var high = right
+        val pivot = depths[order[(left + right) ushr 1]]
+        while (low <= high) {
+            while (low <= right && depths[order[low]] < pivot) low += 1
+            while (high >= left && depths[order[high]] > pivot) high -= 1
+            if (low <= high) {
+                val tmp = order[low]
+                order[low] = order[high]
+                order[high] = tmp
+                low += 1
+                high -= 1
+            }
+        }
+        if (left < high) quickSort(order, depths, left, high)
+        if (low < right) quickSort(order, depths, low, right)
+    }
+}

@@ -89,6 +89,17 @@ jobs:
             --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorTest \
             --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorP6Test
 
+      - name: Verify P7 renderer JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.ui.pages.software.MemoryStarMapHierarchyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.SceneBuilderTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.ProjectionParityTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.HitIndexTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseCameraTest
+
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         shell: bash

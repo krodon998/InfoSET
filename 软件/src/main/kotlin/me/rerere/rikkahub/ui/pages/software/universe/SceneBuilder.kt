@@ -1,14 +1,14 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import me.rerere.rikkahub.ui.pages.memory.universe.memoryVisualTime
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sin
-import me.rerere.rikkahub.data.model.MemoryAtom
-import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
-import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
-import me.rerere.rikkahub.ui.pages.memory.universe.memoryVisualTime
 
 object SceneBuilder {
     fun build(
@@ -85,7 +85,7 @@ object SceneBuilder {
 
             displayedMembers.forEachIndexed { index, atom ->
                 stars +=
-                    buildGalaxyStar(
+                buildGalaxyStar(
                         atom = atom,
                         index = index,
                         count = displayedMembers.size,
@@ -171,7 +171,7 @@ object SceneBuilder {
                         localZ = sin(angle) * radius,
                     )
                 dust +=
-                    DustBuild(
+                DustBuild(
                         world = world,
                         sizeBucket =
                             when {

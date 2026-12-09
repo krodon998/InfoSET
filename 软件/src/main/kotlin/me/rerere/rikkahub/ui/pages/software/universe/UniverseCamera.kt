@@ -1,0 +1,68 @@
+package me.rerere.rikkahub.ui.pages.software.universe
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import me.rerere.rikkahub.ui.pages.software.memoryGalaxyDragComponent
+import me.rerere.rikkahub.ui.pages.software.memoryPitchAfterVerticalDrag
+import me.rerere.rikkahub.ui.pages.software.memoryYawAfterHorizontalDrag
+import kotlin.math.PI
+
+@Stable
+class UniverseCamera(
+    initialYaw: Float = -0.34f,
+    initialPitch: Float = 0.56f,
+    initialZoom: Float = 1f,
+) {
+    var yaw by mutableFloatStateOf(initialYaw)
+        private set
+    var pitch by mutableFloatStateOf(initialPitch)
+        private set
+    var zoom by mutableFloatStateOf(initialZoom)
+        private set
+    var targetX by mutableFloatStateOf(0f)
+        private set
+    var targetY by mutableFloatStateOf(0f)
+        private set
+    var targetZ by mutableFloatStateOf(0f)
+        private set
+
+    fun orbit(
+        dragX: Float,
+        dragY: Float,
+        focused: Boolean,
+        rotationDegrees: Float = 0f,
+    ) {
+        val orbitX = memoryGalaxyDragComponent(dragX, focused)
+        val orbitY = memoryGalaxyDragComponent(dragY, focused)
+        yaw =
+            memoryYawAfterHorizontalDrag(yaw, orbitX) +
+                rotationDegrees * (PI.toFloat() / 180f) * 0.35f
+        pitch = memoryPitchAfterVerticalDrag(pitch, orbitY)
+    }
+
+    fun zoomBy(factor: Float) {
+        zoom = (zoom * factor).coerceIn(0.58f, 2.4f)
+    }
+
+    fun target(
+        x: Float,
+        y: Float,
+        z: Float,
+    ) {
+        targetX = x
+        targetY = y
+        targetZ = z
+    }
+
+    fun resetTarget() {
+        target(0f, 0f, 0f)
+    }
+}
+
+@Composable
+fun rememberUniverseCamera(key: Any? = Unit): UniverseCamera =
+    remember(key) { UniverseCamera() }

@@ -18,14 +18,14 @@ class SceneBuilderTest {
             buildUniverseSnapshot(
                 memoryId = LIBRARY,
                 atoms =
-                    listOf(
+                listOf(
                         atom("seed-member", 1L),
                         atom("review-only", 2L),
                         atom("custom-member", 3L),
                         atom("deleted", 4L, MemoryAtomState.TOMBSTONED),
                     ),
                 galaxies =
-                    listOf(
+                listOf(
                         galaxy("custom", null, "ACTIVE", 10L),
                         galaxy("review", null, "REVIEW", 3L),
                         galaxy("seed-current", "current_focus", "ACTIVE", 2L),
@@ -35,7 +35,7 @@ class SceneBuilderTest {
                         galaxy("split", null, "SPLIT", 6L),
                     ),
                 memberships =
-                    listOf(
+                listOf(
                         membership("seed-yin", "seed-member", "ANCHOR"),
                         membership("review", "review-only"),
                         membership("custom", "custom-member", "ANCHOR"),
@@ -64,18 +64,18 @@ class SceneBuilderTest {
             buildUniverseSnapshot(
                 memoryId = LIBRARY,
                 atoms =
-                    listOf(
+                listOf(
                         atom("a", 1L, relations = listOf("b")),
                         atom("b", 2L, pinned = true, relations = listOf("a")),
                         atom("free", 3L),
                     ),
                 galaxies =
-                    listOf(
+                listOf(
                         galaxy("g1", "about_yin", "ACTIVE", 1L, colorKey = "blue"),
                         galaxy("g2", "about_aire", "ACTIVE", 2L, colorKey = "silver"),
                     ),
                 memberships =
-                    listOf(
+                listOf(
                         membership("g1", "a", "ANCHOR"),
                         membership("g1", "b"),
                         membership("g2", "b"),

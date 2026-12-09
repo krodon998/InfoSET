@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.memory.universe
 
 import androidx.compose.runtime.Immutable
-import java.util.Locale
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
@@ -9,6 +8,7 @@ import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.PRIMARY_MEMORY_GALAXIES
+import java.util.Locale
 
 @Immutable
 data class UniverseGalaxy(
@@ -255,13 +255,13 @@ internal fun buildUniverseSnapshot(
         pendingProposals = pendingProposals,
         searchTextByAtomId = searchTextByAtomId,
         version =
-            stableVersion(
-                visibleAtoms = visibleAtoms,
-                galaxies = allGalaxies,
-                memberships = stableMemberships,
-                events = stableEvents,
-                proposals = pendingProposals,
-            ),
+        stableVersion(
+            visibleAtoms = visibleAtoms,
+            galaxies = allGalaxies,
+            memberships = stableMemberships,
+            events = stableEvents,
+            proposals = pendingProposals,
+        ),
     )
 }
 
