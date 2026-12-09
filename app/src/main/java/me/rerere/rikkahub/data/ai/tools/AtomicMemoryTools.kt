@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomSnapshotStore
 import me.rerere.rikkahub.data.repository.AtomEditSnapshot
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -444,6 +445,8 @@ fun buildMemoryConsolidationAtomTools(
     repository: AtomicMemoryRepository,
     memoryId: String,
     chatSourcesByMessageId: Map<String, String>,
+    actorByMessageId: Map<String, String>,
+    auditDao: DaddyHomeDAO,
 ): List<Tool> = listOf(
     Tool(
         name = "memory_atom_find",
@@ -525,6 +528,8 @@ fun buildMemoryConsolidationAtomTools(
             guardAtomContent(obj, statement)
             val importance = obj.optionalDouble("importance")?.also(::requireImportance)
             val atomId = obj.optionalString("atom_id")
+            val actorId = actorByMessageId[sourceMessageId]
+                ?: error("source_message_id has no consolidation assistant")
             val atom = if (atomId == null) {
                 repository.create(
                     memoryId = memoryId,
@@ -562,6 +567,31 @@ fun buildMemoryConsolidationAtomTools(
                     },
                     updatedAt = System.currentTimeMillis(),
                 ).also { repository.upsert(it) }
+            }
+            runCatching {
+                auditDao.upsertAuditEvent(
+                    ActorAuditEventEntity(
+                        id = UUID.randomUUID().toString(),
+                        actorId = actorId,
+                        action =
+                            if (atomId == null) {
+                                "memory_atom_consolidate_create"
+                            } else {
+                                "memory_atom_consolidate_update"
+                            },
+                        capability = DaddyCapability.MEMORY_WRITE.name,
+                        executionSource = "BACKGROUND_CONSOLIDATION",
+                        sourceRef = memoryId,
+                        targetRef = atom.id,
+                        result = "SUCCEEDED",
+                        detail =
+                            buildJsonObject {
+                                put("source_message_id", sourceMessageId)
+                                put("source_ref", sourceRef)
+                            }.toString(),
+                        occurredAt = System.currentTimeMillis(),
+                    )
+                )
             }
             atomOutput(atom)
         },
