@@ -170,7 +170,7 @@ fun UniverseSemanticsLayer(
                             true
                         }
                     },
-            )
+            ) {}
         }
     }
 }
