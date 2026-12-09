@@ -184,6 +184,48 @@ class UniverseAnalyzerTest {
         )
     }
 
+
+    @Test
+    fun calibrationSafeDryRunFixtureProducesOnlySyntheticMetrics() {
+        val input = longThemeInput().copy(memoryId = "test:p5-calibration")
+        val now = BASE + 20 * DAY
+        val previous =
+            PreviousProposalSnapshot(
+                kind = UniverseProposalKind.BIRTH,
+                fingerprint = "calibration-observation",
+                status = "OBSERVING",
+                memberIds = input.atoms.mapTo(linkedSetOf()) { it.id },
+                runsObserved = 2,
+                firstSeenAt = now - 8 * DAY,
+                lastSeenAt = now - DAY,
+            )
+        val started = System.nanoTime()
+        val result =
+            UniverseAnalyzer.analyze(
+                input = input,
+                previousProposals = listOf(previous),
+                recentChanges = emptyList(),
+                policy = MemoryUniversePolicy(),
+                now = now,
+            )
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+        val birth = result.proposals.single { it.kind == UniverseProposalKind.BIRTH }
+
+        println(
+            "P5_DRYRUN_MS=$elapsedMs atoms=${result.metrics.atomCount} " +
+                "clusters=${result.metrics.clusterCount} proposals=${result.metrics.proposalCount}"
+        )
+        assertEquals(8, result.metrics.atomCount)
+        assertEquals(1, result.metrics.clusterCount)
+        assertEquals(1, result.metrics.proposalCount)
+        assertEquals(8, birth.basis.substantiveSize)
+        assertEquals(1.0, requireNotNull(birth.basis.cohesion), 0.0)
+        assertEquals(8, birth.basis.distinctDays)
+        assertEquals(4, birth.basis.distinctSources)
+        assertEquals(0.0, requireNotNull(birth.basis.maxOverlap), 0.0)
+        assertEquals(3, birth.runsObserved)
+    }
+
     private fun longThemeInput(): UniverseAnalysisInput {
         val ids = (0 until 8).map { "theme-$it" }
         val days = listOf(0, 1, 3, 5, 7, 9, 10, 11)

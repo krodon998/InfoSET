@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.utils.JsonInstant
 
 const val MEMORY_UNIVERSE_PROPOSALS_TOOL = "memory_universe_proposals"
@@ -273,5 +274,5 @@ private fun stringSchema(description: String) =
 private fun enumSchema(vararg values: String) =
     buildJsonObject {
         put("type", "string")
-        put("enum", buildJsonArray { values.forEach { add(it) } })
+        put("enum", buildJsonArray { values.forEach { add(JsonPrimitive(it)) } })
     }

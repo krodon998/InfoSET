@@ -122,7 +122,7 @@ class UniverseAnalysisRunner(
     private suspend fun UniverseAnalysisInput.withEmbeddings(
         policy: MemoryUniversePolicy,
     ): UniverseAnalysisInput {
-        val provider = embeddings ?: return this
+        val provider = this@UniverseAnalysisRunner.embeddings ?: return this
         if (!policy.analyzer.embeddingEnabled) return this
         val settings = settingsStore.awaitLoaded()
         if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isEmpty()) return this
@@ -136,7 +136,7 @@ class UniverseAnalysisRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                emptyMap()
+                emptyMap<String, List<Double>>()
             }
         return copy(embeddings = values)
     }

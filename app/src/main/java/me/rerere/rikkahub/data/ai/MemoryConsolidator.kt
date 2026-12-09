@@ -351,7 +351,7 @@ class MemoryConsolidator(
                     )
                 ).also { tools ->
                     check(tools.none { it.name == MEMORY_UNIVERSE_PROPOSALS_TOOL }) {
-                        "background consolidation must never receive memory_universe_proposals"
+                        "background consolidation must never receive the proposal management tool"
                     }
                 }
         val organized = groups.flatMapIndexed { index, group ->

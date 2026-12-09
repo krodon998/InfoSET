@@ -214,7 +214,7 @@ object AffinityGraphBuilder {
         if (left <= right) left to right else right to left
 
     private fun Iterable<String>.normalizedSet(): Set<String> =
-        asSequence().map(String::normalizedFeature).filter(String::isNotEmpty).toSet()
+        asSequence().map { it.normalizedFeature() }.filter(String::isNotEmpty).toSet()
 
     private fun String?.normalizedSet(): Set<String> =
         this?.normalizedFeature()?.takeIf(String::isNotEmpty)?.let(::setOf).orEmpty()

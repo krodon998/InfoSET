@@ -87,6 +87,58 @@ jobs:
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisBoundaryTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamerTest
 
+      - name: Verify P5 analyzer architecture boundaries
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("app/src/main/java/me/rerere/rikkahub")
+          runner = root / "data/memory/universe/analyzer/UniverseAnalysisRunner.kt"
+          worker = root / "data/memory/universe/analyzer/UniverseAnalysisWorker.kt"
+          consolidator = root / "data/ai/MemoryConsolidator.kt"
+
+          runner_text = runner.read_text(encoding="utf-8")
+          if "acceptProposal" in runner_text or "MemoryGalaxyService" in runner_text:
+              raise SystemExit("UniverseAnalysisRunner gained structural mutation capability")
+
+          worker_text = worker.read_text(encoding="utf-8")
+          forbidden_worker = ("MemoryGalaxyService", "acceptProposal", ".merge(", ".split(", ".archive(", ".create(", ".assign(")
+          found_worker = [token for token in forbidden_worker if token in worker_text]
+          if found_worker:
+              raise SystemExit("UniverseAnalysisWorker gained structural write capability: " + ", ".join(found_worker))
+
+          if "memory_universe_proposals" in consolidator.read_text(encoding="utf-8"):
+              raise SystemExit("MemoryConsolidator tool set contains memory_universe_proposals")
+
+          pure_files = [
+              "AnalysisModels.kt",
+              "AnalyzerParams.kt",
+              "AffinityGraph.kt",
+              "ClusterDetector.kt",
+              "ProposalPlanner.kt",
+              "UniverseAnalyzer.kt",
+          ]
+          visual_tokens = ("androidx.compose", "android.graphics", "Canvas", "Renderer")
+          for name in pure_files:
+              text = (root / "data/memory/universe/analyzer" / name).read_text(encoding="utf-8")
+              hits = [token for token in visual_tokens if token in text]
+              if hits:
+                  raise SystemExit(f"pure analyzer depends on visual layer: {name}: {hits}")
+
+          production = list((root).rglob("*.kt"))
+          for path in production:
+              text = path.read_text(encoding="utf-8")
+              for match in re.finditer(r"acceptProposal\s*\(", text):
+                  context = text[max(0, match.start() - 700):match.end() + 700]
+                  if "UniverseActor.Auto" in context:
+                      raise SystemExit(f"Auto acceptProposal production path: {path}")
+
+          print("P5 analyzer architecture boundary grep: clean")
+          PY
+
       - name: Test InfoSET shell and mailbox
         id: shell_tests
         continue-on-error: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
@@ -628,9 +680,16 @@ jobs:
               "p5_d21_autoCannotAcceptAndConsolidationToolSetHasNoProposalTool",
               "p5_t6_userAndAireRaceSameProposalOnlyOneStructuralChangeSucceeds",
               "p5_runnerProposalLifecycleExpiresAndStalesPendingPayloads",
+              "p5_r3_analyzerAndProposalAcceptanceNeverChangeGoldenRecallOrBehaviorRows",
+              "p5_r8_markdownRewriteProposesFollowAndAcceptancePreservesFactsAndRecall",
+              "p5_r9_historicalInspectorTracesContributeZeroCoRecall",
+              "p5_f5_recordsAnalyzerTimingForSynthetic5000AtomFixture",
           }
           if not required_p5 <= p5_cases:
               raise SystemExit("P5 universe acceptance cases were not executed: " + str(sorted(required_p5 - p5_cases)))
+          f5_log = Path("app/build/outputs/software-preview/suite-steps.txt")
+          if not f5_log.exists() or "F5_ANALYZER_MS=" not in f5_log.read_text(encoding="utf-8", errors="replace"):
+              raise SystemExit("P5 F5 analyzer timing evidence was not recorded")
           if totals["tests"] < 130 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
