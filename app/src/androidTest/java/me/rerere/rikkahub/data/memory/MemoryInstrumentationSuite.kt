@@ -34,6 +34,7 @@ import org.junit.runners.Suite
     GalaxyRecallInvarianceTest::class,
     me.rerere.rikkahub.data.repository.MemoryRecallP4Test::class,
     me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorComposeTest::class,
+    me.rerere.rikkahub.ui.software.MemoryUniverseP8ComposeTest::class,
     MemoryGalaxyServiceTest::class,
     MemoryUniverseP5Test::class,
     MemoryUniverseP6Test::class,
