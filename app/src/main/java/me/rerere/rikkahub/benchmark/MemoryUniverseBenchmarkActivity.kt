@@ -44,7 +44,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (BuildConfig.BUILD_TYPE != "nonMinifiedRelease") {
+        if (BuildConfig.BUILD_TYPE !in setOf("nonMinifiedRelease", "benchmarkRelease")) {
             finish()
             return
         }
