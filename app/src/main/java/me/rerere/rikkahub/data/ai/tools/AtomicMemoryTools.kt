@@ -6,7 +6,6 @@ import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomSnapshotStore
 import me.rerere.rikkahub.data.repository.AtomEditSnapshot
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.db.dao.DaddyHomeDAO
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -446,7 +445,7 @@ fun buildMemoryConsolidationAtomTools(
     memoryId: String,
     chatSourcesByMessageId: Map<String, String>,
     actorByMessageId: Map<String, String>,
-    auditDao: DaddyHomeDAO,
+    database: AppDatabase,
 ): List<Tool> = listOf(
     Tool(
         name = "memory_atom_find",
@@ -530,69 +529,78 @@ fun buildMemoryConsolidationAtomTools(
             val atomId = obj.optionalString("atom_id")
             val actorId = actorByMessageId[sourceMessageId]
                 ?: error("source_message_id has no consolidation assistant")
-            val atom = if (atomId == null) {
-                repository.create(
-                    memoryId = memoryId,
-                    statement = statement,
-                    occurredAt = obj.optionalLong("occurred_at_ms"),
-                    people = obj.stringList("people"),
-                    place = obj.optionalString("place"),
-                    topic = obj.optionalString("topic"),
-                    sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
-                    sourceRef = sourceRef,
-                    importance = importance,
-                    tags = obj.stringList("tags"),
-                    relations = repository.validateRelations(memoryId, "", obj.stringList("relations")),
-                )
-            } else {
-                val current = repository.getAtom(memoryId, atomId) ?: error("memory atom not found")
-                check(current.state != MemoryAtomState.TOMBSTONED) { "tombstoned atoms cannot be reused" }
-                check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
-                    "Markdown-projected atoms remain owned by their compatibility source file"
-                }
-                current.copy(
-                    statement = statement,
-                    occurredAt = if ("occurred_at_ms" in obj) obj.optionalLong("occurred_at_ms") else current.occurredAt,
-                    people = if ("people" in obj) obj.stringList("people") else current.people,
-                    place = if ("place" in obj) obj.optionalString("place") else current.place,
-                    topic = if ("topic" in obj) obj.optionalString("topic") else current.topic,
-                    sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
-                    sourceRef = sourceRef,
-                    importance = if ("importance" in obj) importance else current.importance,
-                    tags = if ("tags" in obj) obj.stringList("tags") else current.tags,
-                    relations = if ("relations" in obj) {
-                        repository.validateRelations(memoryId, current.id, obj.stringList("relations"))
-                    } else {
-                        current.relations
-                    },
-                    updatedAt = System.currentTimeMillis(),
-                ).also { repository.upsert(it) }
-            }
-            runCatching {
-                auditDao.upsertAuditEvent(
-                    ActorAuditEventEntity(
-                        id = UUID.randomUUID().toString(),
-                        actorId = actorId,
-                        action =
-                            if (atomId == null) {
-                                "memory_atom_consolidate_create"
-                            } else {
-                                "memory_atom_consolidate_update"
-                            },
-                        capability = DaddyCapability.MEMORY_WRITE.name,
-                        executionSource = "BACKGROUND_CONSOLIDATION",
-                        sourceRef = memoryId,
-                        targetRef = atom.id,
-                        result = "SUCCEEDED",
-                        detail =
-                            buildJsonObject {
-                                put("source_message_id", sourceMessageId)
-                                put("source_ref", sourceRef)
-                            }.toString(),
-                        occurredAt = System.currentTimeMillis(),
+            val atom =
+                database.withTransaction {
+                    val persisted =
+                        if (atomId == null) {
+                            repository.create(
+                                memoryId = memoryId,
+                                statement = statement,
+                                occurredAt = obj.optionalLong("occurred_at_ms"),
+                                people = obj.stringList("people"),
+                                place = obj.optionalString("place"),
+                                topic = obj.optionalString("topic"),
+                                sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                                sourceRef = sourceRef,
+                                importance = importance,
+                                tags = obj.stringList("tags"),
+                                relations = repository.validateRelations(memoryId, "", obj.stringList("relations")),
+                            )
+                        } else {
+                            val current = repository.getAtom(memoryId, atomId) ?: error("memory atom not found")
+                            check(current.state != MemoryAtomState.TOMBSTONED) { "tombstoned atoms cannot be reused" }
+                            check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
+                                "Markdown-projected atoms remain owned by their compatibility source file"
+                            }
+                            current.copy(
+                                statement = statement,
+                                occurredAt =
+                                    if ("occurred_at_ms" in obj) {
+                                        obj.optionalLong("occurred_at_ms")
+                                    } else {
+                                        current.occurredAt
+                                    },
+                                people = if ("people" in obj) obj.stringList("people") else current.people,
+                                place = if ("place" in obj) obj.optionalString("place") else current.place,
+                                topic = if ("topic" in obj) obj.optionalString("topic") else current.topic,
+                                sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                                sourceRef = sourceRef,
+                                importance = if ("importance" in obj) importance else current.importance,
+                                tags = if ("tags" in obj) obj.stringList("tags") else current.tags,
+                                relations =
+                                    if ("relations" in obj) {
+                                        repository.validateRelations(memoryId, current.id, obj.stringList("relations"))
+                                    } else {
+                                        current.relations
+                                    },
+                                updatedAt = System.currentTimeMillis(),
+                            ).also { repository.upsert(it) }
+                        }
+                    database.daddyHomeDao().upsertAuditEvent(
+                        ActorAuditEventEntity(
+                            id = UUID.randomUUID().toString(),
+                            actorId = actorId,
+                            action =
+                                if (atomId == null) {
+                                    "memory_atom_consolidate_create"
+                                } else {
+                                    "memory_atom_consolidate_update"
+                                },
+                            capability = DaddyCapability.MEMORY_WRITE.name,
+                            executionSource = "BACKGROUND_CONSOLIDATION",
+                            sourceRef = memoryId,
+                            targetRef = persisted.id,
+                            result = "SUCCEEDED",
+                            detail =
+                                buildJsonObject {
+                                    put("source_message_id", sourceMessageId)
+                                    put("source_ref", sourceRef)
+                                }.toString(),
+                            occurredAt = System.currentTimeMillis(),
+                        )
                     )
-                )
-            }
+                    persisted
+                }
             atomOutput(atom)
         },
     ),
