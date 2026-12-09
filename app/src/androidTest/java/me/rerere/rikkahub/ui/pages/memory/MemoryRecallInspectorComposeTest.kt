@@ -1,13 +1,11 @@
 package me.rerere.rikkahub.ui.pages.memory
 
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -16,6 +14,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,12 +50,16 @@ class MemoryRecallInspectorComposeTest {
         compose.onNodeWithText(
             context.getString(R.string.memory_recall_simulation_notice)
         ).assertIsDisplayed()
-        compose.onNodeWithText(
-            context.getString(R.string.memory_recall_helpful)
-        ).assertDoesNotExist()
-        compose.onNodeWithText(
-            context.getString(R.string.memory_recall_not_helpful)
-        ).assertDoesNotExist()
+        assertTrue(
+            compose.onAllNodes(
+                hasText(context.getString(R.string.memory_recall_helpful))
+            ).fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            compose.onAllNodes(
+                hasText(context.getString(R.string.memory_recall_not_helpful))
+            ).fetchSemanticsNodes().isEmpty()
+        )
     }
 
     @Test
