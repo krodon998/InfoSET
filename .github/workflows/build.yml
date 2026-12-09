@@ -98,7 +98,9 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.software.universe.SceneBuilderTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.ProjectionParityTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.HitIndexTest \
-            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseCameraTest
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseCameraTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.LabelLayoutTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderBudgetTest
 
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}

@@ -92,7 +92,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
-import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
+import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseEntry
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
@@ -199,7 +199,8 @@ fun AssistantMemoryPage(
         ) {
             if (!management) {
                 Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
-                    MemoryStarMap(
+                    MemoryUniverseEntry(
+                        useV2 = settings.memoryUniverseV2,
                         memoryId = vm.memoryId,
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),

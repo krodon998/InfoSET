@@ -49,6 +49,7 @@ fun Modifier.universeRenderer(
     camera: UniverseCamera,
     hitIndex: HitIndex,
     palette: UniverseRenderPalette,
+    budget: RenderBudget,
     selectedAtomId: () -> String? = { null },
     moving: () -> Boolean = { false },
 ): Modifier =
@@ -152,10 +153,28 @@ fun Modifier.universeRenderer(
                 pointScratch = pointScratch,
                 worldScratch = worldScratch,
             )
-            drawDust(scene, projection, palette, dustBuckets)
+            drawDust(
+                scene = scene,
+                projection = projection,
+                palette = palette,
+                buckets = dustBuckets,
+                maxDust = budget.maxDust,
+            )
             if (!moving()) {
-                drawRelations(scene, projection, palette, relationStroke)
-                drawSecondaryMemberships(scene, projection, palette, relationStroke)
+                drawRelations(
+                    scene = scene,
+                    projection = projection,
+                    palette = palette,
+                    strokeWidth = relationStroke,
+                    maxLines = budget.maxLines,
+                )
+                drawSecondaryMemberships(
+                    scene = scene,
+                    projection = projection,
+                    palette = palette,
+                    strokeWidth = relationStroke,
+                    maxLines = budget.maxLines,
+                )
             }
             drawStars(
                 scene = scene,
@@ -164,6 +183,8 @@ fun Modifier.universeRenderer(
                 sprites = sprites,
                 buckets = starBuckets,
                 selectedAtomId = selectedAtomId(),
+                maxVisibleStars = budget.maxVisibleStars,
+                maxHalos = budget.maxHalos,
             )
         }
     }
@@ -335,15 +356,19 @@ private fun DrawScope.drawDust(
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
     buckets: Array<ReusableOffsetBucket>,
+    maxDust: Int,
 ) {
     buckets.forEach(ReusableOffsetBucket::clear)
+    var acceptedDust = 0
     scene.dustWorldX.indices.forEach { index ->
+        if (acceptedDust >= maxDust) return@forEach
         if (projection.dustVisible[index].toInt() == 0) return@forEach
         val galaxy = scene.dustGalaxyIndex[index]
         if (galaxy !in scene.galaxyColorBuckets.indices) return@forEach
         val color = scene.galaxyColorBuckets[galaxy].toInt().coerceIn(0, GALAXY_COLOR_BUCKETS - 1)
         val sizeBucket = scene.dustSizeBuckets[index].toInt().coerceIn(0, SIZE_BUCKETS - 1)
         buckets[color * SIZE_BUCKETS + sizeBucket].add(projection.dustX[index], projection.dustY[index])
+        acceptedDust += 1
     }
     buckets.forEachIndexed { index, bucket ->
         if (bucket.isEmpty()) return@forEachIndexed
@@ -370,8 +395,11 @@ private fun DrawScope.drawRelations(
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
     strokeWidth: Float,
+    maxLines: Int,
 ) {
+    var drawnLines = 0
     scene.relationFromStar.indices.forEach { relationIndex ->
+        if (drawnLines >= maxLines) return@forEach
         val from = scene.relationFromStar[relationIndex]
         val to = scene.relationToStar[relationIndex]
         if (
@@ -395,6 +423,7 @@ private fun DrawScope.drawRelations(
             end = Offset(projection.starX[to], projection.starY[to]),
             strokeWidth = strokeWidth,
         )
+        drawnLines += 1
     }
 }
 
@@ -403,8 +432,11 @@ private fun DrawScope.drawSecondaryMemberships(
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
     strokeWidth: Float,
+    maxLines: Int,
 ) {
+    var drawnLines = 0
     scene.secondaryMembershipStar.indices.forEach { index ->
+        if (drawnLines >= maxLines) return@forEach
         val star = scene.secondaryMembershipStar[index]
         val galaxy = scene.secondaryMembershipGalaxy[index]
         if (
@@ -420,6 +452,7 @@ private fun DrawScope.drawSecondaryMemberships(
             end = Offset(projection.galaxyX[galaxy], projection.galaxyY[galaxy]),
             strokeWidth = strokeWidth * 0.82f,
         )
+        drawnLines += 1
     }
 }
 
@@ -430,10 +463,14 @@ private fun DrawScope.drawStars(
     sprites: StarSprites,
     buckets: Array<ReusableOffsetBucket>,
     selectedAtomId: String?,
+    maxVisibleStars: Int,
+    maxHalos: Int,
 ) {
     buckets.forEach(ReusableOffsetBucket::clear)
 
+    var acceptedStars = 0
     projection.starOrder.forEach { starIndex ->
+        if (acceptedStars >= maxVisibleStars) return@forEach
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val rawColor = scene.starColorBuckets[starIndex].toInt()
         val colorIndex = if (rawColor < 0) ACCENT_COLOR_INDEX else rawColor.coerceIn(0, GALAXY_COLOR_BUCKETS - 1)
@@ -448,6 +485,7 @@ private fun DrawScope.drawStars(
             projection.starX[starIndex],
             projection.starY[starIndex],
         )
+        acceptedStars += 1
     }
 
     buckets.forEachIndexed { index, bucket ->
@@ -469,6 +507,7 @@ private fun DrawScope.drawStars(
         )
     }
 
+    var drawnHalos = 0
     projection.starOrder.forEach { starIndex ->
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val selected = scene.starAtomIds[starIndex] == selectedAtomId
@@ -477,6 +516,7 @@ private fun DrawScope.drawStars(
                 scene.starFlags[starIndex] and SceneStarFlags.CORE != 0 ||
                 scene.starFlags[starIndex] and SceneStarFlags.PINNED != 0
         if (!special) return@forEach
+        if (!selected && drawnHalos >= maxHalos) return@forEach
         val radius = projection.starRadius[starIndex]
         val halo = radius * if (selected) 5f else if (scene.mode == UniverseSceneMode.OVERVIEW) 3.2f else 4.1f
         val side = (halo * 2f).roundToInt().coerceAtLeast(2)
@@ -498,6 +538,7 @@ private fun DrawScope.drawStars(
             dstSize = IntSize(side, side),
             alpha = if (selected) 0.82f else 0.58f,
         )
+        if (!selected) drawnHalos += 1
         if (selected) {
             drawCircle(
                 color = palette.gold.copy(alpha = 0.78f),

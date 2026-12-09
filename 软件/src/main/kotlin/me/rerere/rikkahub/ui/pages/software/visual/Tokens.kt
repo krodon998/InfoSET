@@ -145,8 +145,10 @@ data class InfosetEnv(
     val reducedMotion: Boolean = false,
     /** The surface is visible and resumed. Ambient clocks stop otherwise. */
     val active: Boolean = true,
-    /** Old GPU / power saver: fewer particles, no shaders, single-layer shadows. */
+    /** Old GPU / power saver / moderate thermal: fewer particles, no shaders, single-layer shadows. */
     val lowGpu: Boolean = false,
+    /** Severe thermal pressure asks renderers for a stronger budget reduction and 30fps cap. */
+    val thermalSevere: Boolean = false,
     /** Large font: stacked compositions, hide decorative leaders, never hide information. */
     val fontScale: Float = 1f,
     /** Optional AGSL brushes. Null on desktop, < API 33 or when compilation failed. */

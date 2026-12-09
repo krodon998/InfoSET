@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import android.animation.ValueAnimator
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.PowerManager
@@ -13,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -24,21 +28,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
-import androidx.compose.runtime.produceState
 import coil3.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
-import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.ui.pages.software.visual.IText
-import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import org.koin.core.context.GlobalContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetEnv
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetFonts
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
@@ -49,42 +51,133 @@ import me.rerere.rikkahub.ui.pages.software.visual.ShaderFactory
 import me.rerere.rikkahub.ui.pages.software.visual.ShaderKind
 import me.rerere.rikkahub.ui.pages.software.visual.SharedObjectContinuity
 import me.rerere.rikkahub.ui.pages.software.visual.SpecimenPhoto
-import me.rerere.rikkahub.ui.pages.software.visual.SpecimenKind
 
 /*
- * Android host for the platform-neutral Infoset visual layer (`visual/`). Decides, from real
- * device state, how much the visual layer may draw: system animator scale, power saver, font
- * scale, lifecycle (ambient clocks stop when the screen is not resumed) and AGSL availability.
+ * Android host for the platform-neutral Infoset visual layer.
+ *
+ * Power saver and thermal state are live signals. They change draw budgets only; the content and
+ * hit-test graph stay intact.
  */
 
 fun systemReducedMotion(): Boolean = !ValueAnimator.areAnimatorsEnabled()
 
-private fun powerSaver(context: Context) =
-    (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
-
 private val InfosetMono = FontFamily(Font(R.font.jetbrains_mono))
+
+private data class RuntimeGpuState(
+    val powerSaver: Boolean,
+    val thermalStatus: Int,
+)
+
+@Composable
+private fun rememberRuntimeGpuState(context: Context): RuntimeGpuState {
+    val appContext = remember(context) { context.applicationContext }
+    val powerManager =
+        remember(appContext) {
+            appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        }
+    var powerSaver by remember(powerManager) {
+        mutableStateOf(powerManager?.isPowerSaveMode == true)
+    }
+    var thermalStatus by remember(powerManager) {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+            } else {
+                PowerManager.THERMAL_STATUS_NONE
+            }
+        )
+    }
+
+    DisposableEffect(appContext, powerManager) {
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context?,
+                    intent: Intent?,
+                ) {
+                    powerSaver = powerManager?.isPowerSaveMode == true
+                }
+            }
+        ContextCompat.registerReceiver(
+            appContext,
+            receiver,
+            IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+
+        val thermalListener =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+                PowerManager.OnThermalStatusChangedListener { status ->
+                    thermalStatus = status
+                }.also(powerManager::addThermalStatusListener)
+            } else {
+                null
+            }
+
+        onDispose {
+            runCatching { appContext.unregisterReceiver(receiver) }
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                powerManager != null &&
+                thermalListener != null
+            ) {
+                powerManager.removeThermalStatusListener(thermalListener)
+            }
+        }
+    }
+
+    return RuntimeGpuState(
+        powerSaver = powerSaver,
+        thermalStatus = thermalStatus,
+    )
+}
 
 @Composable
 fun SoftwareVisualHost(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var resumed by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var resumed by remember {
+        mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
     DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, _ -> resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        val observer =
+            LifecycleEventObserver { _, _ ->
+                resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
+
+    val runtime = rememberRuntimeGpuState(context)
+    val moderateThermal =
+        runtime.thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+    val severeThermal =
+        runtime.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+    val lowGpu = runtime.powerSaver || moderateThermal
     val night = MaterialTheme.colorScheme.surface.luminance() < .4f
-    val lowGpu = powerSaver(context)
-    val env = InfosetEnv(
-        reducedMotion = systemReducedMotion(),
-        active = resumed && !lowGpu,
-        lowGpu = lowGpu,
-        fontScale = LocalDensity.current.fontScale,
-        shaders = if (!lowGpu && Build.VERSION.SDK_INT >= 33) remember { AgslShaders.factoryOrNull() } else null,
-    )
-    InfosetVisualTheme(night = night, env = env, fonts = InfosetFonts(mono = InfosetMono)) {
-        CompositionLocalProvider(LocalPhotoPainter provides AndroidPhotoPainter, content = content)
+    val env =
+        InfosetEnv(
+            reducedMotion = systemReducedMotion(),
+            active = resumed && !lowGpu,
+            lowGpu = lowGpu,
+            thermalSevere = severeThermal,
+            fontScale = LocalDensity.current.fontScale,
+            shaders =
+                if (!lowGpu && Build.VERSION.SDK_INT >= 33) {
+                    remember { AgslShaders.factoryOrNull() }
+                } else {
+                    null
+                },
+        )
+    InfosetVisualTheme(
+        night = night,
+        env = env,
+        fonts = InfosetFonts(mono = InfosetMono),
+    ) {
+        CompositionLocalProvider(
+            LocalPhotoPainter provides AndroidPhotoPainter,
+            content = content,
+        )
     }
 }
 
@@ -94,36 +187,58 @@ fun NavObjectContinuity(content: @Composable () -> Unit) {
     val shared = LocalSharedTransitionScope.current
     val visibility = LocalNavAnimatedContentScope.current
     val reduced = systemReducedMotion()
-    val continuity = remember(shared, visibility, reduced) { SharedObjectContinuity(shared, visibility, reduced) }
-    CompositionLocalProvider(LocalObjectContinuity provides continuity, content = content)
+    val continuity =
+        remember(shared, visibility, reduced) {
+            SharedObjectContinuity(shared, visibility, reduced)
+        }
+    CompositionLocalProvider(
+        LocalObjectContinuity provides continuity,
+        content = content,
+    )
 }
 
-private val AndroidPhotoPainter = PhotoPainter { photo, modifier ->
-    if (photo.specimen != null) {
-        SpecimenPhoto(photo.specimen, photo.seed, modifier, photo.description)
-    } else {
-        val files = LocalMomentFiles.current
-        androidx.compose.runtime.key(photo.uri, photo.id) {
-            val file by produceState<java.io.File?>(null, files) {
-                if (photo.uri != null) files?.observeByRelativePath(photo.uri)?.collectLatest { item ->
-                    value = withContext(Dispatchers.IO) { item?.takeIf { it.isMomentPhoto() }?.let { files.readableMomentImage(it) } }
+private val AndroidPhotoPainter =
+    PhotoPainter { photo, modifier ->
+        if (photo.specimen != null) {
+            SpecimenPhoto(
+                photo.specimen,
+                photo.seed,
+                modifier,
+                photo.description,
+            )
+        } else {
+            val files = LocalMomentFiles.current
+            androidx.compose.runtime.key(photo.uri, photo.id) {
+                val file by
+                    produceState<java.io.File?>(null, files) {
+                        if (photo.uri != null) {
+                            files?.observeByRelativePath(photo.uri)?.collectLatest { item ->
+                                value =
+                                    withContext(Dispatchers.IO) {
+                                        item
+                                            ?.takeIf { it.isMomentPhoto() }
+                                            ?.let { files.readableMomentImage(it) }
+                                    }
+                            }
+                        }
+                    }
+                if (file == null) {
+                    IText("图片不可用", Infoset.type.bodySmall, modifier)
+                } else {
+                    SubcomposeAsyncImage(
+                        model = file,
+                        contentDescription = photo.description,
+                        modifier = modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        error = {
+                            IText("图片不可用", Infoset.type.bodySmall)
+                        },
+                    )
                 }
             }
-            if (file == null) IText("图片不可用", Infoset.type.bodySmall, modifier)
-            else SubcomposeAsyncImage(
-                model = file, contentDescription = photo.description, modifier = modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-                error = { IText("图片不可用", Infoset.type.bodySmall) },
-            )
         }
     }
-}
 
-/**
- * AGSL materials (API 33+). One shader today: the core globe body, a lit sphere with slowly
- * drifting cloud bands and a fresnel rim, used instead of the radial gradient. Compilation
- * failure returns null and the Canvas gradient stays in place.
- */
 @RequiresApi(33)
 private object AgslShaders {
     private const val CORE = """
@@ -155,24 +270,29 @@ private object AgslShaders {
         }
     """
 
-    fun factoryOrNull(): ShaderFactory? = try {
-        val shader = RuntimeShader(CORE)
-        ShaderFactory { kind, left, top, w, h, time, night ->
-            if (kind != ShaderKind.CoreGlobe) null else {
-                shader.setFloatUniform("origin", left, top)
-                shader.setFloatUniform("size", w, h)
-                shader.setFloatUniform("time", time)
-                shader.setFloatUniform("night", if (night) 1f else 0f)
-                CoreBrush(shader, w, h)
+    fun factoryOrNull(): ShaderFactory? =
+        try {
+            val shader = RuntimeShader(CORE)
+            ShaderFactory { kind, left, top, w, h, time, night ->
+                if (kind != ShaderKind.CoreGlobe) {
+                    null
+                } else {
+                    shader.setFloatUniform("origin", left, top)
+                    shader.setFloatUniform("size", w, h)
+                    shader.setFloatUniform("time", time)
+                    shader.setFloatUniform("night", if (night) 1f else 0f)
+                    CoreBrush(shader)
+                }
             }
+        } catch (_: Throwable) {
+            null
         }
-    } catch (_: Throwable) {
-        null
-    }
 
-    /** ShaderBrush whose shader space starts at the globe's top-left. */
-    private class CoreBrush(private val shader: RuntimeShader, private val w: Float, private val h: Float) : ShaderBrush() {
-        override fun createShader(size: androidx.compose.ui.geometry.Size): android.graphics.Shader = shader
+    private class CoreBrush(
+        private val shader: RuntimeShader,
+    ) : ShaderBrush() {
+        override fun createShader(size: androidx.compose.ui.geometry.Size): android.graphics.Shader =
+            shader
     }
 }
 

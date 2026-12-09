@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
@@ -15,13 +17,27 @@ fun Modifier.universePointerInput(
     enabled: Boolean,
     onGalaxyHit: (galaxyIndex: Int) -> Unit,
     onStarHit: (starIndex: Int) -> Unit,
+    onGestureStart: () -> Unit = {},
+    onGestureEnd: () -> Unit = {},
 ): Modifier {
     val focusedState = rememberUpdatedState(focusedGalaxyId)
     val enabledState = rememberUpdatedState(enabled)
     val galaxyHitState = rememberUpdatedState(onGalaxyHit)
     val starHitState = rememberUpdatedState(onStarHit)
+    val gestureStartState = rememberUpdatedState(onGestureStart)
+    val gestureEndState = rememberUpdatedState(onGestureEnd)
 
     return this
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                gestureStartState.value()
+                do {
+                    val event = awaitPointerEvent()
+                } while (event.changes.any { it.pressed })
+                gestureEndState.value()
+            }
+        }
         .pointerInput(Unit) {
             detectTransformGestures { _, pan, gestureZoom, rotation ->
                 if (!enabledState.value) return@detectTransformGestures

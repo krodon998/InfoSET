@@ -120,7 +120,7 @@ private data class ProjectedGalaxy(
     val hitRadius: Float,
 )
 
-private enum class MemoryDisplayMode {
+internal enum class MemoryDisplayMode {
     ARCHIVE,
     SKY,
 }
@@ -984,7 +984,7 @@ internal fun MemoryStarMap(
 }
 
 @Composable
-private fun MemoryModeSwitch(
+internal fun MemoryModeSwitch(
     mode: MemoryDisplayMode,
     onChange: (MemoryDisplayMode) -> Unit,
     modifier: Modifier = Modifier,
@@ -1042,7 +1042,7 @@ private fun MemoryModeSwitch(
 }
 
 @Composable
-private fun MemoryArchiveView(
+internal fun MemoryArchiveView(
     atoms: List<MemoryAtom>,
     galaxies: List<MemoryGalaxy>,
     primaryGalaxyByAtom: Map<String, String>,
@@ -1163,7 +1163,7 @@ private fun MemoryArchiveRow(
 }
 
 @Composable
-private fun AtomDetails(
+internal fun AtomDetails(
     memoryId: String,
     atom: MemoryAtom,
     modifier: Modifier,
@@ -1278,6 +1278,90 @@ private fun AtomDetails(
             }
         }
     }
+}
+
+@Composable
+internal fun MemoryAtomEditDialog(
+    atom: MemoryAtom,
+    onDismiss: () -> Unit,
+    onSave: (MemoryAtom) -> Unit,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val context = LocalContext.current
+    val zone = remember { ZoneId.systemDefault() }
+    var topic by remember(atom.id) { mutableStateOf(atom.topic.orEmpty()) }
+    var statement by remember(atom.id) { mutableStateOf(atom.statement) }
+    var date by
+        remember(atom.id) {
+            mutableStateOf(
+                atom.occurredAt?.let {
+                    Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+                }
+            )
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.paper,
+        title = { IText("编辑记忆星", t.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = topic,
+                    onValueChange = { topic = it },
+                    label = { IText("标题 / 主题", t.bodySmall) },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = statement,
+                    onValueChange = { statement = it },
+                    label = { IText("正文", t.bodySmall) },
+                    minLines = 3,
+                    maxLines = 7,
+                )
+                QuietAction(
+                    date?.let { "发生日期 · $it" } ?: "发生日期 · 未知",
+                    {
+                        val seed = date ?: LocalDate.now(zone)
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                date = LocalDate.of(year, month + 1, day)
+                            },
+                            seed.year,
+                            seed.monthValue - 1,
+                            seed.dayOfMonth,
+                        ).show()
+                    },
+                )
+                if (date != null) QuietAction("清除日期", { date = null })
+            }
+        },
+        confirmButton = {
+            QuietAction(
+                "保存",
+                {
+                    val next = statement.trim()
+                    if (next.isNotEmpty()) {
+                        onSave(
+                            atom.copy(
+                                statement = next,
+                                topic = topic.trim().takeIf(String::isNotEmpty),
+                                occurredAt =
+                                    date
+                                        ?.atStartOfDay(zone)
+                                        ?.toInstant()
+                                        ?.toEpochMilli(),
+                            )
+                        )
+                    }
+                },
+                enabled = statement.isNotBlank(),
+            )
+        },
+        dismissButton = { QuietAction("取消", onDismiss) },
+    )
 }
 
 private const val ARM_TURN = 10.053096f // 3.2π in the R1 atlas

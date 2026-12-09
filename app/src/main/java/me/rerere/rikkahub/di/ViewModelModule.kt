@@ -25,6 +25,7 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsVM
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryFileVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorVM
+import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartVM
 import me.rerere.rikkahub.ui.pages.search.SearchVM
 import me.rerere.rikkahub.ui.pages.setting.SettingVM
@@ -94,6 +95,13 @@ val viewModelModule = module {
         MemoryRecallInspectorVM(
             memoryId = it.get(),
             repository = get(),
+        )
+    }
+    viewModel<MemoryUniverseViewModel> {
+        MemoryUniverseViewModel(
+            memoryId = it.get(),
+            atoms = get(),
+            database = get(),
         )
     }
     viewModelOf(::TranslatorVM)
