@@ -23,17 +23,17 @@ class ProjectionParityTest {
                 memoryId = LIBRARY,
                 atoms = listOf(a, b, c, free),
                 galaxies =
-                    listOf(
-                        galaxy("g1", "about_yin", 1L),
-                        galaxy("g2", "about_aire", 2L),
-                    ),
+                listOf(
+                    galaxy("g1", "about_yin", 1L),
+                    galaxy("g2", "about_aire", 2L),
+                ),
                 memberships =
-                    listOf(
-                        membership("g1", "a", "ANCHOR"),
-                        membership("g1", "b"),
-                        membership("g2", "b"),
-                        membership("g2", "c", "ANCHOR"),
-                    ),
+                listOf(
+                    membership("g1", "a", "ANCHOR"),
+                    membership("g1", "b"),
+                    membership("g2", "b"),
+                    membership("g2", "c", "ANCHOR"),
+                ),
                 events = emptyList(),
                 proposals = emptyList(),
             )
@@ -85,7 +85,14 @@ class ProjectionParityTest {
                         ),
                     "free" to
                         p7LegacyProjectDrifting(
-                            free, 0, 1, width, height, yaw, pitch, zoom,
+                            free,
+                            0,
+                            1,
+                            width,
+                            height,
+                            yaw,
+                            pitch,
+                            zoom,
                         ),
                 )
             overview.starAtomIds.forEachIndexed { index, atomId ->

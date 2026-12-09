@@ -128,8 +128,8 @@ class MemoryUniverseBenchmark {
                 Thread.sleep(120)
                 if (
                     device.hasObject(By.descContains("单星系观察")) ||
-                        device.hasObject(By.text("返回全部星系")) ||
-                        device.hasObject(By.descContains("返回全部星系"))
+                    device.hasObject(By.text("返回全部星系")) ||
+                    device.hasObject(By.descContains("返回全部星系"))
                 ) {
                     return true
                 }

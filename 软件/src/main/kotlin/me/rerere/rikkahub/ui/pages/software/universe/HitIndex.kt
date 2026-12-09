@@ -95,8 +95,8 @@ class HitIndex {
                     val radius = starRadius[index]
                     if (
                         distance2 <= radius * radius &&
-                            (distance2 < bestDistance2 ||
-                                (distance2 == bestDistance2 && (best < 0 || index < best)))
+                        (distance2 < bestDistance2 ||
+                            (distance2 == bestDistance2 && (best < 0 || index < best)))
                     ) {
                         best = index
                         bestDistance2 = distance2

@@ -12,11 +12,11 @@ class LabelLayoutTest {
         val labels =
             LabelLayout.layout(
                 candidates =
-                    listOf(
-                        LabelCandidate("a", 110f, 110f, 60f, 24f, priority = 2),
-                        LabelCandidate("b", 125f, 112f, 60f, 24f, priority = 1),
-                        LabelCandidate("c", 140f, 114f, 60f, 24f),
-                    ),
+                listOf(
+                    LabelCandidate("a", 110f, 110f, 60f, 24f, priority = 2),
+                    LabelCandidate("b", 125f, 112f, 60f, 24f, priority = 1),
+                    LabelCandidate("c", 140f, 114f, 60f, 24f),
+                ),
                 bounds = LabelRect(0f, 0f, 320f, 240f),
                 blocked = blocked,
                 gap = 8f,

@@ -81,11 +81,11 @@ fun Modifier.universeRenderer(
         val backgroundBrush =
             Brush.radialGradient(
                 colors =
-                    listOf(
-                        palette.accent.copy(alpha = if (scene.mode == UniverseSceneMode.OVERVIEW) 0.095f else 0.12f),
-                        palette.steel.copy(alpha = 0.025f),
-                        palette.accent.copy(alpha = 0f),
-                    ),
+                listOf(
+                    palette.accent.copy(alpha = if (scene.mode == UniverseSceneMode.OVERVIEW) 0.095f else 0.12f),
+                    palette.steel.copy(alpha = 0.025f),
+                    palette.accent.copy(alpha = 0f),
+                ),
                 center = Offset(size.width / 2f, size.height / 2f),
                 radius = min(size.width, size.height) * 0.46f,
             )
@@ -253,7 +253,7 @@ private fun DrawScope.drawGalaxies(
                     extent *
                     zoom *
                     if (scene.mode == UniverseSceneMode.OVERVIEW) 0.38f else 0.50f
-            ).coerceAtLeast(1f)
+                ).coerceAtLeast(1f)
         val spriteSize = (glow * 2f).roundToInt().coerceAtLeast(2)
         drawImage(
             image = sprites.get(scene.galaxyColorBuckets[galaxyIndex].toInt(), 2),
@@ -290,7 +290,12 @@ private fun DrawScope.drawGalaxies(
                     zoom,
                     pointScratch,
                 )
-                if (step == 0) path.moveTo(pointScratch.x, pointScratch.y) else path.lineTo(pointScratch.x, pointScratch.y)
+                if (step ==
+                    0) {
+                    path.moveTo(pointScratch.x, pointScratch.y)
+                } else {
+                    path.lineTo(pointScratch.x, pointScratch.y)
+                }
             }
             drawPath(
                 path = path,
@@ -325,7 +330,12 @@ private fun DrawScope.drawGalaxies(
                     zoom,
                     pointScratch,
                 )
-                if (step == 0) rail.moveTo(pointScratch.x, pointScratch.y) else rail.lineTo(pointScratch.x, pointScratch.y)
+                if (step ==
+                    0) {
+                    rail.moveTo(pointScratch.x, pointScratch.y)
+                } else {
+                    rail.lineTo(pointScratch.x, pointScratch.y)
+                }
             }
             drawPath(rail, palette.gold.copy(alpha = 0.22f), style = Stroke(thinStroke * 1.2f))
         }
@@ -394,9 +404,9 @@ private fun DrawScope.drawRelations(
         val to = scene.relationToStar[relationIndex]
         if (
             from !in projection.starX.indices ||
-                to !in projection.starX.indices ||
-                projection.starVisible[from].toInt() == 0 ||
-                projection.starVisible[to].toInt() == 0
+            to !in projection.starX.indices ||
+            projection.starVisible[from].toInt() == 0 ||
+            projection.starVisible[to].toInt() == 0
         ) {
             return@forEach
         }
@@ -431,8 +441,8 @@ private fun DrawScope.drawSecondaryMemberships(
         val galaxy = scene.secondaryMembershipGalaxy[index]
         if (
             star !in projection.starX.indices ||
-                galaxy !in projection.galaxyX.indices ||
-                projection.starVisible[star].toInt() == 0
+            galaxy !in projection.galaxyX.indices ||
+            projection.starVisible[star].toInt() == 0
         ) {
             return@forEach
         }
@@ -508,23 +518,29 @@ private fun DrawScope.drawStars(
         if (!special) return@forEach
         if (!selected && drawnHalos >= maxHalos) return@forEach
         val radius = projection.starRadius[starIndex]
-        val halo = radius * if (selected) 5f else if (scene.mode == UniverseSceneMode.OVERVIEW) 3.2f else 4.1f
+        val halo = radius * if (selected) {
+            5f
+        } else if (scene.mode == UniverseSceneMode.OVERVIEW) {
+            3.2f
+        } else {
+            4.1f
+        }
         val side = (halo * 2f).roundToInt().coerceAtLeast(2)
         drawImage(
             image =
-                sprites.get(
-                    scene.starColorBuckets[starIndex].toInt(),
-                    when {
-                        radius >= 6f -> 2
-                        radius >= 3.5f -> 1
-                        else -> 0
-                    },
-                ),
+            sprites.get(
+                scene.starColorBuckets[starIndex].toInt(),
+                when {
+                    radius >= 6f -> 2
+                    radius >= 3.5f -> 1
+                    else -> 0
+                },
+            ),
             dstOffset =
-                IntOffset(
-                    (projection.starX[starIndex] - halo).roundToInt(),
-                    (projection.starY[starIndex] - halo).roundToInt(),
-                ),
+            IntOffset(
+                (projection.starX[starIndex] - halo).roundToInt(),
+                (projection.starY[starIndex] - halo).roundToInt(),
+            ),
             dstSize = IntSize(side, side),
             alpha = if (selected) 0.82f else 0.58f,
         )

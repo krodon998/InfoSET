@@ -1,10 +1,10 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import com.sun.management.ThreadMXBean
-import java.lang.management.ManagementFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 
 class UniverseRendererAllocationTest {
     @Test

@@ -26,23 +26,23 @@ class UniverseRendererStateTest {
                     camera = camera,
                     hitIndex = HitIndex(),
                     palette =
-                        UniverseRenderPalette(
-                            base = Color.Black,
-                            ink = Color.White,
-                            ink2 = Color.Gray,
-                            lineFaint = Color.Gray,
-                            accent = Color.Blue,
-                            steel = Color.Gray,
-                            gold = Color.Yellow,
-                        ),
+                    UniverseRenderPalette(
+                        base = Color.Black,
+                        ink = Color.White,
+                        ink2 = Color.Gray,
+                        lineFaint = Color.Gray,
+                        accent = Color.Blue,
+                        steel = Color.Gray,
+                        gold = Color.Yellow,
+                    ),
                     budget =
-                        RenderBudgetPolicy.forScene(
-                            totalAtomCount = 1,
-                            focused = false,
-                            lowGpu = false,
-                            thermalSevere = false,
-                            jankDegraded = false,
-                        ),
+                    RenderBudgetPolicy.forScene(
+                        totalAtomCount = 1,
+                        focused = false,
+                        lowGpu = false,
+                        thermalSevere = false,
+                        jankDegraded = false,
+                    ),
                 )
             }
 

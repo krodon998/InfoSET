@@ -117,7 +117,7 @@ object UniverseProjection {
                         scratch.depthScale *
                         scene.galaxyExtent[index] *
                         0.72f
-                ).coerceAtLeast(34f)
+                    ).coerceAtLeast(34f)
             out.galaxyVisible[index] =
                 visible(scratch.x, scratch.y, out.galaxyHitRadius[index], width, height)
         }
@@ -206,9 +206,9 @@ object UniverseProjection {
     ): Byte =
         if (
             x + radius >= 0f &&
-                y + radius >= 0f &&
-                x - radius <= width &&
-                y - radius <= height
+            y + radius >= 0f &&
+            x - radius <= width &&
+            y - radius <= height
         ) {
             1
         } else {

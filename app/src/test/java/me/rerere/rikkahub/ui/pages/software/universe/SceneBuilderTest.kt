@@ -19,28 +19,28 @@ class SceneBuilderTest {
                 memoryId = LIBRARY,
                 atoms =
                 listOf(
-                        atom("seed-member", 1L),
-                        atom("review-only", 2L),
-                        atom("custom-member", 3L),
-                        atom("deleted", 4L, MemoryAtomState.TOMBSTONED),
-                    ),
+                    atom("seed-member", 1L),
+                    atom("review-only", 2L),
+                    atom("custom-member", 3L),
+                    atom("deleted", 4L, MemoryAtomState.TOMBSTONED),
+                ),
                 galaxies =
                 listOf(
-                        galaxy("custom", null, "ACTIVE", 10L),
-                        galaxy("review", null, "REVIEW", 3L),
-                        galaxy("seed-current", "current_focus", "ACTIVE", 2L),
-                        galaxy("seed-yin", "about_yin", "ACTIVE", 9L),
-                        galaxy("archive", null, "ARCHIVED", 4L),
-                        galaxy("merged", null, "MERGED", 5L),
-                        galaxy("split", null, "SPLIT", 6L),
-                    ),
+                    galaxy("custom", null, "ACTIVE", 10L),
+                    galaxy("review", null, "REVIEW", 3L),
+                    galaxy("seed-current", "current_focus", "ACTIVE", 2L),
+                    galaxy("seed-yin", "about_yin", "ACTIVE", 9L),
+                    galaxy("archive", null, "ARCHIVED", 4L),
+                    galaxy("merged", null, "MERGED", 5L),
+                    galaxy("split", null, "SPLIT", 6L),
+                ),
                 memberships =
                 listOf(
-                        membership("seed-yin", "seed-member", "ANCHOR"),
-                        membership("review", "review-only"),
-                        membership("custom", "custom-member", "ANCHOR"),
-                        membership("review", "deleted"),
-                    ),
+                    membership("seed-yin", "seed-member", "ANCHOR"),
+                    membership("review", "review-only"),
+                    membership("custom", "custom-member", "ANCHOR"),
+                    membership("review", "deleted"),
+                ),
                 events = emptyList(),
                 proposals = emptyList(),
             )
@@ -65,21 +65,21 @@ class SceneBuilderTest {
                 memoryId = LIBRARY,
                 atoms =
                 listOf(
-                        atom("a", 1L, relations = listOf("b")),
-                        atom("b", 2L, pinned = true, relations = listOf("a")),
-                        atom("free", 3L),
-                    ),
+                    atom("a", 1L, relations = listOf("b")),
+                    atom("b", 2L, pinned = true, relations = listOf("a")),
+                    atom("free", 3L),
+                ),
                 galaxies =
                 listOf(
-                        galaxy("g1", "about_yin", "ACTIVE", 1L, colorKey = "blue"),
-                        galaxy("g2", "about_aire", "ACTIVE", 2L, colorKey = "silver"),
-                    ),
+                    galaxy("g1", "about_yin", "ACTIVE", 1L, colorKey = "blue"),
+                    galaxy("g2", "about_aire", "ACTIVE", 2L, colorKey = "silver"),
+                ),
                 memberships =
                 listOf(
-                        membership("g1", "a", "ANCHOR"),
-                        membership("g1", "b"),
-                        membership("g2", "b"),
-                    ),
+                    membership("g1", "a", "ANCHOR"),
+                    membership("g1", "b"),
+                    membership("g2", "b"),
+                ),
                 events = emptyList(),
                 proposals = emptyList(),
             )

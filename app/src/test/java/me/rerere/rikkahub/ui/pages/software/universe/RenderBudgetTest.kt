@@ -8,9 +8,27 @@ import org.junit.Test
 class RenderBudgetTest {
     @Test
     fun baseTiersMatchP7Budgets() {
-        val hundred = RenderBudgetPolicy.forScene(100, focused = false, lowGpu = false, thermalSevere = false, jankDegraded = false)
-        val thousand = RenderBudgetPolicy.forScene(1_000, focused = false, lowGpu = false, thermalSevere = false, jankDegraded = false)
-        val fiveThousand = RenderBudgetPolicy.forScene(5_000, focused = false, lowGpu = false, thermalSevere = false, jankDegraded = false)
+        val hundred = RenderBudgetPolicy.forScene(
+            100,
+            focused = false,
+            lowGpu = false,
+            thermalSevere = false,
+            jankDegraded = false
+        )
+        val thousand = RenderBudgetPolicy.forScene(
+            1_000,
+            focused = false,
+            lowGpu = false,
+            thermalSevere = false,
+            jankDegraded = false
+        )
+        val fiveThousand = RenderBudgetPolicy.forScene(
+            5_000,
+            focused = false,
+            lowGpu = false,
+            thermalSevere = false,
+            jankDegraded = false
+        )
 
         assertEquals(Int.MAX_VALUE, hundred.maxVisibleStars)
         assertEquals(60, hundred.maxHalos)

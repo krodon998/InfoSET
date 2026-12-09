@@ -85,7 +85,7 @@ object SceneBuilder {
 
             displayedMembers.forEachIndexed { index, atom ->
                 stars +=
-                buildGalaxyStar(
+                    buildGalaxyStar(
                         atom = atom,
                         index = index,
                         count = displayedMembers.size,
@@ -171,14 +171,14 @@ object SceneBuilder {
                         localZ = sin(angle) * radius,
                     )
                 dust +=
-                DustBuild(
+                    DustBuild(
                         world = world,
                         sizeBucket =
-                            when {
-                                dustIndex % 11 == 0 -> 2
-                                dustIndex % 5 == 0 -> 1
-                                else -> 0
-                            },
+                        when {
+                            dustIndex % 11 == 0 -> 2
+                            dustIndex % 5 == 0 -> 1
+                            else -> 0
+                        },
                         galaxyIndex = galaxyIndex,
                     )
             }
@@ -210,9 +210,9 @@ object SceneBuilder {
             relationFromStar = IntArray(relationPairs.size) { relationPairs[it].first },
             relationToStar = IntArray(relationPairs.size) { relationPairs[it].second },
             secondaryMembershipStar =
-                IntArray(secondaryMemberships.size) { secondaryMemberships[it].first },
+            IntArray(secondaryMemberships.size) { secondaryMemberships[it].first },
             secondaryMembershipGalaxy =
-                IntArray(secondaryMemberships.size) { secondaryMemberships[it].second },
+            IntArray(secondaryMemberships.size) { secondaryMemberships[it].second },
             dustWorldX = FloatArray(dust.size) { dust[it].world.x },
             dustWorldY = FloatArray(dust.size) { dust[it].world.y },
             dustWorldZ = FloatArray(dust.size) { dust[it].world.z },
@@ -273,7 +273,7 @@ private fun buildGalaxyStar(
             val radial = spiralRadius(timeProgress)
             val branch = (index and 1) * PI.toFloat()
             val spin = timeProgress * ARM_TURN
-            val jitterKey = galaxy.id + "\u001f" + atom.id
+            val jitterKey = galaxy.id + "" + atom.id
             val angleJitter = hashSigned(jitterKey, 0x13C6EF37) * .24f
             val radialJitter =
                 hashSigned(jitterKey, 0x4A39B70D) * (.025f + radial * .07f)

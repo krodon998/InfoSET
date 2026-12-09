@@ -40,7 +40,7 @@ class UniverseCamera(
         val orbitY = memoryGalaxyDragComponent(dragY, focused)
         yaw =
             memoryYawAfterHorizontalDrag(yaw, orbitX) +
-                rotationDegrees * (PI.toFloat() / 180f) * 0.35f
+            rotationDegrees * (PI.toFloat() / 180f) * 0.35f
         pitch = memoryPitchAfterVerticalDrag(pitch, orbitY)
     }
 
