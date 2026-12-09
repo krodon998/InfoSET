@@ -64,6 +64,14 @@ private fun encoded(galaxy: MemoryGalaxy) = JsonInstant.encodeToString(galaxy.co
 internal fun memoryGalaxyEligibleForV1Sync(galaxy: MemoryGalaxy): Boolean =
     galaxy.status == "ACTIVE" || galaxy.status == "REVIEW"
 
+internal fun memorySyncCategoryRoot(
+    policy: MemorySyncPolicy,
+    library: String,
+    category: MemorySyncCategory,
+): String =
+    "${policy.root(library)}/" +
+        if (category == MemorySyncCategory.GALAXIES) GalaxySyncV2Layout.ROOT_LABEL else category.label
+
 internal enum class GalaxySyncV2PathKind {
     GALAXY,
     CHANGE,
@@ -118,9 +126,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     fun permitted() = store.settingsFlow.value.memorySync[library] == policy && policy.permits(LocalDateTime.now().hour)
                     if (!permitted()) break
                     home.requireCapability(DaddyCapability.MEMORY_READ)
-                    val root =
-                        "${policy.root(library)}/" +
-                            if (category == MemorySyncCategory.GALAXIES) GalaxySyncV2Layout.ROOT_LABEL else category.label
+                    val root = memorySyncCategoryRoot(policy, library, category)
                     val remoteFiles = github.listSyncFiles(binding.id, root, revision)
                     val entries = when (category) {
                         MemorySyncCategory.LEDGER -> ledgers.getFiles(library).associate { it.path.trimStart('/') to it.content }

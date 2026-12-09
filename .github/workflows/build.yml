@@ -63,7 +63,7 @@ jobs:
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
           echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
-      - name: Verify P2 JVM acceptance
+      - name: Verify P2/P3 JVM acceptance
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
           chmod +x gradlew
@@ -72,6 +72,8 @@ jobs:
             --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyBoundaryTest \
             --tests me.rerere.rikkahub.data.memory.universe.GalaxyResolverTest \
             --tests me.rerere.rikkahub.data.memory.universe.GalaxyChangeCodecTest \
+            --tests me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2CodecTest \
+            --tests me.rerere.rikkahub.service.MemoryGalaxySyncV2Test \
             --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
 
       - name: Test InfoSET shell and mailbox
@@ -579,7 +581,17 @@ jobs:
           }
           if not required_p2 <= p2_cases:
               raise SystemExit("P2 galaxy acceptance cases were not executed: " + str(sorted(required_p2 - p2_cases)))
-          if totals["tests"] < 126 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
+          required_p3 = {
+              "p3_syncConflictIsIdempotentBlocksAutoAndProtectsSeedIdentity",
+              "p3_resolveSyncConflictSupportsKeepRemoteAndMembershipUnion",
+              "p3_d18_reviewSeedAndMembershipRoundTripPreservesOrganizationFacts",
+              "p3_d18_changeImportIsAppendOnlyAndConvergesLineageAliasesAndActor",
+              "p3_d18_differentGalaxyEditsConvergeWithoutConflict",
+              "p3_d18_deterministicBirthCreatesOneIdentityAcrossIndependentDatabases",
+          }
+          if not required_p3 <= p2_cases:
+              raise SystemExit("P3 galaxy acceptance cases were not executed: " + str(sorted(required_p3 - p2_cases)))
+          if totals["tests"] < 130 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 

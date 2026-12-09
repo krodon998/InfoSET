@@ -69,6 +69,33 @@ class GalaxySyncV2CodecTest {
     }
 
     @Test
+    fun renamedSeedAndReviewRoundTripKeepIdentityAndState() {
+        val seed =
+            MemoryGalaxyEntity(
+                id = "seed-id",
+                memoryId = "m",
+                name = "隐的新名字",
+                description = "renamed",
+                colorKey = "blue",
+                createdByActorId = "infoset:migration",
+                createdAt = 1,
+                updatedAt = 9,
+                seedKey = "about_yin",
+                origin = "SEED",
+                status = "REVIEW",
+                lockLevel = "CONFIRM",
+                revision = 12,
+            )
+        val file = codec.galaxyFile(seed, emptyList(), emptyList())
+        val decoded = codec.decodeGalaxy(codec.encodeGalaxy(file))
+
+        assertEquals("about_yin", decoded.galaxy.seedKey)
+        assertEquals("隐的新名字", decoded.galaxy.name)
+        assertEquals("REVIEW", decoded.galaxy.status)
+        assertEquals(12, decoded.galaxy.revision)
+    }
+
+    @Test
     fun unknownFieldsAreIgnoredAndDefaultsAreEncoded() {
         val galaxy =
             MemoryGalaxyEntity(

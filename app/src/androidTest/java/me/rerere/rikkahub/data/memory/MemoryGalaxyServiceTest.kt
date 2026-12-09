@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.*
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncFileV2
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -220,6 +221,284 @@ class MemoryGalaxyServiceTest {
 
         val resolveKinds = changes().filter { it.kind == "SYNC_RESOLVE" }
         assertTrue(resolveKinds.size >= 3)
+    }
+
+    @Test
+    fun p3_d18_reviewSeedAndMembershipRoundTripPreservesOrganizationFacts() = runBlocking<Unit> {
+        val atom = atoms.create(library, "review member")
+        val review =
+            MemoryGalaxyEntity(
+                id = "review-sync",
+                memoryId = library,
+                name = "Review synced",
+                description = "review body",
+                colorKey = "violet",
+                createdByActorId = "remote:aire",
+                createdAt = 10,
+                updatedAt = 20,
+                origin = "SYNC",
+                status = "REVIEW",
+                lockLevel = "CONFIRM",
+                formHint = "RING",
+                revision = 4,
+            )
+        val member =
+            MemoryGalaxyMembershipEntity(
+                galaxyId = review.id,
+                atomId = atom.id,
+                addedByActorId = "remote:aire",
+                createdAt = 11,
+                role = "MEMBER",
+                origin = "AIRE",
+                locked = true,
+                confidence = 0.73,
+                updatedAt = 19,
+            )
+        val codec = GalaxySyncV2Codec()
+        assertEquals(
+            GalaxySyncV2ApplyResult.APPLIED,
+            service.applySyncedGalaxyV2(
+                library,
+                codec.galaxyFile(review, listOf(member), emptyList()),
+                expectedRevision = null,
+                source = GalaxySyncSource("binding", "branch", "galaxies/review-sync.json"),
+            ),
+        )
+        assertEquals("REVIEW", row(review.id).status)
+        assertEquals(member, dao.getMembershipsForGalaxy(review.id).single())
+        assertTrue(repository.observeReview(library).first().any { it.id == review.id })
+        assertFalse(repository.observe(library).first().any { it.id == review.id })
+
+        service.ensureUniverseBootstrap(library)
+        val seed = requireNotNull(dao.findBySeedKey(library, "about_yin"))
+        val remoteSeed =
+            codec.galaxyFile(
+                seed.copy(
+                    name = "关于隐 · renamed elsewhere",
+                    status = "ARCHIVED",
+                    archivedAt = now++,
+                    revision = seed.revision + 3,
+                    updatedAt = now++,
+                ),
+                dao.getMembershipsForGalaxy(seed.id).map { it.copy(role = "MEMBER") },
+                universe.aliasesForGalaxy(seed.id),
+            )
+        assertEquals(
+            GalaxySyncV2ApplyResult.APPLIED,
+            service.applySyncedGalaxyV2(
+                library,
+                remoteSeed,
+                expectedRevision = seed.revision,
+                source = GalaxySyncSource("binding", "branch", "galaxies/${seed.id}.json"),
+            ),
+        )
+        val renamedSeed = row(seed.id)
+        assertEquals("about_yin", renamedSeed.seedKey)
+        assertEquals("ARCHIVED", renamedSeed.status)
+        assertEquals("关于隐 · renamed elsewhere", renamedSeed.name)
+    }
+
+    @Test
+    fun p3_d18_changeImportIsAppendOnlyAndConvergesLineageAliasesAndActor() = runBlocking<Unit> {
+        create("parent", "Parent")
+        create("child", "Child")
+        val merge = service.merge(library, user, listOf("parent"), "child")
+        val remoteChange = requireNotNull(universe.change(merge.changeId))
+        val codec = GalaxySyncV2Codec()
+
+        val otherDb =
+            Room.inMemoryDatabaseBuilder(
+                InstrumentationRegistry.getInstrumentation().targetContext,
+                AppDatabase::class.java,
+            ).allowMainThreadQueries().build()
+        val otherService = MemoryGalaxyService(otherDb, clock = { now++ })
+        try {
+            otherService.create(library, user, "Parent", id = "parent")
+            otherService.create(library, user, "Child", id = "child")
+            val source = GalaxySyncSource("binding", "branch", "changes/${remoteChange.id}.json")
+            val file = codec.changeFile(remoteChange)
+
+            assertEquals(
+                GalaxySyncV2ChangeImportResult.IMPORTED,
+                otherService.importSyncedChange(library, file, source),
+            )
+            val imported = requireNotNull(otherDb.memoryUniverseDao().change(remoteChange.id))
+            assertEquals(remoteChange.id, imported.id)
+            assertEquals(remoteChange.actorKind, imported.actorKind)
+            assertEquals(remoteChange.actorId, imported.actorId)
+            assertTrue(imported.basisJson.orEmpty().contains("syncedFrom"))
+            assertEquals(
+                remoteChange.id,
+                otherDb.memoryUniverseDao().lineageByParent("parent").single().changeId,
+            )
+
+            assertEquals(
+                GalaxySyncV2ChangeImportResult.IDENTICAL,
+                otherService.importSyncedChange(library, file, source),
+            )
+            assertEquals(
+                1,
+                otherDb.memoryUniverseDao().changes(library, 1000, 0).count { it.id == remoteChange.id },
+            )
+        } finally {
+            otherDb.close()
+        }
+    }
+
+    @Test
+    fun p3_d18_differentGalaxyEditsConvergeWithoutConflict() = runBlocking<Unit> {
+        val otherDb =
+            Room.inMemoryDatabaseBuilder(
+                InstrumentationRegistry.getInstrumentation().targetContext,
+                AppDatabase::class.java,
+            ).allowMainThreadQueries().build()
+        var otherNow = 1000L
+        val otherService = MemoryGalaxyService(otherDb, clock = { otherNow++ })
+        val codec = GalaxySyncV2Codec()
+
+        suspend fun baseline(target: MemoryGalaxyService) {
+            target.create(library, user, "A one", id = "a1")
+            target.create(library, user, "A two", id = "a2")
+            target.create(library, user, "B one", id = "b1")
+        }
+
+        suspend fun file(database: AppDatabase, id: String): GalaxySyncFileV2 {
+            val g = requireNotNull(database.memoryGalaxyDao().getGalaxy(id))
+            return codec.galaxyFile(
+                g,
+                database.memoryGalaxyDao().getMembershipsForGalaxy(id),
+                database.memoryUniverseDao().aliasesForGalaxy(id),
+            )
+        }
+
+        try {
+            baseline(service)
+            baseline(otherService)
+
+            val merge = service.merge(library, user, listOf("a1"), "a2")
+            val rename = otherService.rename(library, user, "b1", "B renamed")
+
+            for (id in listOf("a1", "a2")) {
+                val localRevision = requireNotNull(otherDb.memoryGalaxyDao().getGalaxy(id)).revision
+                assertEquals(
+                    GalaxySyncV2ApplyResult.APPLIED,
+                    otherService.applySyncedGalaxyV2(
+                        library,
+                        file(db, id),
+                        localRevision,
+                        GalaxySyncSource("binding", "branch", "galaxies/$id.json"),
+                    ),
+                )
+            }
+            val aRevision = requireNotNull(dao.getGalaxy("b1")).revision
+            assertEquals(
+                GalaxySyncV2ApplyResult.APPLIED,
+                service.applySyncedGalaxyV2(
+                    library,
+                    file(otherDb, "b1"),
+                    aRevision,
+                    GalaxySyncSource("binding", "branch", "galaxies/b1.json"),
+                ),
+            )
+
+            val mergeChange = requireNotNull(universe.change(merge.changeId))
+            val renameChange = requireNotNull(otherDb.memoryUniverseDao().change(rename.changeId))
+            assertEquals(
+                GalaxySyncV2ChangeImportResult.IMPORTED,
+                otherService.importSyncedChange(
+                    library,
+                    codec.changeFile(mergeChange),
+                    GalaxySyncSource("binding", "branch", "changes/${merge.changeId}.json"),
+                ),
+            )
+            assertEquals(
+                GalaxySyncV2ChangeImportResult.IMPORTED,
+                service.importSyncedChange(
+                    library,
+                    codec.changeFile(renameChange),
+                    GalaxySyncSource("binding", "branch", "changes/${rename.changeId}.json"),
+                ),
+            )
+
+            assertEquals("MERGED", row("a1").status)
+            assertEquals("MERGED", requireNotNull(otherDb.memoryGalaxyDao().getGalaxy("a1")).status)
+            assertEquals("a2", row("a1").redirectToId)
+            assertEquals("a2", requireNotNull(otherDb.memoryGalaxyDao().getGalaxy("a1")).redirectToId)
+            assertEquals("B renamed", row("b1").name)
+            assertEquals("B renamed", requireNotNull(otherDb.memoryGalaxyDao().getGalaxy("b1")).name)
+            assertEquals(
+                universe.aliasesForGalaxy("a2"),
+                otherDb.memoryUniverseDao().aliasesForGalaxy("a2"),
+            )
+            assertEquals(
+                universe.lineageByParent("a1"),
+                otherDb.memoryUniverseDao().lineageByParent("a1"),
+            )
+            assertEquals(
+                (service.resolve(library, "a1") as GalaxyResolution.Resolved).galaxy.id,
+                (otherService.resolve(library, "a1") as GalaxyResolution.Resolved).galaxy.id,
+            )
+            assertTrue(
+                universe.proposalsByStatus(library, "PENDING").none { it.kind == "SYNC_CONFLICT" }
+            )
+            assertTrue(
+                otherDb.memoryUniverseDao().proposalsByStatus(library, "PENDING")
+                    .none { it.kind == "SYNC_CONFLICT" }
+            )
+        } finally {
+            otherDb.close()
+        }
+    }
+
+    @Test
+    fun p3_d18_deterministicBirthCreatesOneIdentityAcrossIndependentDatabases() = runBlocking<Unit> {
+        val otherDb =
+            Room.inMemoryDatabaseBuilder(
+                InstrumentationRegistry.getInstrumentation().targetContext,
+                AppDatabase::class.java,
+            ).allowMainThreadQueries().build()
+        val otherAtoms = AtomicMemoryRepository(otherDb.memoryAtomDao(), otherDb.objectReferenceDao()) { now++ }
+        val otherService = MemoryGalaxyService(otherDb, clock = { now++ })
+        val codec = GalaxySyncV2Codec()
+        try {
+            val sourceAtoms =
+                listOf(
+                    atoms.create(library, "core one"),
+                    atoms.create(library, "core two"),
+                    atoms.create(library, "core three"),
+                )
+            for (atom in sourceAtoms) otherAtoms.upsert(atom)
+            val ids = sourceAtoms.map { it.id }
+            val aId = MemoryGalaxyService.deterministicBirthId(library, ids)
+            val bId = MemoryGalaxyService.deterministicBirthId(library, ids.reversed())
+            assertEquals(aId, bId)
+
+            service.create(library, user, "Birth result", atomIds = ids, id = aId)
+            otherService.create(library, user, "Birth result", atomIds = ids.reversed(), id = bId)
+            val sourceRow = requireNotNull(dao.getGalaxy(aId))
+            val sourceFile =
+                codec.galaxyFile(
+                    sourceRow,
+                    dao.getMembershipsForGalaxy(aId),
+                    universe.aliasesForGalaxy(aId),
+                )
+            val otherRevision = requireNotNull(otherDb.memoryGalaxyDao().getGalaxy(bId)).revision
+            assertEquals(
+                GalaxySyncV2ApplyResult.APPLIED,
+                otherService.applySyncedGalaxyV2(
+                    library,
+                    sourceFile,
+                    otherRevision,
+                    GalaxySyncSource("binding", "branch", "galaxies/$aId.json"),
+                ),
+            )
+            assertEquals(
+                1,
+                otherDb.memoryGalaxyDao().getGalaxies(library).count { it.id == aId },
+            )
+        } finally {
+            otherDb.close()
+        }
     }
 
     @Test
