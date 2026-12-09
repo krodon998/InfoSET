@@ -49,7 +49,8 @@ class HitIndex {
         next.fill(-1)
         for (index in 0 until starCount) {
             if (projection.starVisible[index].toInt() == 0) continue
-            val cell = cellOf(starX[index], starY[index]) ?: continue
+            val cell = cellOfOrMinusOne(starX[index], starY[index])
+            if (cell < 0) continue
             next[index] = heads[cell]
             heads[cell] = index
         }
@@ -139,11 +140,11 @@ class HitIndex {
         }
     }
 
-    private fun cellOf(
+    private fun cellOfOrMinusOne(
         x: Float,
         y: Float,
-    ): Int? {
-        if (x < 0f || y < 0f || x > width || y > height) return null
+    ): Int {
+        if (x < 0f || y < 0f || x > width || y > height) return -1
         val cellX = floor(x / cellSize).toInt().coerceIn(0, columns - 1)
         val cellY = floor(y / cellSize).toInt().coerceIn(0, rows - 1)
         return cellY * columns + cellX

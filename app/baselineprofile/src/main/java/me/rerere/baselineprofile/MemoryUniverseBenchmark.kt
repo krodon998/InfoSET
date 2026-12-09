@@ -22,15 +22,27 @@ class MemoryUniverseBenchmark {
     val rule = MacrobenchmarkRule()
 
     @Test
-    fun oldSky100Atoms() = benchmark(100)
+    fun oldSky100Atoms() = benchmark(100, useV2 = false)
 
     @Test
-    fun oldSky1000Atoms() = benchmark(1_000)
+    fun oldSky1000Atoms() = benchmark(1_000, useV2 = false)
 
     @Test
-    fun oldSky5000Atoms() = benchmark(5_000)
+    fun oldSky5000Atoms() = benchmark(5_000, useV2 = false)
 
-    private fun benchmark(atomCount: Int) {
+    @Test
+    fun newSky100Atoms() = benchmark(100, useV2 = true)
+
+    @Test
+    fun newSky1000Atoms() = benchmark(1_000, useV2 = true)
+
+    @Test
+    fun newSky5000Atoms() = benchmark(5_000, useV2 = true)
+
+    private fun benchmark(
+        atomCount: Int,
+        useV2: Boolean,
+    ) {
         val packageName = InstrumentationRegistry.getArguments().getString("targetAppId")
             ?: error("targetAppId not passed as instrumentation runner arg")
 
@@ -41,14 +53,18 @@ class MemoryUniverseBenchmark {
             iterations = 3,
             setupBlock = {
                 pressHome()
-                startActivityAndWait(benchmarkIntent(packageName, atomCount, prepareOnly = true))
+                startActivityAndWait(
+                    benchmarkIntent(packageName, atomCount, prepareOnly = true, useV2 = useV2)
+                )
                 checkNotNull(device.wait(Until.findObject(By.res("memory.benchmark.prepared")), 30_000)) {
                     "benchmark fixture did not finish preparing for " + atomCount + " atoms"
                 }
                 pressHome()
             },
             measureBlock = {
-                startActivityAndWait(benchmarkIntent(packageName, atomCount, prepareOnly = false))
+                startActivityAndWait(
+                    benchmarkIntent(packageName, atomCount, prepareOnly = false, useV2 = useV2)
+                )
                 var canvas = checkNotNull(device.wait(Until.findObject(By.res("memory.galaxy.canvas")), 15_000)) {
                     "memory galaxy canvas not found for " + atomCount + " atoms"
                 }
@@ -85,12 +101,18 @@ class MemoryUniverseBenchmark {
         )
     }
 
-    private fun benchmarkIntent(packageName: String, atomCount: Int, prepareOnly: Boolean) =
+    private fun benchmarkIntent(
+        packageName: String,
+        atomCount: Int,
+        prepareOnly: Boolean,
+        useV2: Boolean,
+    ) =
         Intent().apply {
             setClassName(packageName, "me.rerere.rikkahub.benchmark.MemoryUniverseBenchmarkActivity")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("atomCount", atomCount)
             putExtra("prepareOnly", prepareOnly)
+            putExtra("useV2", useV2)
         }
 
     private fun enterAnyGalaxy(device: UiDevice, canvas: UiObject2): Boolean {
@@ -104,7 +126,13 @@ class MemoryUniverseBenchmark {
                     b.top + (b.height() * yf).toInt(),
                 )
                 Thread.sleep(120)
-                if (device.hasObject(By.descContains("单星系观察"))) return true
+                if (
+                    device.hasObject(By.descContains("单星系观察")) ||
+                        device.hasObject(By.text("返回全部星系")) ||
+                        device.hasObject(By.descContains("返回全部星系"))
+                ) {
+                    return true
+                }
             }
         }
         return false

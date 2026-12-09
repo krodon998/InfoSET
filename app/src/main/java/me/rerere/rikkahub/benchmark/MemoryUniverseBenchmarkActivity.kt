@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
+import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseScreen
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import org.koin.android.ext.android.inject
 
@@ -50,6 +51,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         SkyRenderHealth(this).clearForRetry()
         val atomCount = intent.getIntExtra(EXTRA_ATOM_COUNT, 100)
         val prepareOnly = intent.getBooleanExtra(EXTRA_PREPARE_ONLY, false)
+        val useV2 = intent.getBooleanExtra(EXTRA_USE_V2, false)
 
         setContent {
             RikkahubTheme {
@@ -63,11 +65,17 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
                     when {
                         current == null -> CircularProgressIndicator(Modifier.testTag("memory.benchmark.loading"))
                         prepareOnly -> Text("prepared", Modifier.testTag("memory.benchmark.prepared"))
-                        else -> MemoryStarMap(
-                            memoryId = "bench:" + atomCount,
-                            atoms = current,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        useV2 ->
+                            MemoryUniverseScreen(
+                                memoryId = "bench:" + atomCount,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        else ->
+                            MemoryStarMap(
+                                memoryId = "bench:" + atomCount,
+                                atoms = current,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                     }
                 }
             }
@@ -84,5 +92,6 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ATOM_COUNT = "atomCount"
         const val EXTRA_PREPARE_ONLY = "prepareOnly"
+        const val EXTRA_USE_V2 = "useV2"
     }
 }

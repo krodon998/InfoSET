@@ -54,12 +54,7 @@ fun Modifier.universeRenderer(
     moving: () -> Boolean = { false },
 ): Modifier =
     drawWithCache {
-        val projection =
-            ProjectionBuffer(
-                starCapacity = scene.starWorldX.size,
-                galaxyCapacity = scene.galaxyWorldX.size,
-                dustCapacity = scene.dustWorldX.size,
-            )
+        val frameProjector = UniverseFrameProjector(scene, hitIndex)
         val sprites = StarSprites.create(palette.accent, palette.ink)
         val starBuckets =
             Array(COLOR_BUCKETS * SIZE_BUCKETS) {
@@ -108,24 +103,19 @@ fun Modifier.universeRenderer(
             val targetY = camera.targetY
             val targetZ = camera.targetZ
 
-            UniverseProjection.project(
-                scene = scene,
-                width = size.width,
-                height = size.height,
-                yaw = yaw,
-                pitch = pitch,
-                zoom = zoom,
-                targetX = targetX,
-                targetY = targetY,
-                targetZ = targetZ,
-                out = projection,
-            )
-            hitIndex.rebuild(
-                width = size.width,
-                height = size.height,
-                cellSizePx = cellSizePx,
-                projection = projection,
-            )
+            val projection =
+                frameProjector.project(
+                    scene = scene,
+                    width = size.width,
+                    height = size.height,
+                    cellSizePx = cellSizePx,
+                    yaw = yaw,
+                    pitch = pitch,
+                    zoom = zoom,
+                    targetX = targetX,
+                    targetY = targetY,
+                    targetZ = targetZ,
+                )
 
             drawUniverseBackground(
                 palette = palette,

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import android.os.Trace
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -182,12 +183,17 @@ fun MemoryUniverseScreen(
                 ) {
                     value =
                         withContext(Dispatchers.Default) {
-                            SceneBuilder.build(
-                                snapshot,
-                                UniverseViewport(width.toFloat(), height.toFloat()),
-                                sceneMode,
-                                focused,
-                            )
+                            Trace.beginSection("MemoryUniverse.SceneBuild")
+                            try {
+                                SceneBuilder.build(
+                                    snapshot,
+                                    UniverseViewport(width.toFloat(), height.toFloat()),
+                                    sceneMode,
+                                    focused,
+                                )
+                            } finally {
+                                Trace.endSection()
+                            }
                         }
                 }
             val budget =
