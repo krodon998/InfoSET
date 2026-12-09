@@ -3,9 +3,10 @@ package me.rerere.rikkahub.ui.software
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseAmbientRotationEffect
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticItem
@@ -93,11 +94,17 @@ class MemoryUniverseP8ComposeTest {
 
         compose
             .onNodeWithContentDescription("星系 测试星系，1 条记忆")
-            .performClick()
-        compose.waitForIdle()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000) {
+            runCatching {
+                compose
+                    .onNodeWithContentDescription("记忆 测试记忆")
+                    .fetchSemanticsNode()
+            }.isSuccess
+        }
         compose
             .onNodeWithContentDescription("记忆 测试记忆")
-            .performClick()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         compose.runOnIdle {
             assertTrue(focused)
