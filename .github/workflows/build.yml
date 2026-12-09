@@ -63,7 +63,7 @@ jobs:
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
           echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
-      - name: Verify P2/P3/P4/P5 JVM acceptance
+      - name: Verify P2/P3/P4/P5/P6 JVM acceptance
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
           chmod +x gradlew
@@ -85,7 +85,9 @@ jobs:
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.ProposalPlannerTest \
             --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisBoundaryTest \
-            --tests me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamerTest
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamerTest \
+            --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorTest \
+            --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorP6Test
 
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
@@ -137,6 +139,86 @@ jobs:
                       raise SystemExit(f"Auto acceptProposal production path: {path}")
 
           print("P5 analyzer architecture boundary grep: clean")
+          PY
+
+      - name: Verify P6 event architecture boundaries
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("app/src/main/java/me/rerere/rikkahub")
+          recall = root / "data/repository/AtomicMemoryRepository.kt"
+          projector = root / "data/memory/universe/events/EventProjector.kt"
+          runner = root / "data/memory/universe/events/EventRunner.kt"
+
+          recall_text = recall.read_text(encoding="utf-8")
+          hot_hits = [token for token in ("EventRunner", "EventProjector") if token in recall_text]
+          if hot_hits:
+              raise SystemExit("Recall hot path references event layer: " + ", ".join(hot_hits))
+
+          projector_text = projector.read_text(encoding="utf-8")
+          forbidden_projector = (
+              "androidx.room",
+              "androidx.compose",
+              "RoomDatabase",
+              "MemoryGalaxyService",
+              "AtomicMemoryRepository",
+              "EventDirector",
+              "Renderer",
+              "WorkManager",
+          )
+          projector_hits = [token for token in forbidden_projector if token in projector_text]
+          if projector_hits:
+              raise SystemExit("EventProjector lost pure Kotlin boundary: " + ", ".join(projector_hits))
+
+          runner_text = runner.read_text(encoding="utf-8")
+          forbidden_runner = (
+              "acceptProposal(",
+              ".assign(",
+              ".merge(",
+              ".split(",
+              ".archive(",
+              ".create(",
+              ".upsert(",
+              ".deleteAtom(",
+              ".replaceRevision(",
+              ".recordAccess(",
+              ".recordAndReadAccess(",
+              ".activeRecall(",
+              ".passiveSurface(",
+          )
+          runner_hits = [token for token in forbidden_runner if token in runner_text]
+          if runner_hits:
+              raise SystemExit("EventRunner gained lower-layer business writes: " + ", ".join(runner_hits))
+
+          if "eventsEnabled" in runner_text:
+              raise SystemExit("eventsEnabled incorrectly disables event persistence")
+          if "RECALL_INSPECTOR" not in projector_text:
+              raise SystemExit("EventProjector lost defensive Recall Inspector filter")
+
+          dao = (root / "data/db/dao/MemoryAtomDAO.kt").read_text(encoding="utf-8")
+          if "destination != 'RECALL_INSPECTOR'" not in dao:
+              raise SystemExit("Recall event SQL no longer excludes RECALL_INSPECTOR")
+
+          production_roots = [
+              Path("app/src/main"),
+              Path("软件/src/main"),
+              Path("OS/src/main"),
+              Path("游戏/src/main"),
+          ]
+          event_directors = []
+          for source_root in production_roots:
+              if not source_root.exists():
+                  continue
+              for file in source_root.rglob("*.kt"):
+                  if "EventDirector" in file.read_text(encoding="utf-8"):
+                      event_directors.append(file.as_posix())
+          if event_directors:
+              raise SystemExit("P6 accidentally implemented EventDirector: " + ", ".join(event_directors))
+
+          print("P6 event architecture boundary grep: clean")
           PY
 
       - name: Test InfoSET shell and mailbox
