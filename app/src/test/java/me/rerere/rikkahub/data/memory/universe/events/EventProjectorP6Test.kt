@@ -482,6 +482,30 @@ class EventProjectorP6Test {
     }
 
     @Test
+    fun usSeedMembershipQualifiesLowImportanceAnniversary() {
+        val now = Instant.parse("2028-12-09T12:00:00Z").toEpochMilli()
+        val occurred = Instant.parse("2024-12-09T09:00:00Z").toEpochMilli()
+        val usAtom = atom("us-only", occurredAt = occurred, importance = 0.1)
+
+        val events =
+            EventProjector.project(
+                EventProjectorInput(
+                    memoryId = LIBRARY,
+                    now = now,
+                    atoms = listOf(usAtom),
+                    currentMemberships = listOf(EventMembershipRef("us-only", "us-current")),
+                    usSeedGalaxyId = "us-current",
+                    zoneId = "UTC",
+                )
+            )
+
+        assertEquals(
+            listOf("anniversary:us-only:2028"),
+            events.filter { it.kind == UniverseEventKind.ANNIVERSARY }.map { it.id },
+        )
+    }
+
+    @Test
     fun leapDayAnniversaryOnlyTriggersOnLeapDay() {
         val occurred = Instant.parse("2024-02-29T09:00:00Z").toEpochMilli()
         val leapNow = Instant.parse("2028-02-29T12:00:00Z").toEpochMilli()
