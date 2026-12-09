@@ -12,21 +12,6 @@ class UniverseRendererAllocationTest {
         val scene = scene(starCount = 256)
         val projector = UniverseFrameProjector(scene, HitIndex())
 
-        repeat(2_000) { index ->
-            projector.project(
-                scene = scene,
-                width = 1080f,
-                height = 1920f,
-                cellSizePx = 144f,
-                yaw = index * 0.0001f,
-                pitch = 0.56f,
-                zoom = 1f,
-                targetX = 0f,
-                targetY = 0f,
-                targetZ = 0f,
-            )
-        }
-
         val bean = ManagementFactory.getThreadMXBean() as? ThreadMXBean
         assumeTrue(bean != null && bean.isThreadAllocatedMemorySupported)
         bean!!
@@ -35,9 +20,27 @@ class UniverseRendererAllocationTest {
         }
 
         val threadId = Thread.currentThread().id
+        // Warm the same production call site and the allocation counter before sampling.
+        // Keep the acceptance threshold exact; the measurement excludes first-use setup.
+        repeat(40) {
+            projectFrames(projector, scene, 120)
+            bean.getThreadAllocatedBytes(threadId)
+        }
+
         val before = bean.getThreadAllocatedBytes(threadId)
+        projectFrames(projector, scene, 120)
+        val after = bean.getThreadAllocatedBytes(threadId)
+
+        assertEquals("Allocated bytes in 120 warmed projection/hit frames", 0L, after - before)
+    }
+
+    private fun projectFrames(
+        projector: UniverseFrameProjector,
+        scene: Scene,
+        frameCount: Int,
+    ) {
         var index = 0
-        while (index < 120) {
+        while (index < frameCount) {
             projector.project(
                 scene = scene,
                 width = 1080f,
@@ -52,9 +55,6 @@ class UniverseRendererAllocationTest {
             )
             index += 1
         }
-        val after = bean.getThreadAllocatedBytes(threadId)
-
-        assertEquals(0L, after - before)
     }
 
     private fun scene(starCount: Int): Scene {

@@ -93,7 +93,7 @@ object UniverseProjection {
         val minDimension = min(width, height)
         val scratch = out.scratch
 
-        scene.galaxyWorldX.indices.forEach { index ->
+        for (index in 0 until scene.galaxyWorldX.size) {
             projectPoint(
                 x = scene.galaxyWorldX[index] - targetX,
                 y = scene.galaxyWorldY[index] - targetY,
@@ -122,7 +122,7 @@ object UniverseProjection {
                 visible(scratch.x, scratch.y, out.galaxyHitRadius[index], width, height)
         }
 
-        scene.starWorldX.indices.forEach { index ->
+        for (index in 0 until scene.starWorldX.size) {
             projectPoint(
                 x = scene.starWorldX[index] - targetX,
                 y = scene.starWorldY[index] - targetY,
@@ -149,7 +149,7 @@ object UniverseProjection {
         }
         sortByDepth(out.starOrder, out.starDepth)
 
-        scene.dustWorldX.indices.forEach { index ->
+        for (index in 0 until scene.dustWorldX.size) {
             projectPoint(
                 x = scene.dustWorldX[index] - targetX,
                 y = scene.dustWorldY[index] - targetY,
