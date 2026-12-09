@@ -5,6 +5,14 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamer
+import me.rerere.rikkahub.data.memory.universe.analyzer.RoomUniverseAnalysisSource
+import me.rerere.rikkahub.data.memory.universe.analyzer.RoomUniverseProposalPersistence
+import me.rerere.rikkahub.data.memory.universe.analyzer.RuntimeUniverseEmbeddingProvider
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisSource
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseEmbeddingProvider
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalPersistence
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -99,7 +107,45 @@ val repositoryModule = module {
     }
 
     single {
-        MemoryGalaxyService(get<AppDatabase>())
+        GalaxyNamer(
+            runtime = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single<UniverseAnalysisSource> {
+        RoomUniverseAnalysisSource(
+            database = get<AppDatabase>(),
+            atoms = get(),
+        )
+    }
+
+    single<UniverseProposalPersistence> {
+        RoomUniverseProposalPersistence(get<AppDatabase>())
+    }
+
+    single<UniverseEmbeddingProvider> {
+        RuntimeUniverseEmbeddingProvider(
+            runtime = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single {
+        UniverseAnalysisRunner(
+            source = get(),
+            proposalPersistence = get(),
+            settingsStore = get(),
+            embeddings = get(),
+        )
+    }
+
+    single {
+        MemoryGalaxyService(
+            database = get<AppDatabase>(),
+            settingsStore = get(),
+            galaxyNamer = get(),
+        )
     }
 
     single {

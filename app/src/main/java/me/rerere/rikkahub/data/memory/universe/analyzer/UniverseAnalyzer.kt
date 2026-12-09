@@ -63,6 +63,7 @@ object UniverseAnalyzer {
         return AnalysisResult(
             proposals = planning.proposals,
             nebulae = planning.nebulae,
+            observations = planning.observations,
             metrics =
                 UniverseAnalysisMetrics(
                     atomCount = graph.atomIds.size,

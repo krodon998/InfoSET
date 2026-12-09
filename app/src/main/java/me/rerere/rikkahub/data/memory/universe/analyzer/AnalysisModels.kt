@@ -33,6 +33,7 @@ data class UniverseAnalysisInput(
     val embeddings: Map<String, List<Double>> = emptyMap(),
 )
 
+@Serializable
 data class PreviousProposalSnapshot(
     val kind: UniverseProposalKind,
     val fingerprint: String,
@@ -144,4 +145,6 @@ data class AnalysisResult(
     val proposals: List<AnalyzerProposal>,
     val nebulae: List<AnalyzerNebula>,
     val metrics: UniverseAnalysisMetrics,
+    @kotlinx.serialization.Transient
+    val observations: List<PreviousProposalSnapshot> = emptyList(),
 )

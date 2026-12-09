@@ -130,6 +130,12 @@ class RikkaHubApp : Application() {
         get<AppScope>().launch(Dispatchers.IO) {
             me.rerere.rikkahub.service.observeMemorySyncSchedule(this@RikkaHubApp, get())
         }
+        get<AppScope>().launch(Dispatchers.IO) {
+            me.rerere.rikkahub.data.memory.universe.analyzer.observeUniverseAnalysisSchedule(
+                this@RikkaHubApp,
+                get(),
+            )
+        }
         resumeRecoveryScheduler(restored)
         resumeRuntime(restored)
         resumeCrossAppIncidentRecovery(restored)

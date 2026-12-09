@@ -12,6 +12,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.ensureMemoryUniversePolicy
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
@@ -20,6 +22,8 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
+import me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamer
+import me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamingFact
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxyChangeSyncFileV2
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictPayload
@@ -51,6 +55,8 @@ class MemoryGalaxyService(
     private val database: AppDatabase,
     private val clock: () -> Long = java.lang.System::currentTimeMillis,
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
+    private val settingsStore: SettingsStore? = null,
+    private val galaxyNamer: GalaxyNamer? = null,
 ) {
     private data class Checked(
         val resolution: GalaxyResolution.Resolved,
@@ -267,6 +273,9 @@ class MemoryGalaxyService(
                             )
                         )
                     }
+                }
+                settingsStore?.update { settings ->
+                    settings.ensureMemoryUniversePolicy(library, clock())
                 }
                 bootstrappedLibraries += library
             } catch (failure: Throwable) {
@@ -508,6 +517,8 @@ class MemoryGalaxyService(
         atomIds: Collection<String> = emptyList(),
         reason: String? = null,
         id: String = idFactory(),
+        basis: JsonObject = buildJsonObject {},
+        proposalId: String? = null,
     ): ChangeReceipt =
         transact {
             require(library.isNotBlank())
@@ -525,7 +536,16 @@ class MemoryGalaxyService(
                 val next = old + membership(actor, id, atomId, now)
                 plan.members(old, normalizeAnchor(next, rows + (id to row), now))
             }
-            commit(library, "CREATE", actor, reason, plan, id)
+            commit(
+                library = library,
+                kind = "CREATE",
+                actor = actor,
+                reason = reason,
+                plan = plan,
+                primary = id,
+                basis = basis,
+                proposalId = proposalId,
+            )
         }
 
     suspend fun rename(
@@ -774,6 +794,8 @@ class MemoryGalaxyService(
         anchor: Boolean = false,
         expectedRevision: Int? = null,
         reason: String? = null,
+        basis: JsonObject = buildJsonObject {},
+        proposalId: String? = null,
     ): ChangeReceipt =
         transact {
             val value = checked(library, actor, GalaxyOperation.ASSIGN, galaxyId, expectedRevision)
@@ -807,7 +829,17 @@ class MemoryGalaxyService(
                 val next = old.filterNot { it.galaxyId == row.id } + added
                 plan.members(old, normalizeAnchor(next, rows, now, row.id.takeIf { anchor }))
             }
-            commit(library, "ASSIGN", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+            commit(
+                library = library,
+                kind = "ASSIGN",
+                actor = actor,
+                reason = reason,
+                plan = plan,
+                primary = row.id,
+                resolvedFrom = value.resolution.resolvedFrom,
+                basis = basis,
+                proposalId = proposalId,
+            )
         }
 
     private fun manuallyRemoved(
@@ -929,6 +961,80 @@ class MemoryGalaxyService(
             val plan = Mutation()
             plan.members(old, normalizeAnchor(old, rows, clock(), row.id))
             commit(library, "SET_ANCHOR", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+        }
+
+    private suspend fun followAtomId(
+        library: String,
+        actor: UniverseActor,
+        oldAtomId: String,
+        newAtomId: String,
+        galaxyIds: Collection<String>,
+        reason: String?,
+        expectedRevisions: Map<String, Int>,
+        proposalId: String,
+        proposalBasis: String,
+    ): ChangeReceipt =
+        transact {
+            requireHuman(actor, GalaxyOperation.ACCEPT_PROPOSAL)
+            val oldAtom = atomDao.getAtom(oldAtomId) ?: throw NotFound(oldAtomId)
+            val newAtom = atomDao.getAtom(newAtomId) ?: throw NotFound(newAtomId)
+            if (oldAtom.memoryId != library) throw CrossLibrary(oldAtomId, library, oldAtom.memoryId)
+            if (newAtom.memoryId != library) throw CrossLibrary(newAtomId, library, newAtom.memoryId)
+            require(oldAtomId != newAtomId) { "FOLLOW_ATOM_ID requires distinct atoms" }
+
+            val rows = allRows(library)
+            val targets =
+                galaxyIds.distinct().map { id ->
+                    val value = checked(
+                        library = library,
+                        actor = actor,
+                        operation = GalaxyOperation.ASSIGN,
+                        id = id,
+                        expected = expectedRevisions[id],
+                    )
+                    direct(value)
+                    value.row
+                }
+            val now = clock()
+            val oldMembers = atomMembers(library, oldAtomId, rows)
+            val newMembers = atomMembers(library, newAtomId, rows)
+            val oldByGalaxy = oldMembers.associateBy { it.galaxyId }
+            val targetIds = targets.mapTo(linkedSetOf()) { it.id }
+            val copied =
+                targetIds.mapNotNull { galaxyId ->
+                    oldByGalaxy[galaxyId]?.copy(
+                        atomId = newAtomId,
+                        addedByActorId = actor.id,
+                        createdAt = now,
+                        origin = origin(actor),
+                        locked = true,
+                        role = "MEMBER",
+                        updatedAt = now,
+                    )
+                }
+            val merged =
+                (newMembers.filterNot { it.galaxyId in targetIds } + copied)
+                    .distinctBy { it.galaxyId }
+            val preferred =
+                oldMembers.firstOrNull { it.role == "ANCHOR" && it.galaxyId in targetIds }?.galaxyId
+            val plan = Mutation()
+            plan.members(newMembers, normalizeAnchor(merged, rows, now, preferred))
+            commit(
+                library = library,
+                kind = "FOLLOW_ATOM_ID",
+                actor = actor,
+                reason = reason,
+                plan = plan,
+                primary = preferred ?: targetIds.firstOrNull(),
+                basis =
+                    buildJsonObject {
+                        put("proposal_id", proposalId)
+                        put("old_atom_id", oldAtomId)
+                        put("new_atom_id", newAtomId)
+                        put("analysis_basis", proposalBasis)
+                    },
+                proposalId = proposalId,
+            )
         }
 
     suspend fun merge(
@@ -1137,12 +1243,66 @@ class MemoryGalaxyService(
         return ChangeReceipt("", proposalId = id, undoable = false)
     }
 
+    private suspend fun birthNaming(
+        library: String,
+        proposalId: String,
+        operation: PendingGalaxyOperation,
+    ): Pair<String, String?>? {
+        if (operation.kind != "BIRTH") return null
+        val atoms =
+            operation.atomIds.distinct().map { id ->
+                val row = atomDao.getAtom(id) ?: throw NotFound(id)
+                if (row.memoryId != library) throw CrossLibrary(id, library, row.memoryId)
+                require(row.state != "TOMBSTONED") { "BIRTH proposal contains tombstoned atom" }
+                GalaxyNamingFact(
+                    id = row.id,
+                    statement = row.statement,
+                    tags = decodeStringList(row.tagsJson),
+                    topic = row.topic,
+                    people = decodeStringList(row.peopleJson),
+                )
+            }
+        val suggestion =
+            galaxyNamer?.name(library, proposalId, atoms, clock())
+                ?: GalaxyNamer.fallback(atoms, clock())
+        val rows = allRows(library).values
+        return uniqueBirthName(rows, suggestion.name) to suggestion.description
+    }
+
+    private fun uniqueBirthName(
+        rows: Collection<MemoryGalaxyEntity>,
+        preferred: String,
+    ): String {
+        val base = preferred.trim().takeIf(String::isNotEmpty) ?: "未命名星系"
+        val occupied = rows.filter { it.status in visibleStatuses }.mapTo(hashSetOf()) { aliasKey(it.name) }
+        if (aliasKey(base) !in occupied) return base
+        var suffix = 2
+        while (suffix < 10_000) {
+            val candidate = "$base · $suffix"
+            if (aliasKey(candidate) !in occupied) return candidate
+            suffix += 1
+        }
+        error("unable to allocate unique galaxy name")
+    }
+
+    private fun decodeStringList(value: String?): List<String> =
+        value?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        }.orEmpty()
+
     suspend fun acceptProposal(
         library: String,
         actor: UniverseActor,
         proposalId: String,
     ): ChangeReceipt {
         requireHuman(actor, GalaxyOperation.ACCEPT_PROPOSAL)
+        val preflight = universeDao.proposal(proposalId) ?: throw NotFound(proposalId)
+        if (preflight.memoryId != library) throw CrossLibrary(proposalId, library, preflight.memoryId)
+        require(preflight.status == "PENDING") { "proposal is already decided" }
+        val preflightOperation = json.decodeFromString<PendingGalaxyOperation>(preflight.payloadJson)
+        require(preflightOperation.kind == preflight.kind) { "proposal payload kind mismatch" }
+        val preparedBirthName = birthNaming(library, proposalId, preflightOperation)
+
         var stale: StaleRevision? = null
         var accepted: ChangeReceipt? = null
         database.withTransaction {
@@ -1153,7 +1313,8 @@ class MemoryGalaxyService(
             require(operation.kind == proposal.kind) { "proposal payload kind mismatch" }
             if (actor is UniverseActor.Aire) {
                 val affected =
-                    (operation.sourceIds + listOfNotNull(operation.targetId))
+                    (operation.sourceIds + listOfNotNull(operation.targetId) + operation.expectedRevisions.keys)
+                        .distinct()
                         .mapNotNull { galaxyDao.getGalaxy(it) }
                 if (affected.any { it.lockLevel != "OPEN" || it.status == "REVIEW" }) {
                     throw NeedsUserConfirmation(proposal.id)
@@ -1186,6 +1347,55 @@ class MemoryGalaxyService(
             }
             val receipt =
                 when (operation.kind) {
+                    "BIRTH" -> {
+                        val (name, description) =
+                            preparedBirthName ?: error("BIRTH naming was not prepared")
+                        val atomIds = operation.atomIds.distinct()
+                        require(atomIds.isNotEmpty()) { "BIRTH requires atoms" }
+                        create(
+                            library = library,
+                            actor = actor,
+                            name = name,
+                            description = description,
+                            atomIds = atomIds,
+                            reason = operation.reason,
+                            id = deterministicBirthId(library, atomIds),
+                            basis =
+                                buildJsonObject {
+                                    put("proposal_id", proposal.id)
+                                    put("analysis_basis", proposal.basisJson)
+                                },
+                            proposalId = proposal.id,
+                        )
+                    }
+                    "CAPTURE" ->
+                        assign(
+                            library = library,
+                            actor = actor,
+                            atomIds = operation.atomIds,
+                            galaxyId = requireNotNull(operation.targetId),
+                            anchor = true,
+                            expectedRevision = operation.expectedRevisions[operation.targetId],
+                            reason = operation.reason,
+                            basis =
+                                buildJsonObject {
+                                    put("proposal_id", proposal.id)
+                                    put("analysis_basis", proposal.basisJson)
+                                },
+                            proposalId = proposal.id,
+                        )
+                    "FOLLOW_ATOM_ID" ->
+                        followAtomId(
+                            library = library,
+                            actor = actor,
+                            oldAtomId = requireNotNull(operation.oldAtomId),
+                            newAtomId = requireNotNull(operation.newAtomId),
+                            galaxyIds = operation.sourceIds,
+                            reason = operation.reason,
+                            expectedRevisions = operation.expectedRevisions,
+                            proposalId = proposal.id,
+                            proposalBasis = proposal.basisJson,
+                        )
                     "MERGE" ->
                         merge(
                             library = library,
@@ -1220,7 +1430,7 @@ class MemoryGalaxyService(
                             changeId = requireNotNull(operation.undoChangeId),
                             cascade = false,
                         )
-                    else -> error("proposal kind is not implemented in P2: " + operation.kind)
+                    else -> error("proposal kind is not implemented: " + operation.kind)
                 }
             universeDao.updateProposalStatus(
                 id = proposal.id,
@@ -1238,6 +1448,7 @@ class MemoryGalaxyService(
                 kind = "ACCEPT_PROPOSAL",
                 result = "SUCCEEDED",
                 appliedChangeId = receipt.changeId,
+                extraGalaxyId = receipt.galaxyId,
             )
             accepted = receipt.copy(proposalId = proposal.id)
         }
@@ -1285,9 +1496,13 @@ class MemoryGalaxyService(
         result: String,
         appliedChangeId: String?,
         decisionNote: String? = null,
+        extraGalaxyId: String? = null,
     ): ChangeReceipt {
         val operation = json.decodeFromString<PendingGalaxyOperation>(proposal.payloadJson)
-        val ids = (operation.sourceIds + listOfNotNull(operation.targetId)).distinct().sorted()
+        val ids =
+            (operation.sourceIds + listOfNotNull(operation.targetId, extraGalaxyId))
+                .distinct()
+                .sorted()
         val snapshot = captureSnapshot(library, ids)
         val changeId = idFactory()
         val now = clock()

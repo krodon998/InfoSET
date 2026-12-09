@@ -22,4 +22,7 @@ internal data class PendingGalaxyOperation(
     val reason: String? = null,
     val expectedRevisions: Map<String, Int> = emptyMap(),
     val undoChangeId: String? = null,
+    val atomIds: List<String> = emptyList(),
+    val oldAtomId: String? = null,
+    val newAtomId: String? = null,
 )

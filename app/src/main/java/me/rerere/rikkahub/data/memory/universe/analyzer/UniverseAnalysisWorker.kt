@@ -1,0 +1,80 @@
+package me.rerere.rikkahub.data.memory.universe.analyzer
+
+import android.content.Context
+import android.util.Log
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.UniverseAutoMode
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
+private const val UNIVERSE_ANALYSIS_WORK = "infoset-memory-universe-analysis"
+
+suspend fun observeUniverseAnalysisSchedule(
+    context: Context,
+    store: SettingsStore,
+) {
+    val manager = WorkManager.getInstance(context)
+    store.settingsFlow
+        .filterNot { it.init }
+        .map { settings ->
+            settings.memoryUniversePolicies.values.any { it.autoMode == UniverseAutoMode.SUGGEST }
+        }
+        .distinctUntilChanged()
+        .collect { enabled ->
+            if (enabled) {
+                val constraints =
+                    Constraints.Builder()
+                        .setRequiresDeviceIdle(true)
+                        .setRequiresCharging(true)
+                        .build()
+                manager.enqueueUniquePeriodicWork(
+                    UNIVERSE_ANALYSIS_WORK,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    PeriodicWorkRequestBuilder<UniverseAnalysisWorker>(24, TimeUnit.HOURS)
+                        .setConstraints(constraints)
+                        .build(),
+                )
+            } else {
+                manager.cancelUniqueWork(UNIVERSE_ANALYSIS_WORK)
+            }
+        }
+}
+
+class UniverseAnalysisWorker(
+    context: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(context, params), KoinComponent {
+    private val runner: UniverseAnalysisRunner by inject()
+    private val settingsStore: SettingsStore by inject()
+
+    override suspend fun doWork(): Result =
+        withContext(Dispatchers.IO) {
+            val policies = settingsStore.awaitLoaded().memoryUniversePolicies
+            var failed = false
+            for ((memoryId, policy) in policies.toSortedMap()) {
+                if (policy.autoMode != UniverseAutoMode.SUGGEST) continue
+                try {
+                    runner.run(memoryId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (failure: Throwable) {
+                    Log.w("UniverseAnalysisWorker", "analysis failed for $memoryId", failure)
+                    failed = true
+                }
+            }
+            if (failed) Result.retry() else Result.success()
+        }
+}

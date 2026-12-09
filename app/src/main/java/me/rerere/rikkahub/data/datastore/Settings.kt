@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.model.StyleProfile
+import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerParams
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
@@ -105,6 +106,7 @@ data class Settings(
     val styleProfile: StyleProfile = StyleProfile(),
     val memorySync: Map<String, MemorySyncPolicy> = emptyMap(),
     val memoryUniversePolicies: Map<String, MemoryUniversePolicy> = emptyMap(),
+    val memoryUniverseAnalyzerObservations: Map<String, List<PreviousProposalSnapshot>> = emptyMap(),
     val memoryUniverseV2: Boolean = false,
     val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),

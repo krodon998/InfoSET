@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -74,6 +75,7 @@ class ChatToolFactory internal constructor(
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val memoryGalaxyService: MemoryGalaxyService,
+    private val universeAnalysisRunner: UniverseAnalysisRunner,
     private val galaxyTransfers: GalaxyTransferService,
     private val atomMerges: AtomMergeService,
     private val mailboxDraftService: MailboxDraftService,
@@ -144,6 +146,7 @@ class ChatToolFactory internal constructor(
                 add(graphEdgeTool(assistant, atomicMemoryRepository, settingsStore, daddyHome, File(context.noBackupFilesDir, "graph-edge-revisions")))
                 add(graphProjectionTool(assistant.memoryId, atomicMemoryRepository, memoryGalaxyRepository, daddyHome))
                 add(galaxyTransferTool(assistant, memoryGalaxyService, galaxyTransfers, daddyHome))
+                add(memoryUniverseProposalsTool(assistant, database, memoryGalaxyService, universeAnalysisRunner, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomProvenanceTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome))
                 add(atomExchangeTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome, conversationId,

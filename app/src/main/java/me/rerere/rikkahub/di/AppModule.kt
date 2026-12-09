@@ -138,6 +138,7 @@ val appModule = module {
             atomicMemoryRepository = get(),
             memoryGalaxyRepository = get(),
             memoryGalaxyService = get(),
+            universeAnalysisRunner = get(),
             galaxyTransfers = get(),
             atomMerges = get(),
             mailboxDraftService = get(),

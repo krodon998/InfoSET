@@ -56,6 +56,8 @@ interface MemoryUniverseDAO {
     @Upsert suspend fun upsertProposal(proposal: MemoryGalaxyProposalEntity)
     @Query("SELECT * FROM memory_galaxy_proposal WHERE memory_id = :memoryId AND status = :status ORDER BY updated_at DESC, id")
     suspend fun proposalsByStatus(memoryId: String, status: String): List<MemoryGalaxyProposalEntity>
+    @Query("SELECT * FROM memory_galaxy_proposal WHERE memory_id = :memoryId ORDER BY updated_at DESC, id")
+    suspend fun proposalsForAnalysis(memoryId: String): List<MemoryGalaxyProposalEntity>
     @Query("UPDATE memory_galaxy_proposal SET status = :status, decided_at = :decidedAt, decided_by_actor_id = :actorId, decision_note = :note, applied_change_id = :appliedChangeId, updated_at = :updatedAt WHERE id = :id")
     suspend fun updateProposalStatus(id: String, status: String, decidedAt: Long?, actorId: String?, note: String?, appliedChangeId: String?, updatedAt: Long): Int
 

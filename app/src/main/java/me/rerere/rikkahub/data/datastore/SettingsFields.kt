@@ -194,6 +194,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(TIMELINE_HIDDEN_WINDOWS, Settings::timelineHiddenWindows) { copy(timelineHiddenWindows = it) },
         json(MEMORY_SYNC, Settings::memorySync) { copy(memorySync = it) },
         json(MEMORY_UNIVERSE_POLICIES, Settings::memoryUniversePolicies) { copy(memoryUniversePolicies = it) },
+        json(MEMORY_UNIVERSE_ANALYZER_OBSERVATIONS, Settings::memoryUniverseAnalyzerObservations) { copy(memoryUniverseAnalyzerObservations = it) },
         plain(MEMORY_UNIVERSE_V2, Settings::memoryUniverseV2) { copy(memoryUniverseV2 = it) },
         plain(MEMORY_UNIVERSE_SAFE_VIEW, Settings::memoryUniverseSafeView) { copy(memoryUniverseSafeView = it) },
         json(CONTEXT_CONFIGURATION, Settings::contextConfiguration) { copy(contextConfiguration = it) },

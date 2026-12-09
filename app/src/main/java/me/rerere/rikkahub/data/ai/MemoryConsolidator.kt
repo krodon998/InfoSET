@@ -29,6 +29,7 @@ import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryOrganizationPrompt
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.MEMORY_UNIVERSE_PROPOSALS_TOOL
 import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
@@ -49,6 +50,7 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.entity.MemoryConsolidationEntity
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -93,6 +95,7 @@ class MemoryConsolidator(
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val memoryGalaxyService: MemoryGalaxyService,
+    private val universeAnalysisRunner: UniverseAnalysisRunner,
     private val conversationRepo: ConversationRepository,
     private val consolidationDao: MemoryConsolidationDAO,
     private val settingsStore: SettingsStore,
@@ -338,13 +341,19 @@ class MemoryConsolidator(
         }
         memoryGalaxyService.ensureUniverseBootstrap(memoryId)
         val organizationTools =
-            buildMemoryTools(memoryRepository, memoryId) +
-                buildMemoryGalaxyTools(
-                    assistant = assistants.first(),
-                    repository = memoryGalaxyRepository,
-                    service = memoryGalaxyService,
-                    organizeOnly = true,
-                )
+            (
+                buildMemoryTools(memoryRepository, memoryId) +
+                    buildMemoryGalaxyTools(
+                        assistant = assistants.first(),
+                        repository = memoryGalaxyRepository,
+                        service = memoryGalaxyService,
+                        organizeOnly = true,
+                    )
+                ).also { tools ->
+                    check(tools.none { it.name == MEMORY_UNIVERSE_PROPOSALS_TOOL }) {
+                        "background consolidation must never receive memory_universe_proposals"
+                    }
+                }
         val organized = groups.flatMapIndexed { index, group ->
             val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
             val clocks = conversationRepo.sourceClocks(group.filter {
@@ -376,16 +385,23 @@ class MemoryConsolidator(
             .distinct()
         val changedAtomIds = steps.mapNotNull { it.memoryAtomWriteId() }.distinct()
         val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
-        return MemoryConsolidationRun(
-            memoryId = memoryId,
-            finishedAt = System.currentTimeMillis(),
-            fullReview = fullReview,
-            changedPaths = touched.filter { it in remaining },
-            deletedPaths = touched.filterNot { it in remaining },
-            titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
-            changedAtomIds = changedAtomIds,
-            advancedConversations = advanced.map { it.conversation.id }.toSet(),
-        )
+        val consolidation =
+            MemoryConsolidationRun(
+                memoryId = memoryId,
+                finishedAt = System.currentTimeMillis(),
+                fullReview = fullReview,
+                changedPaths = touched.filter { it in remaining },
+                deletedPaths = touched.filterNot { it in remaining },
+                titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
+                changedAtomIds = changedAtomIds,
+                advancedConversations = advanced.map { it.conversation.id }.toSet(),
+            )
+        runCatching {
+            universeAnalysisRunner.run(memoryId)
+        }.onFailure { failure ->
+            Logging.log(TAG, "universe analysis after consolidation failed for $memoryId: $failure")
+        }
+        return consolidation
     }
 
     private suspend fun loadPendingTurns(conversation: Conversation): PendingMemoryTurns {

@@ -9,6 +9,7 @@ import kotlin.math.max
 data class ProposalPlanningResult(
     val proposals: List<AnalyzerProposal>,
     val nebulae: List<AnalyzerNebula>,
+    val observations: List<PreviousProposalSnapshot>,
 )
 
 object ProposalPlanner {
@@ -37,6 +38,7 @@ object ProposalPlanner {
         val atomById = input.atoms.associateBy { it.id }
         val proposals = mutableListOf<AnalyzerProposal>()
         val nebulae = mutableListOf<AnalyzerNebula>()
+        val observations = mutableListOf<PreviousProposalSnapshot>()
 
         clusters.sortedBy { it.label }.forEach { cluster ->
             val memberIds = cluster.atomIds.filter { atomById[it]?.state != MemoryAtomState.TOMBSTONED }.sorted()
@@ -95,6 +97,11 @@ object ProposalPlanner {
             val blocked =
                 involvedGalaxies.any { heldOrFixed(galaxyById.getValue(it), now) } ||
                     rejected(candidate, substantive, previousProposals, policy, now)
+            val birthStaticReady =
+                birthMetricsPass(metrics, policy) && structurallyNew
+            if (birthStaticReady && !blocked) {
+                observations += observation(candidate)
+            }
             if (meetsBirth && !blocked) {
                 proposals += candidate
             } else {
@@ -144,6 +151,7 @@ object ProposalPlanner {
             now = now,
             galaxies = activeGalaxies,
             membersByGalaxy = membersByGalaxy,
+            observations = observations,
         )
         proposals += planSplit(
             input = input,
@@ -154,6 +162,7 @@ object ProposalPlanner {
             now = now,
             galaxies = activeGalaxies,
             membersByGalaxy = membersByGalaxy,
+            observations = observations,
         )
         proposals += planArchive(
             input = input,
@@ -179,6 +188,9 @@ object ProposalPlanner {
             nebulae =
                 nebulae.distinctBy { it.fingerprint }
                     .sortedWith(compareBy<AnalyzerNebula>({ it.clusterLabel }, { it.fingerprint })),
+            observations =
+                observations.distinctBy { it.kind to it.fingerprint }
+                    .sortedWith(compareBy<PreviousProposalSnapshot>({ it.kind.name }, { it.fingerprint })),
         )
     }
 
@@ -266,6 +278,7 @@ object ProposalPlanner {
         now: Long,
         galaxies: List<GalaxyAnalysisSnapshot>,
         membersByGalaxy: Map<String, Set<String>>,
+        observations: MutableList<PreviousProposalSnapshot>,
     ): List<AnalyzerProposal> {
         val result = mutableListOf<AnalyzerProposal>()
         for (leftIndex in galaxies.indices) {
@@ -299,6 +312,28 @@ object ProposalPlanner {
                         previous,
                         now,
                     )
+                val mergeObservation =
+                    proposal(
+                        UniverseProposalKind.MERGE,
+                        max(overlap, cross),
+                        persistence,
+                        UniverseProposalPayload(
+                            sourceIds = listOf(source.id),
+                            targetId = target.id,
+                            atomIds = union.sorted(),
+                            expectedRevisions =
+                                mapOf(source.id to source.revision, target.id to target.revision).toSortedMap(),
+                        ),
+                        UniverseProposalBasis(
+                            memberIds = union.sorted(),
+                            cohesion = cohesion(union, graph),
+                            overlap = overlap,
+                            crossAffinity = cross,
+                            runsObserved = persistence.runs,
+                        ),
+                        union,
+                    )
+                observations += observation(mergeObservation)
                 if (persistence.runs < policy.analyzer.merge.persistenceRuns) continue
 
                 val reversedSplit =
@@ -350,6 +385,7 @@ object ProposalPlanner {
         now: Long,
         galaxies: List<GalaxyAnalysisSnapshot>,
         membersByGalaxy: Map<String, Set<String>>,
+        observations: MutableList<PreviousProposalSnapshot>,
     ): List<AnalyzerProposal> {
         val result = mutableListOf<AnalyzerProposal>()
         galaxies.forEach { galaxy ->
@@ -388,6 +424,34 @@ object ProposalPlanner {
                     previous,
                     now,
                 )
+            val observationGroups =
+                validGroups.sortedWith(
+                    compareByDescending<List<String>> { it.size }
+                        .thenBy { it.firstOrNull().orEmpty() }
+                ).mapIndexed { index, atomIds ->
+                    ProposalGroup("子星系 " + (index + 1), atomIds)
+                }
+            val splitObservation =
+                proposal(
+                    UniverseProposalKind.SPLIT,
+                    1.0 - currentCohesion.coerceIn(0.0, 1.0),
+                    persistence,
+                    UniverseProposalPayload(
+                        sourceIds = listOf(galaxy.id),
+                        groups = observationGroups,
+                        retireSource = true,
+                        expectedRevisions = mapOf(galaxy.id to galaxy.revision),
+                    ),
+                    UniverseProposalBasis(
+                        memberIds = members.sorted(),
+                        cohesion = currentCohesion,
+                        runsObserved = persistence.runs,
+                        observedSpanDays = persistence.observedSpanDays,
+                        facts = mapOf("subcluster_count" to observationGroups.size.toString()),
+                    ),
+                    members,
+                )
+            observations += observation(splitObservation)
             if (persistence.runs < policy.analyzer.birth.persistenceRuns ||
                 persistence.observedSpanDays < policy.analyzer.birth.minSpanDays
             ) {
@@ -733,6 +797,21 @@ object ProposalPlanner {
             basis = basis.copy(memberIds = memberIds.sorted(), runsObserved = persistence.runs),
         )
     }
+
+    private fun observation(candidate: AnalyzerProposal): PreviousProposalSnapshot =
+        PreviousProposalSnapshot(
+            kind = candidate.kind,
+            fingerprint = candidate.fingerprint,
+            status = "OBSERVING",
+            memberIds = candidate.basis.memberIds.toSet(),
+            sourceIds = candidate.payload.sourceIds,
+            targetId = candidate.payload.targetId,
+            oldAtomId = candidate.payload.oldAtomId,
+            newAtomId = candidate.payload.newAtomId,
+            runsObserved = candidate.runsObserved,
+            firstSeenAt = candidate.firstSeenAt,
+            lastSeenAt = candidate.lastSeenAt,
+        )
 
     private fun rejected(
         candidate: AnalyzerProposal,
