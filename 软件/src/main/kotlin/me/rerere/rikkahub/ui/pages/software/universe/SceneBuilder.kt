@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import me.rerere.rikkahub.ui.pages.memory.universe.memoryVisualTime
@@ -9,6 +10,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 object SceneBuilder {
     fun build(
@@ -16,6 +18,7 @@ object SceneBuilder {
         viewport: UniverseViewport,
         mode: UniverseSceneMode,
         focusedGalaxyId: String? = null,
+        overviewInputs: OverviewSceneInputs? = null,
     ): Scene {
         require(viewport.widthPx >= 0f && viewport.heightPx >= 0f)
 
@@ -30,26 +33,114 @@ object SceneBuilder {
         val galaxyCount = galaxies.size
         val galaxyIndexById = galaxies.mapIndexed { index, galaxy -> galaxy.id to index }.toMap()
         val atomById = snapshot.atoms.associateBy(MemoryAtom::id)
+        val p8Overview = mode == UniverseSceneMode.OVERVIEW && overviewInputs != null
 
         val galaxyWorldX = FloatArray(galaxyCount)
         val galaxyWorldY = FloatArray(galaxyCount)
         val galaxyWorldZ = FloatArray(galaxyCount)
         val galaxyExtent = FloatArray(galaxyCount)
+        val galaxyDepthBias = FloatArray(galaxyCount)
+        val galaxyMorphology = ByteArray(galaxyCount) { GalaxyMorphologyCode.SPIRAL }
+        val galaxyFlags = IntArray(galaxyCount)
         val galaxyColorBuckets = ByteArray(galaxyCount)
         val galaxyMemberCounts = IntArray(galaxyCount)
         val galaxyNames = Array(galaxyCount) { "" }
+        val maxMemberCount =
+            galaxies.maxOfOrNull { snapshot.membersByGalaxy[it.id].orEmpty().size } ?: 0
 
         galaxies.forEachIndexed { index, galaxy ->
-            val origin = galaxyWorldCenter(galaxy.id, index, galaxyCount)
+            val members =
+                snapshot.membersByGalaxy[galaxy.id]
+                    .orEmpty()
+                    .mapNotNull(atomById::get)
+            val dormant =
+                members.isNotEmpty() &&
+                    members.count { it.state == MemoryAtomState.DORMANT } * 5 >= members.size * 4
+            val currentFocus =
+                p8Overview && galaxy.id == overviewInputs?.currentFocusGalaxyId
+            val recentRecall =
+                p8Overview &&
+                    overviewInputs!!.nowMillis > 0L &&
+                    members.any { atom ->
+                        atom.lastRecalledAt?.let {
+                            overviewInputs.nowMillis - it in 0L..NEAR_FIELD_WINDOW_MS
+                        } == true
+                    }
+            val nearField = currentFocus || recentRecall
+            val farField = p8Overview && dormant && !nearField
+
+            val origin =
+                if (p8Overview) {
+                    val point =
+                        overviewInputs!!.galaxyPositions[galaxy.id]
+                            ?: p8InitialGalaxyPoint(galaxy.id)
+                    WorldPoint(
+                        x = point.x,
+                        y = hashSigned(galaxy.id, 0x66A4C217) * .08f,
+                        z = point.y,
+                    )
+                } else {
+                    galaxyWorldCenter(galaxy.id, index, galaxyCount)
+                }
+
+            val recentMergeAt =
+                if (p8Overview) {
+                    snapshot.lineage
+                        .asSequence()
+                        .filter { it.childId == galaxy.id && it.kind == "MERGE" }
+                        .maxOfOrNull { it.createdAt }
+                } else {
+                    null
+                }
+            val morphology =
+                if (p8Overview) {
+                    GalaxyMorphologyResolver.resolve(
+                        GalaxyMorphologyFacts(
+                            memberCount = members.size,
+                            galaxyCreatedAt = galaxy.createdAt,
+                            earliestMemberAt = members.minOfOrNull(::memoryVisualTime),
+                            latestMemberAt = members.maxOfOrNull(::memoryVisualTime),
+                            meanStability =
+                                members.mapNotNull { it.stability }.takeIf { it.isNotEmpty() }?.average(),
+                            cohesion = null,
+                            recentMergeAt = recentMergeAt,
+                            formHint = galaxy.formHint,
+                        ),
+                        overviewInputs!!.nowMillis,
+                    )
+                } else {
+                    GalaxyMorphology.SPIRAL
+                }
+
+            var flags = 0
+            if (p8Overview && dormant) flags = flags or GalaxySceneFlags.DORMANT
+            if (currentFocus) flags = flags or GalaxySceneFlags.CURRENT_FOCUS
+            if (nearField) flags = flags or GalaxySceneFlags.NEAR_FIELD
+            if (farField) flags = flags or GalaxySceneFlags.FAR_FIELD
+
             galaxyWorldX[index] = origin.x
             galaxyWorldY[index] = origin.y
             galaxyWorldZ[index] = origin.z
-            galaxyExtent[index] = galaxyLocalScale(galaxyCount)
+            galaxyExtent[index] =
+                if (p8Overview) {
+                    overviewGalaxyScale(members.size, maxMemberCount)
+                } else {
+                    galaxyLocalScale(galaxyCount)
+                }
+            galaxyDepthBias[index] =
+                when {
+                    nearField -> NEAR_FIELD_DEPTH_BIAS
+                    farField -> FAR_FIELD_DEPTH_BIAS
+                    else -> 0f
+                }
+            galaxyMorphology[index] = GalaxyMorphologyCode.of(morphology)
+            galaxyFlags[index] = flags
             galaxyColorBuckets[index] = galaxyColorBucket(galaxy.colorKey, galaxy.id)
-            galaxyMemberCounts[index] = snapshot.membersByGalaxy[galaxy.id].orEmpty().size
+            galaxyMemberCounts[index] = members.size
             galaxyNames[index] = galaxy.name
         }
 
+        val stars = mutableListOf<StarBuild>()
         val stars = mutableListOf<StarBuild>()
         val ownerByAtom =
             if (mode == UniverseSceneMode.OVERVIEW) {
@@ -82,6 +173,14 @@ object SceneBuilder {
                     galaxyWorldZ[galaxyIndex],
                 )
             val localScale = galaxyExtent[galaxyIndex]
+            val depthBias = galaxyDepthBias[galaxyIndex]
+            val alphaScale =
+                when {
+                    galaxyFlags[galaxyIndex] and GalaxySceneFlags.FAR_FIELD != 0 -> .52f
+                    galaxyFlags[galaxyIndex] and GalaxySceneFlags.DORMANT != 0 -> .68f
+                    galaxyFlags[galaxyIndex] and GalaxySceneFlags.NEAR_FIELD != 0 -> 1.06f
+                    else -> 1f
+                }
 
             displayedMembers.forEachIndexed { index, atom ->
                 stars +=
@@ -96,17 +195,102 @@ object SceneBuilder {
                         localScale = localScale,
                         galaxy = galaxy,
                         galaxyIndex = galaxyIndex,
+                        depthBias = depthBias,
+                        alphaScale = alphaScale,
                     )
             }
         }
 
         if (mode == UniverseSceneMode.OVERVIEW) {
-            snapshot.driftingAtoms.forEachIndexed { index, atom ->
-                stars += buildDriftingStar(atom, index, snapshot.driftingAtoms.size)
+            val displayedDrifting =
+                if (p8Overview) {
+                    snapshot.driftingAtoms
+                        .sortedWith(
+                            compareByDescending<MemoryAtom> { it.pinned }
+                                .thenByDescending { it.importance ?: 0.0 }
+                                .thenByDescending { it.lastRecalledAt ?: Long.MIN_VALUE }
+                                .thenBy { it.id },
+                        )
+                        .take(MAX_DRIFTING_STARS)
+                } else {
+                    snapshot.driftingAtoms
+                }
+            val reviewMemberIds =
+                snapshot.reviewGalaxies
+                    .asSequence()
+                    .flatMap { snapshot.membersByGalaxy[it.id].orEmpty().asSequence() }
+                    .toSet()
+            val otherInactiveMemberIds =
+                (snapshot.archivedGalaxies + snapshot.mergedGalaxies + snapshot.splitGalaxies)
+                    .asSequence()
+                    .flatMap { snapshot.membersByGalaxy[it.id].orEmpty().asSequence() }
+                    .toSet()
+            val relationNeighbors =
+                if (p8Overview) buildRelationNeighbors(snapshot.atoms) else emptyMap()
+
+            displayedDrifting.forEachIndexed { index, atom ->
+                val affinityGalaxyIndex =
+                    if (p8Overview) {
+                        strongestAffinityGalaxyIndex(
+                            atomId = atom.id,
+                            relationNeighbors = relationNeighbors,
+                            snapshot = snapshot,
+                            galaxyIndexById = galaxyIndexById,
+                        )
+                    } else {
+                        -1
+                    }
+                val affinityOrigin =
+                    affinityGalaxyIndex.takeIf { it >= 0 }?.let {
+                        WorldPoint(
+                            galaxyWorldX[it],
+                            galaxyWorldY[it],
+                            galaxyWorldZ[it],
+                        )
+                    }
+                val reviewOnly =
+                    atom.id in reviewMemberIds && atom.id !in otherInactiveMemberIds
+                stars +=
+                    buildDriftingStar(
+                        atom = atom,
+                        index = index,
+                        count = displayedDrifting.size,
+                        affinityGalaxy =
+                            affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxies::get),
+                        affinityOrigin = affinityOrigin,
+                        affinityExtent =
+                            affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyExtent::get) ?: 0f,
+                        depthBias =
+                            affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyDepthBias::get) ?: 0f,
+                        reviewOnly = reviewOnly,
+                    )
             }
         }
 
         val starIndexByAtom = stars.mapIndexed { index, star -> star.atom.id to index }.toMap()
+        val starIndexByAtom = stars.mapIndexed { index, star -> star.atom.id to index }.toMap()
+        val bridgeBuilds =
+            if (p8Overview) {
+                overviewInputs!!.bridges.mapNotNull { bridge ->
+                    val from = galaxyIndexById[bridge.galaxyA] ?: return@mapNotNull null
+                    val to = galaxyIndexById[bridge.galaxyB] ?: return@mapNotNull null
+                    BridgeBuild(bridge, from, to)
+                }
+            } else {
+                emptyList()
+            }
+        val bridgeEvidence = mutableListOf<Pair<Int, Int>>()
+        bridgeBuilds.forEachIndexed { bridgeIndex, build ->
+            (build.candidate.sharedAtomIds + build.candidate.relationEndpointAtomIds)
+                .distinct()
+                .sorted()
+                .forEach { atomId ->
+                    starIndexByAtom[atomId]?.let { starIndex ->
+                        bridgeEvidence += starIndex to bridgeIndex
+                    }
+                }
+        }
+
         val relationPairs = mutableListOf<Pair<Int, Int>>()
         val relationKeys = hashSetOf<Long>()
         stars.forEachIndexed { fromIndex, star ->
@@ -144,9 +328,13 @@ object SceneBuilder {
                     galaxyWorldZ[galaxyIndex],
                 )
             val extent = galaxyExtent[galaxyIndex]
+            val dormant =
+                galaxyFlags[galaxyIndex] and GalaxySceneFlags.DORMANT != 0
+            val ring =
+                galaxyMorphology[galaxyIndex] == GalaxyMorphologyCode.RING
             val dustCount =
                 if (mode == UniverseSceneMode.OVERVIEW) {
-                    34
+                    if (dormant) 18 else 34
                 } else {
                     (128 + galaxyMemberCounts[galaxyIndex] * 3).coerceAtMost(220)
                 }
@@ -157,7 +345,13 @@ object SceneBuilder {
                 val radialJitter =
                     1f + hashSigned(galaxy.id + ":" + dustIndex, 0x19C6A13) * .18f
                 val angle = progress * ARM_TURN + branch + jitter
-                val radius = spiralRadius(progress) * extent * radialJitter
+                val baseRadius =
+                    if (p8Overview && ring) {
+                        .82f + hashSigned(galaxy.id + ":ring:" + dustIndex, 0x2A6F11D) * .08f
+                    } else {
+                        spiralRadius(progress)
+                    }
+                val radius = baseRadius * extent * radialJitter
                 val yJitter =
                     hashSigned(galaxy.id + ":" + dustIndex, 0x5B82E49) *
                         extent *
@@ -174,16 +368,18 @@ object SceneBuilder {
                     DustBuild(
                         world = world,
                         sizeBucket =
-                        when {
-                            dustIndex % 11 == 0 -> 2
-                            dustIndex % 5 == 0 -> 1
-                            else -> 0
-                        },
+                            when {
+                                dustIndex % 11 == 0 -> 2
+                                dustIndex % 5 == 0 -> 1
+                                else -> 0
+                            },
                         galaxyIndex = galaxyIndex,
+                        depthBias = galaxyDepthBias[galaxyIndex],
                     )
             }
         }
 
+        return Scene(
         return Scene(
             sourceVersion = snapshot.version,
             viewport = viewport,
@@ -218,6 +414,19 @@ object SceneBuilder {
             dustWorldZ = FloatArray(dust.size) { dust[it].world.z },
             dustSizeBuckets = ByteArray(dust.size) { dust[it].sizeBucket.toByte() },
             dustGalaxyIndex = IntArray(dust.size) { dust[it].galaxyIndex },
+            reviewGalaxyCount = snapshot.reviewGalaxies.size,
+            galaxyDepthBias = galaxyDepthBias,
+            galaxyMorphology = galaxyMorphology,
+            galaxyFlags = galaxyFlags,
+            starDepthBias = FloatArray(stars.size) { stars[it].depthBias },
+            dustDepthBias = FloatArray(dust.size) { dust[it].depthBias },
+            bridgeFromGalaxy = IntArray(bridgeBuilds.size) { bridgeBuilds[it].fromGalaxy },
+            bridgeToGalaxy = IntArray(bridgeBuilds.size) { bridgeBuilds[it].toGalaxy },
+            bridgeStrength = FloatArray(bridgeBuilds.size) { bridgeBuilds[it].candidate.strength.toFloat() },
+            bridgeSharedAtomCount = IntArray(bridgeBuilds.size) { bridgeBuilds[it].candidate.sharedAtomIds.size },
+            bridgeCrossRelationCount = IntArray(bridgeBuilds.size) { bridgeBuilds[it].candidate.crossRelationCount },
+            bridgeEvidenceStar = IntArray(bridgeEvidence.size) { bridgeEvidence[it].first },
+            bridgeEvidenceBridge = IntArray(bridgeEvidence.size) { bridgeEvidence[it].second },
         )
     }
 }
@@ -236,12 +445,20 @@ private data class StarBuild(
     val colorBucket: Byte,
     val flags: Int,
     val galaxyIndex: Int,
+    val depthBias: Float,
 )
 
 private data class DustBuild(
     val world: WorldPoint,
     val sizeBucket: Int,
     val galaxyIndex: Int,
+    val depthBias: Float,
+)
+
+private data class BridgeBuild(
+    val candidate: TidalBridgeCandidate,
+    val fromGalaxy: Int,
+    val toGalaxy: Int,
 )
 
 private fun buildGalaxyStar(
@@ -255,6 +472,8 @@ private fun buildGalaxyStar(
     localScale: Float,
     galaxy: UniverseGalaxy,
     galaxyIndex: Int,
+    depthBias: Float,
+    alphaScale: Float,
 ): StarBuild {
     val core = atom.id == coreId
     val world =
@@ -298,10 +517,11 @@ private fun buildGalaxyStar(
         atom = atom,
         world = world,
         baseRadius = legacyStarRadius(atom, core) * starLocalRadiusScale(localScale),
-        alpha = legacyStarAlpha(atom),
+        alpha = (legacyStarAlpha(atom) * alphaScale).coerceIn(.12f, .98f),
         colorBucket = galaxyColorBucket(galaxy.colorKey, galaxy.id),
         flags = flags,
         galaxyIndex = galaxyIndex,
+        depthBias = depthBias,
     )
 }
 
@@ -309,18 +529,38 @@ private fun buildDriftingStar(
     atom: MemoryAtom,
     index: Int,
     count: Int,
+    affinityGalaxy: UniverseGalaxy? = null,
+    affinityOrigin: WorldPoint? = null,
+    affinityExtent: Float = 0f,
+    depthBias: Float = 0f,
+    reviewOnly: Boolean = false,
 ): StarBuild {
-    val base = if (count <= 1) 0f else index.toFloat() / count.toFloat()
-    val angle = base * PI.toFloat() * 2f + hashSigned(atom.id, 0x24A9B55D) * .20f
-    val radius = .94f + hashSigned(atom.id, 0x6D5A56A9) * .07f
     val world =
-        WorldPoint(
-            x = cos(angle) * radius,
-            y = hashSigned(atom.id, 0x37F4A7C1) * .16f,
-            z = sin(angle) * radius,
-        )
+        if (affinityGalaxy != null && affinityOrigin != null) {
+            val angle = hash01(atom.id, 0x24A9B55D) * PI.toFloat() * 2f
+            val radius =
+                affinityExtent *
+                    (1.18f + hash01(atom.id, 0x6D5A56A9) * .26f)
+            galaxyLocalToWorld(
+                galaxyId = affinityGalaxy.id,
+                origin = affinityOrigin,
+                localX = cos(angle) * radius,
+                localY = hashSigned(atom.id, 0x37F4A7C1) * affinityExtent * .11f,
+                localZ = sin(angle) * radius,
+            )
+        } else {
+            val base = if (count <= 1) 0f else index.toFloat() / count.toFloat()
+            val angle = base * PI.toFloat() * 2f + hashSigned(atom.id, 0x24A9B55D) * .20f
+            val radius = .94f + hashSigned(atom.id, 0x6D5A56A9) * .07f
+            WorldPoint(
+                x = cos(angle) * radius,
+                y = hashSigned(atom.id, 0x37F4A7C1) * .16f,
+                z = sin(angle) * radius,
+            )
+        }
     var flags = SceneStarFlags.DRIFTING
     if (atom.pinned) flags = flags or SceneStarFlags.PINNED
+    if (reviewOnly) flags = flags or SceneStarFlags.REVIEW_ONLY
     return StarBuild(
         atom = atom,
         world = world,
@@ -329,9 +569,73 @@ private fun buildDriftingStar(
         colorBucket = COLOR_BUCKET_ACCENT,
         flags = flags,
         galaxyIndex = -1,
+        depthBias = depthBias,
     )
 }
 
+private fun buildRelationNeighbors(atoms: List<MemoryAtom>): Map<String, Set<String>> {
+    val known = atoms.map(MemoryAtom::id).toHashSet()
+    val result = linkedMapOf<String, MutableSet<String>>()
+    atoms.forEach { atom ->
+        atom.relations.forEach { relatedId ->
+            if (relatedId !in known || relatedId == atom.id) return@forEach
+            result.getOrPut(atom.id) { linkedSetOf() } += relatedId
+            result.getOrPut(relatedId) { linkedSetOf() } += atom.id
+        }
+    }
+    return result
+}
+
+private fun strongestAffinityGalaxyIndex(
+    atomId: String,
+    relationNeighbors: Map<String, Set<String>>,
+    snapshot: UniverseSnapshot,
+    galaxyIndexById: Map<String, Int>,
+): Int {
+    val counts = linkedMapOf<String, Int>()
+    relationNeighbors[atomId].orEmpty().forEach { neighborId ->
+        snapshot.activeMembershipsByAtom[neighborId].orEmpty().forEach { membership ->
+            counts[membership.galaxyId] = (counts[membership.galaxyId] ?: 0) + 1
+        }
+    }
+    val galaxyId =
+        counts.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Int>> { it.value }
+                    .thenBy { it.key },
+            )
+            .firstOrNull()
+            ?.key
+            ?: return -1
+    return galaxyIndexById[galaxyId] ?: -1
+}
+
+private fun p8InitialGalaxyPoint(galaxyId: String): GalaxyLayoutPoint {
+    val ordinal = ((galaxyId.hashCode() xor 0x5A17) and Int.MAX_VALUE) % 4096
+    val angle = ordinal.toFloat() * 2.3999631f
+    val radius =
+        .48f +
+            .24f *
+            (((galaxyId.hashCode() xor 0x27D4EB2D) and Int.MAX_VALUE).toFloat() /
+                Int.MAX_VALUE.toFloat())
+    return GalaxyLayoutPoint(
+        x = cos(angle) * radius,
+        y = sin(angle) * radius,
+    )
+}
+
+private fun overviewGalaxyScale(
+    memberCount: Int,
+    maxMemberCount: Int,
+): Float {
+    if (memberCount <= 0 || maxMemberCount <= 0) return .16f
+    val ratio =
+        (sqrt(memberCount.toFloat()) / sqrt(maxMemberCount.toFloat()))
+            .coerceIn(0f, 1f)
+    return .16f + .42f * ratio
+}
+
+private fun galaxyLocalToWorld(
 private fun galaxyLocalToWorld(
     galaxyId: String,
     origin: WorldPoint,
@@ -453,3 +757,8 @@ private fun hash01(
 private const val ARM_TURN = 10.053096f
 private const val COLOR_BUCKET_COUNT = 6
 private const val COLOR_BUCKET_ACCENT: Byte = -1
+
+private const val MAX_DRIFTING_STARS = 300
+private const val NEAR_FIELD_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L
+private const val NEAR_FIELD_DEPTH_BIAS = .18f
+private const val FAR_FIELD_DEPTH_BIAS = -.16f
