@@ -1,12 +1,14 @@
 package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -117,19 +119,25 @@ class MemoryUniverseP8JourneyTest {
                 screenshot("Memory-P8-overview")
                 screenshot("Memory-P8-current-focus")
 
-                compose.onNode(targetGalaxy).performClick()
+                compose
+                    .onNode(targetGalaxy)
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settleCameraFlight()
                 val targetAtom =
                     hasTestTag("memory.universe.semantic.atom/" + targetAtomId)
                 awaitNode(targetAtom)
                 screenshot("Memory-P8-focused")
 
-                compose.onNode(targetAtom).performClick()
+                compose
+                    .onNode(targetAtom)
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 awaitNode(hasTestTag("memory.atom.details/" + targetAtomId))
                 screenshot("Memory-P8-atom-detail")
 
                 compose.onNodeWithContentDescription("返回星图").performClick()
                 awaitNode(targetAtom)
                 compose.onNodeWithContentDescription("返回全部星系").performClick()
+                settleCameraFlight()
                 awaitNode(targetGalaxy)
                 screenshot("Memory-P8-returned-overview")
 
@@ -144,6 +152,11 @@ class MemoryUniverseP8JourneyTest {
                 store.update { previous }
             }
         }
+    }
+
+    private fun settleCameraFlight() {
+        compose.mainClock.advanceTimeBy(1_200L)
+        compose.waitForIdle()
     }
 
     private fun awaitNode(matcher: SemanticsMatcher) {

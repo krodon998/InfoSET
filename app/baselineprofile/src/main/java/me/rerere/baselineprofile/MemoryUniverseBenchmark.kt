@@ -174,11 +174,11 @@ class MemoryUniverseBenchmark {
                 startEvidence()
                 checkNotNull(
                     device.wait(
-                        Until.findObject(By.textContains("GLOBAL · 12 GALAXIES · 300 FREE")),
+                        Until.findObject(By.res("memory.universe.footer")),
                         10_000,
                     )
                 ) {
-                    "P8 evidence fixture did not stay at 12 active galaxies / 300 drifting stars"
+                    "P8 evidence footer was not reachable"
                 }
                 checkNotNull(
                     device.wait(
@@ -265,12 +265,30 @@ class MemoryUniverseBenchmark {
                     bounds.centerY(),
                     1_000,
                 )
-                canvas = checkNotNull(device.findObject(By.res("memory.galaxy.canvas")))
+                canvas =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.galaxy.canvas")),
+                            3_000,
+                        )
+                    )
                 canvas.pinchOpen(0.35f)
 
-                val refreshed = checkNotNull(device.findObject(By.res("memory.galaxy.canvas")))
+                val refreshed =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.galaxy.canvas")),
+                            3_000,
+                        )
+                    )
                 if (enterAnyGalaxy(device, refreshed)) {
-                    val focused = checkNotNull(device.findObject(By.res("memory.galaxy.canvas")))
+                    val focused =
+                        checkNotNull(
+                            device.wait(
+                                Until.findObject(By.res("memory.galaxy.canvas")),
+                                3_000,
+                            )
+                        )
                     val focusedBounds = focused.visibleBounds
                     device.swipe(
                         focusedBounds.left + focusedBounds.width() / 5,

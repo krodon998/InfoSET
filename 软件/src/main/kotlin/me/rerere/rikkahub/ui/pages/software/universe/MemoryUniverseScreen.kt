@@ -678,7 +678,11 @@ fun MemoryUniverseScreen(
                             Mono(
                                 footer,
                                 micro = true,
-                                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(12.dp)
+                                        .testTag("memory.universe.footer"),
                             )
                             if (focused == null && snapshot.reviewGalaxies.isNotEmpty()) {
                                 Mono(
