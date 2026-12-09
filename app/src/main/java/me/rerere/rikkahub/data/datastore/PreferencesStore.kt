@@ -195,6 +195,7 @@ class SettingsStore internal constructor(
         val MEMORY_SYNC = stringPreferencesKey("memory_sync")
         val MEMORY_UNIVERSE_POLICIES = stringPreferencesKey("memory_universe_policies")
         val MEMORY_UNIVERSE_ANALYZER_OBSERVATIONS = stringPreferencesKey("memory_universe_analyzer_observations")
+        val MEMORY_UNIVERSE_EVENT_WATERMARKS = stringPreferencesKey("memory_universe_event_watermarks")
         val MEMORY_UNIVERSE_V2 = booleanPreferencesKey("memory_universe_v2")
         val MEMORY_UNIVERSE_SAFE_VIEW = booleanPreferencesKey("memory_universe_safe_view")
         val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")
