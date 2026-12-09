@@ -339,12 +339,14 @@ jobs:
             ./gradlew spotlessApply
             out=app/build/outputs/p2-spotless
             mkdir -p "$out/formatted"
-            git diff --name-only -- '*.kt' > "$out/files.txt"
-            while IFS= read -r file; do
+            : > "$out/files.txt"
+            git -c core.quotePath=false diff --name-only -z -- '*.kt' > "$out/files.z"
+            while IFS= read -r -d '' file; do
               test -n "$file" || continue
+              printf '%s\n' "$file" >> "$out/files.txt"
               mkdir -p "$out/formatted/$(dirname "$file")"
-              cp "$file" "$out/formatted/$file"
-            done < "$out/files.txt"
+              cp -- "$file" "$out/formatted/$file"
+            done < "$out/files.z"
             git --no-pager diff --no-color -- '*.kt' > "$out/spotless.patch"
             cat "$out/files.txt"
             exit 1
