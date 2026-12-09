@@ -4,6 +4,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
@@ -178,10 +180,17 @@ internal class GalaxySyncV2Codec(
         return value.copy(
             change =
                 change.copy(
+                    basisJson = canonicalSyncBasis(change.basisJson),
                     beforeJson = normalizeSnapshot(change.beforeJson),
                     afterJson = normalizeSnapshot(change.afterJson),
                 )
         )
+    }
+
+    private fun canonicalSyncBasis(value: String?): String? {
+        if (value == null) return null
+        val parsed = runCatching { json.parseToJsonElement(value).jsonObject }.getOrNull() ?: return value
+        return JsonObject(parsed.filterKeys { it != "syncedFrom" }.toSortedMap()).toString()
     }
 
     private fun normalizeSnapshot(value: String): String = changeCodec.encode(changeCodec.decode(value))

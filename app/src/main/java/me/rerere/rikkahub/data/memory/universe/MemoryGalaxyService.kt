@@ -6,6 +6,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,9 +18,30 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxyChangeSyncFileV2
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncFileV2
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
 import me.rerere.rikkahub.data.repository.PRIMARY_MEMORY_GALAXIES
 import java.util.Locale
 import java.util.UUID
+
+internal enum class GalaxySyncV2ApplyResult {
+    APPLIED,
+    CONFLICT,
+    MISSING_ATOMS,
+}
+
+internal enum class GalaxySyncV2ChangeImportResult {
+    IMPORTED,
+    IDENTICAL,
+    CONFLICT,
+}
+
+internal data class GalaxySyncSource(
+    val bindingId: String,
+    val branch: String,
+    val path: String,
+)
 
 class MemoryGalaxyService(
     private val database: AppDatabase,
@@ -81,6 +103,7 @@ class MemoryGalaxyService(
             encodeDefaults = true
             ignoreUnknownKeys = true
         }
+    private val syncV2Codec = GalaxySyncV2Codec(json)
     private val bootstrapMutex = Mutex()
     private val bootstrappedLibraries = mutableSetOf<String>()
 
@@ -1412,6 +1435,157 @@ class MemoryGalaxyService(
         check(universeDao.markChangeUndone(changeId, receipt.changeId) == 1)
         return receipt
     }
+
+    internal suspend fun applySyncedGalaxyV2(
+        library: String,
+        file: GalaxySyncFileV2,
+        expectedRevision: Int?,
+        source: GalaxySyncSource,
+    ): GalaxySyncV2ApplyResult =
+        database.withTransaction {
+            require(library.isNotBlank())
+            val desired = file.galaxy
+            require(desired.id.isNotBlank() && desired.name.isNotBlank())
+            require(desired.memoryId == library) { "synced galaxy belongs to another library" }
+            require(desired.status in setOf("ACTIVE", "REVIEW", "ARCHIVED", "MERGED", "SPLIT")) {
+                "unknown galaxy status"
+            }
+            require(file.memberships.all { it.galaxyId == desired.id })
+            require(file.aliases.all { it.galaxyId == desired.id && it.memoryId == library })
+
+            val current = galaxyDao.getGalaxy(desired.id)
+            if (current != null && current.memoryId != library) return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            if ((current == null) != (expectedRevision == null)) return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            if (current != null && current.revision != expectedRevision) return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            if (current != null && current.seedKey != desired.seedKey) return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            if (
+                desired.seedKey != null &&
+                    galaxyDao.findBySeedKey(library, desired.seedKey)?.id?.let { it != desired.id } == true
+            ) {
+                return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            }
+
+            val duplicateName =
+                galaxyDao.getGalaxies(library).any {
+                    it.id != desired.id &&
+                        it.status in visibleStatuses &&
+                        desired.status in visibleStatuses &&
+                        aliasKey(it.name) == aliasKey(desired.name)
+                }
+            if (duplicateName) return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            if (desired.status != "ACTIVE" && file.memberships.any { it.role == "ANCHOR" }) {
+                return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            }
+            if (file.memberships.any { it.role !in setOf("ANCHOR", "MEMBER") }) {
+                return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            }
+
+            for (member in file.memberships) {
+                val atom = atomDao.getAtom(member.atomId) ?: return@withTransaction GalaxySyncV2ApplyResult.MISSING_ATOMS
+                if (atom.memoryId != library) return@withTransaction GalaxySyncV2ApplyResult.CONFLICT
+            }
+
+            if (current == null) galaxyDao.insertGalaxy(desired) else galaxyDao.upsertGalaxy(desired)
+
+            val oldMemberships = galaxyDao.getMembershipsForGalaxy(desired.id)
+            val remoteByAtom = file.memberships.associateBy { it.atomId }
+            for (old in oldMemberships) {
+                if (old.atomId !in remoteByAtom) galaxyDao.deleteMembership(old.galaxyId, old.atomId)
+            }
+            for (member in file.memberships) galaxyDao.upsertMembership(member)
+
+            for (member in file.memberships.filter { it.role == "ANCHOR" }) {
+                galaxyDao.getMembershipsForAtom(member.atomId)
+                    .filter { it.galaxyId != desired.id && it.role == "ANCHOR" }
+                    .forEach { other ->
+                        galaxyDao.upsertMembership(
+                            other.copy(
+                                role = "MEMBER",
+                                updatedAt = maxOf(other.updatedAt, member.updatedAt),
+                            )
+                        )
+                    }
+            }
+
+            val remoteAliases = file.aliases.associateBy { it.aliasKey }
+            for (old in universeDao.aliasesForGalaxy(desired.id)) {
+                if (old.aliasKey !in remoteAliases) universeDao.deleteAlias(old.galaxyId, old.aliasKey)
+            }
+            for (alias in file.aliases) universeDao.upsertAlias(alias)
+
+            val syncActor = UniverseActor.Sync(UniverseActorKind.SYNC, "github-sync-v2")
+            auditDao.upsertAuditEvent(
+                ActorAuditEventEntity(
+                    id = "memory-galaxy-sync-v2:" + desired.id + ":" + desired.revision,
+                    actorId = syncActor.id,
+                    action = "MEMORY_GALAXY_SYNC_V2_APPLY",
+                    capability = "MEMORY_WRITE",
+                    executionSource = syncActor.executionSource,
+                    sourceRef = library,
+                    targetRef = desired.id,
+                    result = "SUCCEEDED",
+                    detail = source.path,
+                    occurredAt = clock(),
+                )
+            )
+            GalaxySyncV2ApplyResult.APPLIED
+        }
+
+    internal suspend fun importSyncedChange(
+        library: String,
+        file: GalaxyChangeSyncFileV2,
+        source: GalaxySyncSource,
+    ): GalaxySyncV2ChangeImportResult =
+        database.withTransaction {
+            require(library.isNotBlank())
+            val remote = file.change.toEntity()
+            require(remote.id.isNotBlank() && remote.memoryId == library)
+            val existing = universeDao.change(remote.id)
+            if (existing != null) {
+                val localCanonical = syncV2Codec.encodeChange(syncV2Codec.changeFile(existing))
+                val remoteCanonical = syncV2Codec.encodeChange(file)
+                return@withTransaction if (localCanonical == remoteCanonical) {
+                    GalaxySyncV2ChangeImportResult.IDENTICAL
+                } else {
+                    GalaxySyncV2ChangeImportResult.CONFLICT
+                }
+            }
+
+            val basis =
+                runCatching {
+                    remote.basisJson?.let { json.parseToJsonElement(it).jsonObject }
+                }.getOrNull() ?: JsonObject(emptyMap())
+            val importedBasis =
+                buildJsonObject {
+                    basis.forEach { (key, value) -> put(key, value) }
+                    put(
+                        "syncedFrom",
+                        buildJsonObject {
+                            put("bindingId", source.bindingId)
+                            put("branch", source.branch)
+                            put("path", source.path)
+                        },
+                    )
+                }
+            universeDao.insertChange(remote.copy(basisJson = importedBasis.toString()))
+
+            val syncActor = UniverseActor.Sync(UniverseActorKind.SYNC, "github-sync-v2")
+            auditDao.upsertAuditEvent(
+                ActorAuditEventEntity(
+                    id = "memory-galaxy-sync-change:" + remote.id,
+                    actorId = syncActor.id,
+                    action = "MEMORY_GALAXY_SYNC_CHANGE_IMPORT",
+                    capability = "MEMORY_WRITE",
+                    executionSource = syncActor.executionSource,
+                    sourceRef = library,
+                    targetRef = remote.id,
+                    result = "SUCCEEDED",
+                    detail = source.path,
+                    occurredAt = clock(),
+                )
+            )
+            GalaxySyncV2ChangeImportResult.IMPORTED
+        }
 
     internal suspend fun applySyncedGalaxyV1(
         library: String,

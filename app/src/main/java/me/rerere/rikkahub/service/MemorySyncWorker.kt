@@ -3,7 +3,12 @@ package me.rerere.rikkahub.service
 import android.content.Context
 import androidx.room.withTransaction
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.memory.universe.GalaxySyncSource
+import me.rerere.rikkahub.data.memory.universe.GalaxySyncV2ApplyResult
+import me.rerere.rikkahub.data.memory.universe.GalaxySyncV2ChangeImportResult
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
+import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Layout
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import androidx.work.*
@@ -58,6 +63,30 @@ private fun encoded(galaxy: MemoryGalaxy) = JsonInstant.encodeToString(galaxy.co
 internal fun memoryGalaxyEligibleForV1Sync(galaxy: MemoryGalaxy): Boolean =
     galaxy.status == "ACTIVE" || galaxy.status == "REVIEW"
 
+internal enum class GalaxySyncV2PathKind {
+    GALAXY,
+    CHANGE,
+}
+
+internal fun galaxySyncV2PathKind(path: String): GalaxySyncV2PathKind? {
+    val parts = path.split('/')
+    if (parts.size != 2 || !parts[1].endsWith(".json") || parts[1].removeSuffix(".json").isBlank()) return null
+    return when (parts[0]) {
+        "galaxies" -> GalaxySyncV2PathKind.GALAXY
+        "changes" -> GalaxySyncV2PathKind.CHANGE
+        else -> null
+    }
+}
+
+internal fun appendOnlyGalaxyChangeAction(local: String?, remote: String?): MemorySyncAction =
+    when {
+        local == null && remote == null -> MemorySyncAction.IDENTICAL
+        local != null && remote == null -> MemorySyncAction.PUSH
+        local == null && remote != null -> MemorySyncAction.PULL
+        local == remote -> MemorySyncAction.IDENTICAL
+        else -> MemorySyncAction.CONFLICT
+    }
+
 class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
     private val db: AppDatabase by inject()
     private val store: SettingsStore by inject()
@@ -67,6 +96,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private val atoms: AtomicMemoryRepository by inject()
     private val galaxies: MemoryGalaxyRepository by inject()
     private val galaxyService: MemoryGalaxyService by inject()
+    private val galaxyV2Codec = GalaxySyncV2Codec()
     private val checkpoints = context.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -81,28 +111,44 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 var pushed = 0
                 var pulled = 0
                 val conflicts = mutableListOf<String>()
-                val pendingGalaxies = mutableListOf<suspend () -> Unit>()
+                val pendingGalaxyStates = mutableListOf<suspend () -> Unit>()
+                val pendingGalaxyChanges = mutableListOf<suspend () -> Unit>()
                 for (category in policy.categories) {
                     fun permitted() = store.settingsFlow.value.memorySync[library] == policy && policy.permits(LocalDateTime.now().hour)
                     if (!permitted()) break
                     home.requireCapability(DaddyCapability.MEMORY_READ)
-                    val root = "${policy.root(library)}/${category.label}"
+                    val root =
+                        "${policy.root(library)}/" +
+                            if (category == MemorySyncCategory.GALAXIES) GalaxySyncV2Layout.ROOT_LABEL else category.label
                     val remoteFiles = github.listSyncFiles(binding.id, root, revision)
                     val entries = when (category) {
                         MemorySyncCategory.LEDGER -> ledgers.getFiles(library).associate { it.path.trimStart('/') to it.content }
                         MemorySyncCategory.ATOMS -> atoms.getAtoms(library).filter { it.sourceKind != "MARKDOWN" }
                             .associate { "${it.id}.json" to encoded(it) }
-                        MemorySyncCategory.GALAXIES -> galaxies.observeAll(library).first()
-                            .filter(::memoryGalaxyEligibleForV1Sync)
-                            .associate { "${it.id}.json" to encoded(it) }
+                        MemorySyncCategory.GALAXIES -> galaxyV2Entries(library)
                     }
                     for (file in entries.keys + remoteFiles.keys) {
                         if (!permitted()) break
                         if (category == MemorySyncCategory.LEDGER && MemoryFile.normalizePath(file) != "/$file") continue
-                        if (category != MemorySyncCategory.LEDGER && ('/' in file || !file.endsWith(".json"))) continue
+                        if (category == MemorySyncCategory.ATOMS && ('/' in file || !file.endsWith(".json"))) continue
+                        val galaxyKind =
+                            if (category == MemorySyncCategory.GALAXIES) galaxySyncV2PathKind(file) ?: continue else null
                         val path = "$root/$file"
                         val legacyKey = "${binding.id}/${binding.pathPrefix.orEmpty()}/$branch/$path"
-                        val key = if (policy.directory == null) legacyKey else "$library/$legacyKey"
+                        val key =
+                            if (category == MemorySyncCategory.GALAXIES) {
+                                GalaxySyncV2Layout.checkpointKey(
+                                    library = library,
+                                    bindingId = binding.id,
+                                    pathPrefix = binding.pathPrefix,
+                                    branch = branch,
+                                    path = path,
+                                )
+                            } else if (policy.directory == null) {
+                                legacyKey
+                            } else {
+                                "$library/$legacyKey"
+                            }
                         val content = entries[file]
                         val local = content?.let(::gitBlobId)
                         val remote = remoteFiles[file]
@@ -111,7 +157,13 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         fun record(localHash: String?, remoteHash: String?) {
                             check(checkpoints.edit().putString(key, remoteHash).putString("local/$key", localHash).commit())
                         }
-                        when (memorySyncAction(oldLocal, oldRemote, local, remote)) {
+                        val action =
+                            if (galaxyKind == GalaxySyncV2PathKind.CHANGE) {
+                                appendOnlyGalaxyChangeAction(local, remote)
+                            } else {
+                                memorySyncAction(oldLocal, oldRemote, local, remote)
+                            }
+                        when (action) {
                             MemorySyncAction.CONFLICT -> conflicts.add(path)
                             MemorySyncAction.PUSH -> {
                                 home.requireCapability(DaddyCapability.MEMORY_READ)
@@ -126,7 +178,23 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                                         check(data.sha == remote && gitBlobId(data.text) == remote)
                                         home.requireCapability(DaddyCapability.MEMORY_WRITE)
                                         if (permitted()) {
-                                            val saved = applyDownload(library, category, file, content, data.text)
+                                            val saved =
+                                                if (category == MemorySyncCategory.GALAXIES) {
+                                                    applyGalaxyV2Download(
+                                                        library = library,
+                                                        file = file,
+                                                        expected = content,
+                                                        text = data.text,
+                                                        source =
+                                                            GalaxySyncSource(
+                                                                bindingId = binding.id,
+                                                                branch = branch,
+                                                                path = path,
+                                                            ),
+                                                    )
+                                                } else {
+                                                    applyDownload(library, category, file, content, data.text)
+                                                }
                                             if (saved == null) conflicts.add(path) else {
                                                 record(gitBlobId(saved), remote)
                                                 pulled++
@@ -135,13 +203,18 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                                     }
                                 }
                                 // Memberships can refer to atoms downloaded later in the user's priority order.
-                                if (category == MemorySyncCategory.GALAXIES) pendingGalaxies.add(download) else download()
+                                when (galaxyKind) {
+                                    GalaxySyncV2PathKind.GALAXY -> pendingGalaxyStates.add(download)
+                                    GalaxySyncV2PathKind.CHANGE -> pendingGalaxyChanges.add(download)
+                                    null -> download()
+                                }
                             }
                             MemorySyncAction.IDENTICAL -> if (oldLocal != local || oldRemote != remote) record(local, remote)
                         }
                     }
                 }
-                pendingGalaxies.forEach { it() }
+                pendingGalaxyStates.forEach { it() }
+                pendingGalaxyChanges.forEach { it() }
                 val state = "上传 $pushed 项 · 下载 $pulled 项" +
                     if (conflicts.isEmpty()) "" else " · ${conflicts.size} 项待核对：${conflicts.first()}"
                 checkpoints.edit().putString("status/$library", "${LocalDateTime.now().withNano(0)} · $state").apply()
@@ -153,6 +226,80 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         }
         if (failed) Result.retry() else Result.success()
     }
+
+    private suspend fun galaxyV2Entries(library: String): Map<String, String> {
+        val galaxyDao = db.memoryGalaxyDao()
+        val universeDao = db.memoryUniverseDao()
+        val output = linkedMapOf<String, String>()
+        for (row in galaxyDao.getGalaxies(library).sortedBy { it.id }) {
+            output[GalaxySyncV2Layout.galaxyRelativePath(row.id)] =
+                galaxyV2Codec.encodeGalaxy(
+                    galaxyV2Codec.galaxyFile(
+                        galaxy = row,
+                        memberships = galaxyDao.getMembershipsForGalaxy(row.id),
+                        aliases = universeDao.aliasesForGalaxy(row.id),
+                    )
+                )
+        }
+        var offset = 0
+        while (true) {
+            val batch = universeDao.changes(library, limit = 200, offset = offset)
+            if (batch.isEmpty()) break
+            for (change in batch.sortedBy { it.id }) {
+                output[GalaxySyncV2Layout.changeRelativePath(change.id)] =
+                    galaxyV2Codec.encodeChange(galaxyV2Codec.changeFile(change))
+            }
+            offset += batch.size
+            if (batch.size < 200) break
+        }
+        return output
+    }
+
+    private suspend fun currentGalaxyV2Content(library: String, galaxyId: String): String? {
+        val galaxyDao = db.memoryGalaxyDao()
+        val row = galaxyDao.getGalaxy(galaxyId) ?: return null
+        if (row.memoryId != library) return null
+        return galaxyV2Codec.encodeGalaxy(
+            galaxyV2Codec.galaxyFile(
+                galaxy = row,
+                memberships = galaxyDao.getMembershipsForGalaxy(galaxyId),
+                aliases = db.memoryUniverseDao().aliasesForGalaxy(galaxyId),
+            )
+        )
+    }
+
+    private suspend fun applyGalaxyV2Download(
+        library: String,
+        file: String,
+        expected: String?,
+        text: String,
+        source: GalaxySyncSource,
+    ): String? =
+        when (galaxySyncV2PathKind(file)) {
+            GalaxySyncV2PathKind.GALAXY -> {
+                val remote = galaxyV2Codec.decodeGalaxy(text)
+                val id = file.substringAfter("galaxies/").removeSuffix(".json")
+                require(remote.galaxy.id == id && remote.galaxy.memoryId == library)
+                val expectedRevision = expected?.let { galaxyV2Codec.decodeGalaxy(it).galaxy.revision }
+                when (galaxyService.applySyncedGalaxyV2(library, remote, expectedRevision, source)) {
+                    GalaxySyncV2ApplyResult.APPLIED -> currentGalaxyV2Content(library, id)
+                    GalaxySyncV2ApplyResult.CONFLICT, GalaxySyncV2ApplyResult.MISSING_ATOMS -> null
+                }
+            }
+
+            GalaxySyncV2PathKind.CHANGE -> {
+                val remote = galaxyV2Codec.decodeChange(text)
+                val id = file.substringAfter("changes/").removeSuffix(".json")
+                require(remote.change.id == id && remote.change.memoryId == library)
+                when (galaxyService.importSyncedChange(library, remote, source)) {
+                    GalaxySyncV2ChangeImportResult.IMPORTED,
+                    GalaxySyncV2ChangeImportResult.IDENTICAL -> galaxyV2Codec.encodeChange(remote)
+                    GalaxySyncV2ChangeImportResult.CONFLICT -> null
+                }
+            }
+
+            null -> null
+        }
 
     private suspend fun applyDownload(
         library: String, category: MemorySyncCategory, file: String, expected: String?, text: String,
@@ -179,49 +326,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 atoms.upsert(atom.copy(sourceExcerpt = excerpt))
                 encoded(atom)
             } else {
-                val galaxy = JsonInstant.decodeFromString<MemoryGalaxy>(text).copy(memoryId = library)
-                require(galaxy.id == id && galaxy.name.isNotBlank())
-                val dao = db.memoryGalaxyDao()
-                val row = dao.getGalaxy(id)
-                require(row == null || row.memoryId == library)
-                val members = dao.getMembershipsForGalaxy(id).associateBy { it.atomId }
-                val local =
-                    row?.let {
-                        encoded(
-                            MemoryGalaxy(
-                                it.id,
-                                library,
-                                it.name,
-                                it.description,
-                                it.colorKey,
-                                it.createdByActorId,
-                                it.createdAt,
-                                it.updatedAt,
-                                members.keys,
-                                it.seedKey,
-                                it.status,
-                                it.lockLevel,
-                                it.revision,
-                            )
-                        )
-                    }
-                if (local != expected || galaxy.atomIds.any { atoms.getAtom(library, it) == null }) {
-                    return@withTransaction null
-                }
-                galaxyService.applySyncedGalaxyV1(
-                    library = library,
-                    id = id,
-                    name = galaxy.name,
-                    description = galaxy.description,
-                    colorKey = galaxy.colorKey,
-                    createdByActorId = galaxy.createdByActorId,
-                    createdAt = galaxy.createdAt,
-                    updatedAt = galaxy.updatedAt,
-                    atomIds = galaxy.atomIds,
-                    expectedRevision = row?.revision,
-                    expectAbsent = row == null,
-                )
-                encoded(galaxy)
+                error("GALAXIES v2 downloads use applyGalaxyV2Download")
             }
         }
     }
