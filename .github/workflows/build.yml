@@ -805,6 +805,29 @@ jobs:
           }
           if not required_p8_ui <= p8_ui_cases:
               raise SystemExit("P8 Compose acceptance cases were not executed: " + str(sorted(required_p8_ui - p8_ui_cases)))
+          p9_u4_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".MemoryUniverseP9DetailTest")}
+          required_p9_u4 = {
+              "u4_longDetailKeepsTopAndBottomReachableAtTwoHundredPercentFontScale",
+          }
+          if not required_p9_u4 <= p9_u4_cases:
+              raise SystemExit("P9 U4 detail acceptance cases were not executed: " + str(sorted(required_p9_u4 - p9_u4_cases)))
+          p9_u5_ui_cases = {case.get("name", "").split("[")[0] for case in cases
+                            if case.get("classname", "").endswith(".MemoryUniverseP9EditComposeTest")}
+          required_p9_u5_ui = {
+              "u5_editScreenShowsCurrentAndDraftWhenOptimisticSaveConflicts",
+          }
+          if not required_p9_u5_ui <= p9_u5_ui_cases:
+              raise SystemExit("P9 U5 Compose acceptance cases were not executed: " + str(sorted(required_p9_u5_ui - p9_u5_ui_cases)))
+          p9_edit_service_cases = {case.get("name", "").split("[")[0] for case in cases
+                                   if case.get("classname", "").endswith(".MemoryAtomEditServiceTest")}
+          required_p9_edit_service = {
+              "u5_normalEditUsesSharedRoomFactAndWritesSnapshotAndUiAudit",
+              "u5_staleEditReturnsBothVersionsAndNeverOverwritesExternalChange",
+              "deleteUsesExpectedRevisionAndProducesRealTombstoneEvidence",
+          }
+          if not required_p9_edit_service <= p9_edit_service_cases:
+              raise SystemExit("P9 edit service acceptance cases were not executed: " + str(sorted(required_p9_edit_service - p9_edit_service_cases)))
           f5_log = Path("app/build/outputs/software-preview/suite-steps.txt")
           if not f5_log.exists() or "F5_ANALYZER_MS=" not in f5_log.read_text(encoding="utf-8", errors="replace"):
               raise SystemExit("P5 F5 analyzer timing evidence was not recorded")
