@@ -15,6 +15,24 @@ interface ObjectReferenceDAO {
         "AND owner_object_type = 'memory_atom' AND slot_key = 'recall_scope' ORDER BY owner_object_id")
     suspend fun atomRecallScopes(library: String): List<ObjectReferenceEdgeEntity>
 
+    @Query(
+        """
+        SELECT owner_object_id AS atomId, COUNT(*) AS sourceEdgeCount
+        FROM object_reference_edge
+        WHERE owner_actor_id = :library
+          AND owner_app_id = 'infoset.memory'
+          AND owner_object_type = 'memory_atom'
+          AND slot_key LIKE 'source_%'
+          AND owner_object_id IN (:atomIds)
+        GROUP BY owner_object_id
+        ORDER BY owner_object_id
+        """
+    )
+    suspend fun countAtomSourceEdges(
+        library: String,
+        atomIds: List<String>,
+    ): List<AtomSourceEdgeCount>
+
     @Query("""SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE
         (source_app_id = :app AND source_object_id = :id) OR (owner_app_id = :app AND owner_object_id = :id))
         OR EXISTS(SELECT 1 FROM object_source_state WHERE source_app_id = :app AND source_object_id = :id)""")
@@ -160,3 +178,9 @@ interface ObjectReferenceDAO {
         sourceObjectId: String,
     ): Int
 }
+
+
+data class AtomSourceEdgeCount(
+    val atomId: String,
+    val sourceEdgeCount: Int,
+)
