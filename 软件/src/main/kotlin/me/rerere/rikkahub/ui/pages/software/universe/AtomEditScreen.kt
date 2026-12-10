@@ -196,6 +196,7 @@ internal fun AtomEditScreen(
             QuietAction("取消", onBack)
             PrimaryCapsule(
                 label = if (saving) "保存中" else "保存",
+                modifier = Modifier.testTag("memory.atom.edit.save"),
                 enabled = !saving && statement.isNotBlank() && conflict == null,
                 onClick = {
                     if (saving || statement.isBlank()) return@PrimaryCapsule
