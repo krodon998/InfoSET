@@ -61,7 +61,7 @@ internal fun starAppearance(
         (
             0.6 * exp(-deltaDays / 14.0) +
                 0.4 * recentRecallTerm
-        ).coerceIn(0.0, 1.0)
+            ).coerceIn(0.0, 1.0)
 
     val lowConfidence = confidence < 0.4
     val whiteDwarf =

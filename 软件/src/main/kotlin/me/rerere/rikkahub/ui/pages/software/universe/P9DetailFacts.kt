@@ -43,13 +43,13 @@ internal fun galaxyCardFacts(
                 earliestMemberAt = members.minOfOrNull(::memoryVisualTime),
                 latestMemberAt = members.maxOfOrNull(::memoryVisualTime),
                 meanStability =
-                    members.mapNotNull(MemoryAtom::stability).takeIf { it.isNotEmpty() }?.average(),
+                members.mapNotNull(MemoryAtom::stability).takeIf { it.isNotEmpty() }?.average(),
                 cohesion = null,
                 recentMergeAt =
-                    snapshot.lineage
-                        .asSequence()
-                        .filter { it.childId == galaxy.id && it.kind == "MERGE" }
-                        .maxOfOrNull { it.createdAt },
+                snapshot.lineage
+                    .asSequence()
+                    .filter { it.childId == galaxy.id && it.kind == "MERGE" }
+                    .maxOfOrNull { it.createdAt },
                 formHint = galaxy.formHint,
             ),
             nowMillis,
@@ -71,7 +71,7 @@ internal fun galaxyCardFacts(
         recallCount30d = recallCount,
         dormantCount = dormant,
         dormantRatio =
-            if (members.isEmpty()) 0.0 else dormant.toDouble() / members.size.toDouble(),
+        if (members.isEmpty()) 0.0 else dormant.toDouble() / members.size.toDouble(),
         morphology = morphology,
         recentChanges = recentChanges,
         pendingProposals = pending,
@@ -127,7 +127,6 @@ private fun UniverseChange.galaxyIds(): List<String> =
     runCatching {
         Json.decodeFromString<List<String>>(galaxyIdsJson)
     }.getOrElse { emptyList() }
-
 
 internal data class DetailCoreContext(
     val galaxyId: String?,

@@ -538,22 +538,22 @@ private fun buildFocusedP9(
             if (system != null) {
                 flags =
                     flags or
-                        if (system.multiple) {
-                            SceneStarFlags.MULTIPLE
-                        } else {
-                            SceneStarFlags.BINARY
-                        }
+                    if (system.multiple) {
+                        SceneStarFlags.MULTIPLE
+                    } else {
+                        SceneStarFlags.BINARY
+                    }
             }
             StarBuild(
                 atom = atom,
                 world =
-                    galaxyLocalToWorld(
-                        galaxyId = galaxy.id,
-                        origin = origin,
-                        localX = local.x * extent,
-                        localY = local.y * extent,
-                        localZ = local.z * extent,
-                    ),
+                galaxyLocalToWorld(
+                    galaxyId = galaxy.id,
+                    origin = origin,
+                    localX = local.x * extent,
+                    localY = local.y * extent,
+                    localZ = local.z * extent,
+                ),
                 baseRadius = appearance.size * starLocalRadiusScale(extent),
                 alpha = appearance.brightness,
                 colorBucket = galaxyColorBucket(galaxy.colorKey, galaxy.id),
@@ -565,7 +565,7 @@ private fun buildFocusedP9(
                 sharpness = appearance.sharpness,
                 glowRatio = appearance.glowRatio,
                 accretionThickness =
-                    if (atom.id in accretionIds) appearance.accretionThickness else 0f,
+                if (atom.id in accretionIds) appearance.accretionThickness else 0f,
                 lifecycle = StarLifecycleCode.of(appearance.lifecycle),
             )
         }
@@ -642,19 +642,19 @@ private fun buildFocusedP9(
         dust +=
             DustBuild(
                 world =
-                    galaxyLocalToWorld(
-                        galaxyId = galaxy.id,
-                        origin = origin,
-                        localX = cos(angle) * radius,
-                        localY = yJitter,
-                        localZ = sin(angle) * radius,
-                    ),
+                galaxyLocalToWorld(
+                    galaxyId = galaxy.id,
+                    origin = origin,
+                    localX = cos(angle) * radius,
+                    localY = yJitter,
+                    localZ = sin(angle) * radius,
+                ),
                 sizeBucket =
-                    when {
-                        dustIndex % 11 == 0 -> 2
-                        dustIndex % 5 == 0 -> 1
-                        else -> 0
-                    },
+                when {
+                    dustIndex % 11 == 0 -> 2
+                    dustIndex % 5 == 0 -> 1
+                    else -> 0
+                },
                 galaxyIndex = 0,
                 depthBias = 0f,
             )
@@ -674,7 +674,7 @@ private fun buildFocusedP9(
         galaxyColorBuckets = byteArrayOf(galaxyColorBucket(galaxy.colorKey, galaxy.id)),
         galaxyMemberCounts = intArrayOf(members.size),
         galaxyUnreadEventCounts =
-            intArrayOf(snapshot.events.count { it.seenAt == null && it.subjectId == galaxy.id }),
+        intArrayOf(snapshot.events.count { it.seenAt == null && it.subjectId == galaxy.id }),
         galaxyLabelIndices = intArrayOf(0),
         starAtomIds = Array(stars.size) { stars[it].atom.id },
         starWorldX = FloatArray(stars.size) { stars[it].world.x },

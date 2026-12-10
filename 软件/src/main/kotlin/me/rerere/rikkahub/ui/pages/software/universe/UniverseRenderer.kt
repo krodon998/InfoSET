@@ -623,7 +623,7 @@ private fun DrawScope.drawRelations(
                 (
                     scene.starAtomIds.getOrNull(from) == selectedAtomId ||
                         scene.starAtomIds.getOrNull(to) == selectedAtomId
-                )
+                    )
         val pinned = flags and RelationSceneFlags.PINNED != 0
         val stellarSystem = flags and RelationSceneFlags.STELLAR_SYSTEM != 0
         val essential = selectedRelation || pinned || stellarSystem
@@ -759,11 +759,11 @@ private fun DrawScope.drawStars(
             pointMode = PointMode.Points,
             color = color.copy(alpha = STAR_ALPHA_LEVELS[alphaBucket]),
             strokeWidth =
-                when (sizeBucket) {
-                    2 -> 10f
-                    1 -> 7f
-                    else -> 4f
-                },
+            when (sizeBucket) {
+                2 -> 10f
+                1 -> 7f
+                else -> 4f
+            },
             cap = StrokeCap.Round,
         )
     }
@@ -841,12 +841,12 @@ private fun DrawScope.drawStars(
                         topLeft = Offset(center.x - ringRadius, center.y - ringHeight),
                         size = Size(ringRadius * 2f, ringHeight * 2f),
                         style =
-                            Stroke(
-                                (0.55f + evidenceThickness * .23f)
-                                    .coerceAtMost(1.8f)
-                                    .dp
-                                    .toPx(),
-                            ),
+                        Stroke(
+                            (0.55f + evidenceThickness * .23f)
+                                .coerceAtMost(1.8f)
+                                .dp
+                                .toPx(),
+                        ),
                     )
                 }
                 drawOval(
@@ -912,10 +912,10 @@ private fun DrawScope.drawStars(
                 color = palette.gold.copy(alpha = .40f),
                 start = companionCenter,
                 end =
-                    Offset(
-                        ownerCenter.x + dx * rayLength,
-                        ownerCenter.y + dy * rayLength,
-                    ),
+                Offset(
+                    ownerCenter.x + dx * rayLength,
+                    ownerCenter.y + dy * rayLength,
+                ),
                 strokeWidth = .62.dp.toPx(),
             )
         }
@@ -945,7 +945,7 @@ private fun DrawScope.drawStars(
                     } else {
                         4.1f
                     }
-                ) *
+                    ) *
                 glowRatio
         val side = (halo * 2f).roundToInt().coerceAtLeast(2)
         drawImage(
@@ -965,8 +965,8 @@ private fun DrawScope.drawStars(
             ),
             dstSize = IntSize(side, side),
             alpha =
-                (if (selected) .82f else .58f) *
-                    (.68f + sharpness * .32f),
+            (if (selected) .82f else .58f) *
+                (.68f + sharpness * .32f),
         )
         if (!selected) drawnHalos += 1
         if (selected) {
