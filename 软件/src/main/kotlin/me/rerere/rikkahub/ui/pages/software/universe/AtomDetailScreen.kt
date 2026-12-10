@@ -248,7 +248,7 @@ internal fun AtomDetailScreen(
 
             Spacer(
                 Modifier
-                    .height(2.dp)
+                    .height(24.dp)
                     .testTag("memory.atom.detail.end"),
             )
         }
