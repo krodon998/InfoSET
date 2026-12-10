@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
@@ -19,8 +20,8 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveControls
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveFilter
-import me.rerere.rikkahub.ui.pages.memory.universe.buildArchiveUiState
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import me.rerere.rikkahub.ui.pages.memory.universe.buildArchiveUiState
 import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.ArchiveScreen
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
@@ -113,6 +114,10 @@ class MemoryUniverseP10LargeDataTest {
             .onNodeWithTag("memory.archive.filter/by_galaxy")
             .performClick()
         compose.waitForIdle()
+        compose
+            .onNodeWithTag("memory.archive.search")
+            .performTextInput(MULTI_QUERY)
+        compose.waitForIdle()
 
         compose
             .onAllNodesWithTag("memory.archive.atom/$MULTI_ID")
@@ -125,7 +130,9 @@ class MemoryUniverseP10LargeDataTest {
         }
 
         compose.onNodeWithTag("memory.archive.selection.exit").performClick()
-        compose.onNodeWithTag("memory.archive.search").performTextInput(UNIQUE_QUERY)
+        compose
+            .onNodeWithTag("memory.archive.search")
+            .performTextReplacement(UNIQUE_QUERY)
         compose.waitForIdle()
         compose
             .onAllNodesWithTag("memory.archive.atom/$TARGET_ID")
@@ -215,6 +222,7 @@ class MemoryUniverseP10LargeDataTest {
         const val NOW = 1_900_000_000_000L
         const val TARGET_INDEX = 4_999
         const val UNIQUE_QUERY = "unique-p10-target-4999"
+        const val MULTI_QUERY = "U9 synthetic archive atom 0 sector 0"
         const val TARGET_ID = "$LIBRARY:atom:$TARGET_INDEX"
         const val MULTI_ID = "$LIBRARY:atom:0"
     }
