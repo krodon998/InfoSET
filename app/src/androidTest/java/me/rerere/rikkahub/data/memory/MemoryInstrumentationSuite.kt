@@ -20,8 +20,8 @@ import me.rerere.rikkahub.data.db.migrations.Migration_44_45_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_45_46_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_46_47_Test
 import me.rerere.rikkahub.data.sync.BackupManagerTest
-import me.rerere.rikkahub.ui.pages.software.SkyRenderHealthTest
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActionsTest
+import me.rerere.rikkahub.ui.pages.software.SkyRenderHealthTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
 

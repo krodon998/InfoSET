@@ -161,32 +161,6 @@ internal fun buildArchiveUiState(
     }
 
     val normalizedQuery = controls.searchQuery.trim().lowercase(Locale.ROOT)
-    val searchMatches =
-        if (normalizedQuery.isBlank()) {
-            emptyList()
-        } else {
-            snapshot.atoms
-                .mapIndexedNotNull { index, atom ->
-                    val score =
-                        archiveSearchScore(
-                            snapshot = snapshot,
-                            atom = atom,
-                            galaxyIds = galaxyIdsByAtom[atom.id].orEmpty(),
-                            galaxyById = galaxyById,
-                            query = normalizedQuery,
-                        )
-                    if (score <= 0) null else SearchMatch(atom, score, index)
-                }
-                .sortedWith(
-                    compareByDescending<SearchMatch> { it.score }
-                        .thenBy { it.stableIndex },
-                )
-                .take(ARCHIVE_SEARCH_RESULT_LIMIT)
-        }
-    val rawSearchIdSet = searchMatches.mapTo(hashSetOf()) { it.atom.id }
-
-    fun matchesQuery(atomId: String): Boolean =
-        normalizedQuery.isBlank() || atomId in rawSearchIdSet
 
     fun matchesAtomFilter(atom: MemoryAtom): Boolean =
         when (controls.currentFilter) {
@@ -204,6 +178,34 @@ internal fun buildArchiveUiState(
             ArchiveFilter.ARCHIVED_GALAXIES ->
                 galaxyIdsByAtom[atom.id].orEmpty().any { it in archivedIds }
         }
+
+    val searchMatches =
+        if (normalizedQuery.isBlank()) {
+            emptyList()
+        } else {
+            snapshot.atoms
+                .mapIndexedNotNull { index, atom ->
+                    val score =
+                        archiveSearchScore(
+                            snapshot = snapshot,
+                            atom = atom,
+                            galaxyIds = galaxyIdsByAtom[atom.id].orEmpty(),
+                            galaxyById = galaxyById,
+                            query = normalizedQuery,
+                        )
+                    if (score <= 0) null else SearchMatch(atom, score, index)
+                }
+                .filter { matchesAtomFilter(it.atom) }
+                .sortedWith(
+                    compareByDescending<SearchMatch> { it.score }
+                        .thenBy { it.stableIndex },
+                )
+                .take(ARCHIVE_SEARCH_RESULT_LIMIT)
+        }
+    val searchIdSet = searchMatches.mapTo(hashSetOf()) { it.atom.id }
+
+    fun matchesQuery(atomId: String): Boolean =
+        normalizedQuery.isBlank() || atomId in searchIdSet
 
     fun matchesFilter(
         atom: MemoryAtom,
@@ -331,10 +333,9 @@ internal fun buildArchiveUiState(
                 .map { row(it, null) }
         }
 
-    val filteredSearchMatches = searchMatches.filter { matchesAtomFilter(it.atom) }
-    val searchResultIds = filteredSearchMatches.map { it.atom.id }
+    val searchResultIds = searchMatches.map { it.atom.id }
     val searchRows =
-        filteredSearchMatches.map { match ->
+        searchMatches.map { match ->
             val groupGalaxyId =
                 snapshot.anchorByAtom[match.atom.id]
                     ?: snapshot.activeMembershipsByAtom[match.atom.id].orEmpty().firstOrNull()?.galaxyId

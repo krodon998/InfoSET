@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.memory.universe
 
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -19,7 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.koin.core.context.GlobalContext
 
 @RunWith(AndroidJUnit4::class)
