@@ -219,7 +219,7 @@ class MemoryUniverseP10JourneyTest {
                 awaitNode(hasTestTag("memory.archive.atom/" + dormantId))
 
                 compose.onNodeWithTag("memory.archive.filter/has_proposal").performClick()
-                awaitNode(hasTestTag("memory.archive.atom/" + reviewAtomId))
+                awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
 
                 compose.onNodeWithTag("memory.archive.filter/review_galaxies").performClick()
                 awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
