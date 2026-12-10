@@ -82,7 +82,7 @@ import org.koin.core.parameter.parametersOf
 fun MemoryUniverseScreen(
     memoryId: String,
     modifier: Modifier = Modifier,
-    initialMode: MemoryDisplayMode = MemoryDisplayMode.SKY,
+    initialArchive: Boolean = false,
     onOpenMarkdownSource: (String, String) -> Unit = { _, _ -> },
     onOpenChatSource: (String, String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
@@ -136,8 +136,14 @@ fun MemoryUniverseScreen(
             var selectedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             var editingId by remember { mutableStateOf<String?>(null) }
             var mode by
-                rememberSaveable(memoryId, initialMode) {
-                    mutableStateOf(if (fallback) MemoryDisplayMode.ARCHIVE else initialMode)
+                rememberSaveable(memoryId, initialArchive) {
+                    mutableStateOf(
+                        if (fallback || initialArchive) {
+                            MemoryDisplayMode.ARCHIVE
+                        } else {
+                            MemoryDisplayMode.SKY
+                        }
+                    )
                 }
             var safeNotice by rememberSaveable(memoryId) { mutableStateOf(fallback) }
             var renderAttempt by remember(memoryId) { mutableIntStateOf(0) }

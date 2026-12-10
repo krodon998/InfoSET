@@ -25,7 +25,6 @@ import me.rerere.rikkahub.data.memory.MemoryUniverseFixtures
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
-import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseScreen
@@ -78,12 +77,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
                             MemoryUniverseScreen(
                                 memoryId = memoryId,
                                 modifier = Modifier.fillMaxSize(),
-                                initialMode =
-                                    if (startArchive) {
-                                        MemoryDisplayMode.ARCHIVE
-                                    } else {
-                                        MemoryDisplayMode.SKY
-                                    },
+                                initialArchive = startArchive,
                             )
                         else ->
                             MemoryStarMap(
