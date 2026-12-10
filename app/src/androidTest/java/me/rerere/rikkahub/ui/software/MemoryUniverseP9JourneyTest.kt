@@ -238,7 +238,7 @@ class MemoryUniverseP9JourneyTest {
                 awaitNode(longAtom)
 
                 compose.onNodeWithTag("memory.galaxy.focused.name").performClick()
-                awaitNode(hasTestTag("memory.galaxy.card"))
+                awaitNode(hasTestTag("memory.galaxy.card.scrim"))
                 screenshot("Memory-P9-galaxy-card-read-only")
             }
         } finally {
