@@ -237,8 +237,8 @@ class MemoryUniverseP9JourneyTest {
                 compose.onNodeWithContentDescription("返回星图").performClick()
                 awaitNode(longAtom)
 
-                compose.onNodeWithTag("memory.galaxy.focused.name").performClick()
-                awaitNode(hasTestTag("memory.galaxy.card.scrim"))
+                compose.onNodeWithTag("memory.galaxy.focused.info").performClick()
+                awaitUnmergedNode(hasTestTag("memory.galaxy.card.scrim"))
                 screenshot("Memory-P9-galaxy-card-read-only")
             }
         } finally {
@@ -258,6 +258,12 @@ class MemoryUniverseP9JourneyTest {
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) {
             compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun awaitUnmergedNode(matcher: SemanticsMatcher) {
+        compose.waitUntil(25_000) {
+            compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
