@@ -54,13 +54,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
 import me.rerere.rikkahub.ui.pages.software.MemoryArchiveView
-import me.rerere.rikkahub.ui.pages.software.MemoryAtomEditDialog
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.MemoryModeSwitch
 import me.rerere.rikkahub.ui.pages.software.SAFE_FALLBACK_MESSAGE
@@ -98,6 +99,7 @@ fun MemoryUniverseScreen(
     val settingsStore = koinInject<SettingsStore>()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val galaxyService = koinInject<MemoryGalaxyService>()
+    val atomEditService = koinInject<MemoryAtomEditService>()
     val eventRunner = koinInject<EventRunner>()
     val context = LocalContext.current
     val health = remember(context) { SkyRenderHealth(context) }
@@ -592,19 +594,6 @@ fun MemoryUniverseScreen(
                 )
             }
 
-            editingId?.let { id ->
-                snapshot.atoms.firstOrNull { it.id == id }?.let { atom ->
-                    MemoryAtomEditDialog(
-                        atom = atom,
-                        onDismiss = { editingId = null },
-                        onSave = {
-                            onUpdateAtom(it)
-                            editingId = null
-                        },
-                    )
-                }
-            }
-
             Box(modifier.fillMaxSize().background(palette.base)) {
                 val currentScene = scene
                 if ((mode == MemoryDisplayMode.SKY || selected != null) && currentScene != null) {
@@ -813,8 +802,21 @@ fun MemoryUniverseScreen(
                         onBack = { selectedId = null },
                         onEdit = { editingId = atom.id },
                         onDelete = {
-                            onDeleteAtom(atom)
-                            selectedId = null
+                            scope.launch {
+                                when (
+                                    atomEditService.delete(
+                                        memoryId = memoryId,
+                                        atomId = atom.id,
+                                        expectedUpdatedAt = atom.updatedAt,
+                                    )
+                                ) {
+                                    is MemoryAtomEditResult.Success -> {
+                                        selectedId = null
+                                        editingId = null
+                                    }
+                                    is MemoryAtomEditResult.Conflict -> Unit
+                                }
+                            }
                         },
                         onLocateInGalaxy = {
                             selectedId = null
@@ -833,6 +835,21 @@ fun MemoryUniverseScreen(
                         onOpenChatSource = onOpenChatSource,
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+
+                editingId?.let { id ->
+                    snapshot.atoms.firstOrNull { it.id == id }?.let { atom ->
+                        AtomEditScreen(
+                            atom = atom,
+                            onBack = { editingId = null },
+                            onSaved = {
+                                editingId = null
+                                selectedId = it.id
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            service = atomEditService,
+                        )
+                    }
                 }
 
                 if (selected == null) {

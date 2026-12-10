@@ -88,6 +88,7 @@ internal fun AtomDetailScreen(
     var moreOpen by remember { mutableStateOf(false) }
     var membershipsOpen by remember { mutableStateOf(false) }
     var provenanceOpen by remember { mutableStateOf(true) }
+    var deleteConfirmOpen by remember { mutableStateOf(false) }
     val whyHere =
         remember(atom, snapshot.version, focusedGalaxyId, coreResult) {
             buildWhyHereFacts(atom, snapshot, focusedGalaxyId, coreResult)
@@ -144,7 +145,7 @@ internal fun AtomDetailScreen(
                             text = { Text("删除") },
                             onClick = {
                                 moreOpen = false
-                                onDelete()
+                                deleteConfirmOpen = true
                             },
                         )
                     }
@@ -277,6 +278,35 @@ internal fun AtomDetailScreen(
                 }
             QuietAction("◎ 在星图中定位", onLocateInGalaxy)
         }
+    }
+
+    if (deleteConfirmOpen) {
+        AlertDialog(
+            onDismissRequest = { deleteConfirmOpen = false },
+            containerColor = p.paper,
+            title = { IText("删除这条记忆？", t.title) },
+            text = {
+                IText(
+                    "正文和来源会被清除，只保留一个空记录以免关联断开",
+                    t.body,
+                    color = p.ink,
+                )
+            },
+            confirmButton = {
+                QuietAction(
+                    "确认删除",
+                    {
+                        deleteConfirmOpen = false
+                        onDelete()
+                    },
+                    color = p.signal,
+                    modifier = Modifier.testTag("memory.atom.delete.confirm"),
+                )
+            },
+            dismissButton = {
+                QuietAction("取消", { deleteConfirmOpen = false })
+            },
+        )
     }
 
     if (membershipsOpen) {

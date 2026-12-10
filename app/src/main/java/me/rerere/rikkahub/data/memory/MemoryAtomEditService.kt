@@ -11,7 +11,7 @@ import me.rerere.rikkahub.data.repository.AtomSnapshotStore
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 
-data class MemoryAtomEditDraft(
+internal data class MemoryAtomEditDraft(
     val statement: String,
     val topic: String?,
     val occurredAt: Long?,
@@ -48,7 +48,7 @@ data class MemoryAtomEditDraft(
     }
 }
 
-sealed interface MemoryAtomEditResult {
+internal sealed interface MemoryAtomEditResult {
     data class Success(
         val atom: MemoryAtom,
         val operationId: String,
@@ -60,7 +60,7 @@ sealed interface MemoryAtomEditResult {
     ) : MemoryAtomEditResult
 }
 
-class MemoryAtomEditService(
+internal class MemoryAtomEditService(
     private val database: AppDatabase,
     private val repository: AtomicMemoryRepository,
     private val snapshots: AtomSnapshotStore,

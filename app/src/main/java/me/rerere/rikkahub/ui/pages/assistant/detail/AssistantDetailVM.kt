@@ -40,7 +40,7 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "AssistantDetailVM"
 
-class AssistantDetailVM(
+class AssistantDetailVM internal constructor(
     private val id: String,
     private val settingsStore: SettingsStore,
     private val memoryRepository: MemoryRepository,
