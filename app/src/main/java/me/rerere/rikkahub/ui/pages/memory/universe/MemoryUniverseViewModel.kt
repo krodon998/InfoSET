@@ -225,7 +225,12 @@ class MemoryUniverseViewModel(
     }
 
     fun clearArchiveSelection() {
-        archiveControls.update { it.copy(selectedAtomIds = emptySet()) }
+        archiveControls.update {
+            it.copy(
+                selectedAtomIds = emptySet(),
+                currentGalaxyGroupContext = null,
+            )
+        }
     }
 
     fun highlightArchiveAtom(atomId: String?) {

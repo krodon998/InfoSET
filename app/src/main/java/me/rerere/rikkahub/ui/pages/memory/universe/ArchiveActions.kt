@@ -112,6 +112,19 @@ internal class ArchiveActions(
         return ArchiveAtomBatchReceipt(operation, ids.size)
     }
 
+    suspend fun restoreGalaxy(
+        memoryId: String,
+        galaxyId: String,
+        expectedRevision: Int,
+    ): ChangeReceipt =
+        galaxies.restore(
+            library = memoryId,
+            actor = UniverseActor.User,
+            galaxyId = galaxyId,
+            expectedRevision = expectedRevision,
+            reason = "archive_restore",
+        )
+
     suspend fun undoAtomBatch(
         memoryId: String,
         operationId: String,

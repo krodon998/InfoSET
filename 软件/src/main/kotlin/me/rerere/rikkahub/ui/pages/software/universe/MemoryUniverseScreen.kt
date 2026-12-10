@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActions
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.MemoryModeSwitch
@@ -98,6 +99,7 @@ fun MemoryUniverseScreen(
     val settingsStore = koinInject<SettingsStore>()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val galaxyService = koinInject<MemoryGalaxyService>()
+    val archiveActions = koinInject<ArchiveActions>()
     val atomEditService = koinInject<MemoryAtomEditService>()
     val eventRunner = koinInject<EventRunner>()
     val context = LocalContext.current
@@ -563,11 +565,17 @@ fun MemoryUniverseScreen(
                 }
             }
 
-            BackHandler(enabled = selected != null || focused != null) {
-                if (selected != null) {
-                    selectedId = null
-                } else {
-                    returnToOverview()
+            BackHandler(
+                enabled =
+                    selected != null ||
+                        focused != null ||
+                        archiveState.selectedAtomIds.isNotEmpty(),
+            ) {
+                when {
+                    archiveState.selectedAtomIds.isNotEmpty() ->
+                        vm.clearArchiveSelection()
+                    selected != null -> selectedId = null
+                    else -> returnToOverview()
                 }
             }
 
@@ -732,16 +740,131 @@ fun MemoryUniverseScreen(
                             vm.setArchiveGalaxyGroupContext(row.groupGalaxyId)
                             selectedId = row.atom.id
                         },
+                        onToggleSelection = { row ->
+                            if (archiveState.selectedAtomIds.isEmpty()) {
+                                vm.setArchiveGalaxyGroupContext(row.groupGalaxyId)
+                            }
+                            vm.toggleArchiveSelection(row.atom.id)
+                        },
+                        onSelectAllVisible = vm::selectAllVisibleArchiveAtoms,
+                        onClearSelection = vm::clearArchiveSelection,
+                        onAssignSelection = { galaxyId ->
+                            val ids = archiveState.selectedAtomIds.toList()
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    archiveActions.assign(
+                                        memoryId = memoryId,
+                                        atomIds = ids,
+                                        galaxyId = galaxyId,
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "加入 Galaxy 失败"
+                                }
+                            }
+                        },
+                        onUnassignSelection = {
+                            val ids = archiveState.selectedAtomIds.toList()
+                            val groupGalaxyId = archiveState.currentGalaxyGroupContext
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    archiveActions.unassign(
+                                        memoryId = memoryId,
+                                        atomIds = ids,
+                                        galaxyId = requireNotNull(groupGalaxyId),
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "移出 Galaxy 失败"
+                                }
+                            }
+                        },
+                        onSetPrimarySelection = { galaxyId ->
+                            val ids = archiveState.selectedAtomIds.toList()
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    archiveActions.setPrimary(
+                                        memoryId = memoryId,
+                                        atomIds = ids,
+                                        galaxyId = galaxyId,
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "设置主归属失败"
+                                }
+                            }
+                        },
+                        onCreateGalaxyFromSelection = { name, description, reason ->
+                            val ids = archiveState.selectedAtomIds.toList()
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    archiveActions.createGalaxy(
+                                        memoryId = memoryId,
+                                        atomIds = ids,
+                                        name = name,
+                                        description = description,
+                                        reason = reason,
+                                    )
+                                }.onSuccess {
+                                    vm.clearArchiveSelection()
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "建立 Galaxy 失败"
+                                }
+                            }
+                        },
+                        onPinSelection = {
+                            val ids = archiveState.selectedAtomIds.toList()
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    archiveActions.pin(
+                                        memoryId = memoryId,
+                                        atomIds = ids,
+                                    )
+                                }.onSuccess {
+                                    vm.clearArchiveSelection()
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "批量置顶失败"
+                                }
+                            }
+                        },
+                        onDeleteSelection = {
+                            val ids = archiveState.selectedAtomIds.toList()
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    archiveActions.delete(
+                                        memoryId = memoryId,
+                                        atomIds = ids,
+                                    )
+                                }.onSuccess {
+                                    vm.clearArchiveSelection()
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "批量删除失败"
+                                }
+                            }
+                        },
                         onRestoreArchivedGalaxy = { galaxy ->
                             scope.launch {
                                 archiveActionError = null
                                 runCatching {
-                                    galaxyService.restore(
-                                        library = memoryId,
-                                        actor = UniverseActor.User,
+                                    archiveActions.restoreGalaxy(
+                                        memoryId = memoryId,
                                         galaxyId = galaxy.id,
                                         expectedRevision = galaxy.revision,
-                                        reason = "archive_restore",
                                     )
                                 }.onFailure { failure ->
                                     archiveActionError =
@@ -844,7 +967,10 @@ fun MemoryUniverseScreen(
                                         ),
                                 )
                             }
-                            if (next == MemoryDisplayMode.SKY) safeNotice = false
+                            if (next == MemoryDisplayMode.SKY) {
+                                safeNotice = false
+                                vm.clearArchiveSelection()
+                            }
                             mode = next
                         },
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
