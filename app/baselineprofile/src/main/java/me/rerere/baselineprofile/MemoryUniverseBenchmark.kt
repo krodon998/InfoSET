@@ -197,21 +197,6 @@ class MemoryUniverseBenchmark {
                 )
                 val searchMs = (System.nanoTime() - searchStart) / 1_000_000.0
 
-                val skySwitch =
-                    checkNotNull(
-                        device.wait(
-                            Until.findObject(By.res("memory.mode.sky")),
-                            10_000,
-                        )
-                    )
-                skySwitch.click()
-                checkNotNull(
-                    device.wait(
-                        Until.findObject(By.res("memory.galaxy.canvas")),
-                        15_000,
-                    )
-                )
-
                 val fingerprint =
                     device.executeShellCommand("getprop ro.build.fingerprint")
                         .trim()
