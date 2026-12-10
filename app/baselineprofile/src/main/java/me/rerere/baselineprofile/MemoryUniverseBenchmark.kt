@@ -267,7 +267,7 @@ class MemoryUniverseBenchmark {
                         bounds.centerY(),
                         bounds.left + bounds.width() / 5,
                         bounds.centerY(),
-                    40,
+                        40,
                     )
                     val refreshed =
                         checkNotNull(
@@ -292,7 +292,7 @@ class MemoryUniverseBenchmark {
                             focusedBounds.centerY(),
                             focusedBounds.right - focusedBounds.width() / 5,
                             focusedBounds.centerY(),
-                        40,
+                            40,
                         )
 
                         val back = device.wait(Until.findObject(By.text("返回全部星系")), 2_000)
