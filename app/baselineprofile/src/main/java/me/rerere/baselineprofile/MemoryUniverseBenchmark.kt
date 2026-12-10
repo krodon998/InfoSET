@@ -1,6 +1,7 @@
 package me.rerere.baselineprofile
 
 import android.content.Intent
+import android.util.Log
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
@@ -206,13 +207,7 @@ class MemoryUniverseBenchmark {
                         "first_list_ready_ms=" + "%.3f".format(firstListMs) +
                         " search_latency_ms=" + "%.3f".format(searchMs) +
                         " fingerprint=" + fingerprint
-                device.executeShellCommand(
-                    "mkdir -p /sdcard/Download/InfoSET-native-preview && " +
-                        "printf %s " +
-                        shellQuote(evidence) +
-                        " > /sdcard/Download/InfoSET-native-preview/" +
-                        "InfoSET-Memory-P10-performance.txt"
-                )
+                Log.i("P10ArchivePerf", evidence)
                 println("P10_ARCHIVE_PERF " + evidence)
             },
         )
@@ -426,9 +421,6 @@ class MemoryUniverseBenchmark {
             putExtra("p8Evidence", p8Evidence)
             putExtra("startArchive", startArchive)
         }
-
-    private fun shellQuote(value: String): String =
-        "'" + value.replace("'", "'\\''") + "'"
 
     private fun enterAnyGalaxy(device: UiDevice, canvas: UiObject2): Boolean {
         val b = canvas.visibleBounds
