@@ -138,7 +138,7 @@ object StarLifecycleCode {
     const val DORMANT: Byte = 2
     const val WHITE_DWARF: Byte = 3
 
-    fun of(value: StarLifecycleVisual): Byte =
+    internal fun of(value: StarLifecycleVisual): Byte =
         when (value) {
             StarLifecycleVisual.ACTIVE -> ACTIVE
             StarLifecycleVisual.COOLING -> COOLING

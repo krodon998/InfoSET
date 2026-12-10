@@ -121,15 +121,23 @@ class MemoryUniverseViewModel(
             )
         }
 
+    private val p9DetailInputs =
+        combine(proposals, changes, p9Stats) { proposalRows, changeRows, p9Rows ->
+            P9DetailInput(
+                proposals = proposalRows,
+                changes = changeRows,
+                sourceEdgeCounts = p9Rows.sourceEdgeCounts,
+                recallCount30d = p9Rows.recallCount30d,
+            )
+        }
+
     val snapshot: StateFlow<UniverseSnapshot> =
         combine(
             atoms.observeAtoms(memoryId),
             topology,
             events,
-            proposals,
-            changes,
-            p9Stats,
-        ) { atomRows, topologyRows, eventRows, proposalRows, changeRows, p9Rows ->
+            p9DetailInputs,
+        ) { atomRows, topologyRows, eventRows, p9Rows ->
             SnapshotInput(
                 atoms = atomRows,
                 galaxies = topologyRows.galaxies,
@@ -137,8 +145,8 @@ class MemoryUniverseViewModel(
                 lineage = topologyRows.lineage,
                 aliases = topologyRows.aliases,
                 events = eventRows,
-                proposals = proposalRows,
-                changes = changeRows,
+                proposals = p9Rows.proposals,
+                changes = p9Rows.changes,
                 sourceEdgeCounts = p9Rows.sourceEdgeCounts,
                 recallCount30d = p9Rows.recallCount30d,
             )
@@ -189,6 +197,13 @@ class MemoryUniverseViewModel(
     )
 
     private data class P9Stats(
+        val sourceEdgeCounts: Map<String, Int>,
+        val recallCount30d: Map<String, Int>,
+    )
+
+    private data class P9DetailInput(
+        val proposals: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity>,
+        val changes: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity>,
         val sourceEdgeCounts: Map<String, Int>,
         val recallCount30d: Map<String, Int>,
     )
