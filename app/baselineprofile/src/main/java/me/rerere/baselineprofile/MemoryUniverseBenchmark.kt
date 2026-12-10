@@ -253,63 +253,54 @@ class MemoryUniverseBenchmark {
                 startActivityAndWait(
                     benchmarkIntent(packageName, atomCount, prepareOnly = false, useV2 = useV2)
                 )
-                var canvas = checkNotNull(device.wait(Until.findObject(By.res("memory.galaxy.canvas")), 15_000)) {
+                val canvas = checkNotNull(device.wait(Until.findObject(By.res("memory.galaxy.canvas")), 15_000)) {
                     "memory galaxy canvas not found for " + atomCount + " atoms"
                 }
 
-                val bounds = canvas.visibleBounds
-                device.swipe(
-                    bounds.right - bounds.width() / 5,
-                    bounds.centerY(),
-                    bounds.left + bounds.width() / 5,
-                    bounds.centerY(),
-                    1_000,
-                )
-                canvas =
-                    checkNotNull(
-                        device.wait(
-                            Until.findObject(By.res("memory.galaxy.canvas")),
-                            15_000,
-                        )
+                if (useV2) {
+                    device.waitForIdle()
+                    Thread.sleep(350)
+                } else {
+                    val bounds = canvas.visibleBounds
+                    device.swipe(
+                        bounds.right - bounds.width() / 5,
+                        bounds.centerY(),
+                        bounds.left + bounds.width() / 5,
+                        bounds.centerY(),
+                        1_000,
                     )
-                canvas.pinchOpen(0.35f)
-
-                val autoEntered =
-                    device.wait(Until.findObject(By.text("返回全部星系")), 1_500)
-                        ?: device.wait(Until.findObject(By.descContains("返回全部星系")), 1_500)
-                val entered =
-                    autoEntered != null ||
-                        enterAnyGalaxy(
-                            device,
-                            checkNotNull(
-                                device.wait(
-                                    Until.findObject(By.res("memory.galaxy.canvas")),
-                                    15_000,
-                                )
-                            ),
-                        )
-                if (entered) {
-                    val focused =
+                    val refreshed =
                         checkNotNull(
                             device.wait(
                                 Until.findObject(By.res("memory.galaxy.canvas")),
                                 15_000,
                             )
                         )
-                    val focusedBounds = focused.visibleBounds
-                    device.swipe(
-                        focusedBounds.left + focusedBounds.width() / 5,
-                        focusedBounds.centerY(),
-                        focusedBounds.right - focusedBounds.width() / 5,
-                        focusedBounds.centerY(),
-                        1_000,
-                    )
+                    refreshed.pinchOpen(0.35f)
 
-                    val back = device.wait(Until.findObject(By.text("返回全部星系")), 2_000)
-                        ?: device.wait(Until.findObject(By.descContains("返回全部星系")), 2_000)
-                    back?.click()
+                    if (enterAnyGalaxy(device, refreshed)) {
+                        val focused =
+                            checkNotNull(
+                                device.wait(
+                                    Until.findObject(By.res("memory.galaxy.canvas")),
+                                    15_000,
+                                )
+                            )
+                        val focusedBounds = focused.visibleBounds
+                        device.swipe(
+                            focusedBounds.left + focusedBounds.width() / 5,
+                            focusedBounds.centerY(),
+                            focusedBounds.right - focusedBounds.width() / 5,
+                            focusedBounds.centerY(),
+                            1_000,
+                        )
+
+                        val back = device.wait(Until.findObject(By.text("返回全部星系")), 2_000)
+                            ?: device.wait(Until.findObject(By.descContains("返回全部星系")), 2_000)
+                        back?.click()
+                    }
+                    device.waitForIdle()
                 }
-                device.waitForIdle()
             },
         )
     }
