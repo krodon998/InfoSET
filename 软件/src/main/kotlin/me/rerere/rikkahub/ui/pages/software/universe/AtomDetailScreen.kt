@@ -80,7 +80,6 @@ internal fun AtomDetailScreen(
     onOpenMarkdownSource: (String, String) -> Unit,
     onOpenChatSource: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
-    galaxyService: MemoryGalaxyService = koinInject(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -109,7 +108,7 @@ internal fun AtomDetailScreen(
                 .testTag("memory.atom.detail.topbar"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundBack(onBack = onBack, label = "返回单星系")
+            RoundBack(onBack = onBack, label = "返回星图")
             Spacer(Modifier.weight(1f))
             if (
                 atom.sourceKind.equals("MARKDOWN", ignoreCase = true) &&
@@ -285,7 +284,7 @@ internal fun AtomDetailScreen(
             memoryId = memoryId,
             atom = atom,
             snapshot = snapshot,
-            service = galaxyService,
+            service = koinInject(),
             onDismiss = { membershipsOpen = false },
         )
     }
