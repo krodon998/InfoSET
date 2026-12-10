@@ -72,6 +72,7 @@ class MemoryUniverseBenchmark {
                             atomCount = count,
                             prepareOnly = true,
                             useV2 = true,
+                            startArchive = true,
                         )
                     )
                     checkNotNull(
@@ -139,35 +140,21 @@ class MemoryUniverseBenchmark {
                 pressHome()
             },
             measureBlock = {
+                val firstStart = System.nanoTime()
                 startActivityAndWait(
                     benchmarkIntent(
                         packageName = packageName,
                         atomCount = 5_000,
                         prepareOnly = false,
                         useV2 = true,
+                        startArchive = true,
                     )
                 )
-                checkNotNull(
-                    device.wait(
-                        Until.findObject(By.res("memory.galaxy.canvas")),
-                        20_000,
-                    )
-                )
-
-                val archiveSwitch =
-                    checkNotNull(
-                        device.wait(
-                            Until.findObject(By.res("memory.mode.archive")),
-                            10_000,
-                        )
-                    )
-                val firstStart = System.nanoTime()
-                archiveSwitch.click()
                 val archive =
                     checkNotNull(
                         device.wait(
                             Until.findObject(By.res("memory.archive.list")),
-                            10_000,
+                            30_000,
                         )
                     )
                 val firstListMs = (System.nanoTime() - firstStart) / 1_000_000.0
@@ -443,6 +430,7 @@ class MemoryUniverseBenchmark {
         prepareOnly: Boolean,
         useV2: Boolean,
         p8Evidence: Boolean = false,
+        startArchive: Boolean = false,
     ) =
         Intent().apply {
             setClassName(packageName, "me.rerere.rikkahub.benchmark.MemoryUniverseBenchmarkActivity")
@@ -451,6 +439,7 @@ class MemoryUniverseBenchmark {
             putExtra("prepareOnly", prepareOnly)
             putExtra("useV2", useV2)
             putExtra("p8Evidence", p8Evidence)
+            putExtra("startArchive", startArchive)
         }
 
     private fun shellQuote(value: String): String =

@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.memory.MemoryUniverseFixtures
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseScreen
@@ -53,6 +54,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         val prepareOnly = intent.getBooleanExtra(EXTRA_PREPARE_ONLY, false)
         val useV2 = intent.getBooleanExtra(EXTRA_USE_V2, false)
         val p8Evidence = intent.getBooleanExtra(EXTRA_P8_EVIDENCE, false)
+        val startArchive = intent.getBooleanExtra(EXTRA_START_ARCHIVE, false)
         val memoryId =
             if (p8Evidence) {
                 MemoryUniverseFixtures.P8_EVIDENCE_MEMORY_ID
@@ -76,6 +78,12 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
                             MemoryUniverseScreen(
                                 memoryId = memoryId,
                                 modifier = Modifier.fillMaxSize(),
+                                initialMode =
+                                    if (startArchive) {
+                                        MemoryDisplayMode.ARCHIVE
+                                    } else {
+                                        MemoryDisplayMode.SKY
+                                    },
                             )
                         else ->
                             MemoryStarMap(
@@ -107,5 +115,6 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         const val EXTRA_PREPARE_ONLY = "prepareOnly"
         const val EXTRA_USE_V2 = "useV2"
         const val EXTRA_P8_EVIDENCE = "p8Evidence"
+        const val EXTRA_START_ARCHIVE = "startArchive"
     }
 }
