@@ -3,8 +3,6 @@ package me.rerere.rikkahub.ui.software
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,6 +18,7 @@ import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.ArchiveScreen
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,11 +38,11 @@ class MemoryUniverseP10ArchiveComposeTest {
             InfosetVisualTheme(night = true) {
                 ArchiveScreen(
                     state =
-                        buildArchiveUiState(
-                            snapshot = snapshot,
-                            controls = controls,
-                            nowMillis = NOW,
-                        ),
+                    buildArchiveUiState(
+                        snapshot = snapshot,
+                        controls = controls,
+                        nowMillis = NOW,
+                    ),
                     onSearchQueryChange = {
                         controls = controls.copy(searchQuery = it)
                     },
@@ -68,7 +67,7 @@ class MemoryUniverseP10ArchiveComposeTest {
             }
         }
 
-        compose.onNodeWithTag("memory.archive.list").assertExists()
+        compose.onNodeWithTag("memory.archive.list").fetchSemanticsNode()
         assertEquals(
             2,
             compose
@@ -76,17 +75,20 @@ class MemoryUniverseP10ArchiveComposeTest {
                 .fetchSemanticsNodes()
                 .size,
         )
-        compose.onNodeWithTag("memory.archive.review/g-review").assertExists()
+        compose.onNodeWithTag("memory.archive.review/g-review").fetchSemanticsNode()
 
-        compose
-            .onNodeWithTag("memory.archive.archived/g-archived")
-            .assertDoesNotExist()
+        assertTrue(
+            compose
+                .onAllNodesWithTag("memory.archive.archived/g-archived")
+                .fetchSemanticsNodes()
+                .isEmpty()
+        )
         compose
             .onNodeWithTag("memory.archive.archived.toggle")
             .performClick()
         compose
             .onNodeWithTag("memory.archive.archived/g-archived")
-            .assertExists()
+            .fetchSemanticsNode()
         compose
             .onNodeWithTag("memory.archive.archived.restore/g-archived")
             .performClick()
@@ -111,31 +113,31 @@ class MemoryUniverseP10ArchiveComposeTest {
         buildUniverseSnapshot(
             memoryId = LIBRARY,
             atoms =
-                listOf(
-                    atom("multi", "multi memory"),
-                    atom("review-only", "review-only memory"),
-                    atom("archived", "archived memory"),
-                ),
+            listOf(
+                atom("multi", "multi memory"),
+                atom("review-only", "review-only memory"),
+                atom("archived", "archived memory"),
+            ),
             galaxies =
-                listOf(
-                    galaxy("g-a", "Alpha", "ACTIVE"),
-                    galaxy("g-b", "Beta", "ACTIVE"),
-                    galaxy("g-review", "Imported", "REVIEW"),
-                    galaxy(
-                        id = "g-archived",
-                        name = "Archived Seed",
-                        status = "ARCHIVED",
-                        seedKey = "about_yin",
-                        archivedAt = NOW - DAY,
-                    ),
+            listOf(
+                galaxy("g-a", "Alpha", "ACTIVE"),
+                galaxy("g-b", "Beta", "ACTIVE"),
+                galaxy("g-review", "Imported", "REVIEW"),
+                galaxy(
+                    id = "g-archived",
+                    name = "Archived Seed",
+                    status = "ARCHIVED",
+                    seedKey = "about_yin",
+                    archivedAt = NOW - DAY,
                 ),
+            ),
             memberships =
-                listOf(
-                    membership("g-a", "multi", "ANCHOR"),
-                    membership("g-b", "multi"),
-                    membership("g-review", "review-only"),
-                    membership("g-archived", "archived"),
-                ),
+            listOf(
+                membership("g-a", "multi", "ANCHOR"),
+                membership("g-b", "multi"),
+                membership("g-review", "review-only"),
+                membership("g-archived", "archived"),
+            ),
             events = emptyList(),
             proposals = emptyList(),
         )

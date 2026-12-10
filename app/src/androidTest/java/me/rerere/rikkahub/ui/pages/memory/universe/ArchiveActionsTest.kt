@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.memory.universe
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -21,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ArchiveActionsTest {

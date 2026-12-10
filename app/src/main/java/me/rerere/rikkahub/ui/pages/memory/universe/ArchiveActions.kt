@@ -90,10 +90,10 @@ internal class ArchiveActions(
                     current.copy(
                         pinned = true,
                         updatedAt =
-                            maxOf(
-                                System.currentTimeMillis(),
-                                current.updatedAt + 1L,
-                            ),
+                        maxOf(
+                            System.currentTimeMillis(),
+                            current.updatedAt + 1L,
+                        ),
                     )
                 )
             }

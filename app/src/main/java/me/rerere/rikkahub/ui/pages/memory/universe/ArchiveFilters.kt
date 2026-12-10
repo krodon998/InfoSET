@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.memory.universe
 
-import java.util.Locale
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -8,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import java.util.Locale
 
 enum class ArchiveFilter {
     ALL,
@@ -106,7 +106,7 @@ internal fun buildArchiveUiState(
                 snapshot.archivedGalaxies +
                 snapshot.mergedGalaxies +
                 snapshot.splitGalaxies
-        ).distinctBy(UniverseGalaxy::id)
+            ).distinctBy(UniverseGalaxy::id)
     val galaxyById = allGalaxies.associateBy(UniverseGalaxy::id)
     val galaxyIdsByAtom = linkedMapOf<String, MutableList<String>>()
     allGalaxies.forEach { galaxy ->
@@ -242,7 +242,7 @@ internal fun buildArchiveUiState(
                 val keepEmpty =
                     normalizedQuery.isBlank() &&
                         controls.currentFilter in
-                            setOf(ArchiveFilter.ALL, ArchiveFilter.BY_GALAXY)
+                        setOf(ArchiveFilter.ALL, ArchiveFilter.BY_GALAXY)
                 if (rows.isEmpty() && !keepEmpty) {
                     null
                 } else {
@@ -271,7 +271,7 @@ internal fun buildArchiveUiState(
                 val keepEmpty =
                     normalizedQuery.isBlank() &&
                         controls.currentFilter in
-                            setOf(ArchiveFilter.ALL, ArchiveFilter.REVIEW_GALAXIES)
+                        setOf(ArchiveFilter.ALL, ArchiveFilter.REVIEW_GALAXIES)
                 if (rows.isEmpty() && !keepEmpty) {
                     null
                 } else {
@@ -304,7 +304,7 @@ internal fun buildArchiveUiState(
                 val keepEmpty =
                     normalizedQuery.isBlank() &&
                         controls.currentFilter in
-                            setOf(ArchiveFilter.ALL, ArchiveFilter.ARCHIVED_GALAXIES)
+                        setOf(ArchiveFilter.ALL, ArchiveFilter.ARCHIVED_GALAXIES)
                 if (rows.isEmpty() && !keepEmpty) {
                     null
                 } else {
