@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState

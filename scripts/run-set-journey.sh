@@ -24,6 +24,7 @@ case "$1" in
   memory-library) class=ConverterJourneyTest; method=memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle ;;
   memory-p7-parity) class=MemoryUniverseP7VisualTest; method=oldAndNewEngineKeepTheSameScreenshotStructure ;;
   memory-p8-overview) class=MemoryUniverseP8JourneyTest; method=u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree ;;
+  memory-p9-detail) class=MemoryUniverseP9JourneyTest; method=p9VisualEvidenceAndConflictFlow ;;
   assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
   vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
@@ -137,6 +138,7 @@ case "$1" in
   moment-reply) pictures=(Home) ;;
   memory-p7-parity) pictures=(Memory-P7-old Memory-P7-new) ;;
   memory-p8-overview) pictures=(Memory-P8-overview Memory-P8-current-focus Memory-P8-focused Memory-P8-atom-detail Memory-P8-returned-overview) ;;
+  memory-p9-detail) pictures=(Memory-P9-high-core-bulge Memory-P9-new-high-core-pinned Memory-P9-dormant Memory-P9-white-dwarf Memory-P9-accretion-disk Memory-P9-binary Memory-P9-multi-membership-companion Memory-P9-markdown-atom Memory-P9-long-detail Memory-P9-edit-screen Memory-P9-optimistic-conflict Memory-P9-galaxy-card-read-only) ;;
   *) pictures=() ;;
 esac
 for picture in "${pictures[@]}"; do
