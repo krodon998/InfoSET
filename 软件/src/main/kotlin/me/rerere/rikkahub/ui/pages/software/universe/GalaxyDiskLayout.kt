@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import me.rerere.rikkahub.data.datastore.GraphEdgeStyle
+import me.rerere.rikkahub.data.datastore.graphEdgeKey
 import me.rerere.rikkahub.data.model.MemoryAtom
 import kotlin.math.PI
 import kotlin.math.cos
@@ -20,6 +22,22 @@ internal data class GalaxyDiskPlacement(
     val inBulge: Boolean,
     val bulgeRank: Int?,
     val nucleus: Boolean,
+)
+
+internal data class GalaxyLocalPoint(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+)
+
+internal data class StellarSystem(
+    val memberIds: List<String>,
+    val multiple: Boolean,
+)
+
+internal data class CompanionOffset(
+    val x: Float,
+    val y: Float,
 )
 
 internal data class GalaxyDiskLayoutResult(
@@ -176,6 +194,124 @@ internal object GalaxyDiskLayout {
         )
     }
 
+
+    fun stellarSystems(
+        members: List<MemoryAtom>,
+        graphEdgeStyles: Map<String, GraphEdgeStyle>,
+    ): List<StellarSystem> {
+        val stable = members.distinctBy(MemoryAtom::id).sortedBy(MemoryAtom::id)
+        val byId = stable.associateBy(MemoryAtom::id)
+        val adjacency = stable.associate { it.id to linkedSetOf<String>() }.toMutableMap()
+
+        stable.forEach { atom ->
+            atom.relations.forEach { targetId ->
+                val target = byId[targetId] ?: return@forEach
+                if (target.id == atom.id) return@forEach
+                val reverse = atom.id in target.relations
+                val pinned = graphEdgeStyles[graphEdgeKey(atom.id, target.id)]?.pinned == true
+                if (reverse || pinned) {
+                    adjacency.getValue(atom.id) += target.id
+                    adjacency.getValue(target.id) += atom.id
+                }
+            }
+        }
+
+        val visited = hashSetOf<String>()
+        val systems = mutableListOf<StellarSystem>()
+        stable.forEach { atom ->
+            if (atom.id in visited || adjacency.getValue(atom.id).isEmpty()) return@forEach
+            val queue = ArrayDeque<String>()
+            val component = linkedSetOf<String>()
+            queue.add(atom.id)
+            while (queue.isNotEmpty()) {
+                val id = queue.removeFirst()
+                if (!component.add(id)) continue
+                adjacency.getValue(id).sorted().forEach(queue::addLast)
+            }
+            visited += component
+            val ids = component.sorted()
+            val complete =
+                ids.size in 3..4 &&
+                    ids.all { id ->
+                        ids.all { other -> id == other || other in adjacency.getValue(id) }
+                    }
+            when {
+                complete -> systems += StellarSystem(ids, multiple = true)
+                ids.size == 2 -> systems += StellarSystem(ids, multiple = false)
+                else -> {
+                    val used = hashSetOf<String>()
+                    ids.forEach { left ->
+                        if (left in used) return@forEach
+                        val right =
+                            adjacency.getValue(left)
+                                .asSequence()
+                                .filter { it in component && it !in used }
+                                .sorted()
+                                .firstOrNull()
+                                ?: return@forEach
+                        used += left
+                        used += right
+                        systems += StellarSystem(listOf(left, right).sorted(), multiple = false)
+                    }
+                }
+            }
+        }
+        return systems.sortedBy { it.memberIds.joinToString("\u001f") }
+    }
+
+    fun localPoints(
+        layout: GalaxyDiskLayoutResult,
+        systems: List<StellarSystem> = emptyList(),
+    ): Map<String, GalaxyLocalPoint> {
+        val points =
+            layout.placements.associate { placement ->
+                placement.atomId to
+                    GalaxyLocalPoint(
+                        x = cos(placement.phaseRadians) * placement.radius,
+                        y = placement.heightJitter,
+                        z = sin(placement.phaseRadians) * placement.radius,
+                    )
+            }.toMutableMap()
+
+        systems.forEach { system ->
+            val originals = system.memberIds.mapNotNull(points::get)
+            if (originals.size != system.memberIds.size || originals.isEmpty()) return@forEach
+            val nucleusId = system.memberIds.firstOrNull { layout.byAtomId[it]?.nucleus == true }
+            val center =
+                nucleusId?.let(points::get)
+                    ?: GalaxyLocalPoint(
+                        x = originals.sumOf { it.x.toDouble() }.toFloat() / originals.size,
+                        y = originals.sumOf { it.y.toDouble() }.toFloat() / originals.size,
+                        z = originals.sumOf { it.z.toDouble() }.toFloat() / originals.size,
+                    )
+            val orbitRadius = if (system.multiple) 0.052f else 0.038f
+            val seed = hash01(system.memberIds.joinToString("\u001f"), SYSTEM_SALT) * PI.toFloat() * 2f
+            system.memberIds.forEachIndexed { index, id ->
+                val angle = seed + index * PI.toFloat() * 2f / system.memberIds.size
+                points[id] =
+                    GalaxyLocalPoint(
+                        x = center.x + cos(angle) * orbitRadius,
+                        y = center.y + hashSigned(id, HEIGHT_JITTER_SALT) * 0.008f,
+                        z = center.z + sin(angle) * orbitRadius,
+                    )
+            }
+        }
+        return points
+    }
+
+    fun companionOffsets(
+        atomId: String,
+        count: Int,
+    ): List<CompanionOffset> {
+        val safeCount = count.coerceIn(0, 3)
+        if (safeCount == 0) return emptyList()
+        val seed = hash01(atomId, COMPANION_SALT) * PI.toFloat() * 2f
+        return List(safeCount) { index ->
+            val angle = seed + index * PI.toFloat() * 2f / safeCount
+            CompanionOffset(cos(angle), sin(angle))
+        }
+    }
+
     private fun rank01(idsInOrder: List<String>): Map<String, Double> {
         if (idsInOrder.isEmpty()) return emptyMap()
         if (idsInOrder.size == 1) return mapOf(idsInOrder.single() to 0.5)
@@ -210,4 +346,6 @@ internal object GalaxyDiskLayout {
     private const val ANGLE_JITTER_SALT = 0x13C6EF37
     private const val RADIAL_JITTER_SALT = 0x4A39B70D
     private const val HEIGHT_JITTER_SALT = 0x5F356495
+    private const val SYSTEM_SALT = 0x3D2A719B
+    private const val COMPANION_SALT = 0x1A6C3E27
 }

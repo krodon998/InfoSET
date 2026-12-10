@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import me.rerere.rikkahub.data.datastore.GraphEdgeStyle
+import me.rerere.rikkahub.data.datastore.graphEdgeKey
 import me.rerere.rikkahub.data.model.MemoryAtom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -152,6 +154,60 @@ class GalaxyDiskLayoutTest {
         val first = GalaxyDiskLayout.layout(atoms, scores)
         val second = GalaxyDiskLayout.layout(atoms.reversed(), scores)
 
+        assertEquals(first, second)
+    }
+
+
+    @Test
+    fun bidirectionalAndPinnedRelationsBecomeBinarySystems() {
+        val a = atom("a", 1L, relations = listOf("b"))
+        val b = atom("b", 2L, relations = listOf("a"))
+        val c = atom("c", 3L, relations = listOf("d"))
+        val d = atom("d", 4L)
+
+        val systems =
+            GalaxyDiskLayout.stellarSystems(
+                listOf(a, b, c, d),
+                mapOf(graphEdgeKey("c", "d") to GraphEdgeStyle(pinned = true)),
+            )
+
+        assertTrue(systems.any { it.memberIds == listOf("a", "b") && !it.multiple })
+        assertTrue(systems.any { it.memberIds == listOf("c", "d") && !it.multiple })
+    }
+
+    @Test
+    fun fullyInterconnectedThreeStarCliqueBecomesMultipleSystem() {
+        val a = atom("a", 1L, relations = listOf("b", "c"))
+        val b = atom("b", 2L, relations = listOf("a", "c"))
+        val c = atom("c", 3L, relations = listOf("a", "b"))
+
+        val systems = GalaxyDiskLayout.stellarSystems(listOf(a, b, c), emptyMap())
+
+        assertEquals(listOf(StellarSystem(listOf("a", "b", "c"), multiple = true)), systems)
+    }
+
+    @Test
+    fun stellarPlacementKeepsPartnersNearOneCommonCentroid() {
+        val atoms = listOf(atom("a", 1L), atom("b", 2L))
+        val layout = GalaxyDiskLayout.layout(atoms, mapOf("a" to 0.8, "b" to 0.7))
+        val points =
+            GalaxyDiskLayout.localPoints(
+                layout,
+                listOf(StellarSystem(listOf("a", "b"), multiple = false)),
+            )
+
+        val a = points.getValue("a")
+        val b = points.getValue("b")
+        val distance = kotlin.math.hypot(a.x - b.x, a.z - b.z)
+        assertTrue(distance < 0.10f)
+    }
+
+    @Test
+    fun companionOffsetsAreDeterministicAndCappedAtThree() {
+        val first = GalaxyDiskLayout.companionOffsets("atom", 5)
+        val second = GalaxyDiskLayout.companionOffsets("atom", 5)
+
+        assertEquals(3, first.size)
         assertEquals(first, second)
     }
 
