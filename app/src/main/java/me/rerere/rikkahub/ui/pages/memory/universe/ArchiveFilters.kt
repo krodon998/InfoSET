@@ -407,20 +407,19 @@ private fun nearestActiveOverlap(
     snapshot: UniverseSnapshot,
     reviewGalaxyId: String,
 ): Pair<UniverseGalaxy, Double>? {
-    if (snapshot.activeGalaxies.isEmpty()) return null
     val reviewMembers = snapshot.membersByGalaxy[reviewGalaxyId].orEmpty().toSet()
-    return snapshot.activeGalaxies
-        .map { galaxy ->
-            galaxy to
-                jaccard(
-                    reviewMembers,
-                    snapshot.membersByGalaxy[galaxy.id].orEmpty().toSet(),
-                )
+    var best: Pair<UniverseGalaxy, Double>? = null
+    snapshot.activeGalaxies.forEach { galaxy ->
+        val overlap =
+            jaccard(
+                reviewMembers,
+                snapshot.membersByGalaxy[galaxy.id].orEmpty().toSet(),
+            )
+        if (best == null || overlap > best!!.second) {
+            best = galaxy to overlap
         }
-        .maxWithOrNull(
-            compareBy<Pair<UniverseGalaxy, Double>> { it.second }
-                .thenByDescending { -snapshot.activeGalaxies.indexOf(it.first) },
-        )
+    }
+    return best
 }
 
 private fun jaccard(
