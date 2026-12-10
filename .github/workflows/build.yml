@@ -415,6 +415,54 @@ jobs:
           print("P2 DAO single-writer grep: clean")
           PY
 
+      - name: Verify P10 archive architecture boundary
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          archive_screen = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/ArchiveScreen.kt").read_text()
+          archive_actions = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/memory/universe/ArchiveActions.kt").read_text()
+          archive_filters = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/memory/universe/ArchiveFilters.kt").read_text()
+          universe_screen = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/MemoryUniverseScreen.kt").read_text()
+          legacy = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/MemoryStarMap.kt").read_text()
+
+          forbidden_writes = (
+              "memoryGalaxyDao(",
+              "memoryUniverseDao(",
+              "memoryAtomDao(",
+              ".insertMembership(",
+              ".upsertMembership(",
+              ".deleteMembership(",
+          )
+          for token in forbidden_writes:
+              if token in archive_screen or token in archive_actions:
+                  raise SystemExit("P10 direct DAO write boundary violated: " + token)
+
+          forbidden_recall = (
+              "activeRecall(",
+              "passiveSurface(",
+              "simulate(",
+              "RecallInspector",
+          )
+          for token in forbidden_recall:
+              if token in archive_filters or token in archive_screen:
+                  raise SystemExit("P10 archive search invoked Recall path: " + token)
+
+          if "reviewKeep(" in archive_screen or "reviewKeep(" in archive_actions:
+              raise SystemExit("P11 REVIEW decision UI leaked into P10")
+          if "internal fun MemoryArchiveView(" not in legacy:
+              raise SystemExit("legacy MemoryArchiveView was removed")
+          if "MemoryArchiveView(" in universe_screen:
+              raise SystemExit("V2 MemoryUniverseScreen still calls legacy MemoryArchiveView")
+          for tag in ("memory.archive.list", "memory.archive.atom/"):
+              if tag not in archive_screen:
+                  raise SystemExit("P10 legacy test tag missing: " + tag)
+
+          print("P10 archive architecture boundary: clean")
+          PY
+
       - name: Verify P1 lint regression only
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
         shell: bash
@@ -1032,7 +1080,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, memory-p7-parity, memory-p8-overview, memory-p9-detail, github-mcp]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, memory-p7-parity, memory-p8-overview, memory-p9-detail, memory-p10-archive, github-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -1045,7 +1093,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' || matrix.journey == 'memory-p9-detail'
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' || matrix.journey == 'memory-p9-detail' || matrix.journey == 'memory-p10-archive'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
