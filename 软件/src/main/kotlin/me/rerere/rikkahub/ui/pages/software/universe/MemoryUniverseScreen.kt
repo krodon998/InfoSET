@@ -737,43 +737,6 @@ fun MemoryUniverseScreen(
                     }
                 }
 
-                if (mode == MemoryDisplayMode.SKY && selected == null && focused != null) {
-                    RoundBack(
-                        onBack = ::returnToOverview,
-                        label = "返回全部星系",
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .padding(start = 10.dp, top = 8.dp),
-                    )
-                    val focusedGalaxy =
-                        snapshot.activeGalaxies.firstOrNull { it.id == focused }
-                    focusedGalaxy?.let { galaxy ->
-                        IText(
-                            galaxy.name,
-                            type.label,
-                            modifier =
-                                Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 18.dp)
-                                    .clickable { previewGalaxyId = galaxy.id }
-                                    .testTag("memory.galaxy.focused.name"),
-                            color = palette.ink,
-                            maxLines = 1,
-                        )
-                        DetailGlyphAction(
-                            glyph = Glyph.Core,
-                            label = "Galaxy 信息",
-                            onClick = { previewGalaxyId = galaxy.id },
-                            modifier =
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(end = 6.dp, top = 2.dp)
-                                    .testTag("memory.galaxy.focused.info"),
-                        )
-                    }
-                }
-
                 if (mode == MemoryDisplayMode.ARCHIVE && selected == null) {
                     MemoryArchiveView(
                         atoms = snapshot.atoms,
@@ -940,6 +903,43 @@ fun MemoryUniverseScreen(
                         )
                     }
                     overviewChrome()
+                }
+
+                if (mode == MemoryDisplayMode.SKY && selected == null && focused != null) {
+                    RoundBack(
+                        onBack = ::returnToOverview,
+                        label = "返回全部星系",
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 10.dp, top = 8.dp),
+                    )
+                    val focusedGalaxy =
+                        snapshot.activeGalaxies.firstOrNull { it.id == focused }
+                    focusedGalaxy?.let { galaxy ->
+                        IText(
+                            galaxy.name,
+                            type.label,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 18.dp)
+                                    .clickable { previewGalaxyId = galaxy.id }
+                                    .testTag("memory.galaxy.focused.name"),
+                            color = palette.ink,
+                            maxLines = 1,
+                        )
+                        DetailGlyphAction(
+                            glyph = Glyph.Core,
+                            label = "Galaxy 信息",
+                            onClick = { previewGalaxyId = galaxy.id },
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 6.dp, top = 2.dp)
+                                    .testTag("memory.galaxy.focused.info"),
+                        )
+                    }
                 }
 
                 previewGalaxy?.let { galaxy ->
