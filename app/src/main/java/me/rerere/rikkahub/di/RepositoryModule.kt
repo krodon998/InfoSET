@@ -4,6 +4,7 @@ import android.content.Context
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamer
 import me.rerere.rikkahub.data.memory.universe.analyzer.RoomUniverseAnalysisSource
@@ -17,6 +18,7 @@ import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.memory.universe.events.EventWatermarkStore
 import me.rerere.rikkahub.data.memory.universe.events.SettingsEventWatermarkStore
 import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.AtomSnapshotStore
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
@@ -107,6 +109,18 @@ val repositoryModule = module {
 
     single {
         AtomicMemoryRepository(get(), get())
+    }
+
+    single {
+        AtomSnapshotStore(File(get<Context>().noBackupFilesDir, "atom-revisions"))
+    }
+
+    single {
+        MemoryAtomEditService(
+            database = get<AppDatabase>(),
+            repository = get(),
+            snapshots = get(),
+        )
     }
 
     single {

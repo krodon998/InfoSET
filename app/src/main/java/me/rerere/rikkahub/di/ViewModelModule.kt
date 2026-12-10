@@ -77,6 +77,7 @@ val viewModelModule = module {
             settingsStore = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryAtomEditService = get(),
             memoryConsolidationScheduler = get(),
             filesManager = get(),
             skillManager = get(),

@@ -141,6 +141,7 @@ val appModule = module {
             universeAnalysisRunner = get(),
             galaxyTransfers = get(),
             atomMerges = get(),
+            atomSnapshots = get(),
             mailboxDraftService = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),

@@ -24,6 +24,9 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.memory.MemoryAtomEditDraft
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
+import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -42,6 +45,7 @@ class AssistantDetailVM(
     private val settingsStore: SettingsStore,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
+    private val memoryAtomEditService: MemoryAtomEditService,
     private val memoryConsolidationScheduler: MemoryConsolidationScheduler,
     private val filesManager: FilesManager,
     private val skillManager: SkillManager,
@@ -282,7 +286,17 @@ class AssistantDetailVM(
                 val currentMemoryId = memoryIdOf(assistant.value)
                 if (atom.memoryId != currentMemoryId) return@launch
                 if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
-                atomicMemoryRepository.delete(atom.id)
+                when (
+                    memoryAtomEditService.delete(
+                        memoryId = currentMemoryId,
+                        atomId = atom.id,
+                        expectedUpdatedAt = atom.updatedAt,
+                    )
+                ) {
+                    is MemoryAtomEditResult.Success -> Unit
+                    is MemoryAtomEditResult.Conflict ->
+                        error("记忆原子已在其它位置修改，请重新打开后再删除")
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -299,13 +313,18 @@ class AssistantDetailVM(
                 if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
                 val statement = atom.statement.trim()
                 if (statement.isEmpty()) return@launch
-                atomicMemoryRepository.upsert(
-                    atom.copy(
-                        statement = statement,
-                        topic = atom.topic?.trim()?.takeIf { it.isNotEmpty() },
-                        updatedAt = System.currentTimeMillis(),
+                when (
+                    memoryAtomEditService.update(
+                        memoryId = currentMemoryId,
+                        atomId = atom.id,
+                        expectedUpdatedAt = atom.updatedAt,
+                        draft = MemoryAtomEditDraft.from(atom.copy(statement = statement)),
                     )
-                )
+                ) {
+                    is MemoryAtomEditResult.Success -> Unit
+                    is MemoryAtomEditResult.Conflict ->
+                        error("记忆原子已在其它位置修改，请重新打开后再保存")
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {

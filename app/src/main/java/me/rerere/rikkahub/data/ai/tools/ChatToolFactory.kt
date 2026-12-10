@@ -78,6 +78,7 @@ class ChatToolFactory internal constructor(
     private val universeAnalysisRunner: UniverseAnalysisRunner,
     private val galaxyTransfers: GalaxyTransferService,
     private val atomMerges: AtomMergeService,
+    private val atomSnapshots: me.rerere.rikkahub.data.repository.AtomSnapshotStore,
     private val mailboxDraftService: MailboxDraftService,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
@@ -105,7 +106,6 @@ class ChatToolFactory internal constructor(
         database, File(context.noBackupFilesDir, "segment-revisions"))
     private val domainSnapshots = me.rerere.rikkahub.data.sync.DomainSnapshots(File(context.noBackupFilesDir, "domain-snapshots"), backupManager)
     private val historicalImports = me.rerere.rikkahub.data.repository.HistoricalImportService(database, File(context.noBackupFilesDir, "historical-imports"))
-    private val atomSnapshots = me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(context.noBackupFilesDir, "atom-revisions"))
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
 
     suspend fun createTools(
