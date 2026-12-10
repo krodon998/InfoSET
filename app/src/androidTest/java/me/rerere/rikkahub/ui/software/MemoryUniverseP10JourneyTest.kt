@@ -1,12 +1,14 @@
 package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -215,17 +217,25 @@ class MemoryUniverseP10JourneyTest {
                 }
                 screenshot("Memory-P10-archive-multi-membership")
 
-                compose.onNodeWithTag("memory.archive.filter/dormant").performClick()
+                compose
+                    .onNodeWithTag("memory.archive.filter/dormant")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 awaitNode(hasTestTag("memory.archive.atom/" + dormantId))
 
-                compose.onNodeWithTag("memory.archive.filter/has_proposal").performClick()
+                compose
+                    .onNodeWithTag("memory.archive.filter/has_proposal")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
 
-                compose.onNodeWithTag("memory.archive.filter/review_galaxies").performClick()
+                compose
+                    .onNodeWithTag("memory.archive.filter/review_galaxies")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
                 screenshot("Memory-P10-review-read-only")
 
-                compose.onNodeWithTag("memory.archive.filter/archived_galaxies").performClick()
+                compose
+                    .onNodeWithTag("memory.archive.filter/archived_galaxies")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 awaitNode(hasTestTag("memory.archive.archived/" + archivedSeedId))
                 awaitNode(hasText("默认 Galaxy"))
                 compose
@@ -247,7 +257,9 @@ class MemoryUniverseP10JourneyTest {
                     },
                 )
 
-                compose.onNodeWithTag("memory.archive.filter/all").performClick()
+                compose
+                    .onNodeWithTag("memory.archive.filter/all")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("memory.archive.search")
                     .performTextInput("P10 SEARCHABLE MULTI")
