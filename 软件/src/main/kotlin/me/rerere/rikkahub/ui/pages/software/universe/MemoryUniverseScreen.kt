@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.max
 import kotlin.math.min
@@ -591,6 +592,7 @@ fun MemoryUniverseScreen(
                     snapshot = snapshot,
                     onDismiss = { previewGalaxyId = null },
                     onViewAllChanges = null,
+                    modifier = Modifier.zIndex(2f),
                 )
             }
 
