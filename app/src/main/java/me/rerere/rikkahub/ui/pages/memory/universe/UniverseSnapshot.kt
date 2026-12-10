@@ -94,6 +94,8 @@ data class UniverseSnapshot(
     val searchTextByAtomId: Map<String, String>,
     val version: Long,
     val aliasesByGalaxy: Map<String, List<String>> = emptyMap(),
+    val sourceEdgeCounts: Map<String, Int> = emptyMap(),
+    val recallCount30d: Map<String, Int> = emptyMap(),
 ) {
     companion object {
         fun empty(memoryId: String): UniverseSnapshot =
@@ -116,6 +118,8 @@ data class UniverseSnapshot(
                 searchTextByAtomId = emptyMap(),
                 version = 0L,
                 aliasesByGalaxy = emptyMap(),
+                sourceEdgeCounts = emptyMap(),
+                recallCount30d = emptyMap(),
             )
     }
 }
@@ -132,6 +136,8 @@ internal fun buildUniverseSnapshot(
     proposals: List<MemoryGalaxyProposalEntity>,
     lineage: List<MemoryGalaxyLineageEntity> = emptyList(),
     aliases: List<MemoryGalaxyAliasEntity> = emptyList(),
+    sourceEdgeCounts: Map<String, Int> = emptyMap(),
+    recallCount30d: Map<String, Int> = emptyMap(),
 ): UniverseSnapshot {
     val visibleAtoms =
         atoms
@@ -284,6 +290,18 @@ internal fun buildUniverseSnapshot(
                 }.joinToString(" ").lowercase(Locale.ROOT)
         }
 
+    val visibleAtomIds = atomById.keys
+    val stableSourceEdgeCounts =
+        sourceEdgeCounts
+            .filterKeys { it in visibleAtomIds }
+            .mapValues { (_, count) -> count.coerceAtLeast(0) }
+            .toSortedMap()
+    val stableRecallCount30d =
+        recallCount30d
+            .filterKeys { it in visibleAtomIds }
+            .mapValues { (_, count) -> count.coerceAtLeast(0) }
+            .toSortedMap()
+
     return UniverseSnapshot(
         memoryId = memoryId,
         atoms = visibleAtoms,
@@ -302,6 +320,8 @@ internal fun buildUniverseSnapshot(
         pendingProposals = pendingProposals,
         searchTextByAtomId = searchTextByAtomId,
         aliasesByGalaxy = aliasesByGalaxy,
+        sourceEdgeCounts = stableSourceEdgeCounts,
+        recallCount30d = stableRecallCount30d,
         version =
         stableVersion(
             visibleAtoms = visibleAtoms,
@@ -311,6 +331,8 @@ internal fun buildUniverseSnapshot(
             aliasesByGalaxy = aliasesByGalaxy,
             events = stableEvents,
             proposals = pendingProposals,
+            sourceEdgeCounts = stableSourceEdgeCounts,
+            recallCount30d = stableRecallCount30d,
         ),
     )
 }
@@ -385,6 +407,8 @@ private fun stableVersion(
     aliasesByGalaxy: Map<String, List<String>>,
     events: List<UniverseEvent>,
     proposals: List<UniverseProposal>,
+    sourceEdgeCounts: Map<String, Int>,
+    recallCount30d: Map<String, Int>,
 ): Long {
     var hash = 1_125_899_906_842_597L
 
@@ -433,6 +457,14 @@ private fun stableVersion(
         mix(it.id)
         mix(it.status)
         mix(it.updatedAt)
+    }
+    sourceEdgeCounts.forEach { (atomId, count) ->
+        mix(atomId)
+        mix(count.toLong())
+    }
+    recallCount30d.forEach { (atomId, count) ->
+        mix(atomId)
+        mix(count.toLong())
     }
     return hash
 }

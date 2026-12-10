@@ -23,6 +23,39 @@ class MemoryUniverseViewModel(
 ) : ViewModel() {
     private val galaxyDao = database.memoryGalaxyDao()
     private val universeDao = database.memoryUniverseDao()
+    private val atomDao = database.memoryAtomDao()
+    private val objectReferenceDao = database.objectReferenceDao()
+
+    private val sourceEdgeCounts =
+        database.invalidationTracker
+            .createFlow("object_reference_edge")
+            .conflate()
+            .mapLatest {
+                objectReferenceDao
+                    .countLibraryAtomSourceEdges(memoryId)
+                    .associate { row -> row.atomId to row.sourceEdgeCount }
+            }
+
+    private val recallCount30d =
+        database.invalidationTracker
+            .createFlow("memory_recall_trace", "memory_recall_candidate")
+            .conflate()
+            .mapLatest {
+                atomDao
+                    .recentInjectedRecallCounts(
+                        memoryId = memoryId,
+                        since = System.currentTimeMillis() - THIRTY_DAYS_MILLIS,
+                    )
+                    .associate { row -> row.atomId to row.count }
+            }
+
+    private val p9Stats =
+        combine(sourceEdgeCounts, recallCount30d) { sourceCounts, recallCounts ->
+            P9Stats(
+                sourceEdgeCounts = sourceCounts,
+                recallCount30d = recallCounts,
+            )
+        }
 
     private val events =
         database.invalidationTracker
@@ -82,7 +115,8 @@ class MemoryUniverseViewModel(
             topology,
             events,
             proposals,
-        ) { atomRows, topologyRows, eventRows, proposalRows ->
+            p9Stats,
+        ) { atomRows, topologyRows, eventRows, proposalRows, p9Rows ->
             SnapshotInput(
                 atoms = atomRows,
                 galaxies = topologyRows.galaxies,
@@ -91,6 +125,8 @@ class MemoryUniverseViewModel(
                 aliases = topologyRows.aliases,
                 events = eventRows,
                 proposals = proposalRows,
+                sourceEdgeCounts = p9Rows.sourceEdgeCounts,
+                recallCount30d = p9Rows.recallCount30d,
             )
         }
             .debounce(SNAPSHOT_DEBOUNCE_MS)
@@ -106,6 +142,8 @@ class MemoryUniverseViewModel(
                         proposals = input.proposals,
                         lineage = input.lineage,
                         aliases = input.aliases,
+                        sourceEdgeCounts = input.sourceEdgeCounts,
+                        recallCount30d = input.recallCount30d,
                     )
                 }
             }
@@ -130,9 +168,17 @@ class MemoryUniverseViewModel(
         val aliases: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity>,
         val events: List<me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity>,
         val proposals: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity>,
+        val sourceEdgeCounts: Map<String, Int>,
+        val recallCount30d: Map<String, Int>,
+    )
+
+    private data class P9Stats(
+        val sourceEdgeCounts: Map<String, Int>,
+        val recallCount30d: Map<String, Int>,
     )
 
     private companion object {
         const val SNAPSHOT_DEBOUNCE_MS = 150L
+        const val THIRTY_DAYS_MILLIS = 30L * 24L * 60L * 60L * 1000L
     }
 }

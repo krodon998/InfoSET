@@ -241,6 +241,24 @@ interface MemoryAtomDAO {
 
     @Query(
         """
+        SELECT candidate.atom_id AS atom_id, COUNT(*) AS recall_count
+        FROM memory_recall_candidate candidate
+        JOIN memory_recall_trace trace ON trace.id = candidate.trace_id
+        WHERE trace.memory_id = :memoryId
+          AND trace.created_at >= :since
+          AND trace.destination != 'RECALL_INSPECTOR'
+          AND candidate.injected = 1
+        GROUP BY candidate.atom_id
+        ORDER BY candidate.atom_id
+        """
+    )
+    suspend fun recentInjectedRecallCounts(
+        memoryId: String,
+        since: Long,
+    ): List<MemoryRecentRecallCountRow>
+
+    @Query(
+        """
         SELECT c1.atom_id AS atom_a, c2.atom_id AS atom_b, COUNT(*) AS co_count
         FROM memory_recall_candidate c1
         JOIN memory_recall_candidate c2
@@ -313,4 +331,10 @@ data class MemoryEventRecallRow(
     val destination: String,
     @ColumnInfo("trace_query") val query: String,
     @ColumnInfo("conversation_id") val conversationId: String?,
+)
+
+
+data class MemoryRecentRecallCountRow(
+    @ColumnInfo("atom_id") val atomId: String,
+    @ColumnInfo("recall_count") val count: Int,
 )

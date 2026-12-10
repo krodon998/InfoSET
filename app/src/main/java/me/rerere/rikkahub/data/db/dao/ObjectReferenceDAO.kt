@@ -42,6 +42,20 @@ interface ObjectReferenceDAO {
     fun observeAllEdges(): Flow<List<ObjectReferenceEdgeEntity>>
 
     @Query(
+        """
+        SELECT owner_object_id AS atomId, COUNT(*) AS sourceEdgeCount
+        FROM object_reference_edge
+        WHERE owner_actor_id = :library
+          AND owner_app_id = 'infoset.memory'
+          AND owner_object_type = 'memory_atom'
+          AND slot_key LIKE 'source_%'
+        GROUP BY owner_object_id
+        ORDER BY owner_object_id
+        """
+    )
+    suspend fun countLibraryAtomSourceEdges(library: String): List<AtomSourceEdgeCount>
+
+    @Query(
         "SELECT * FROM object_reference_edge WHERE owner_actor_id = :ownerActorId " +
             "ORDER BY created_at DESC, id"
     )
