@@ -1,8 +1,12 @@
 package me.rerere.rikkahub.ui.pages.memory.universe
 
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -196,6 +200,82 @@ class ArchiveActionsTest {
                     .map { it.atomId }
                     .toSet(),
             )
+        }
+
+    @Test
+    fun u3_reviewGroupDisappearsWhenServiceChangesReviewStatus() =
+        runBlocking {
+            val atom =
+                atoms.create(
+                    memoryId = memoryId,
+                    statement = "review flow atom",
+                )
+            val reviewId = "review:" + UUID.randomUUID()
+            val now = System.currentTimeMillis()
+            database
+                .memoryGalaxyDao()
+                .upsertGalaxy(
+                    MemoryGalaxyEntity(
+                        id = reviewId,
+                        memoryId = memoryId,
+                        name = "Imported review",
+                        createdByActorId = "migration:test",
+                        createdAt = now,
+                        updatedAt = now,
+                        origin = "MIGRATION",
+                        status = "REVIEW",
+                        revision = 1,
+                    )
+                )
+            database
+                .memoryGalaxyDao()
+                .upsertMembership(
+                    MemoryGalaxyMembershipEntity(
+                        galaxyId = reviewId,
+                        atomId = atom.id,
+                        addedByActorId = "migration:test",
+                        createdAt = now,
+                        origin = "MIGRATION",
+                    )
+                )
+
+            val vm =
+                MemoryUniverseViewModel(
+                    memoryId = memoryId,
+                    atoms = atoms,
+                    database = database,
+                )
+            val before =
+                withTimeout(5_000L) {
+                    vm.archiveState.first {
+                        it.preparedGroups.review.any { group ->
+                            group.galaxy.id == reviewId
+                        }
+                    }
+                }
+            assertTrue(before.preparedGroups.review.any { it.galaxy.id == reviewId })
+
+            galaxies.reviewKeep(
+                library = memoryId,
+                actor = UniverseActor.User,
+                galaxyId = reviewId,
+                expectedRevision = 1,
+                reason = "external P10 fixture resolution",
+            )
+
+            val after =
+                withTimeout(5_000L) {
+                    vm.archiveState.first {
+                        it.preparedGroups.review.none { group ->
+                            group.galaxy.id == reviewId
+                        } &&
+                            it.preparedGroups.active.any { group ->
+                                group.galaxy.id == reviewId
+                            }
+                    }
+                }
+            assertTrue(after.preparedGroups.review.none { it.galaxy.id == reviewId })
+            assertTrue(after.preparedGroups.active.any { it.galaxy.id == reviewId })
         }
 
     @Test

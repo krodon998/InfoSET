@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_45_46_Test
 import me.rerere.rikkahub.data.db.migrations.Migration_46_47_Test
 import me.rerere.rikkahub.data.sync.BackupManagerTest
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealthTest
+import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActionsTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
 
@@ -37,6 +38,9 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.ui.software.MemoryUniverseP8ComposeTest::class,
     me.rerere.rikkahub.ui.software.MemoryUniverseP9DetailTest::class,
     me.rerere.rikkahub.ui.software.MemoryUniverseP9EditComposeTest::class,
+    me.rerere.rikkahub.ui.software.MemoryUniverseP10ArchiveComposeTest::class,
+    me.rerere.rikkahub.ui.software.MemoryUniverseP10LargeDataTest::class,
+    ArchiveActionsTest::class,
     MemoryAtomEditServiceTest::class,
     MemoryGalaxyServiceTest::class,
     MemoryUniverseP5Test::class,

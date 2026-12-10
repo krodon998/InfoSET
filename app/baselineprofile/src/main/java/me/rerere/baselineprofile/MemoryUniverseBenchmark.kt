@@ -110,6 +110,143 @@ class MemoryUniverseBenchmark {
     }
 
     @Test
+    fun p10Archive5000Atoms() {
+        val packageName =
+            InstrumentationRegistry.getArguments().getString("targetAppId")
+                ?: error("targetAppId not passed as instrumentation runner arg")
+
+        rule.measureRepeated(
+            packageName = packageName,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.None(),
+            iterations = 1,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = 5_000,
+                        prepareOnly = true,
+                        useV2 = true,
+                    )
+                )
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.benchmark.prepared")),
+                        30_000,
+                    )
+                )
+                pressHome()
+            },
+            measureBlock = {
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = 5_000,
+                        prepareOnly = false,
+                        useV2 = true,
+                    )
+                )
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.galaxy.canvas")),
+                        20_000,
+                    )
+                )
+
+                val archiveSwitch =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.mode.archive")),
+                            10_000,
+                        )
+                    )
+                val firstStart = System.nanoTime()
+                archiveSwitch.click()
+                val archive =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.archive.list")),
+                            10_000,
+                        )
+                    )
+                val firstListMs = (System.nanoTime() - firstStart) / 1_000_000.0
+
+                val bounds = archive.visibleBounds
+                device.swipe(
+                    bounds.centerX(),
+                    bounds.bottom - bounds.height() / 5,
+                    bounds.centerX(),
+                    bounds.top + bounds.height() / 5,
+                    36,
+                )
+                device.waitForIdle()
+
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.archive.filter/by_galaxy")),
+                        10_000,
+                    )
+                ).click()
+                device.waitForIdle()
+
+                val search =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.archive.search")),
+                            10_000,
+                        )
+                    )
+                search.click()
+                val searchStart = System.nanoTime()
+                search.text = "Benchmark synthetic atom 4999"
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(
+                            By.textContains("Benchmark synthetic atom 4999")
+                        ),
+                        10_000,
+                    )
+                )
+                val searchMs = (System.nanoTime() - searchStart) / 1_000_000.0
+
+                val skySwitch =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.mode.sky")),
+                            10_000,
+                        )
+                    )
+                skySwitch.click()
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.galaxy.canvas")),
+                        15_000,
+                    )
+                )
+
+                val fingerprint =
+                    device.executeShellCommand("getprop ro.build.fingerprint")
+                        .trim()
+                        .replace("\n", " ")
+                val evidence =
+                    "environment=API35_x86_64_pixel_6_swiftshader atoms=5000 " +
+                        "first_list_ready_ms=" + "%.3f".format(firstListMs) +
+                        " search_latency_ms=" + "%.3f".format(searchMs) +
+                        " fingerprint=" + fingerprint
+                device.executeShellCommand(
+                    "mkdir -p /sdcard/Download/InfoSET-native-preview && " +
+                        "printf %s " +
+                        shellQuote(evidence) +
+                        " > /sdcard/Download/InfoSET-native-preview/" +
+                        "InfoSET-Memory-P10-performance.txt"
+                )
+                println("P10_ARCHIVE_PERF " + evidence)
+            },
+        )
+    }
+
+    @Test
     fun p8OverviewStateEvidenceScreenshots() {
         val packageName =
             InstrumentationRegistry.getArguments().getString("targetAppId")
@@ -315,6 +452,9 @@ class MemoryUniverseBenchmark {
             putExtra("useV2", useV2)
             putExtra("p8Evidence", p8Evidence)
         }
+
+    private fun shellQuote(value: String): String =
+        "'" + value.replace("'", "'\\''") + "'"
 
     private fun enterAnyGalaxy(device: UiDevice, canvas: UiObject2): Boolean {
         val b = canvas.visibleBounds

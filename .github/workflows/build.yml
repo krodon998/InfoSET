@@ -764,6 +764,40 @@ jobs:
           }
           if not required_p3 <= p2_cases:
               raise SystemExit("P3 galaxy acceptance cases were not executed: " + str(sorted(required_p3 - p2_cases)))
+          p10_archive_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP10ArchiveComposeTest")
+          }
+          if "archiveV2KeepsLegacyTagsShowsMultiMembershipAndRestoresArchivedGalaxy" not in p10_archive_cases:
+              raise SystemExit("P10 archive Compose acceptance case was not executed")
+
+          p10_large_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP10LargeDataTest")
+          }
+          if "u9_5000AtomsArchiveSearchFilterSelectionStayResponsive" not in p10_large_cases:
+              raise SystemExit("P10 U9 large-data case was not executed")
+
+          p10_action_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".ArchiveActionsTest")
+          }
+          required_p10_actions = {
+              "assign200CreatesOneGalaxyChangeAndOneUndoRestoresMemberships",
+              "pin200AndDeleteBatchEachRestoreWithOneUndo",
+              "primaryUnassignAndCreateFromSelectionUseBatchGalaxyServices",
+              "u3_reviewGroupDisappearsWhenServiceChangesReviewStatus",
+              "markdownSelectionIsRejectedBeforeAtomBatchMutation",
+          }
+          if not required_p10_actions <= p10_action_cases:
+              raise SystemExit(
+                  "P10 archive action acceptance cases were not executed: " +
+                  str(sorted(required_p10_actions - p10_action_cases))
+              )
+
           p4_cases = {case.get("name", "").split("[")[0] for case in cases
                       if case.get("classname", "").endswith(".MemoryRecallP4Test")}
           required_p4 = {
@@ -939,7 +973,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run P7 old/new macrobenchmark
+      - name: Run P7/P8/P10 memory macrobenchmark
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           emulator-build: 13610412
@@ -958,6 +992,7 @@ jobs:
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p8ScaleEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p8OverviewStateEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p10Archive5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             mkdir -p p8-screenshot-evidence
             adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-100-atoms.png"
@@ -973,8 +1008,10 @@ jobs:
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-reduced-motion.png"
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-night-host.png"
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-day-host.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt"
+            grep -F "environment=API35_x86_64_pixel_6_swiftshader atoms=5000" "p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt"
 
-      - name: Upload P7/P8 macrobenchmark results
+      - name: Upload P7/P8/P10 macrobenchmark results
         if: always()
         uses: actions/upload-artifact@v4
         with:
