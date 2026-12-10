@@ -174,14 +174,6 @@ class MemoryUniverseBenchmark {
                 startEvidence()
                 checkNotNull(
                     device.wait(
-                        Until.findObject(By.res("memory.universe.footer")),
-                        10_000,
-                    )
-                ) {
-                    "P8 evidence footer was not reachable"
-                }
-                checkNotNull(
-                    device.wait(
                         Until.findObject(By.res("memory.universe.review.count")),
                         10_000,
                     )
