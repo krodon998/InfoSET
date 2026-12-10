@@ -157,7 +157,6 @@ class GalaxyDiskLayoutTest {
         assertEquals(first, second)
     }
 
-
     @Test
     fun bidirectionalAndPinnedRelationsBecomeBinarySystems() {
         val a = atom("a", 1L, relations = listOf("b"))

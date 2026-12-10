@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.data.memory
 
 import androidx.room.withTransaction
-import java.util.UUID
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
@@ -10,6 +9,7 @@ import me.rerere.rikkahub.data.repository.AtomEditSnapshot
 import me.rerere.rikkahub.data.repository.AtomSnapshotStore
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
+import java.util.UUID
 
 internal data class MemoryAtomEditDraft(
     val statement: String,

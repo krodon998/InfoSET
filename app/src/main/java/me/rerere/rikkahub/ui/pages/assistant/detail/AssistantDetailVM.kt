@@ -4,15 +4,15 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -22,19 +22,19 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.memory.MemoryAtomEditDraft
-import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
-import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Tag
-import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.service.AppDiagnosticCenter
 import kotlin.uuid.Uuid
 
@@ -76,7 +76,9 @@ class AssistantDetailVM internal constructor(
         .settingsFlow.map { settings ->
             settings.mcpServers
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val assistant: StateFlow<Assistant> = settingsStore
@@ -84,8 +86,10 @@ class AssistantDetailVM internal constructor(
         .map { settings ->
             settings.assistants.find { it.id == assistantId } ?: Assistant()
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly,
-            initialValue = settingsStore.settingsFlow.value.assistants.firstOrNull { it.id == assistantId } ?: Assistant()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue =
+            settingsStore.settingsFlow.value.assistants.firstOrNull { it.id == assistantId } ?: Assistant()
         )
 
     val memories = assistant
@@ -93,7 +97,9 @@ class AssistantDetailVM internal constructor(
             memoryRepository.getFilesFlow(memoryIdOf(currentAssistant))
         }
         .stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val memoryAtoms = assistant
@@ -101,7 +107,9 @@ class AssistantDetailVM internal constructor(
             atomicMemoryRepository.observeAtoms(memoryIdOf(currentAssistant))
         }
         .stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     init {
@@ -132,7 +140,9 @@ class AssistantDetailVM internal constructor(
             memoryConsolidationScheduler.statusOf(memoryIdOf(currentAssistant))
         }
         .stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = MemoryConsolidationStatus()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = MemoryConsolidationStatus()
         )
 
     val providers = settingsStore
@@ -140,7 +150,9 @@ class AssistantDetailVM internal constructor(
         .map { settings ->
             settings.providers
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val tags = settingsStore
@@ -148,7 +160,9 @@ class AssistantDetailVM internal constructor(
         .map { settings ->
             settings.assistantTags
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val workspaces: StateFlow<List<WorkspaceEntity>> = workspaceRepository
@@ -230,15 +244,14 @@ class AssistantDetailVM internal constructor(
             try {
                 var replaced: Assistant? = null
                 settingsStore.update { settings ->
-                    settings.copy(
-                        assistants = settings.assistants.map {
-                            if (it.id == assistant.id) {
-                                replaced = it
-                                assistant.copy(recallPolicy = it.recallPolicy)
-                            } else {
-                                it
-                            }
-                        })
+                    settings.copy(assistants = settings.assistants.map {
+                        if (it.id == assistant.id) {
+                            replaced = it
+                            assistant.copy(recallPolicy = it.recallPolicy)
+                        } else {
+                            it
+                        }
+                    })
                 }
                 replaced?.let { old ->
                     checkAvatarDelete(old = old, new = assistant)
