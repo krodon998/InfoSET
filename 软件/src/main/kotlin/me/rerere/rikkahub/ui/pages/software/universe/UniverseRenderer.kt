@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -159,16 +161,20 @@ fun Modifier.universeRenderer(
                 buckets = dustBuckets,
                 maxDust = budget.maxDust,
             )
-            if (!moving()) {
-                if (scene.mode == UniverseSceneMode.FOCUSED) {
-                    drawRelations(
-                        scene = scene,
-                        projection = projection,
-                        palette = palette,
-                        strokeWidth = relationStroke,
-                        maxLines = budget.maxLines,
-                    )
-                }
+            val selected = selectedAtomId()
+            val cameraMoving = moving()
+            if (scene.mode == UniverseSceneMode.FOCUSED) {
+                drawRelations(
+                    scene = scene,
+                    projection = projection,
+                    palette = palette,
+                    strokeWidth = relationStroke,
+                    maxLines = budget.maxLines,
+                    selectedAtomId = selected,
+                    moving = cameraMoving,
+                )
+            }
+            if (!cameraMoving) {
                 drawSecondaryMemberships(
                     scene = scene,
                     projection = projection,
@@ -183,9 +189,10 @@ fun Modifier.universeRenderer(
                 palette = palette,
                 sprites = sprites,
                 buckets = starBuckets,
-                selectedAtomId = selectedAtomId(),
+                selectedAtomId = selected,
                 maxVisibleStars = budget.maxVisibleStars,
                 maxHalos = budget.maxHalos,
+                lowGpu = lowGpu,
             )
         }
     }
@@ -593,10 +600,12 @@ private fun DrawScope.drawRelations(
     palette: UniverseRenderPalette,
     strokeWidth: Float,
     maxLines: Int,
+    selectedAtomId: String?,
+    moving: Boolean,
 ) {
-    var drawnLines = 0
+    var regularLines = 0
+    val regularLimit = minOf(P9_RELATION_TOP_LIMIT, maxLines.coerceAtLeast(0))
     scene.relationFromStar.indices.forEach { relationIndex ->
-        if (drawnLines >= maxLines) return@forEach
         val from = scene.relationFromStar[relationIndex]
         val to = scene.relationToStar[relationIndex]
         if (
@@ -607,20 +616,60 @@ private fun DrawScope.drawRelations(
         ) {
             return@forEach
         }
+
+        val flags = scene.relationFlags.getOrElse(relationIndex) { 0 }
+        val selectedRelation =
+            selectedAtomId != null &&
+                (
+                    scene.starAtomIds.getOrNull(from) == selectedAtomId ||
+                        scene.starAtomIds.getOrNull(to) == selectedAtomId
+                )
+        val pinned = flags and RelationSceneFlags.PINNED != 0
+        val stellarSystem = flags and RelationSceneFlags.STELLAR_SYSTEM != 0
+        val essential = selectedRelation || pinned || stellarSystem
+        if (moving && !essential) return@forEach
+        if (!essential) {
+            if (regularLines >= regularLimit) return@forEach
+            regularLines += 1
+        }
+
         val galaxyIndex = scene.starGalaxyIndex[from]
-        val color =
+        val galaxyTint =
             if (galaxyIndex in scene.galaxyColorBuckets.indices) {
                 galaxyColor(scene.galaxyColorBuckets[galaxyIndex].toInt(), palette)
             } else {
                 palette.ink2
             }
+        val weight = scene.relationWeight.getOrElse(relationIndex) { .5f }.coerceIn(0f, 1.7f)
+        val color =
+            when {
+                selectedRelation -> palette.gold
+                pinned -> palette.gold
+                stellarSystem -> palette.ink
+                else -> galaxyTint
+            }
+        val alpha =
+            when {
+                selectedRelation -> .78f
+                pinned -> .66f
+                stellarSystem -> .52f
+                else -> (.14f + weight * .16f).coerceAtMost(.38f)
+            }
+        val width =
+            strokeWidth *
+                when {
+                    selectedRelation -> 1.55f
+                    pinned -> 1.35f
+                    stellarSystem -> 1.16f
+                    else -> .86f + weight * .22f
+                }
+
         drawLine(
-            color = color.copy(alpha = if (scene.mode == UniverseSceneMode.OVERVIEW) 0.14f else 0.28f),
+            color = color.copy(alpha = alpha),
             start = Offset(projection.starX[from], projection.starY[from]),
             end = Offset(projection.starX[to], projection.starY[to]),
-            strokeWidth = strokeWidth,
+            strokeWidth = width,
         )
-        drawnLines += 1
     }
 }
 
@@ -662,6 +711,7 @@ private fun DrawScope.drawStars(
     selectedAtomId: String?,
     maxVisibleStars: Int,
     maxHalos: Int,
+    lowGpu: Boolean,
 ) {
     buckets.forEach(ReusableOffsetBucket::clear)
 
@@ -670,7 +720,12 @@ private fun DrawScope.drawStars(
         if (acceptedStars >= maxVisibleStars) return@forEach
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val rawColor = scene.starColorBuckets[starIndex].toInt()
-        val colorIndex = if (rawColor < 0) ACCENT_COLOR_INDEX else rawColor.coerceIn(0, GALAXY_COLOR_BUCKETS - 1)
+        val colorIndex =
+            if (rawColor < 0) {
+                ACCENT_COLOR_INDEX
+            } else {
+                rawColor.coerceIn(0, GALAXY_COLOR_BUCKETS - 1)
+            }
         val radius = projection.starRadius[starIndex]
         val sizeBucket =
             when {
@@ -703,25 +758,165 @@ private fun DrawScope.drawStars(
             points = bucket,
             pointMode = PointMode.Points,
             color = color.copy(alpha = STAR_ALPHA_LEVELS[alphaBucket]),
-            strokeWidth = when (sizeBucket) {
-                2 -> 10f
-                1 -> 7f
-                else -> 4f
-            },
+            strokeWidth =
+                when (sizeBucket) {
+                    2 -> 10f
+                    1 -> 7f
+                    else -> 4f
+                },
             cap = StrokeCap.Round,
         )
     }
 
     projection.starOrder.forEach { starIndex ->
-        if (
-            projection.starVisible[starIndex].toInt() != 0 &&
-            scene.starFlags[starIndex] and SceneStarFlags.REVIEW_ONLY != 0
-        ) {
+        if (projection.starVisible[starIndex].toInt() == 0) return@forEach
+        val center = Offset(projection.starX[starIndex], projection.starY[starIndex])
+        val radius = projection.starRadius[starIndex].coerceAtLeast(.8f)
+        val flags = scene.starFlags[starIndex]
+        val alpha = scene.starAlpha[starIndex].coerceIn(.10f, 1f)
+        val lifecycle = scene.starLifecycle.getOrElse(starIndex) { StarLifecycleCode.ACTIVE }
+
+        when (lifecycle) {
+            StarLifecycleCode.COOLING -> {
+                drawCircle(
+                    color = P9_COOLING.copy(alpha = (.50f + alpha * .34f).coerceAtMost(.82f)),
+                    radius = radius * .86f,
+                    center = center,
+                )
+            }
+            StarLifecycleCode.DORMANT -> {
+                drawCircle(
+                    color = P9_DORMANT.copy(alpha = (.42f + alpha * .28f).coerceAtMost(.70f)),
+                    radius = radius * .74f,
+                    center = center,
+                )
+            }
+            StarLifecycleCode.WHITE_DWARF -> {
+                drawCircle(
+                    color = P9_WHITE_DWARF.copy(alpha = .94f),
+                    radius = radius * .78f,
+                    center = center,
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = .70f),
+                    radius = radius + 1.4.dp.toPx(),
+                    center = center,
+                    style = Stroke(.62.dp.toPx()),
+                )
+            }
+        }
+
+        if (flags and SceneStarFlags.MARKDOWN != 0) {
+            val half = radius * .58f
+            val stampColor =
+                when (lifecycle) {
+                    StarLifecycleCode.COOLING -> P9_COOLING
+                    StarLifecycleCode.DORMANT -> P9_DORMANT
+                    StarLifecycleCode.WHITE_DWARF -> P9_WHITE_DWARF
+                    else -> palette.ink
+                }
+            drawRect(
+                color = stampColor.copy(alpha = .72f),
+                topLeft = Offset(center.x - half, center.y - half),
+                size = Size(half * 2f, half * 2f),
+            )
+        }
+
+        if (flags and SceneStarFlags.ACCRETION != 0) {
+            val evidenceThickness =
+                scene.starAccretionThickness.getOrElse(starIndex) { 0f }.coerceAtLeast(1f)
+            val ringRadius = radius * 1.85f + 2.2.dp.toPx()
+            val ringHeight = ringRadius * .54f
+            val galaxyIndex = scene.starGalaxyIndex.getOrElse(starIndex) { -1 }
+            val rotation =
+                if (galaxyIndex in scene.galaxyIds.indices) {
+                    hash01(scene.galaxyIds[galaxyIndex], 0x73B9C5D) * 360f
+                } else {
+                    0f
+                }
+            rotate(degrees = rotation, pivot = center) {
+                if (!lowGpu) {
+                    drawOval(
+                        color = palette.ink.copy(alpha = .10f),
+                        topLeft = Offset(center.x - ringRadius, center.y - ringHeight),
+                        size = Size(ringRadius * 2f, ringHeight * 2f),
+                        style =
+                            Stroke(
+                                (0.55f + evidenceThickness * .23f)
+                                    .coerceAtMost(1.8f)
+                                    .dp
+                                    .toPx(),
+                            ),
+                    )
+                }
+                drawOval(
+                    color = palette.ink.copy(alpha = if (lowGpu) .44f else .32f),
+                    topLeft = Offset(center.x - ringRadius, center.y - ringHeight),
+                    size = Size(ringRadius * 2f, ringHeight * 2f),
+                    style = Stroke(if (lowGpu) .55.dp.toPx() else .72.dp.toPx()),
+                )
+            }
+        }
+
+        if (flags and SceneStarFlags.PINNED != 0) {
+            drawCircle(
+                color = palette.gold.copy(alpha = .74f),
+                radius = radius + 2.0.dp.toPx(),
+                center = center,
+                style = Stroke(.72.dp.toPx()),
+            )
+        }
+
+        if (flags and SceneStarFlags.REVIEW_ONLY != 0) {
             drawCircle(
                 color = palette.steel.copy(alpha = .52f),
-                radius = projection.starRadius[starIndex] + 2.4.dp.toPx(),
-                center = Offset(projection.starX[starIndex], projection.starY[starIndex]),
+                radius = radius + 2.4.dp.toPx(),
+                center = center,
                 style = Stroke(.62.dp.toPx()),
+            )
+        }
+    }
+
+    scene.companionOwnerStar.indices.forEach { companionIndex ->
+        val owner = scene.companionOwnerStar[companionIndex]
+        if (
+            owner !in projection.starX.indices ||
+            projection.starVisible[owner].toInt() == 0
+        ) {
+            return@forEach
+        }
+        val ownerCenter = Offset(projection.starX[owner], projection.starY[owner])
+        val ownerRadius = projection.starRadius[owner].coerceAtLeast(1f)
+        val dx = scene.companionOffsetX.getOrElse(companionIndex) { 1f }
+        val dy = scene.companionOffsetY.getOrElse(companionIndex) { 0f }
+        val distance = ownerRadius * 2.5f + 3.0.dp.toPx()
+        val companionCenter =
+            Offset(
+                ownerCenter.x + dx * distance,
+                ownerCenter.y + dy * distance,
+            )
+        val color =
+            galaxyColor(
+                scene.companionColorBuckets.getOrElse(companionIndex) { 0 }.toInt(),
+                palette,
+            )
+        drawCircle(
+            color = color.copy(alpha = .90f),
+            radius = (ownerRadius * .30f).coerceAtLeast(1.15.dp.toPx()),
+            center = companionCenter,
+        )
+
+        if (scene.starAtomIds.getOrNull(owner) == selectedAtomId) {
+            val rayLength = min(size.width, size.height) * .17f
+            drawLine(
+                color = palette.gold.copy(alpha = .40f),
+                start = companionCenter,
+                end =
+                    Offset(
+                        ownerCenter.x + dx * rayLength,
+                        ownerCenter.y + dy * rayLength,
+                    ),
+                strokeWidth = .62.dp.toPx(),
             )
         }
     }
@@ -733,17 +928,25 @@ private fun DrawScope.drawStars(
         val special =
             selected ||
                 scene.starFlags[starIndex] and SceneStarFlags.CORE != 0 ||
-                scene.starFlags[starIndex] and SceneStarFlags.PINNED != 0
+                scene.starFlags[starIndex] and SceneStarFlags.PINNED != 0 ||
+                scene.starFlags[starIndex] and SceneStarFlags.WHITE_DWARF != 0
         if (!special) return@forEach
         if (!selected && drawnHalos >= maxHalos) return@forEach
         val radius = projection.starRadius[starIndex]
-        val halo = radius * if (selected) {
-            5f
-        } else if (scene.mode == UniverseSceneMode.OVERVIEW) {
-            3.2f
-        } else {
-            4.1f
-        }
+        val glowRatio = scene.starGlowRatio.getOrElse(starIndex) { 1f }.coerceIn(.8f, 2f)
+        val sharpness = scene.starSharpness.getOrElse(starIndex) { 1f }.coerceIn(.3f, 1f)
+        val halo =
+            radius *
+                (
+                    if (selected) {
+                        5f
+                    } else if (scene.mode == UniverseSceneMode.OVERVIEW) {
+                        3.2f
+                    } else {
+                        4.1f
+                    }
+                ) *
+                glowRatio
         val side = (halo * 2f).roundToInt().coerceAtLeast(2)
         drawImage(
             image =
@@ -761,7 +964,9 @@ private fun DrawScope.drawStars(
                 (projection.starY[starIndex] - halo).roundToInt(),
             ),
             dstSize = IntSize(side, side),
-            alpha = if (selected) 0.82f else 0.58f,
+            alpha =
+                (if (selected) .82f else .58f) *
+                    (.68f + sharpness * .32f),
         )
         if (!selected) drawnHalos += 1
         if (selected) {
@@ -870,4 +1075,8 @@ private const val ACCENT_COLOR_INDEX = 6
 private const val COLOR_BUCKETS = 7
 private const val SIZE_BUCKETS = 3
 private const val ALPHA_BUCKETS = 3
+private const val P9_RELATION_TOP_LIMIT = 40
 private val STAR_ALPHA_LEVELS = floatArrayOf(.36f, .60f, .88f)
+private val P9_COOLING = Color(0xFFE0A05B)
+private val P9_DORMANT = Color(0xFF8D3E43)
+private val P9_WHITE_DWARF = Color(0xFFDDEBFF)
