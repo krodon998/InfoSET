@@ -930,32 +930,12 @@ jobs:
           emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: |
             chmod +x gradlew
-            for method in \
-              newSky100Atoms \
-              newSky1000Atoms \
-              newSky5000Atoms \
-              p8ScaleEvidenceScreenshots \
-              p8OverviewStateEvidenceScreenshots; do
-              ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest \
-                "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#${method}" \
-                -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            for method in newSky100Atoms newSky1000Atoms newSky5000Atoms p8ScaleEvidenceScreenshots p8OverviewStateEvidenceScreenshots; do
+              ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#${method}" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             done
             mkdir -p p8-screenshot-evidence
             adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
-            for name in \
-              Memory-P8-100-atoms \
-              Memory-P8-1000-atoms \
-              Memory-P8-5000-atoms \
-              Memory-P8-12-galaxy-300-drifting \
-              Memory-P8-current-focus-near-field \
-              Memory-P8-dormant-far \
-              Memory-P8-ring-galaxy \
-              Memory-P8-tidal-bridge \
-              Memory-P8-review-only-drifting \
-              Memory-P8-font-200 \
-              Memory-P8-reduced-motion \
-              Memory-P8-night-host \
-              Memory-P8-day-host; do
+            for name in Memory-P8-100-atoms Memory-P8-1000-atoms Memory-P8-5000-atoms Memory-P8-12-galaxy-300-drifting Memory-P8-current-focus-near-field Memory-P8-dormant-far Memory-P8-ring-galaxy Memory-P8-tidal-bridge Memory-P8-review-only-drifting Memory-P8-font-200 Memory-P8-reduced-motion Memory-P8-night-host Memory-P8-day-host; do
               test -s "p8-screenshot-evidence/InfoSET-${name}.png"
             done
 
