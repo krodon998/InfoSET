@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +45,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.Instant
-import java.time.ZoneId
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -62,8 +59,6 @@ import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
-import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
-import me.rerere.rikkahub.ui.pages.software.AtomDetails
 import me.rerere.rikkahub.ui.pages.software.MemoryArchiveView
 import me.rerere.rikkahub.ui.pages.software.MemoryAtomEditDialog
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
@@ -73,6 +68,7 @@ import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
 import me.rerere.rikkahub.ui.pages.software.shouldStartMemoryArchive
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -158,6 +154,22 @@ fun MemoryUniverseScreen(
             val selected =
                 remember(snapshot.atoms, selectedId) {
                     snapshot.atoms.firstOrNull { it.id == selectedId }
+                }
+            val selectedCoreContext =
+                remember(
+                    snapshot.version,
+                    selectedId,
+                    focused,
+                    settings.graphEdgeStyles[memoryId],
+                ) {
+                    selectedId?.let { atomId ->
+                        detailCoreContext(
+                            snapshot = snapshot,
+                            atomId = atomId,
+                            preferredGalaxyId = focused,
+                            graphEdgeStyles = settings.graphEdgeStyles[memoryId].orEmpty(),
+                        )
+                    } ?: DetailCoreContext(null, null)
                 }
             val archiveGalaxies =
                 remember(snapshot.version) {
@@ -399,6 +411,32 @@ fun MemoryUniverseScreen(
                 }
             }
 
+            fun startAtomEntry(atomId: String) {
+                val current = scene ?: run {
+                    selectedId = atomId
+                    return
+                }
+                if (focused == null || current.mode != UniverseSceneMode.FOCUSED) {
+                    selectedId = atomId
+                    return
+                }
+                val index = current.starAtomIds.indexOf(atomId)
+                if (index < 0) {
+                    selectedId = atomId
+                    return
+                }
+                val destination =
+                    camera.pose().copy(
+                        zoom = max(camera.zoom, 2.16f),
+                        targetX = current.starWorldX[index],
+                        targetY = current.starWorldY[index],
+                        targetZ = current.starWorldZ[index],
+                    )
+                flyCamera(destination) {
+                    selectedId = atomId
+                }
+            }
+
             fun startGalaxyEntry(galaxyId: String) {
                 if (focused != null) {
                     pendingGalaxyEntryId = galaxyId
@@ -546,10 +584,11 @@ fun MemoryUniverseScreen(
             }
 
             previewGalaxy?.let { galaxy ->
-                GalaxyPreviewDialog(
+                GalaxyCardSheet(
                     galaxy = galaxy,
-                    memberCount = snapshot.membersByGalaxy[galaxy.id].orEmpty().size,
+                    snapshot = snapshot,
                     onDismiss = { previewGalaxyId = null },
+                    onViewAllChanges = null,
                 )
             }
 
@@ -596,7 +635,7 @@ fun MemoryUniverseScreen(
                                     currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
                                 },
                                 onStarHit = { index ->
-                                    selectedId = currentScene.starAtomIds.getOrNull(index)
+                                    currentScene.starAtomIds.getOrNull(index)?.let(::startAtomEntry)
                                 },
                                 onGestureStart = {
                                     ambientEpoch += 1
@@ -642,7 +681,7 @@ fun MemoryUniverseScreen(
                                 ambientEpoch += 1
                                 when (item.kind) {
                                     UniverseSemanticKind.GALAXY -> startGalaxyEntry(item.id)
-                                    UniverseSemanticKind.ATOM -> selectedId = item.id
+                                    UniverseSemanticKind.ATOM -> startAtomEntry(item.id)
                                 }
                             },
                             modifier = Modifier.align(Alignment.TopStart),
@@ -662,6 +701,32 @@ fun MemoryUniverseScreen(
                                             .align(Alignment.TopStart)
                                             .padding(start = 10.dp, top = 8.dp),
                                 )
+                                val focusedGalaxy =
+                                    snapshot.activeGalaxies.firstOrNull { it.id == focused }
+                                focusedGalaxy?.let { galaxy ->
+                                    IText(
+                                        galaxy.name,
+                                        type.label,
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 18.dp)
+                                                .clickable { previewGalaxyId = galaxy.id }
+                                                .testTag("memory.galaxy.focused.name"),
+                                        color = palette.ink,
+                                        maxLines = 1,
+                                    )
+                                    DetailGlyphAction(
+                                        glyph = Glyph.Core,
+                                        label = "Galaxy 信息",
+                                        onClick = { previewGalaxyId = galaxy.id },
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(end = 6.dp, top = 2.dp)
+                                                .testTag("memory.galaxy.focused.info"),
+                                    )
+                                }
                             }
                             val hiddenGalaxyCount =
                                 max(0, currentScene.galaxyIds.size - labels.size)
@@ -739,18 +804,34 @@ fun MemoryUniverseScreen(
                 }
 
                 selected?.let { atom ->
-                    AtomDetails(
+                    AtomDetailScreen(
                         memoryId = memoryId,
                         atom = atom,
-                        modifier = Modifier.fillMaxSize(),
-                        onClose = { selectedId = null },
-                        onOpenMarkdownSource = onOpenMarkdownSource,
-                        onOpenChatSource = onOpenChatSource,
+                        snapshot = snapshot,
+                        focusedGalaxyId = selectedCoreContext.galaxyId,
+                        coreResult = selectedCoreContext.result,
+                        onBack = { selectedId = null },
                         onEdit = { editingId = atom.id },
                         onDelete = {
                             onDeleteAtom(atom)
                             selectedId = null
                         },
+                        onLocateInGalaxy = {
+                            selectedId = null
+                            selectedCoreContext.galaxyId?.let { targetGalaxyId ->
+                                if (focused != targetGalaxyId) {
+                                    startGalaxyEntry(targetGalaxyId)
+                                }
+                                pendingAtomNavigation =
+                                    PendingAtomNavigation(
+                                        atomId = atom.id,
+                                        galaxyId = targetGalaxyId,
+                                    )
+                            }
+                        },
+                        onOpenMarkdownSource = onOpenMarkdownSource,
+                        onOpenChatSource = onOpenChatSource,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
 
@@ -1009,32 +1090,6 @@ private class FlightRuntime {
     var token: Long = 0L
     var job: Job? = null
     var highlightJob: Job? = null
-}
-
-@Composable
-private fun GalaxyPreviewDialog(
-    galaxy: UniverseGalaxy,
-    memberCount: Int,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(galaxy.name) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                galaxy.description?.takeIf { it.isNotBlank() }?.let { description ->
-                    Text(description)
-                }
-                Text("$memberCount ATOMS")
-                Text("详情 / 管理入口以后补齐")
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("关闭")
-            }
-        },
-    )
 }
 
 @Composable

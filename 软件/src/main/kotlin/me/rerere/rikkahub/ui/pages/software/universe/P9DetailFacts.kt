@@ -126,3 +126,37 @@ private fun UniverseChange.galaxyIds(): List<String> =
     runCatching {
         Json.decodeFromString<List<String>>(galaxyIdsJson)
     }.getOrElse { emptyList() }
+
+
+internal data class DetailCoreContext(
+    val galaxyId: String?,
+    val result: CoreScoreResult?,
+)
+
+internal fun detailCoreContext(
+    snapshot: UniverseSnapshot,
+    atomId: String,
+    preferredGalaxyId: String?,
+    graphEdgeStyles: Map<String, me.rerere.rikkahub.data.datastore.GraphEdgeStyle>,
+): DetailCoreContext {
+    val memberships = snapshot.activeMembershipsByAtom[atomId].orEmpty()
+    val galaxyId =
+        preferredGalaxyId
+            ?.takeIf { preferred -> memberships.any { it.galaxyId == preferred } }
+            ?: snapshot.anchorByAtom[atomId]
+            ?: memberships.firstOrNull()?.galaxyId
+            ?: return DetailCoreContext(null, null)
+    val atomById = snapshot.atoms.associateBy(MemoryAtom::id)
+    val members =
+        snapshot.membersByGalaxy[galaxyId]
+            .orEmpty()
+            .mapNotNull(atomById::get)
+    val scores =
+        calculateGalaxyCoreScores(
+            galaxyMembers = members,
+            allAtoms = snapshot.atoms,
+            sourceEdgeCounts = snapshot.sourceEdgeCounts,
+            graphEdgeStyles = graphEdgeStyles,
+        )
+    return DetailCoreContext(galaxyId, scores[atomId])
+}
