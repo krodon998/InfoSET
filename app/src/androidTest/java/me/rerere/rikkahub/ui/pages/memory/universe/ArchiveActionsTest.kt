@@ -14,8 +14,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.koin.core.context.GlobalContext
 
+@RunWith(AndroidJUnit4::class)
 class ArchiveActionsTest {
     private lateinit var memoryId: String
     private lateinit var actions: ArchiveActions

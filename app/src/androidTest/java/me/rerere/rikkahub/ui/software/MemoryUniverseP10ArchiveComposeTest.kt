@@ -51,6 +51,15 @@ class MemoryUniverseP10ArchiveComposeTest {
                         controls = controls.copy(currentFilter = it)
                     },
                     onSelectAtom = {},
+                    onToggleSelection = {},
+                    onSelectAllVisible = {},
+                    onClearSelection = {},
+                    onAssignSelection = {},
+                    onUnassignSelection = {},
+                    onSetPrimarySelection = {},
+                    onCreateGalaxyFromSelection = { _, _, _ -> },
+                    onPinSelection = {},
+                    onDeleteSelection = {},
                     onRestoreArchivedGalaxy = {
                         restoredGalaxyId = it.id
                     },
