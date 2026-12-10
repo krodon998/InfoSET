@@ -136,7 +136,7 @@ internal fun AtomEditScreen(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 260.dp)
+                            .heightIn(min = 260.dp, max = 420.dp)
                             .testTag("memory.atom.edit.statement"),
                     label = { IText("正文", t.bodySmall) },
                     minLines = 10,

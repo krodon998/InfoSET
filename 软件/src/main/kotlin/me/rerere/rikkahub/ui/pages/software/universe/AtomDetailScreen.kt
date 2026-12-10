@@ -248,6 +248,7 @@ internal fun AtomDetailScreen(
 
             Spacer(
                 Modifier
+                    .fillMaxWidth()
                     .height(24.dp)
                     .testTag("memory.atom.detail.end"),
             )
