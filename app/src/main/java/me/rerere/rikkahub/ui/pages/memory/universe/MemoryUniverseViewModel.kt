@@ -70,6 +70,18 @@ class MemoryUniverseViewModel(
                 )
             }
 
+    private val changes =
+        database.invalidationTracker
+            .createFlow("memory_galaxy_change")
+            .conflate()
+            .mapLatest {
+                universeDao.changes(
+                    memoryId = memoryId,
+                    limit = RECENT_CHANGE_LIMIT,
+                    offset = 0,
+                )
+            }
+
     private val proposals =
         database.invalidationTracker
             .createFlow("memory_galaxy_proposal")
@@ -115,8 +127,9 @@ class MemoryUniverseViewModel(
             topology,
             events,
             proposals,
+            changes,
             p9Stats,
-        ) { atomRows, topologyRows, eventRows, proposalRows, p9Rows ->
+        ) { atomRows, topologyRows, eventRows, proposalRows, changeRows, p9Rows ->
             SnapshotInput(
                 atoms = atomRows,
                 galaxies = topologyRows.galaxies,
@@ -125,6 +138,7 @@ class MemoryUniverseViewModel(
                 aliases = topologyRows.aliases,
                 events = eventRows,
                 proposals = proposalRows,
+                changes = changeRows,
                 sourceEdgeCounts = p9Rows.sourceEdgeCounts,
                 recallCount30d = p9Rows.recallCount30d,
             )
@@ -142,6 +156,7 @@ class MemoryUniverseViewModel(
                         proposals = input.proposals,
                         lineage = input.lineage,
                         aliases = input.aliases,
+                        changes = input.changes,
                         sourceEdgeCounts = input.sourceEdgeCounts,
                         recallCount30d = input.recallCount30d,
                     )
@@ -168,6 +183,7 @@ class MemoryUniverseViewModel(
         val aliases: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity>,
         val events: List<me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity>,
         val proposals: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity>,
+        val changes: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity>,
         val sourceEdgeCounts: Map<String, Int>,
         val recallCount30d: Map<String, Int>,
     )
@@ -180,5 +196,6 @@ class MemoryUniverseViewModel(
     private companion object {
         const val SNAPSHOT_DEBOUNCE_MS = 150L
         const val THIRTY_DAYS_MILLIS = 30L * 24L * 60L * 60L * 1000L
+        const val RECENT_CHANGE_LIMIT = 100
     }
 }

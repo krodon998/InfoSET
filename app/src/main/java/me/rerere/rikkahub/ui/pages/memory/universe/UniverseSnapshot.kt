@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
 import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
@@ -45,6 +46,22 @@ data class UniverseLineage(
     val childId: String,
     val kind: String,
     val changeId: String,
+    val createdAt: Long,
+)
+
+@Immutable
+data class UniverseChange(
+    val id: String,
+    val kind: String,
+    val actorKind: String,
+    val actorId: String,
+    val reason: String?,
+    val basisJson: String?,
+    val galaxyIdsJson: String,
+    val affectedAtomCount: Int,
+    val proposalId: String?,
+    val undoOfChangeId: String?,
+    val undoneByChangeId: String?,
     val createdAt: Long,
 )
 
@@ -94,6 +111,7 @@ data class UniverseSnapshot(
     val searchTextByAtomId: Map<String, String>,
     val version: Long,
     val aliasesByGalaxy: Map<String, List<String>> = emptyMap(),
+    val recentChanges: List<UniverseChange> = emptyList(),
     val sourceEdgeCounts: Map<String, Int> = emptyMap(),
     val recallCount30d: Map<String, Int> = emptyMap(),
 ) {
@@ -118,6 +136,7 @@ data class UniverseSnapshot(
                 searchTextByAtomId = emptyMap(),
                 version = 0L,
                 aliasesByGalaxy = emptyMap(),
+                recentChanges = emptyList(),
                 sourceEdgeCounts = emptyMap(),
                 recallCount30d = emptyMap(),
             )
@@ -136,6 +155,7 @@ internal fun buildUniverseSnapshot(
     proposals: List<MemoryGalaxyProposalEntity>,
     lineage: List<MemoryGalaxyLineageEntity> = emptyList(),
     aliases: List<MemoryGalaxyAliasEntity> = emptyList(),
+    changes: List<MemoryGalaxyChangeEntity> = emptyList(),
     sourceEdgeCounts: Map<String, Int> = emptyMap(),
     recallCount30d: Map<String, Int> = emptyMap(),
 ): UniverseSnapshot {
@@ -258,6 +278,14 @@ internal fun buildUniverseSnapshot(
             .groupBy(MemoryGalaxyAliasEntity::galaxyId)
             .mapValues { (_, values) -> values.map { it.alias }.distinct() }
 
+    val stableChanges =
+        changes
+            .asSequence()
+            .filter { it.memoryId == memoryId }
+            .sortedWith(compareByDescending<MemoryGalaxyChangeEntity> { it.createdAt }.thenByDescending { it.id })
+            .map(MemoryGalaxyChangeEntity::toSnapshot)
+            .toList()
+
     val stableEvents =
         events
             .asSequence()
@@ -320,6 +348,7 @@ internal fun buildUniverseSnapshot(
         pendingProposals = pendingProposals,
         searchTextByAtomId = searchTextByAtomId,
         aliasesByGalaxy = aliasesByGalaxy,
+        recentChanges = stableChanges,
         sourceEdgeCounts = stableSourceEdgeCounts,
         recallCount30d = stableRecallCount30d,
         version =
@@ -331,6 +360,7 @@ internal fun buildUniverseSnapshot(
             aliasesByGalaxy = aliasesByGalaxy,
             events = stableEvents,
             proposals = pendingProposals,
+            changes = stableChanges,
             sourceEdgeCounts = stableSourceEdgeCounts,
             recallCount30d = stableRecallCount30d,
         ),
@@ -373,6 +403,22 @@ private fun MemoryGalaxyLineageEntity.toSnapshot() =
         createdAt = createdAt,
     )
 
+private fun MemoryGalaxyChangeEntity.toSnapshot() =
+    UniverseChange(
+        id = id,
+        kind = kind,
+        actorKind = actorKind,
+        actorId = actorId,
+        reason = reason,
+        basisJson = basisJson,
+        galaxyIdsJson = galaxyIdsJson,
+        affectedAtomCount = affectedAtomCount,
+        proposalId = proposalId,
+        undoOfChangeId = undoOfChangeId,
+        undoneByChangeId = undoneByChangeId,
+        createdAt = createdAt,
+    )
+
 private fun MemoryUniverseEventEntity.toSnapshot() =
     UniverseEvent(
         id = id,
@@ -407,6 +453,7 @@ private fun stableVersion(
     aliasesByGalaxy: Map<String, List<String>>,
     events: List<UniverseEvent>,
     proposals: List<UniverseProposal>,
+    changes: List<UniverseChange>,
     sourceEdgeCounts: Map<String, Int>,
     recallCount30d: Map<String, Int>,
 ): Long {
@@ -457,6 +504,12 @@ private fun stableVersion(
         mix(it.id)
         mix(it.status)
         mix(it.updatedAt)
+    }
+    changes.forEach {
+        mix(it.id)
+        mix(it.kind)
+        mix(it.createdAt)
+        mix(it.undoneByChangeId)
     }
     sourceEdgeCounts.forEach { (atomId, count) ->
         mix(atomId)
