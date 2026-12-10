@@ -138,7 +138,7 @@ internal fun calculateGalaxyCoreScores(
                         CoreScoreWeights.STABILITY * stability +
                         CoreScoreWeights.CENTRALITY * centrality +
                         CoreScoreWeights.EVIDENCE * evidence
-                ).coerceIn(0.0, 1.0)
+                    ).coerceIn(0.0, 1.0)
 
             val neighbors = relationNeighbors.getValue(atom.id).size
             val explanation =
@@ -146,9 +146,9 @@ internal fun calculateGalaxyCoreScores(
                     if (atom.pinned) add("已置顶")
                     if (importance >= 0.60) add("重要性较高")
                     if (stability >= 0.60) add("稳定性较高")
-                    if (neighbors > 0) add("与本 Galaxy ${neighbors} 条记忆相关")
-                    if (sourceEdges > 0) add("有 ${sourceEdges} 条来源证据")
-                    if (incoming > 0) add("有 ${incoming} 条入向关联")
+                    if (neighbors > 0) add("与本 Galaxy $neighbors 条记忆相关")
+                    if (sourceEdges > 0) add("有 $sourceEdges 条来源证据")
+                    if (incoming > 0) add("有 $incoming 条入向关联")
                 }
 
             put(

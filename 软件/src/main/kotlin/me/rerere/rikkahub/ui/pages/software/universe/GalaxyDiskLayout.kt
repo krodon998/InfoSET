@@ -194,7 +194,6 @@ internal object GalaxyDiskLayout {
         )
     }
 
-
     fun stellarSystems(
         members: List<MemoryAtom>,
         graphEdgeStyles: Map<String, GraphEdgeStyle>,

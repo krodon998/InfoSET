@@ -29,11 +29,11 @@ class P9DetailFactsTest {
                 atoms = listOf(a, b),
                 galaxies = listOf(galaxy("g1", "A"), galaxy("g2", "B")),
                 memberships =
-                    listOf(
-                        membership("g1", "a", "ANCHOR", "USER"),
-                        membership("g2", "a", "MEMBER", "AIRE"),
-                        membership("g1", "b", "MEMBER", "AUTO"),
-                    ),
+                listOf(
+                    membership("g1", "a", "ANCHOR", "USER"),
+                    membership("g2", "a", "MEMBER", "AIRE"),
+                    membership("g1", "b", "MEMBER", "AUTO"),
+                ),
                 events = emptyList(),
                 proposals = emptyList(),
                 sourceEdgeCounts = mapOf("a" to 4),
@@ -67,38 +67,38 @@ class P9DetailFactsTest {
                 memberships = listOf(membership("g1", "a"), membership("g1", "b")),
                 events = emptyList(),
                 proposals =
-                    listOf(
-                        MemoryGalaxyProposalEntity(
-                            id = "p",
-                            memoryId = LIBRARY,
-                            kind = "MERGE",
-                            status = "PENDING",
-                            fingerprint = "f",
-                            payloadJson = """{"galaxyId":"g1"}""",
-                            basisJson = "{}",
-                            score = .8,
-                            runsObserved = 1,
-                            firstSeenAt = 1L,
-                            lastSeenAt = 1L,
-                            createdAt = 1L,
-                            updatedAt = 1L,
-                        )
-                    ),
+                listOf(
+                    MemoryGalaxyProposalEntity(
+                        id = "p",
+                        memoryId = LIBRARY,
+                        kind = "MERGE",
+                        status = "PENDING",
+                        fingerprint = "f",
+                        payloadJson = """{"galaxyId":"g1"}""",
+                        basisJson = "{}",
+                        score = .8,
+                        runsObserved = 1,
+                        firstSeenAt = 1L,
+                        lastSeenAt = 1L,
+                        createdAt = 1L,
+                        updatedAt = 1L,
+                    )
+                ),
                 changes =
-                    listOf(
-                        MemoryGalaxyChangeEntity(
-                            id = "c",
-                            memoryId = LIBRARY,
-                            kind = "ASSIGN",
-                            actorKind = "USER",
-                            actorId = "user:self",
-                            beforeJson = "{}",
-                            afterJson = "{}",
-                            galaxyIdsJson = """["g1"]""",
-                            affectedAtomCount = 1,
-                            createdAt = 2L,
-                        )
-                    ),
+                listOf(
+                    MemoryGalaxyChangeEntity(
+                        id = "c",
+                        memoryId = LIBRARY,
+                        kind = "ASSIGN",
+                        actorKind = "USER",
+                        actorId = "user:self",
+                        beforeJson = "{}",
+                        afterJson = "{}",
+                        galaxyIdsJson = """["g1"]""",
+                        affectedAtomCount = 1,
+                        createdAt = 2L,
+                    )
+                ),
                 recallCount30d = mapOf("a" to 4, "b" to 2),
             )
 

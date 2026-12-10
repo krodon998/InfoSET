@@ -80,10 +80,10 @@ class P9FocusedSceneTest {
                 mode = UniverseSceneMode.FOCUSED,
                 focusedGalaxyId = "g1",
                 focusedInputs =
-                    FocusedSceneInputs(
-                        graphEdgeStyles = edgeStyles,
-                        nowMillis = 200L * DAY,
-                    ),
+                FocusedSceneInputs(
+                    graphEdgeStyles = edgeStyles,
+                    nowMillis = 200L * DAY,
+                ),
             )
 
         val oldIndex = scene.starAtomIds.indexOf("old-low")
