@@ -57,17 +57,15 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.MemoryAtom
-import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
-import me.rerere.rikkahub.ui.pages.software.MemoryArchiveView
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.MemoryModeSwitch
 import me.rerere.rikkahub.ui.pages.software.SAFE_FALLBACK_MESSAGE
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
-import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
 import me.rerere.rikkahub.ui.pages.software.shouldStartMemoryArchive
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -96,6 +94,7 @@ fun MemoryUniverseScreen(
             parameters = { parametersOf(memoryId) },
         )
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val archiveState by vm.archiveState.collectAsStateWithLifecycle()
     val settingsStore = koinInject<SettingsStore>()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val galaxyService = koinInject<MemoryGalaxyService>()
@@ -152,6 +151,7 @@ fun MemoryUniverseScreen(
             var pendingGalaxyEntryId by remember(memoryId) { mutableStateOf<String?>(null) }
             var pendingAtomNavigation by remember(memoryId) { mutableStateOf<PendingAtomNavigation?>(null) }
             var searchHighlightId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
 
             val selected =
                 remember(snapshot.atoms, selectedId) {
@@ -162,38 +162,24 @@ fun MemoryUniverseScreen(
                     snapshot.version,
                     selectedId,
                     focused,
+                    mode,
+                    archiveState.currentGalaxyGroupContext,
                     settings.graphEdgeStyles[memoryId],
                 ) {
                     selectedId?.let { atomId ->
                         detailCoreContext(
                             snapshot = snapshot,
                             atomId = atomId,
-                            preferredGalaxyId = focused,
+                            preferredGalaxyId =
+                                if (mode == MemoryDisplayMode.ARCHIVE) {
+                                    archiveState.currentGalaxyGroupContext
+                                } else {
+                                    focused
+                                },
                             graphEdgeStyles = settings.graphEdgeStyles[memoryId].orEmpty(),
                         )
                     } ?: DetailCoreContext(null, null)
                 }
-            val archiveGalaxies =
-                remember(snapshot.version) {
-                    snapshot.activeGalaxies.map { galaxy ->
-                        MemoryGalaxy(
-                            id = galaxy.id,
-                            memoryId = galaxy.memoryId,
-                            name = galaxy.name,
-                            description = galaxy.description,
-                            colorKey = galaxy.colorKey,
-                            createdByActorId = "memory-universe-v2",
-                            createdAt = galaxy.createdAt,
-                            updatedAt = galaxy.updatedAt,
-                            atomIds = snapshot.membersByGalaxy[galaxy.id].orEmpty().toSet(),
-                            seedKey = galaxy.seedKey,
-                            status = galaxy.status,
-                            revision = galaxy.revision,
-                        )
-                    }
-                }
-            val primaryByAtom =
-                remember(archiveGalaxies) { memoryPrimaryGalaxyByAtom(archiveGalaxies) }
             val previewGalaxy =
                 remember(snapshot.activeGalaxies, previewGalaxyId) {
                     snapshot.activeGalaxies.firstOrNull { it.id == previewGalaxyId }
@@ -738,11 +724,33 @@ fun MemoryUniverseScreen(
                 }
 
                 if (mode == MemoryDisplayMode.ARCHIVE && selected == null) {
-                    MemoryArchiveView(
-                        atoms = snapshot.atoms,
-                        galaxies = archiveGalaxies,
-                        primaryGalaxyByAtom = primaryByAtom,
-                        onSelect = { atom, _ -> selectedId = atom.id },
+                    ArchiveScreen(
+                        state = archiveState,
+                        onSearchQueryChange = vm::updateArchiveSearchQuery,
+                        onFilterChange = vm::updateArchiveFilter,
+                        onSelectAtom = { row ->
+                            vm.setArchiveGalaxyGroupContext(row.groupGalaxyId)
+                            selectedId = row.atom.id
+                        },
+                        onRestoreArchivedGalaxy = { galaxy ->
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    galaxyService.restore(
+                                        library = memoryId,
+                                        actor = UniverseActor.User,
+                                        galaxyId = galaxy.id,
+                                        expectedRevision = galaxy.revision,
+                                        reason = "archive_restore",
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "恢复 Galaxy 失败"
+                                }
+                            }
+                        },
+                        actionError = archiveActionError,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -774,16 +782,25 @@ fun MemoryUniverseScreen(
                             }
                         },
                         onLocateInGalaxy = {
+                            ambientEpoch += 1
+                            val target =
+                                UniverseSearch.locateAtom(
+                                    snapshot = snapshot,
+                                    atomId = atom.id,
+                                    focusedGalaxyId = focused,
+                                )
                             selectedId = null
-                            selectedCoreContext.galaxyId?.let { targetGalaxyId ->
-                                if (focused != targetGalaxyId) {
-                                    startGalaxyEntry(targetGalaxyId)
-                                }
-                                pendingAtomNavigation =
-                                    PendingAtomNavigation(
-                                        atomId = atom.id,
-                                        galaxyId = targetGalaxyId,
-                                    )
+                            mode = MemoryDisplayMode.SKY
+                            safeNotice = false
+                            pendingAtomNavigation =
+                                PendingAtomNavigation(
+                                    atomId = atom.id,
+                                    galaxyId = target.galaxyId,
+                                )
+                            when {
+                                target.galaxyId == focused -> Unit
+                                target.galaxyId != null -> startGalaxyEntry(target.galaxyId)
+                                focused != null -> returnToOverview()
                             }
                         },
                         onOpenMarkdownSource = onOpenMarkdownSource,

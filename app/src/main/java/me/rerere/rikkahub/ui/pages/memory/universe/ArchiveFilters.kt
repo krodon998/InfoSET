@@ -42,6 +42,7 @@ data class ArchiveAtomRow(
     val membershipDots: List<ArchiveMembershipDot>,
     val reviewOnly: Boolean,
     val hasProposal: Boolean,
+    val isNew: Boolean,
     val recentActivityAt: Long,
 )
 
@@ -113,6 +114,7 @@ internal fun buildArchiveUiState(
     }
 
     val reviewIds = snapshot.reviewGalaxies.mapTo(hashSetOf(), UniverseGalaxy::id)
+    val archivedIds = snapshot.archivedGalaxies.mapTo(hashSetOf(), UniverseGalaxy::id)
     val proposalRefs = pendingProposalReferences(snapshot.pendingProposals)
     val recentFloor = nowMillis - RECENT_WINDOW_MILLIS
 
@@ -151,6 +153,7 @@ internal fun buildArchiveUiState(
             activeMemberships.isEmpty() &&
                 galaxyIdsByAtom[atom.id].orEmpty().any { it in reviewIds },
             hasProposal = hasProposal(atom.id),
+            isNew = atom.createdAt >= nowMillis - NEW_WINDOW_MILLIS,
             recentActivityAt = recentActivity(atom),
         )
     }
@@ -178,11 +181,27 @@ internal fun buildArchiveUiState(
                 )
                 .take(ARCHIVE_SEARCH_RESULT_LIMIT)
         }
-    val searchResultIds = searchMatches.map { it.atom.id }
-    val searchIdSet = searchResultIds.toHashSet()
+    val rawSearchIdSet = searchMatches.mapTo(hashSetOf()) { it.atom.id }
 
     fun matchesQuery(atomId: String): Boolean =
-        normalizedQuery.isBlank() || atomId in searchIdSet
+        normalizedQuery.isBlank() || atomId in rawSearchIdSet
+
+    fun matchesAtomFilter(atom: MemoryAtom): Boolean =
+        when (controls.currentFilter) {
+            ArchiveFilter.ALL -> true
+            ArchiveFilter.BY_GALAXY ->
+                snapshot.activeMembershipsByAtom[atom.id].orEmpty().isNotEmpty()
+            ArchiveFilter.DRIFTING ->
+                snapshot.activeMembershipsByAtom[atom.id].isNullOrEmpty()
+            ArchiveFilter.DORMANT -> atom.state == MemoryAtomState.DORMANT
+            ArchiveFilter.RECENT -> recentActivity(atom) >= recentFloor
+            ArchiveFilter.HAS_PROPOSAL -> hasProposal(atom.id)
+            ArchiveFilter.HISTORY -> recentActivity(atom) < recentFloor
+            ArchiveFilter.REVIEW_GALAXIES ->
+                galaxyIdsByAtom[atom.id].orEmpty().any { it in reviewIds }
+            ArchiveFilter.ARCHIVED_GALAXIES ->
+                galaxyIdsByAtom[atom.id].orEmpty().any { it in archivedIds }
+        }
 
     fun matchesFilter(
         atom: MemoryAtom,
@@ -190,15 +209,10 @@ internal fun buildArchiveUiState(
     ): Boolean {
         if (!matchesQuery(atom.id)) return false
         return when (controls.currentFilter) {
-            ArchiveFilter.ALL -> true
             ArchiveFilter.BY_GALAXY -> groupGalaxy?.status == STATUS_ACTIVE
-            ArchiveFilter.DRIFTING -> snapshot.activeMembershipsByAtom[atom.id].isNullOrEmpty()
-            ArchiveFilter.DORMANT -> atom.state == MemoryAtomState.DORMANT
-            ArchiveFilter.RECENT -> recentActivity(atom) >= recentFloor
-            ArchiveFilter.HAS_PROPOSAL -> hasProposal(atom.id)
-            ArchiveFilter.HISTORY -> recentActivity(atom) < recentFloor
             ArchiveFilter.REVIEW_GALAXIES -> groupGalaxy?.status == STATUS_REVIEW
             ArchiveFilter.ARCHIVED_GALAXIES -> groupGalaxy?.status == STATUS_ARCHIVED
+            else -> matchesAtomFilter(atom)
         }
     }
 
@@ -315,8 +329,10 @@ internal fun buildArchiveUiState(
                 .map { row(it, null) }
         }
 
+    val filteredSearchMatches = searchMatches.filter { matchesAtomFilter(it.atom) }
+    val searchResultIds = filteredSearchMatches.map { it.atom.id }
     val searchRows =
-        searchMatches.map { match ->
+        filteredSearchMatches.map { match ->
             val groupGalaxyId =
                 snapshot.anchorByAtom[match.atom.id]
                     ?: snapshot.activeMembershipsByAtom[match.atom.id].orEmpty().firstOrNull()?.galaxyId
@@ -472,6 +488,7 @@ private fun JsonObject.stringArray(key: String): List<String> =
 private const val MAX_MEMBERSHIP_DOTS = 3
 private const val ARCHIVE_SEARCH_RESULT_LIMIT = 20
 private const val RECENT_WINDOW_MILLIS = 30L * 24L * 60L * 60L * 1000L
+private const val NEW_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L
 private const val STATUS_ACTIVE = "ACTIVE"
 private const val STATUS_REVIEW = "REVIEW"
 private const val STATUS_ARCHIVED = "ARCHIVED"
