@@ -262,6 +262,13 @@ fun MemoryUniverseScreen(
 
             val sceneMode =
                 if (focused == null) UniverseSceneMode.OVERVIEW else UniverseSceneMode.FOCUSED
+            val focusedSceneInputs =
+                remember(snapshot.version, settings.graphEdgeStyles[memoryId]) {
+                    FocusedSceneInputs(
+                        graphEdgeStyles = settings.graphEdgeStyles[memoryId].orEmpty(),
+                        nowMillis = System.currentTimeMillis(),
+                    )
+                }
             val scene by
                 produceState<Scene?>(
                     initialValue = null,
@@ -271,6 +278,7 @@ fun MemoryUniverseScreen(
                     sceneMode,
                     focused,
                     overviewInputs,
+                    focusedSceneInputs,
                 ) {
                     value =
                         withContext(Dispatchers.Default) {
@@ -284,6 +292,10 @@ fun MemoryUniverseScreen(
                                     overviewInputs =
                                         overviewInputs.takeIf {
                                             sceneMode == UniverseSceneMode.OVERVIEW
+                                        },
+                                    focusedInputs =
+                                        focusedSceneInputs.takeIf {
+                                            sceneMode == UniverseSceneMode.FOCUSED
                                         },
                                 )
                             } finally {

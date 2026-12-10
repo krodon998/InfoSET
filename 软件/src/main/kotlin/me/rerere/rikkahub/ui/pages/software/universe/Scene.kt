@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import androidx.compose.runtime.Immutable
+import me.rerere.rikkahub.data.datastore.GraphEdgeStyle
 
 @Immutable
 data class UniverseViewport(
@@ -19,6 +20,12 @@ data class OverviewSceneInputs(
     val currentFocusGalaxyId: String? = null,
     val nowMillis: Long = 0L,
     val bridges: List<TidalBridgeCandidate> = emptyList(),
+)
+
+@Immutable
+data class FocusedSceneInputs(
+    val graphEdgeStyles: Map<String, GraphEdgeStyle> = emptyMap(),
+    val nowMillis: Long = 0L,
 )
 
 @Immutable
@@ -68,6 +75,19 @@ data class Scene(
     val bridgeCrossRelationCount: IntArray = intArrayOf(),
     val bridgeEvidenceStar: IntArray = intArrayOf(),
     val bridgeEvidenceBridge: IntArray = intArrayOf(),
+    val starCoreScore: FloatArray = FloatArray(starAtomIds.size),
+    val starWarmth: FloatArray = FloatArray(starAtomIds.size),
+    val starSharpness: FloatArray = FloatArray(starAtomIds.size) { 1f },
+    val starGlowRatio: FloatArray = FloatArray(starAtomIds.size) { 1f },
+    val starAccretionThickness: FloatArray = FloatArray(starAtomIds.size),
+    val starLifecycle: ByteArray = ByteArray(starAtomIds.size) { StarLifecycleCode.ACTIVE },
+    val relationWeight: FloatArray = FloatArray(relationFromStar.size) { 0.5f },
+    val relationFlags: IntArray = IntArray(relationFromStar.size),
+    val companionOwnerStar: IntArray = intArrayOf(),
+    val companionColorBuckets: ByteArray = byteArrayOf(),
+    val companionOffsetX: FloatArray = floatArrayOf(),
+    val companionOffsetY: FloatArray = floatArrayOf(),
+    val companionGalaxyNames: Array<String> = emptyArray(),
 )
 
 object GalaxyMorphologyCode {
@@ -99,4 +119,30 @@ object SceneStarFlags {
     const val PINNED: Int = 1 shl 1
     const val DRIFTING: Int = 1 shl 2
     const val REVIEW_ONLY: Int = 1 shl 3
+    const val BULGE: Int = 1 shl 4
+    const val MARKDOWN: Int = 1 shl 5
+    const val WHITE_DWARF: Int = 1 shl 6
+    const val ACCRETION: Int = 1 shl 7
+    const val BINARY: Int = 1 shl 8
+    const val MULTIPLE: Int = 1 shl 9
+}
+
+object RelationSceneFlags {
+    const val PINNED: Int = 1
+    const val STELLAR_SYSTEM: Int = 1 shl 1
+}
+
+object StarLifecycleCode {
+    const val ACTIVE: Byte = 0
+    const val COOLING: Byte = 1
+    const val DORMANT: Byte = 2
+    const val WHITE_DWARF: Byte = 3
+
+    fun of(value: StarLifecycleVisual): Byte =
+        when (value) {
+            StarLifecycleVisual.ACTIVE -> ACTIVE
+            StarLifecycleVisual.COOLING -> COOLING
+            StarLifecycleVisual.DORMANT -> DORMANT
+            StarLifecycleVisual.WHITE_DWARF -> WHITE_DWARF
+        }
 }
