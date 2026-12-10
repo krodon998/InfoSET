@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.max
 import kotlin.math.min
@@ -586,16 +585,6 @@ fun MemoryUniverseScreen(
                 }
             }
 
-            previewGalaxy?.let { galaxy ->
-                GalaxyCardSheet(
-                    galaxy = galaxy,
-                    snapshot = snapshot,
-                    onDismiss = { previewGalaxyId = null },
-                    onViewAllChanges = null,
-                    modifier = Modifier.zIndex(2f),
-                )
-            }
-
             Box(modifier.fillMaxSize().background(palette.base)) {
                 val currentScene = scene
                 if ((mode == MemoryDisplayMode.SKY || selected != null) && currentScene != null) {
@@ -950,6 +939,15 @@ fun MemoryUniverseScreen(
                         )
                     }
                     overviewChrome()
+                }
+
+                previewGalaxy?.let { galaxy ->
+                    GalaxyCardSheet(
+                        galaxy = galaxy,
+                        snapshot = snapshot,
+                        onDismiss = { previewGalaxyId = null },
+                        onViewAllChanges = null,
+                    )
                 }
             }
         }
