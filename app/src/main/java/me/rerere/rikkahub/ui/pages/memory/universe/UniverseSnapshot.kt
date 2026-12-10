@@ -28,6 +28,8 @@ data class UniverseGalaxy(
     val redirectToId: String?,
     val formHint: String?,
     val revision: Int,
+    val archivedAt: Long? = null,
+    val lockLevel: String = "OPEN",
 )
 
 @Immutable
@@ -382,6 +384,8 @@ private fun MemoryGalaxyEntity.toSnapshot() =
         redirectToId = redirectToId,
         formHint = formHint,
         revision = revision,
+        archivedAt = archivedAt,
+        lockLevel = lockLevel,
     )
 
 private fun MemoryGalaxyMembershipEntity.toSnapshot() =
@@ -477,6 +481,8 @@ private fun stableVersion(
         mix(it.updatedAt)
         mix(it.status)
         mix(it.revision.toLong())
+        mix(it.archivedAt ?: 0L)
+        mix(it.lockLevel)
     }
     memberships.forEach {
         mix(it.galaxyId)

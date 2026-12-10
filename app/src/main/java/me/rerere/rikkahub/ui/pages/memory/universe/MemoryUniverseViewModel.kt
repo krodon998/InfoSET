@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
@@ -131,6 +133,8 @@ class MemoryUniverseViewModel(
             )
         }
 
+    private val archiveControls = MutableStateFlow(ArchiveControls())
+
     val snapshot: StateFlow<UniverseSnapshot> =
         combine(
             atoms.observeAtoms(memoryId),
@@ -175,6 +179,62 @@ class MemoryUniverseViewModel(
                 started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
                 initialValue = UniverseSnapshot.empty(memoryId),
             )
+
+    val archiveState: StateFlow<ArchiveUiState> =
+        combine(snapshot, archiveControls) { currentSnapshot, controls ->
+            currentSnapshot to controls
+        }
+            .mapLatest { (currentSnapshot, controls) ->
+                withContext(Dispatchers.Default) {
+                    buildArchiveUiState(
+                        snapshot = currentSnapshot,
+                        controls = controls,
+                    )
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+                initialValue = ArchiveUiState.empty(memoryId),
+            )
+
+    fun updateArchiveSearchQuery(query: String) {
+        archiveControls.update { it.copy(searchQuery = query) }
+    }
+
+    fun updateArchiveFilter(filter: ArchiveFilter) {
+        archiveControls.update { it.copy(currentFilter = filter) }
+    }
+
+    fun toggleArchiveSelection(atomId: String) {
+        archiveControls.update { controls ->
+            val selected = controls.selectedAtomIds.toMutableSet()
+            if (!selected.add(atomId)) selected.remove(atomId)
+            controls.copy(selectedAtomIds = selected)
+        }
+    }
+
+    fun replaceArchiveSelection(atomIds: Collection<String>) {
+        archiveControls.update {
+            it.copy(selectedAtomIds = atomIds.toCollection(linkedSetOf()))
+        }
+    }
+
+    fun selectAllVisibleArchiveAtoms() {
+        replaceArchiveSelection(archiveState.value.visibleAtomIds)
+    }
+
+    fun clearArchiveSelection() {
+        archiveControls.update { it.copy(selectedAtomIds = emptySet()) }
+    }
+
+    fun highlightArchiveAtom(atomId: String?) {
+        archiveControls.update { it.copy(highlightedAtomId = atomId) }
+    }
+
+    fun setArchiveGalaxyGroupContext(galaxyId: String?) {
+        archiveControls.update { it.copy(currentGalaxyGroupContext = galaxyId) }
+    }
 
     private data class TopologyInput(
         val galaxies: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity>,
