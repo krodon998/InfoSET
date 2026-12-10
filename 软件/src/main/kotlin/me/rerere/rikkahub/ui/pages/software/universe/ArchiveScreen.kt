@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,15 @@ internal fun ArchiveScreen(
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (ArchiveFilter) -> Unit,
     onSelectAtom: (ArchiveAtomRow) -> Unit,
+    onToggleSelection: (ArchiveAtomRow) -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onAssignSelection: (String) -> Unit,
+    onUnassignSelection: () -> Unit,
+    onSetPrimarySelection: (String) -> Unit,
+    onCreateGalaxyFromSelection: (String, String?, String?) -> Unit,
+    onPinSelection: () -> Unit,
+    onDeleteSelection: () -> Unit,
     onRestoreArchivedGalaxy: (UniverseGalaxy) -> Unit,
     actionError: String?,
     modifier: Modifier = Modifier,
@@ -65,8 +75,34 @@ internal fun ArchiveScreen(
     val t = Infoset.type
     var archivedExpanded by rememberSaveable { mutableStateOf(false) }
     var reviewDetail by remember { mutableStateOf<ArchiveGalaxyGroup?>(null) }
+    var galaxyPickerMode by remember { mutableStateOf<ArchiveGalaxyPickerMode?>(null) }
+    var createGalaxyOpen by remember { mutableStateOf(false) }
+    var deleteConfirmOpen by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    val selectionMode = state.selectedAtomIds.isNotEmpty()
+    val selectedRows =
+        remember(state.selectedAtomIds, state.visibleAtomIds, state.searchRows, state.preparedGroups) {
+            (
+                state.searchRows +
+                    state.preparedGroups.active.flatMap { it.rows } +
+                    state.preparedGroups.review.flatMap { it.rows } +
+                    state.preparedGroups.archived.flatMap { it.rows } +
+                    state.preparedGroups.drifting
+            ).distinctBy { it.atom.id }
+                .filter { it.atom.id in state.selectedAtomIds }
+        }
+    val containsMarkdown =
+        selectedRows.any {
+            it.atom.sourceKind.equals("MARKDOWN", ignoreCase = true)
+        }
+    val canRemoveFromCurrentGalaxy =
+        state.currentGalaxyGroupContext != null &&
+            state.activeGalaxyTargets.any {
+                it.id == state.currentGalaxyGroupContext
+            }
+
+    Box(modifier.fillMaxSize()) {
+        LazyColumn(
         modifier =
             modifier
                 .background(p.base)
@@ -76,7 +112,7 @@ internal fun ArchiveScreen(
                 start = 18.dp,
                 end = 18.dp,
                 top = 58.dp,
-                bottom = 30.dp,
+                bottom = if (selectionMode) 126.dp else 30.dp,
             ),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -154,7 +190,16 @@ internal fun ArchiveScreen(
             ) { row ->
                 ArchiveAtomRowView(
                     row = row,
-                    onClick = { onSelectAtom(row) },
+                    selected = row.atom.id in state.selectedAtomIds,
+                    selectionMode = selectionMode,
+                    onClick = {
+                        if (selectionMode) {
+                            onToggleSelection(row)
+                        } else {
+                            onSelectAtom(row)
+                        }
+                    },
+                    onLongClick = { onToggleSelection(row) },
                 )
             }
         } else {
@@ -168,7 +213,16 @@ internal fun ArchiveScreen(
                 ) { row ->
                     ArchiveAtomRowView(
                         row = row,
-                        onClick = { onSelectAtom(row) },
+                        selected = row.atom.id in state.selectedAtomIds,
+                        selectionMode = selectionMode,
+                        onClick = {
+                            if (selectionMode) {
+                                onToggleSelection(row)
+                            } else {
+                                onSelectAtom(row)
+                            }
+                        },
+                        onLongClick = { onToggleSelection(row) },
                     )
                 }
             }
@@ -204,7 +258,16 @@ internal fun ArchiveScreen(
                 ) { row ->
                     ArchiveAtomRowView(
                         row = row,
-                        onClick = { onSelectAtom(row) },
+                        selected = row.atom.id in state.selectedAtomIds,
+                        selectionMode = selectionMode,
+                        onClick = {
+                            if (selectionMode) {
+                                onToggleSelection(row)
+                            } else {
+                                onSelectAtom(row)
+                            }
+                        },
+                        onLongClick = { onToggleSelection(row) },
                     )
                 }
             }
@@ -260,10 +323,86 @@ internal fun ArchiveScreen(
         }
     }
 
+        ArchiveSelectionBar(
+            selectedCount = state.selectedAtomIds.size,
+            canRemoveFromCurrentGalaxy = canRemoveFromCurrentGalaxy,
+            containsMarkdown = containsMarkdown,
+            onAssign = { galaxyPickerMode = ArchiveGalaxyPickerMode.ASSIGN },
+            onUnassign = onUnassignSelection,
+            onSetPrimary = { galaxyPickerMode = ArchiveGalaxyPickerMode.PRIMARY },
+            onCreateGalaxy = { createGalaxyOpen = true },
+            onPin = onPinSelection,
+            onDelete = { deleteConfirmOpen = true },
+            onSelectAll = onSelectAllVisible,
+            onExit = onClearSelection,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
     reviewDetail?.let { group ->
         ReviewGalaxyDetail(
             group = group,
             onDismiss = { reviewDetail = null },
+        )
+    }
+
+    galaxyPickerMode?.let { mode ->
+        ArchiveGalaxyPickerDialog(
+            title =
+                if (mode == ArchiveGalaxyPickerMode.ASSIGN) {
+                    "加入 Galaxy"
+                } else {
+                    "设为主归属"
+                },
+            galaxies = state.activeGalaxyTargets,
+            onSelect = { galaxy ->
+                galaxyPickerMode = null
+                if (mode == ArchiveGalaxyPickerMode.ASSIGN) {
+                    onAssignSelection(galaxy.id)
+                } else {
+                    onSetPrimarySelection(galaxy.id)
+                }
+            },
+            onDismiss = { galaxyPickerMode = null },
+        )
+    }
+
+    if (createGalaxyOpen) {
+        ArchiveCreateGalaxyDialog(
+            onCreate = { name, description, reason ->
+                createGalaxyOpen = false
+                onCreateGalaxyFromSelection(name, description, reason)
+            },
+            onDismiss = { createGalaxyOpen = false },
+        )
+    }
+
+    if (deleteConfirmOpen) {
+        AlertDialog(
+            onDismissRequest = { deleteConfirmOpen = false },
+            containerColor = p.paper,
+            title = { IText("删除选中的记忆？", t.title, color = p.ink) },
+            text = {
+                IText(
+                    "将一次性删除 ${state.selectedAtomIds.size} 条记忆，并生成一条可整体撤销的批量操作。",
+                    t.bodySmall,
+                    color = p.ink2,
+                )
+            },
+            confirmButton = {
+                QuietAction(
+                    "确认删除",
+                    {
+                        deleteConfirmOpen = false
+                        onDeleteSelection()
+                    },
+                    color = p.signal,
+                    modifier = Modifier.testTag("memory.archive.selection.delete.confirm"),
+                )
+            },
+            dismissButton = {
+                QuietAction("取消", { deleteConfirmOpen = false })
+            },
         )
     }
 }
@@ -386,7 +525,10 @@ private fun ArchiveSectionHeader(
 @Composable
 private fun ArchiveAtomRowView(
     row: ArchiveAtomRow,
+    selected: Boolean,
+    selectionMode: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -394,9 +536,20 @@ private fun ArchiveAtomRowView(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .background(
+                if (selected) {
+                    p.accent.copy(alpha = .09f)
+                } else {
+                    Color.Transparent
+                },
+                RoundedCornerShape(12.dp),
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .testTag("memory.archive.atom/${row.atom.id}")
-            .padding(vertical = 10.dp),
+            .padding(horizontal = if (selectionMode) 4.dp else 0.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GroupMembershipDot(
@@ -655,6 +808,127 @@ private fun ReviewGalaxyDetail(
                         "memory.archive.review.close"
                     ),
             )
+        },
+    )
+}
+
+
+private enum class ArchiveGalaxyPickerMode {
+    ASSIGN,
+    PRIMARY,
+}
+
+@Composable
+private fun ArchiveGalaxyPickerDialog(
+    title: String,
+    galaxies: List<UniverseGalaxy>,
+    onSelect: (UniverseGalaxy) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.paper,
+        title = { IText(title, t.title, color = p.ink) },
+        text = {
+            LazyColumn(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(
+                    items = galaxies,
+                    key = { "archive-target-" + it.id },
+                ) { galaxy ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(galaxy) }
+                            .testTag("memory.archive.target/" + galaxy.id)
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IText(
+                            galaxy.name,
+                            t.bodySmall,
+                            Modifier.weight(1f),
+                            color = p.ink,
+                        )
+                        if (galaxy.lockLevel != "OPEN") {
+                            Mono("锁定", micro = true, color = p.ink2)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            QuietAction("取消", onDismiss)
+        },
+    )
+}
+
+@Composable
+private fun ArchiveCreateGalaxyDialog(
+    onCreate: (String, String?, String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.paper,
+        title = { IText("用选中的星建立 Galaxy", t.title, color = p.ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Galaxy 名称") },
+                    singleLine = true,
+                    modifier = Modifier.testTag("memory.archive.create.name"),
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("说明（可选）") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.testTag("memory.archive.create.description"),
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("原因（可选）") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.testTag("memory.archive.create.reason"),
+                )
+            }
+        },
+        confirmButton = {
+            if (name.isNotBlank()) {
+                QuietAction(
+                    "建立",
+                    {
+                        onCreate(
+                            name,
+                            description.takeIf(String::isNotBlank),
+                            reason.takeIf(String::isNotBlank),
+                        )
+                    },
+                    modifier = Modifier.testTag("memory.archive.create.confirm"),
+                )
+            }
+        },
+        dismissButton = {
+            QuietAction("取消", onDismiss)
         },
     )
 }
