@@ -7,7 +7,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
@@ -19,6 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class MemoryUniverseP9EditComposeTest {

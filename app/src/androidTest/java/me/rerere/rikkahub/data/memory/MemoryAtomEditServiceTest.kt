@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.data.memory
 
-import java.util.UUID
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -12,8 +12,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.koin.core.context.GlobalContext
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class MemoryAtomEditServiceTest {
@@ -43,11 +43,11 @@ class MemoryAtomEditServiceTest {
                     atomId = created.id,
                     expectedUpdatedAt = created.updatedAt,
                     draft =
-                        MemoryAtomEditDraft.from(created).copy(
-                            statement = "after",
-                            topic = "edited",
-                            pinned = true,
-                        ),
+                    MemoryAtomEditDraft.from(created).copy(
+                        statement = "after",
+                        topic = "edited",
+                        pinned = true,
+                    ),
                 )
             assertTrue(result is MemoryAtomEditResult.Success)
             val success = result as MemoryAtomEditResult.Success
@@ -105,9 +105,9 @@ class MemoryAtomEditServiceTest {
                     atomId = opened.id,
                     expectedUpdatedAt = opened.updatedAt,
                     draft =
-                        MemoryAtomEditDraft.from(opened).copy(
-                            statement = "my draft",
-                        ),
+                    MemoryAtomEditDraft.from(opened).copy(
+                        statement = "my draft",
+                    ),
                 )
 
             assertTrue(result is MemoryAtomEditResult.Conflict)

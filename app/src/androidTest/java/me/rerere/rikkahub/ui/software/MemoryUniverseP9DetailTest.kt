@@ -1,13 +1,13 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -68,9 +68,9 @@ class MemoryUniverseP9DetailTest {
                         onOpenMarkdownSource = { _, _ -> },
                         onOpenChatSource = { _, _ -> },
                         modifier =
-                            androidx.compose.ui.Modifier
-                                .width(360.dp)
-                                .height(640.dp),
+                        androidx.compose.ui.Modifier
+                            .width(360.dp)
+                            .height(640.dp),
                     )
                 }
             }

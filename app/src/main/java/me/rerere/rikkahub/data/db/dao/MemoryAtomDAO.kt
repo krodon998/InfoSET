@@ -333,7 +333,6 @@ data class MemoryEventRecallRow(
     @ColumnInfo("conversation_id") val conversationId: String?,
 )
 
-
 data class MemoryRecentRecallCountRow(
     @ColumnInfo("atom_id") val atomId: String,
     @ColumnInfo("recall_count") val count: Int,

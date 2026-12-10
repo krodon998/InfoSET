@@ -125,14 +125,14 @@ class MemoryUniverseP9JourneyTest {
                     atoms.create(
                         memoryId = owner,
                         statement =
-                            buildString {
-                                repeat(520) { index ->
-                                    append("P9 long detail paragraph ")
-                                    append(index)
-                                    append(" · 这是一段用于长正文可达性和编辑冲突截图的记忆内容。")
-                                    append('\n')
-                                }
-                            },
+                        buildString {
+                            repeat(520) { index ->
+                                append("P9 long detail paragraph ")
+                                append(index)
+                                append(" · 这是一段用于长正文可达性和编辑冲突截图的记忆内容。")
+                                append('\n')
+                            }
+                        },
                         occurredAt = 1_960_000_000_000L,
                         topic = "P9 LONG DETAIL",
                         importance = .65,
