@@ -452,7 +452,9 @@ class ChatTimelineJourneyTest {
                 click(hasText("恢复"))
                 compose.waitUntil(10_000) { projectedWork() == 1 }
                 closeWindowsToChat()
-                val importedFrame = hasTestTag("chat.node.${extra.messageNodes.single().id}")
+                val restoredWork = extra.messageNodes.single()
+                timeline.performScrollToKey(restoredWork.id)
+                val importedFrame = hasTestTag("chat.node.${restoredWork.id}")
                 awaitNode(importedFrame)
                 compose.onNode(hasText("fixtureworklog") and hasAnyAncestor(importedFrame)).assertIsDisplayed()
                 openWindows()
