@@ -87,7 +87,7 @@ internal fun ChangeDetailScreen(
                 item {
                     SectionCard("归属变化", "memory.inspector.detail.membership") {
                         IText(
-                            "加入 \${change.addedAtomIds.size} · 移出 \${change.removedAtomIds.size}",
+                            "加入 ${change.addedAtomIds.size} · 移出 ${change.removedAtomIds.size}",
                             t.bodySmall,
                             color = p.ink2,
                         )
@@ -121,7 +121,7 @@ internal fun ChangeDetailScreen(
                         }
                         change.conversationIds.forEachIndexed { index, conversationId ->
                             QuietAction(
-                                "打开相关聊天 \${index + 1}",
+                                "打开相关聊天 ${index + 1}",
                                 onClick = { onOpenConversation(conversationId) },
                                 modifier = Modifier.testTag("memory.inspector.detail.conversation"),
                             )
@@ -263,8 +263,8 @@ private fun GalaxyStateCard(
         galaxy.description?.takeIf(String::isNotBlank)?.let {
             IText(it, t.bodySmall, color = p.ink2)
         }
-        Mono("锁定 · \${lockLabel(galaxy.lockLevel)}", color = p.ink2, micro = true)
-        Mono("状态 · \${statusLabel(galaxy.status)}", color = p.ink2, micro = true)
+        Mono("锁定 · ${lockLabel(galaxy.lockLevel)}", color = p.ink2, micro = true)
+        Mono("状态 · ${statusLabel(galaxy.status)}", color = p.ink2, micro = true)
     }
 }
 
@@ -305,7 +305,7 @@ private fun LineageRow(
     val parent = names[edge.parentId] ?: "原 Galaxy"
     val child = names[edge.childId] ?: "新 Galaxy"
     IText(
-        "$parent → $child · \${lineageLabel(edge.kind)}",
+        "$parent → $child · ${lineageLabel(edge.kind)}",
         t.bodySmall,
         color = p.ink2,
     )
