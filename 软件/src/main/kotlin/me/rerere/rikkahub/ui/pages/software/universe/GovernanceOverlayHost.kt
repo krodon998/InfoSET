@@ -52,6 +52,7 @@ internal fun GovernanceOverlayHost(
     onDismiss: () -> Unit,
     onOpenAtom: (String) -> Unit,
     onOpenChatSource: (String, String?) -> Unit,
+    onOpenReview: () -> Unit = {},
     onManualRestoreRequested: (String) -> Unit = {},
 ) {
     val inspector = remember(service) { ChangeInspectorReadModel(service) }
@@ -159,7 +160,7 @@ internal fun GovernanceOverlayHost(
                         }.onFailure { actionError = humanError(it) }
                     }
                 },
-                onOpenReview = {},
+                onOpenReview = onOpenReview,
                 onOpenProposals = { route = GovernanceRoute.Proposals(current.entry) },
                 onOpenSyncConflicts = { route = GovernanceRoute.Sync(current.entry) },
             )
