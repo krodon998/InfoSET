@@ -46,6 +46,12 @@ data class ArchiveAtomRow(
     val recentActivityAt: Long,
 )
 
+data class ArchiveGalaxyOverlap(
+    val galaxyId: String,
+    val galaxyName: String,
+    val overlap: Double,
+)
+
 data class ArchiveGalaxyGroup(
     val galaxy: UniverseGalaxy,
     val memberCount: Int,
@@ -53,6 +59,7 @@ data class ArchiveGalaxyGroup(
     val nearestActiveGalaxyId: String? = null,
     val nearestActiveGalaxyName: String? = null,
     val nearestActiveOverlap: Double = 0.0,
+    val activeOverlaps: List<ArchiveGalaxyOverlap> = emptyList(),
 )
 
 data class ArchivePreparedGroups(
@@ -275,14 +282,16 @@ internal fun buildArchiveUiState(
                 if (rows.isEmpty() && !keepEmpty) {
                     null
                 } else {
-                    val nearest = nearestActiveOverlap(snapshot, galaxy.id)
+                    val overlaps = activeOverlaps(snapshot, galaxy.id)
+                    val nearest = overlaps.maxByOrNull { it.overlap }
                     ArchiveGalaxyGroup(
                         galaxy = galaxy,
                         memberCount = snapshot.membersByGalaxy[galaxy.id].orEmpty().distinct().size,
                         rows = rows,
-                        nearestActiveGalaxyId = nearest?.first?.id,
-                        nearestActiveGalaxyName = nearest?.first?.name,
-                        nearestActiveOverlap = nearest?.second ?: 0.0,
+                        nearestActiveGalaxyId = nearest?.galaxyId,
+                        nearestActiveGalaxyName = nearest?.galaxyName,
+                        nearestActiveOverlap = nearest?.overlap ?: 0.0,
+                        activeOverlaps = overlaps,
                     )
                 }
             }
@@ -422,6 +431,24 @@ private fun matchScore(
         text.contains(query) -> base
         else -> 0
     }
+
+private fun activeOverlaps(
+    snapshot: UniverseSnapshot,
+    reviewGalaxyId: String,
+): List<ArchiveGalaxyOverlap> {
+    val reviewMembers = snapshot.membersByGalaxy[reviewGalaxyId].orEmpty().toSet()
+    return snapshot.activeGalaxies.map { galaxy ->
+        ArchiveGalaxyOverlap(
+            galaxyId = galaxy.id,
+            galaxyName = galaxy.name,
+            overlap =
+                jaccard(
+                    reviewMembers,
+                    snapshot.membersByGalaxy[galaxy.id].orEmpty().toSet(),
+                ),
+        )
+    }.sortedWith(compareByDescending<ArchiveGalaxyOverlap> { it.overlap }.thenBy { it.galaxyName })
+}
 
 private fun nearestActiveOverlap(
     snapshot: UniverseSnapshot,
