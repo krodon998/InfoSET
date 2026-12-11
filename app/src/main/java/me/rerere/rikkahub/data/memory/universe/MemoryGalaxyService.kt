@@ -1652,9 +1652,9 @@ class MemoryGalaxyService(
                     UndoImpact(
                         galaxyNames =
                             (before.galaxies + after.galaxies)
-                                .distinctBy { it.id }
                                 .map { it.name }
-                                .filter(String::isNotBlank),
+                                .filter(String::isNotBlank)
+                                .distinct(),
                         affectedAtomCount = changedAtoms(before, after).size,
                     )
                 }
