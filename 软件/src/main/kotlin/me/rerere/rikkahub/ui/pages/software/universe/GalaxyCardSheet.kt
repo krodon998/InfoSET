@@ -44,6 +44,8 @@ internal fun GalaxyCardSheet(
     snapshot: UniverseSnapshot,
     onDismiss: () -> Unit,
     onViewAllChanges: (() -> Unit)? = null,
+    onManage: (() -> Unit)? = null,
+    onOpenPendingProposals: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
@@ -159,6 +161,24 @@ internal fun GalaxyCardSheet(
                     CardMetric("${galaxy.revision}", "REV", Modifier.weight(1f))
                 }
 
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    QuietAction(
+                        "管理",
+                        { onManage?.invoke() },
+                        enabled = onManage != null,
+                        modifier = Modifier.testTag("memory.galaxy.card.manage"),
+                    )
+                    QuietAction(
+                        "最近变化",
+                        { onViewAllChanges?.invoke() },
+                        enabled = onViewAllChanges != null,
+                        modifier = Modifier.testTag("memory.galaxy.card.changes"),
+                    )
+                }
+
                 Spacer(Modifier.height(2.dp))
                 Mono("最近变化", color = p.ink2, micro = true)
                 if (facts.recentChanges.isEmpty()) {
@@ -196,6 +216,14 @@ internal fun GalaxyCardSheet(
                             color = p.ink,
                         )
                     }
+                }
+                if (facts.pendingProposals.isNotEmpty()) {
+                    QuietAction(
+                        "查看待决提议",
+                        { onOpenPendingProposals?.invoke() },
+                        enabled = onOpenPendingProposals != null,
+                        modifier = Modifier.testTag("memory.galaxy.card.proposals"),
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
