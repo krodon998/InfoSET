@@ -4,6 +4,9 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -16,6 +19,7 @@ import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
 import me.rerere.rikkahub.data.memory.universe.*
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
@@ -31,6 +35,7 @@ import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.projectMemoryStars
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -1241,6 +1246,129 @@ class MemoryGalaxyServiceTest {
         assertEquals(2, updated.revision)
         assertNull(anchor(atom.id))
         assertTrue(universe.change(second.changeId)?.basisJson.orEmpty().contains("\"sync_version\":1"))
+    }
+
+    @Test
+    fun p11_undoPreviewCoversDirectCascadeAndUnavailable() = runBlocking<Unit> {
+        create("p11-direct", "Original")
+        val directChange = service.rename(library, user, "p11-direct", "Renamed")
+        val direct = service.previewUndo(library, user, directChange.changeId)
+        assertTrue(direct is UndoPreviewResult.Direct)
+        assertEquals(listOf("Original", "Renamed").toSet(), direct.impact.galaxyNames.toSet())
+        service.undo(library, user, directChange.changeId)
+        assertEquals("Original", row("p11-direct").name)
+
+        create("p11-cascade", "Original")
+        val first = service.rename(library, user, "p11-cascade", "One")
+        val second = service.rename(library, user, "p11-cascade", "Two")
+        val cascade = service.previewUndo(library, user, first.changeId)
+        assertTrue(cascade is UndoPreviewResult.CascadeRequired)
+        assertTrue((cascade as UndoPreviewResult.CascadeRequired).laterChangeIds.contains(second.changeId))
+
+        service.ensureUniverseBootstrap(library)
+        val migration = requireNotNull(universe.firstChangeOfKind(library, "MIGRATION"))
+        val unavailable = service.previewUndo(library, user, migration.id)
+        assertTrue(unavailable is UndoPreviewResult.Unavailable)
+        assertTrue((unavailable as UndoPreviewResult.Unavailable).reason.contains("不能单独撤销"))
+    }
+
+    @Test
+    fun p11_aireUndoUserChangeCreatesNeedsUserProposalWithoutMutation() = runBlocking<Unit> {
+        create("p11-user-undo", "Before")
+        val userChange = service.rename(library, user, "p11-user-undo", "User value")
+        val failure =
+            runCatching { service.undo(library, aire, userChange.changeId) }
+                .exceptionOrNull()
+        assertTrue(failure is NeedsUserConfirmation)
+        assertEquals("User value", row("p11-user-undo").name)
+        val proposal = universe.proposal((failure as NeedsUserConfirmation).proposalId)
+        assertNotNull(proposal)
+        assertEquals("UNDO", proposal?.kind)
+        assertEquals("PENDING", proposal?.status)
+        assertNull(universe.change(userChange.changeId)?.undoneByChangeId)
+    }
+
+    @Test
+    fun p11_governanceReadModelSeparatesSyncConflictsFromProposalInbox() = runBlocking<Unit> {
+        create("p11-sync", "Local")
+        val local = row("p11-sync")
+        val codec = GalaxySyncV2Codec()
+        val localFile = codec.galaxyFile(local, emptyList(), emptyList())
+        val remoteFile = codec.galaxyFile(local.copy(name = "Remote"), emptyList(), emptyList())
+        val conflictId =
+            service.recordSyncConflict(
+                library,
+                localFile,
+                remoteFile,
+                GalaxySyncSource("binding-p11", "branch-p11", "galaxies/p11-sync.json"),
+                "local-p11",
+                "remote-p11",
+            )
+        val readModel = GovernanceReadModel(service)
+        assertTrue(readModel.proposals(library).none { it.id == conflictId })
+        val conflicts = readModel.syncConflicts(library)
+        assertEquals(listOf(conflictId), conflicts.map { it.proposalId })
+        assertTrue(conflicts.single().diffLines.any { it.contains("名称") })
+        assertFalse(conflicts.single().technicalInfo.isEmpty())
+        service.resolveSyncConflict(conflictId, GalaxySyncConflictChoice.KEEP_LOCAL)
+        assertTrue(readModel.syncConflicts(library).isEmpty())
+    }
+
+    @Test
+    fun t6_uiUserAndAireToolServicePathCompeteForOneProposal() = runBlocking<Unit> {
+        create("t6-source", "T6 source", actor = aire)
+        create("t6-target", "T6 target", actor = aire)
+        val source = row("t6-source")
+        val target = row("t6-target")
+        assertEquals("OPEN", source.lockLevel)
+        assertEquals("OPEN", target.lockLevel)
+        val proposalId = "p11-t6-proposal"
+        universe.upsertProposal(
+            MemoryGalaxyProposalEntity(
+                id = proposalId,
+                memoryId = library,
+                kind = "MERGE",
+                status = "PENDING",
+                fingerprint = "p11-t6-fingerprint",
+                payloadJson =
+                    JsonInstant.encodeToString(
+                        PendingGalaxyOperation(
+                            kind = "MERGE",
+                            sourceIds = listOf(source.id),
+                            targetId = target.id,
+                            reason = "P11 T6 concurrent accept",
+                            expectedRevisions = mapOf(source.id to source.revision, target.id to target.revision),
+                        )
+                    ),
+                basisJson = """{"score":0.9,"runsObserved":3}""",
+                score = 0.9,
+                runsObserved = 3,
+                firstSeenAt = now,
+                lastSeenAt = now,
+                createdAt = now++,
+                updatedAt = now++,
+            )
+        )
+
+        val results =
+            coroutineScope {
+                listOf(
+                    async { runCatching { service.acceptProposal(library, user, proposalId) } },
+                    async { runCatching { service.acceptProposal(library, aire, proposalId) } },
+                ).awaitAll()
+            }
+        assertEquals(1, results.count { it.isSuccess })
+        assertEquals(1, results.count { it.isFailure })
+        assertEquals("ACCEPTED", universe.proposal(proposalId)?.status)
+        assertEquals("MERGED", row(source.id).status)
+        assertEquals(target.id, row(source.id).redirectToId)
+        val mergeChanges =
+            changes().filter {
+                it.kind == "MERGE" &&
+                    it.galaxyIdsJson.contains(source.id) &&
+                    it.galaxyIdsJson.contains(target.id)
+            }
+        assertEquals(1, mergeChanges.size)
     }
 
 }
