@@ -163,6 +163,11 @@ jobs:
           health = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/SkyRenderHealth.kt").read_text(encoding="utf-8")
           release = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
           upgrade = Path("scripts/verify-release-upgrade.sh").read_text(encoding="utf-8")
+          upgrade_prepare = Path("scripts/prepare-release-upgrade-baseline.sh").read_text(encoding="utf-8")
+          vivo_helper = Path("scripts/run-p13-vivo.sh").read_text(encoding="utf-8")
+          gradle = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          benchmark_activity = Path("app/src/main/java/me/rerere/rikkahub/benchmark/MemoryUniverseBenchmarkActivity.kt").read_text(encoding="utf-8")
+          macrobenchmark = Path("app/baselineprofile/src/main/java/me/rerere/baselineprofile/MemoryUniverseBenchmark.kt").read_text(encoding="utf-8")
           history = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/chat/HistoryReaderPage.kt").read_text(encoding="utf-8")
           converter_journey = Path("app/src/androidTest/java/me/rerere/rikkahub/ui/software/ConverterJourneyTest.kt").read_text(encoding="utf-8")
 
@@ -194,8 +199,24 @@ jobs:
               if token not in upgrade:
                   raise SystemExit("P13 in-place upgrade verifier contract missing: " + token)
 
+          for token in ("published-arm64-v8a.apk", "source-rebuilt-x86_64.apk", "gh release download"):
+              if token not in upgrade_prepare:
+                  raise SystemExit("P13 upgrade baseline preparation missing: " + token)
+          if 'applicationIdSuffix = ".benchmark"' not in gradle:
+              raise SystemExit("P13 vivo benchmark package is not isolated from production")
+          for token in ("EXTRA_P13_CPU_METRICS", "P13CpuPerf", "SceneBuilder.build", "UniverseAnalyzer.analyze"):
+              if token not in benchmark_activity:
+                  raise SystemExit("P13 CPU benchmark activity contract missing: " + token)
+          for token in ("p13CpuMetrics100Atoms", "p13CpuMetrics1000Atoms", "p13CpuMetrics5000Atoms"):
+              if token not in macrobenchmark:
+                  raise SystemExit("P13 CPU macrobenchmark entry missing: " + token)
+          for token in ("all-benchmarks", "idle-start", "power-saver-on", "com.infoset.app.benchmark"):
+              if token not in vivo_helper:
+                  raise SystemExit("P13 vivo helper contract missing: " + token)
+
           print("P13 default-enable/release architecture: clean")
           PY
+          bash -n scripts/prepare-release-upgrade-baseline.sh scripts/verify-release-upgrade.sh scripts/run-p13-vivo.sh
 
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}

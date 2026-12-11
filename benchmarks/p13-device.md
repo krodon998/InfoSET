@@ -1,6 +1,6 @@
 # P13 · vivo device acceptance and final P0–P13 matrix
 
-> Status: P13 source-closeout checkpoint (25–50%). This file is intentionally allowed to contain
+> Status: P13 CI-seal / Work-handoff checkpoint (50–75%). This file is intentionally allowed to contain
 > `DEVICE-PENDING` until the Work / vivo V2507A phase. P13 is not complete while any
 > device gate remains pending.
 
@@ -168,6 +168,26 @@ Source gate:
 - branch metadata such as `未命名分支` is outside this helper.
 
 Current status: source implemented; CI for the P13-A1 commit is tracked separately.
+
+## P13 50–75% CI seal preparation
+
+- P13 50% source checkpoint: HEAD `e2593ddf3ec4db8136d57eec4fa50f6f2752cacc`.
+- Source CI: Actions #1146 / run `48770131625` / attempt 2 / completed success.
+- Android, memory instrumentation, P7 macrobenchmark, memory-library, history-management,
+  memory-p7-parity, memory-p8-overview, memory-p9-detail, memory-p10-archive,
+  memory-p11-governance, context-recall, branch-os/branch-set and the remaining SET journeys
+  executed on that checkpoint are green.
+- The generated `benchmarkRelease` application is isolated as `com.infoset.app.benchmark`, so
+  vivo performance runs do not replace the installed production package `com.infoset.app`.
+- F5 has dedicated deterministic SceneBuilder/Analyzer 100/1000/5000 benchmark entry points.
+- `scripts/run-p13-vivo.sh` captures metadata and preserves per-test benchmark reports.
+- RC upgrade preparation accepts both historical `app-github-*.apk` assets and current
+  `InfoSET-<version>-arm64-v8a.apk` rolling-preview assets.
+- If an installed published baseline lacks x86_64, release CI uses the exact published arm64 APK
+  for baseline identity/signature proof and source-rebuilds the same old tag only for disposable
+  x86 emulator upgrade verification.
+- Cumulative playtest draft: `docs/maintenance/p13-cumulative-playtest.md`.
+- Work handoff: `docs/maintenance/p13-work-device-release.md`.
 
 ## vivo V2507A metadata
 
