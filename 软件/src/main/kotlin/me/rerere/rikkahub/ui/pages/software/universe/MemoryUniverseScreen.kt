@@ -84,6 +84,7 @@ fun MemoryUniverseScreen(
     memoryId: String,
     modifier: Modifier = Modifier,
     initialArchive: Boolean = false,
+    initialGovernanceEntry: GovernanceEntry? = null,
     onOpenMarkdownSource: (String, String) -> Unit = { _, _ -> },
     onOpenChatSource: (String, String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
@@ -161,7 +162,7 @@ fun MemoryUniverseScreen(
             var pendingAtomNavigation by remember(memoryId) { mutableStateOf<PendingAtomNavigation?>(null) }
             var searchHighlightId by remember(memoryId) { mutableStateOf<String?>(null) }
             var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
-            var governanceEntry by remember(memoryId) { mutableStateOf<GovernanceEntry?>(null) }
+            var governanceEntry by remember(memoryId, initialGovernanceEntry) { mutableStateOf(initialGovernanceEntry) }
             var managedGalaxyId by remember(memoryId) { mutableStateOf<String?>(null) }
 
             val selected =
