@@ -180,8 +180,11 @@ androidComponents {
         extension.buildTypes.findByName("nonMinifiedRelease")?.optimization?.enable = false
         // Macrobenchmark variants are test-only and must be installable on CI without the
         // production preview/release keystore. Keep release and preview signing untouched.
-        extension.buildTypes.findByName("benchmarkRelease")?.signingConfig =
-            extension.signingConfigs.getByName("debug")
+        extension.buildTypes.findByName("benchmarkRelease")?.apply {
+            signingConfig = extension.signingConfigs.getByName("debug")
+            // P13 device benchmarks must never replace the user's installed production package.
+            applicationIdSuffix = ".benchmark"
+        }
     }
 }
 

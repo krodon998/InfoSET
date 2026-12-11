@@ -63,6 +63,15 @@ class MemoryUniverseBenchmark {
     fun p12EventAnimation5000Atoms() = p12EventBenchmark(5_000, animate = true)
 
     @Test
+    fun p13CpuMetrics100Atoms() = p13CpuMetrics(100)
+
+    @Test
+    fun p13CpuMetrics1000Atoms() = p13CpuMetrics(1_000)
+
+    @Test
+    fun p13CpuMetrics5000Atoms() = p13CpuMetrics(5_000)
+
+    @Test
     fun p8ScaleEvidenceScreenshots() {
         val packageName =
             InstrumentationRegistry.getArguments().getString("targetAppId")
@@ -335,6 +344,59 @@ class MemoryUniverseBenchmark {
         )
     }
 
+    private fun p13CpuMetrics(atomCount: Int) {
+        val packageName =
+            InstrumentationRegistry.getArguments().getString("targetAppId")
+                ?: error("targetAppId not passed as instrumentation runner arg")
+
+        rule.measureRepeated(
+            packageName = packageName,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.None(),
+            iterations = 1,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = atomCount,
+                        prepareOnly = true,
+                        useV2 = true,
+                    )
+                )
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.benchmark.prepared")),
+                        45_000,
+                    )
+                ) { "P13 CPU fixture did not prepare for " + atomCount }
+                pressHome()
+            },
+            measureBlock = {
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = atomCount,
+                        prepareOnly = false,
+                        useV2 = true,
+                        p13CpuMetrics = true,
+                    )
+                )
+                val result =
+                    checkNotNull(
+                        device.wait(
+                            Until.findObject(By.res("memory.benchmark.p13.metrics")),
+                            if (atomCount >= 5_000) 180_000 else 90_000,
+                        )
+                    ) { "P13 CPU metrics missing for " + atomCount }
+                val evidence = result.text
+                check(evidence.contains("atoms=" + atomCount))
+                Log.i("P13CpuPerf", evidence)
+                println("P13_CPU_PERF " + evidence)
+            },
+        )
+    }
+
     private fun p12EventBenchmark(
         atomCount: Int,
         animate: Boolean,
@@ -502,6 +564,7 @@ class MemoryUniverseBenchmark {
         p8Evidence: Boolean = false,
         p12EventHeavy: Boolean = false,
         startArchive: Boolean = false,
+        p13CpuMetrics: Boolean = false,
     ) =
         Intent().apply {
             setClassName(packageName, "me.rerere.rikkahub.benchmark.MemoryUniverseBenchmarkActivity")
@@ -512,6 +575,7 @@ class MemoryUniverseBenchmark {
             putExtra("p8Evidence", p8Evidence)
             putExtra("p12EventHeavy", p12EventHeavy)
             putExtra("startArchive", startArchive)
+            putExtra("p13CpuMetrics", p13CpuMetrics)
         }
 
     private fun enterAnyGalaxy(device: UiDevice, canvas: UiObject2): Boolean {
