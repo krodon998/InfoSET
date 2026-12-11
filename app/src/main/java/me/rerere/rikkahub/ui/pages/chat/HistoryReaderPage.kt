@@ -66,6 +66,7 @@ import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Folder
+import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.archive.archiveProvenance
 import me.rerere.rikkahub.data.archive.normalizeChatGptDisplayArtifacts
 import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
@@ -106,7 +107,9 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     val folders by remember(folderRepository, owner) {
         folderRepository.getFoldersOfAssistant(owner)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val hidden = LocalSettings.current.timelineHiddenWindows[assistantId].orEmpty()
+    val settings = LocalSettings.current
+    val assistantName = settings.assistants.firstOrNull { it.id == owner }?.name
+    val hidden = settings.timelineHiddenWindows[assistantId].orEmpty()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -187,7 +190,7 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                                 val id = selected.single()
                                 windows.firstOrNull { it.id.toString() == id }?.let { target ->
                                     renameId = id
-                                    renameTitle = target.title.ifBlank { "未命名窗口" }
+                                    renameTitle = target.title
                                 }
                             },
                         ) { Text("重命名") }
@@ -236,7 +239,7 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
             }
             items(visibleWindows, key = { it.id.toString() }) { window ->
                 val id = window.id.toString()
-                val title = window.title.ifBlank { "未命名窗口" }
+                val title = conversationDisplayTitle(window.title, assistantName)
                 ConversationItem(
                     conversation = window,
                     timelineHidden = id in hidden,
