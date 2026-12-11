@@ -67,6 +67,7 @@ class UniverseAnalysisRunner(
                 .withEmbeddings(policy)
         val result = analyzeLoaded(memoryId, input, policy, now, persistObservations = true)
         proposalPersistence.reconcile(memoryId, result, input, policy, now)
+        LatestNebulaState.update(memoryId, result.nebulae)
         return UniverseAnalysisRun(false, result)
     }
 

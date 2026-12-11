@@ -14,7 +14,10 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.memory.universe.analyzer.AnalyzerNebula
+import me.rerere.rikkahub.data.memory.universe.analyzer.LatestNebulaState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 
 @OptIn(FlowPreview::class)
@@ -135,6 +138,14 @@ class MemoryUniverseViewModel(
 
     private val archiveControls = MutableStateFlow(ArchiveControls())
 
+    val latestNebulae: StateFlow<List<AnalyzerNebula>> =
+        LatestNebulaState.observe(memoryId)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+                initialValue = LatestNebulaState.latest(memoryId),
+            )
+
     val snapshot: StateFlow<UniverseSnapshot> =
         combine(
             atoms.observeAtoms(memoryId),
@@ -197,6 +208,16 @@ class MemoryUniverseViewModel(
                 started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
                 initialValue = ArchiveUiState.empty(memoryId),
             )
+
+    fun markSeen(
+        eventId: String,
+        seenAt: Long = System.currentTimeMillis(),
+    ) {
+        if (eventId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            universeDao.markEventSeen(eventId, seenAt)
+        }
+    }
 
     fun updateArchiveSearchQuery(query: String) {
         archiveControls.update { it.copy(searchQuery = query) }

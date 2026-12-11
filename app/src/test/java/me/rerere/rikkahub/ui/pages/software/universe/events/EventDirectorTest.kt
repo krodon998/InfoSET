@@ -1,0 +1,159 @@
+package me.rerere.rikkahub.ui.pages.software.universe.events
+
+import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseEvent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EventDirectorTest {
+    @Test
+    fun priorityAndStableTieBreakAreDeterministic() {
+        val events = listOf(
+            event("ignite", UniverseEventKind.IGNITE, 10L),
+            event("born", UniverseEventKind.GALAXY_BORN, 20L),
+            event("struct-b", UniverseEventKind.ATOM_MERGE, 30L),
+            event("struct-a", UniverseEventKind.GALAXY_SPLIT, 30L),
+        )
+        val plan = plan(events)
+
+        assertEquals("struct-a", plan.playing?.id)
+        assertEquals(listOf("struct-b", "born"), plan.queue.map { it.id })
+    }
+
+    @Test
+    fun oneAtATimeAndSessionMaxThree() {
+        val plan = plan((0 until 8).map { event("e$it", UniverseEventKind.IGNITE, it.toLong()) })
+
+        assertEquals(1, listOfNotNull(plan.playing).size)
+        assertEquals(2, plan.queue.size)
+        assertEquals(3, listOfNotNull(plan.playing).size + plan.queue.size)
+    }
+
+    @Test
+    fun twentyUnreadStillSchedulesOnlyThree() {
+        val plan = plan((0 until 20).map { event("e$it", UniverseEventKind.IGNITE, it.toLong()) })
+
+        assertEquals(3, listOfNotNull(plan.playing).size + plan.queue.size)
+        assertEquals(20, plan.recent.size)
+        assertEquals(17, plan.staticMarkers.size)
+    }
+
+    @Test
+    fun sevenDayExpiryMarksSeenAndDoesNotAnimate() {
+        val now = 10L * DAY_MS
+        val old = event("old", UniverseEventKind.COMET, now - 7L * DAY_MS - 1L)
+        val plan = plan(listOf(old), now = now)
+
+        assertNull(plan.playing)
+        assertTrue(plan.queue.isEmpty())
+        assertEquals(listOf("old"), plan.markSeenNow)
+        assertEquals(listOf("old"), plan.staticMarkers.map { it.id })
+    }
+
+    @Test
+    fun invisibleSubjectWaitsUntilItBecomesVisible() {
+        val comet = event("comet", UniverseEventKind.COMET, 10L, subjectId = "hidden")
+        val hidden = plan(listOf(comet), visibleAtomIds = setOf("other"))
+        val visible = plan(listOf(comet), visibleAtomIds = setOf("hidden"))
+
+        assertNull(hidden.playing)
+        assertEquals("comet", visible.playing?.id)
+    }
+
+    @Test
+    fun reducedMotionHasMarkersAndNoAnimation() {
+        val plan = plan(listOf(event("e", UniverseEventKind.COMET, 1L)), reducedMotion = true)
+
+        assertNull(plan.playing)
+        assertTrue(plan.queue.isEmpty())
+        assertEquals(listOf("e"), plan.staticMarkers.map { it.id })
+    }
+
+    @Test
+    fun eventsDisabledKeepsRecentListOnly() {
+        val plan = plan(listOf(event("e", UniverseEventKind.COMET, 1L)), eventsEnabled = false)
+
+        assertNull(plan.playing)
+        assertTrue(plan.queue.isEmpty())
+        assertTrue(plan.staticMarkers.isEmpty())
+        assertEquals(listOf("e"), plan.recent.map { it.id })
+    }
+
+    @Test
+    fun seenEventsNeverReplay() {
+        val plan = plan(listOf(event("seen", UniverseEventKind.COMET, 1L, seenAt = 2L)))
+
+        assertNull(plan.playing)
+        assertTrue(plan.queue.isEmpty())
+        assertEquals(listOf("seen"), plan.staticMarkers.map { it.id })
+    }
+
+    @Test
+    fun sessionPlayedIdsConsumeQuota() {
+        val events = (0 until 5).map { event("e$it", UniverseEventKind.IGNITE, it.toLong()) }
+        val plan = plan(events, playedEventIds = setOf("e0", "e1"))
+
+        assertEquals(1, listOfNotNull(plan.playing).size + plan.queue.size)
+    }
+
+    @Test
+    fun starburstAndAtomSplitEachAnimateAtMostOncePerSession() {
+        val events = listOf(
+            event("burst-a", UniverseEventKind.STARBURST, 1L),
+            event("burst-b", UniverseEventKind.STARBURST, 2L),
+            event("split-a", UniverseEventKind.ATOM_SPLIT, 3L),
+            event("split-b", UniverseEventKind.ATOM_SPLIT, 4L),
+            event("ignite", UniverseEventKind.IGNITE, 5L),
+        )
+        val plan = plan(events)
+        val scheduled = listOfNotNull(plan.playing) + plan.queue
+
+        assertEquals(1, scheduled.count { it.kind == UniverseEventKind.STARBURST.name })
+        assertEquals(1, scheduled.count { it.kind == UniverseEventKind.ATOM_SPLIT.name })
+    }
+
+    private fun plan(
+        events: List<UniverseEvent>,
+        now: Long = 6L * DAY_MS,
+        visibleAtomIds: Set<String> = events.map { it.subjectId }.toSet(),
+        reducedMotion: Boolean = false,
+        eventsEnabled: Boolean = true,
+        playedEventIds: Set<String> = emptySet(),
+    ) = EventDirector.plan(
+        EventDirectorInput(
+            events = events,
+            visibleAtomIds = visibleAtomIds,
+            visibleGalaxyIds = visibleAtomIds,
+            now = now,
+            reducedMotion = reducedMotion,
+            eventsEnabled = eventsEnabled,
+            playedEventIds = playedEventIds,
+        )
+    )
+
+    private fun event(
+        id: String,
+        kind: UniverseEventKind,
+        occurredAt: Long,
+        subjectId: String = id,
+        seenAt: Long? = null,
+    ) = UniverseEvent(
+        id = id,
+        kind = kind.name,
+        subjectKind = "ATOM",
+        subjectId = subjectId,
+        relatedIdsJson = "[]",
+        occurredAt = occurredAt,
+        sourceKind = "ATOM",
+        sourceId = subjectId,
+        intensity = 0.5,
+        payloadJson = "{}",
+        seenAt = seenAt,
+    )
+
+    private companion object {
+        const val DAY_MS = 24L * 60L * 60L * 1000L
+    }
+}
