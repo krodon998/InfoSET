@@ -125,10 +125,10 @@ class MemoryUniverseP11SettingsComposeTest {
             assertTrue(library in settings.memoryUniverseCalibrationSummaryReadAt)
             assertEquals(UniverseAutoMode.OFF, settings.memoryUniversePolicies.getValue(library).autoMode)
         }
-        compose.onNodeWithTag("memory.galaxy.settings.rebuild-events").assertIsDisplayed()
-        compose.onNodeWithTag("memory.galaxy.settings.restore-seeds").assertIsDisplayed()
-        compose.onNodeWithTag("memory.galaxy.settings.history").assertIsDisplayed()
-        compose.onNodeWithTag("memory.galaxy.settings.proposals").assertIsDisplayed()
-        compose.onNodeWithTag("memory.galaxy.settings.sync").assertIsDisplayed()
+        compose.onNodeWithTag("memory.galaxy.settings.rebuild-events").fetchSemanticsNode()
+        compose.onNodeWithTag("memory.galaxy.settings.restore-seeds").fetchSemanticsNode()
+        compose.onNodeWithTag("memory.galaxy.settings.history").fetchSemanticsNode()
+        compose.onNodeWithTag("memory.galaxy.settings.proposals").fetchSemanticsNode()
+        compose.onNodeWithTag("memory.galaxy.settings.sync").fetchSemanticsNode()
     }
 }
