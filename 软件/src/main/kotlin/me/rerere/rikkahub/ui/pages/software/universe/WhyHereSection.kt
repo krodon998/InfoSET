@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseMembership
@@ -11,6 +12,7 @@ import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 
 internal data class WhyHereFacts(
     val lines: List<String>,
@@ -77,6 +79,7 @@ private fun membershipOriginText(membership: UniverseMembership?): String? {
 internal fun WhyHereSection(
     facts: WhyHereFacts,
     modifier: Modifier = Modifier,
+    onOpenInspector: (() -> Unit)? = null,
 ) {
     if (facts.lines.isEmpty()) return
     val p = Infoset.palette
@@ -88,6 +91,13 @@ internal fun WhyHereSection(
         Mono("WHY HERE", color = p.ink2, micro = true)
         facts.lines.forEach { line ->
             IText("· $line", t.bodySmall, color = p.ink2)
+        }
+        onOpenInspector?.let { open ->
+            QuietAction(
+                "查看变化依据",
+                open,
+                modifier = Modifier.testTag("memory.atom.why-here.inspector"),
+            )
         }
     }
 }
