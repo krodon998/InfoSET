@@ -1266,9 +1266,9 @@ class MemoryGalaxyServiceTest {
         service.undo(library, user, directChange.changeId)
         assertEquals("Original", row("p11-direct").name)
 
-        create("p11-cascade", "Original")
-        val first = service.rename(library, user, "p11-cascade", "One")
-        val second = service.rename(library, user, "p11-cascade", "Two")
+        create("p11-cascade", "Cascade original")
+        val first = service.rename(library, user, "p11-cascade", "Cascade one")
+        val second = service.rename(library, user, "p11-cascade", "Cascade two")
         val cascade = service.previewUndo(library, user, first.changeId)
         assertTrue(cascade is UndoPreviewResult.CascadeRequired)
         assertTrue((cascade as UndoPreviewResult.CascadeRequired).laterChangeIds.contains(second.changeId))
