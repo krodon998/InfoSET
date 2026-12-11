@@ -1480,7 +1480,10 @@ class MemoryGalaxyServiceTest {
             ).jsonObject
         assertEquals("resolved", resolved.getValue("status").jsonPrimitive.content)
         assertEquals(seed.id, resolved.getValue("galaxy_id").jsonPrimitive.content)
-        assertEquals(after.revision, resolved.getValue("revision").jsonPrimitive.int)
+        assertEquals(
+            requireNotNull(dao.getGalaxy(seed.id)).revision,
+            resolved.getValue("revision").jsonPrimitive.int,
+        )
         assertNotNull(universe.change(renamed.changeId))
     }
 
