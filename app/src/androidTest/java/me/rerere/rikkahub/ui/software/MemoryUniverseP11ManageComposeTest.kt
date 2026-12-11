@@ -55,9 +55,13 @@ class MemoryUniverseP11ManageComposeTest {
             service.create(library, UniverseActor.User, "Alpha", id = "g-alpha")
             service.create(library, UniverseActor.User, "Beta", id = "g-beta")
             service.create(library, UniverseActor.User, "Split source", id = "g-split")
+            service.create(library, UniverseActor.User, "Full split source", id = "g-full")
             val a = atoms.create(library, "first split atom", topic = "First")
             val b = atoms.create(library, "second split atom", topic = "Second")
+            val c = atoms.create(library, "first full split atom", topic = "Full first")
+            val d = atoms.create(library, "second full split atom", topic = "Full second")
             service.assign(library, UniverseActor.User, listOf(a.id, b.id), "g-split")
+            service.assign(library, UniverseActor.User, listOf(c.id, d.id), "g-full")
         }
     }
 
@@ -123,6 +127,18 @@ class MemoryUniverseP11ManageComposeTest {
         }
         assertEquals("ACTIVE", runBlocking { db.memoryGalaxyDao().getGalaxy("g-split")?.status })
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 50, 0).any { it.kind == "SPIN_OFF" } })
+
+        refresh { snapshot = it; managedId = "g-full" }
+        compose.onNodeWithTag("memory.galaxy.manage.split").performClick()
+        compose.onNodeWithTag("memory.galaxy.split.full").performClick()
+        val fullFirstId = runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("g-full").first().atomId }
+        compose.onNodeWithTag("memory.galaxy.split.atom/$fullFirstId").performClick()
+        compose.onNodeWithTag("memory.galaxy.split.name1").performTextReplacement("Full left")
+        compose.onNodeWithTag("memory.galaxy.split.name2").performTextReplacement("Full right")
+        compose.onNodeWithTag("memory.galaxy.split.confirm").performClick()
+        waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-full")?.status == "SPLIT" } }
+        assertEquals(2, runBlocking { db.memoryUniverseDao().lineageByParent("g-full").count { it.kind == "SPLIT" } })
+        assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 80, 0).any { it.kind == "SPLIT" } })
     }
 
     @Test
