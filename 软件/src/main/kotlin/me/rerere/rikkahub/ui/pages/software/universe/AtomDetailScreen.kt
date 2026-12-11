@@ -78,6 +78,7 @@ internal fun AtomDetailScreen(
     onLocateInGalaxy: () -> Unit,
     onOpenMarkdownSource: (String, String) -> Unit,
     onOpenChatSource: (String, String?) -> Unit,
+    onOpenInspectorForAtom: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
@@ -242,6 +243,7 @@ internal fun AtomDetailScreen(
                     WhyHereSection(
                         facts = whyHere,
                         modifier = Modifier.fillMaxWidth(),
+                        onOpenInspector = { onOpenInspectorForAtom(atom.id) },
                     )
                 }
             }
