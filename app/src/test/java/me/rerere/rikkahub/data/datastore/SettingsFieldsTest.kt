@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.datastore
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.descriptors.elementNames
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
@@ -107,11 +108,22 @@ class SettingsFieldsTest {
         assertEquals(emptyMap<String, MemoryUniversePolicy>(), settings.memoryUniversePolicies)
         assertEquals(emptyMap<String, List<PreviousProposalSnapshot>>(), settings.memoryUniverseAnalyzerObservations)
         assertEquals(emptyMap<String, Long>(), settings.memoryUniverseEventWatermarks)
+        assertEquals(emptyMap<String, Long>(), settings.memoryUniverseCalibrationSummaryReadAt)
         assertEquals(false, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
+    }
+
+    @Test
+    fun `unknown universe auto mode reads as suggest and calibration read does not change mode`() {
+        assertEquals(UniverseAutoMode.SUGGEST, Json.decodeFromString<UniverseAutoMode>("\\\"FUTURE_MODE\\\""))
+        val original = Settings(
+            memoryUniversePolicies = mapOf("memory" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF, calibrationUntil = 1L))
+        )
+        val markedRead = original.copy(memoryUniverseCalibrationSummaryReadAt = mapOf("memory" to 2L))
+        assertEquals(UniverseAutoMode.OFF, markedRead.memoryUniversePolicies.getValue("memory").autoMode)
     }
 
     @Test
@@ -174,6 +186,7 @@ private val SAMPLE = Settings(
             )
     ),
     memoryUniverseEventWatermarks = mapOf("sample" to 123456789L),
+    memoryUniverseCalibrationSummaryReadAt = mapOf("sample" to 987654321L),
     memoryUniverseV2 = true,
     memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
@@ -255,6 +268,7 @@ private val STORED_KEYS = setOf(
     "memory_universe_policies",
     "memory_universe_analyzer_observations",
     "memory_universe_event_watermarks",
+    "memory_universe_calibration_summary_read_at",
     "memory_universe_v2",
     "memory_universe_safe_view",
     "timeline_hidden_windows",
