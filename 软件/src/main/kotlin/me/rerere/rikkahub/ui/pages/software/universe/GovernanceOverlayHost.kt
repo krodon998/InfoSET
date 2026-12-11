@@ -33,6 +33,7 @@ internal data class GovernanceEntry(
     val galaxyId: String? = null,
     val atomId: String? = null,
     val openProposals: Boolean = false,
+    val openSyncConflicts: Boolean = false,
 )
 
 private sealed interface GovernanceRoute {
@@ -58,7 +59,11 @@ internal fun GovernanceOverlayHost(
     val scope = rememberCoroutineScope()
     var route by remember(entry) {
         mutableStateOf<GovernanceRoute>(
-            if (entry.openProposals) GovernanceRoute.Proposals(entry) else GovernanceRoute.Changes(entry)
+            when {
+                entry.openProposals -> GovernanceRoute.Proposals(entry)
+                entry.openSyncConflicts -> GovernanceRoute.Sync(entry)
+                else -> GovernanceRoute.Changes(entry)
+            }
         )
     }
     var filter by remember(entry) { mutableStateOf(ChangeActorFilter.ALL) }
