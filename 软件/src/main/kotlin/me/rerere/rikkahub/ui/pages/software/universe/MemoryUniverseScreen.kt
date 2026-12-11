@@ -57,6 +57,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.ChangeInspectorReadModel
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActions
@@ -1207,6 +1208,27 @@ fun MemoryUniverseScreen(
                             selectedId = atomId
                         },
                         onOpenChatSource = onOpenChatSource,
+                        onOpenReview = {
+                            governanceEntry = null
+                            mode = MemoryDisplayMode.ARCHIVE
+                        },
+                        onManualRestoreRequested = { changeId ->
+                            scope.launch {
+                                val change = galaxyService.change(memoryId, changeId)
+                                val item =
+                                    change?.let {
+                                        ChangeInspectorReadModel(galaxyService).toItem(it)
+                                    }
+                                val galaxyId =
+                                    (item?.afterGalaxies.orEmpty() + item?.beforeGalaxies.orEmpty())
+                                        .firstOrNull()
+                                        ?.id
+                                if (galaxyId != null) {
+                                    governanceEntry = null
+                                    managedGalaxyId = galaxyId
+                                }
+                            }
+                        },
                     )
                 }
             }
