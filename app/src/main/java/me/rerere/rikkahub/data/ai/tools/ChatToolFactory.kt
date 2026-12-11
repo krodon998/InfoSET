@@ -147,6 +147,7 @@ class ChatToolFactory internal constructor(
                 add(graphProjectionTool(assistant.memoryId, atomicMemoryRepository, memoryGalaxyRepository, daddyHome))
                 add(galaxyTransferTool(assistant, memoryGalaxyService, galaxyTransfers, daddyHome))
                 add(memoryUniverseProposalsTool(assistant, database, memoryGalaxyService, universeAnalysisRunner, daddyHome))
+                add(memoryUniverseHistoryTool(assistant, database, memoryGalaxyService, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomProvenanceTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome))
                 add(atomExchangeTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome, conversationId,
