@@ -21,8 +21,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.ceil
-import kotlin.system.measureNanoTime
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
 import me.rerere.rikkahub.data.memory.MemoryUniverseFixtures
@@ -32,9 +30,9 @@ import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzer
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
-import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseScreen
 import me.rerere.rikkahub.ui.pages.software.universe.OverviewSceneInputs
 import me.rerere.rikkahub.ui.pages.software.universe.SceneBuilder
@@ -42,6 +40,8 @@ import me.rerere.rikkahub.ui.pages.software.universe.UniverseSceneMode
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseViewport
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import org.koin.android.ext.android.inject
+import kotlin.math.ceil
+import kotlin.system.measureNanoTime
 
 /**
  * Macrobenchmark-only surface for the existing MemoryStarMap. The manifest entry exists in all
