@@ -213,6 +213,59 @@ class MemoryGalaxyService(
             }
         }
 
+    suspend fun calibrationSummary(library: String): CalibrationSummary =
+        database.withTransaction {
+            require(library.isNotBlank())
+            val proposals = universeDao.proposalsForAnalysis(library)
+            CalibrationSummary(
+                total = proposals.size,
+                accepted = proposals.count { it.status == "ACCEPTED" },
+                rejected = proposals.count { it.status == "REJECTED" },
+                expired = proposals.count { it.status == "EXPIRED" },
+                stale = proposals.count { it.status == "STALE" },
+                pending = proposals.count { it.status == "PENDING" },
+                kindDistribution =
+                    proposals
+                        .groupingBy { it.kind }
+                        .eachCount()
+                        .toSortedMap(),
+            )
+        }
+
+    suspend fun defaultSeedStatuses(library: String): List<DefaultSeedStatus> =
+        database.withTransaction {
+            require(library.isNotBlank())
+            val rows = galaxyDao.getGalaxies(library).associateBy { it.id }
+            PRIMARY_MEMORY_GALAXIES.mapNotNull { spec ->
+                val row = galaxyDao.findBySeedKey(library, spec.seedKey) ?: return@mapNotNull null
+                val targets =
+                    when (row.status) {
+                        "MERGED" ->
+                            listOfNotNull(
+                                row.redirectToId
+                                    ?.let(rows::get)
+                                    ?.name
+                            )
+                        "SPLIT" ->
+                            universeDao.lineageByParent(row.id)
+                                .asSequence()
+                                .filter { it.kind == "SPLIT" }
+                                .mapNotNull { rows[it.childId]?.name }
+                                .distinct()
+                                .toList()
+                        else -> emptyList()
+                    }
+                DefaultSeedStatus(
+                    seedKey = spec.seedKey,
+                    galaxyId = row.id,
+                    displayName = row.name,
+                    status = row.status,
+                    revision = row.revision,
+                    targetNames = targets,
+                )
+            }
+        }
+
     suspend fun ensureUniverseBootstrap(library: String) {
         require(library.isNotBlank()) { "library must not be blank" }
         bootstrapMutex.withLock {
