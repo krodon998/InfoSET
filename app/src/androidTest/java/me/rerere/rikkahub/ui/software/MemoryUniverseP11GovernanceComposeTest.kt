@@ -94,7 +94,7 @@ class MemoryUniverseP11GovernanceComposeTest {
     }
 
     @Test
-    fun proposalInboxAndSyncConflictKeepSeparateActions() {
+    fun proposalInboxShowsUserDecisionActions() {
         var accepted = false
         var rejected = false
         compose.setContent {
@@ -126,7 +126,10 @@ class MemoryUniverseP11GovernanceComposeTest {
         compose.onNodeWithTag("memory.proposals.accept").performClick()
         compose.onNodeWithTag("memory.proposals.reject").performClick()
         compose.runOnIdle { assertTrue(accepted); assertTrue(rejected) }
+    }
 
+    @Test
+    fun syncConflictKeepsTechnicalInfoFoldedAndUsesDedicatedChoices() {
         var choice: GalaxySyncConflictChoice? = null
         compose.setContent {
             InfosetVisualTheme(night = true) {
@@ -157,9 +160,7 @@ class MemoryUniverseP11GovernanceComposeTest {
                 )
             }
         }
-        assertFalse(
-            compose.onAllNodesWithTag("memory.sync-conflicts.technical").fetchSemanticsNodes().isNotEmpty()
-        )
+        assertFalse(compose.onAllNodesWithTag("memory.sync-conflicts.technical").fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithTag("memory.sync-conflicts.union").performClick()
         compose.runOnIdle { assertEquals(GalaxySyncConflictChoice.UNION_MEMBERSHIPS, choice) }
     }
