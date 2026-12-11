@@ -9,11 +9,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
 
 @Composable
 fun Modifier.universePointerInput(
     camera: UniverseCamera,
     hitIndex: HitIndex,
+    phenomenaHitIndex: PhenomenaHitIndex? = null,
+    nebulaHitIndex: NebulaHitIndex? = null,
     focusedGalaxyId: String?,
     enabled: Boolean,
     viewportMinPx: Float,
@@ -21,6 +24,8 @@ fun Modifier.universePointerInput(
     onGalaxyLongPress: (galaxyIndex: Int) -> Unit = {},
     onZoomEnterGalaxy: (galaxyIndex: Int) -> Unit = onGalaxyHit,
     onStarHit: (starIndex: Int) -> Unit,
+    onPhenomenonHit: (eventId: String) -> Unit = {},
+    onNebulaHit: (fingerprint: String) -> Unit = {},
     onGestureStart: () -> Unit = {},
     onGestureEnd: () -> Unit = {},
 ): Modifier {
@@ -31,6 +36,8 @@ fun Modifier.universePointerInput(
     val galaxyLongPressState = rememberUpdatedState(onGalaxyLongPress)
     val zoomEnterState = rememberUpdatedState(onZoomEnterGalaxy)
     val starHitState = rememberUpdatedState(onStarHit)
+    val phenomenaHitState = rememberUpdatedState(onPhenomenonHit)
+    val nebulaHitState = rememberUpdatedState(onNebulaHit)
     val gestureStartState = rememberUpdatedState(onGestureStart)
     val gestureEndState = rememberUpdatedState(onGestureEnd)
     val runtime = remember { GestureRuntime() }
@@ -112,6 +119,14 @@ fun Modifier.universePointerInput(
                 },
                 onTap = { point ->
                     if (!enabledState.value || runtime.dragged) return@detectTapGestures
+                    phenomenaHitIndex?.hit(point.x, point.y)?.let { eventId ->
+                        phenomenaHitState.value(eventId)
+                        return@detectTapGestures
+                    }
+                    nebulaHitIndex?.hit(point.x, point.y)?.let { fingerprint ->
+                        nebulaHitState.value(fingerprint)
+                        return@detectTapGestures
+                    }
                     if (focusedState.value == null) {
                         val galaxy = hitIndex.hitGalaxy(point.x, point.y)
                         if (galaxy >= 0) {

@@ -38,6 +38,10 @@ class RenderBudgetTest {
         assertEquals(800, fiveThousand.maxVisibleStars)
         assertEquals(160, fiveThousand.maxHalos)
         assertEquals(3_000, fiveThousand.maxDust)
+        assertTrue(fiveThousand.eventAnimationAllowed)
+        assertEquals(1, fiveThousand.maxAnimatedPhenomena)
+        assertEquals(2, fiveThousand.nebulaDetail)
+        assertEquals(2, fiveThousand.particleTrailDetail)
     }
 
     @Test
@@ -58,6 +62,27 @@ class RenderBudgetTest {
         assertEquals(30, degraded.frameCap)
         assertTrue(degraded.simplifiedForJank)
         assertFalse(degraded.useOverviewImpostors)
+        assertFalse(degraded.eventAnimationAllowed)
+        assertEquals(0, degraded.maxAnimatedPhenomena)
+        assertEquals(0, degraded.nebulaDetail)
+        assertEquals(0, degraded.particleTrailDetail)
+    }
+
+    @Test
+    fun jankReducesPhenomenaDetailWithoutRemovingReachability() {
+        val budget =
+            RenderBudgetPolicy.forScene(
+                totalAtomCount = 1_000,
+                focused = false,
+                lowGpu = false,
+                thermalSevere = false,
+                jankDegraded = true,
+            )
+
+        assertTrue(budget.eventAnimationAllowed)
+        assertEquals(1, budget.maxAnimatedPhenomena)
+        assertEquals(1, budget.nebulaDetail)
+        assertEquals(1, budget.particleTrailDetail)
     }
 
     @Test

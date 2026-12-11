@@ -8,6 +8,10 @@ data class RenderBudget(
     val frameCap: Int,
     val useOverviewImpostors: Boolean,
     val simplifiedForJank: Boolean,
+    val eventAnimationAllowed: Boolean = true,
+    val maxAnimatedPhenomena: Int = 1,
+    val nebulaDetail: Int = 2,
+    val particleTrailDetail: Int = 2,
 )
 
 object RenderBudgetPolicy {
@@ -58,11 +62,21 @@ object RenderBudgetPolicy {
         var lines = base.maxLines
         var frameCap = base.frameCap
         var impostors = base.useOverviewImpostors
+        var eventAnimationAllowed = true
+        var maxAnimatedPhenomena = 1
+        var nebulaDetail = 2
+        var particleTrailDetail = 2
 
         if (lowGpu) {
             halos = (halos * 0.5f).toInt().coerceAtLeast(1)
+            nebulaDetail = 0
+            particleTrailDetail = 0
         }
         if (thermalSevere) {
+            eventAnimationAllowed = false
+            maxAnimatedPhenomena = 0
+            nebulaDetail = 0
+            particleTrailDetail = 0
             if (!focused) {
                 impostors = true
             } else if (stars != Int.MAX_VALUE) {
@@ -74,6 +88,8 @@ object RenderBudgetPolicy {
             halos = (halos * 0.6f).toInt().coerceAtLeast(1)
             dust = (dust * 0.6f).toInt().coerceAtLeast(1)
             lines = (lines * 0.6f).toInt().coerceAtLeast(1)
+            nebulaDetail = minOf(nebulaDetail, 1)
+            particleTrailDetail = minOf(particleTrailDetail, 1)
         }
 
         return base.copy(
@@ -84,6 +100,10 @@ object RenderBudgetPolicy {
             frameCap = frameCap,
             useOverviewImpostors = impostors,
             simplifiedForJank = jankDegraded,
+            eventAnimationAllowed = eventAnimationAllowed,
+            maxAnimatedPhenomena = maxAnimatedPhenomena,
+            nebulaDetail = nebulaDetail,
+            particleTrailDetail = particleTrailDetail,
         )
     }
 }

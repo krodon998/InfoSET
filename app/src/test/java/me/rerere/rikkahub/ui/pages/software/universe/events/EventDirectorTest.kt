@@ -41,6 +41,60 @@ class EventDirectorTest {
     }
 
     @Test
+    fun twentyMixedUnreadUsesPriorityAndOnlyThreeAnimationSlots() {
+        val kinds = UniverseEventKind.entries
+        val events =
+            (0 until 20).map { index ->
+                event(
+                    id = "mixed-" + index,
+                    kind = kinds[index % kinds.size],
+                    occurredAt = (100 + index).toLong(),
+                )
+            }
+        val plan = plan(events)
+        val scheduled = listOfNotNull(plan.playing) + plan.queue
+
+        assertEquals(3, scheduled.size)
+        assertTrue(
+            scheduled.all {
+                it.kind in
+                    setOf(
+                        UniverseEventKind.GALAXY_MERGE.name,
+                        UniverseEventKind.GALAXY_SPLIT.name,
+                        UniverseEventKind.GALAXY_UNMERGE.name,
+                        UniverseEventKind.GALAXY_UNSPLIT.name,
+                        UniverseEventKind.ATOM_MERGE.name,
+                        UniverseEventKind.ATOM_SPLIT.name,
+                    )
+            }
+        )
+        assertEquals(20, plan.recent.size)
+    }
+
+    @Test
+    fun staticPresentationCapsIgniteAndFlareWithoutRemovingRecentHistory() {
+        val ignites =
+            (0 until 9).map { index ->
+                event("ignite-" + index, UniverseEventKind.IGNITE, index.toLong())
+            }
+        val flares =
+            (0 until 5).map { index ->
+                event("flare-" + index, UniverseEventKind.FLARE, (20 + index).toLong())
+            }
+        val all = ignites + flares
+        val plan =
+            plan(
+                events = all,
+                reducedMotion = true,
+                galaxyByAtomId = flares.associate { it.subjectId to "g" },
+            )
+
+        assertEquals(6, plan.staticMarkers.count { it.kind == UniverseEventKind.IGNITE.name })
+        assertEquals(3, plan.staticMarkers.count { it.kind == UniverseEventKind.FLARE.name })
+        assertEquals(all.size, plan.recent.size)
+    }
+
+    @Test
     fun sevenDayExpiryMarksSeenAndDoesNotAnimate() {
         val now = 10L * DAY_MS
         val old = event("old", UniverseEventKind.COMET, now - 7L * DAY_MS - 1L)
@@ -150,6 +204,7 @@ class EventDirectorTest {
         eventsEnabled: Boolean = true,
         playedEventIds: Set<String> = emptySet(),
         blockedStructuralGalaxyIds: Set<String> = emptySet(),
+        galaxyByAtomId: Map<String, String> = emptyMap(),
     ) = EventDirector.plan(
         EventDirectorInput(
             events = events,
@@ -160,6 +215,7 @@ class EventDirectorTest {
             eventsEnabled = eventsEnabled,
             playedEventIds = playedEventIds,
             blockedStructuralGalaxyIds = blockedStructuralGalaxyIds,
+            galaxyByAtomId = galaxyByAtomId,
         )
     )
 

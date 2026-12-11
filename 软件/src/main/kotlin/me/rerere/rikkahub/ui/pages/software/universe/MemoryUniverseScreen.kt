@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -37,6 +38,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -53,12 +55,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.ChangeInspectorReadModel
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
+import me.rerere.rikkahub.ui.pages.software.universe.events.EventDirector
+import me.rerere.rikkahub.ui.pages.software.universe.events.EventDirectorInput
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishAnchor
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishSessionTracker
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishVisual
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaAnimationSpec
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicy
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModel
+import me.rerere.rikkahub.ui.pages.software.universe.events.RecentPhenomenaSheet
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActions
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
@@ -99,8 +112,10 @@ fun MemoryUniverseScreen(
         )
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
     val archiveState by vm.archiveState.collectAsStateWithLifecycle()
+    val latestNebulae by vm.latestNebulae.collectAsStateWithLifecycle()
     val settingsStore = koinInject<SettingsStore>()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val memoryPolicy = settings.memoryUniversePolicies[memoryId] ?: MemoryUniversePolicy()
     val galaxyService = koinInject<MemoryGalaxyService>()
     val archiveActions = koinInject<ArchiveActions>()
     val atomEditService = koinInject<MemoryAtomEditService>()
@@ -132,6 +147,12 @@ fun MemoryUniverseScreen(
             val scope = rememberCoroutineScope()
             val jank = rememberJankBudgetController()
             TrackUniverseJank(jank)
+            val phenomenaHitIndex = remember(memoryId) { PhenomenaHitIndex() }
+            val nebulaHitIndex = remember(memoryId) { NebulaHitIndex() }
+            val extinguishTracker = remember(memoryId) { ExtinguishSessionTracker() }
+            val eventProgressState = remember(memoryId) { mutableFloatStateOf(0f) }
+            val extinguishState = remember(memoryId) { mutableStateOf<List<ExtinguishVisual>>(emptyList()) }
+            val night = palette.base.luminance() < .4f
 
             var width by remember { mutableIntStateOf(0) }
             var height by remember { mutableIntStateOf(0) }
@@ -165,6 +186,12 @@ fun MemoryUniverseScreen(
             var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
             var governanceEntry by remember(memoryId, initialGovernanceEntry) { mutableStateOf(initialGovernanceEntry) }
             var managedGalaxyId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var playedEventIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
+            var activeEventId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var phenomenaSheetOpen by remember(memoryId) { mutableStateOf(false) }
+            var selectedNebulaFingerprint by remember(memoryId) { mutableStateOf<String?>(null) }
+            var visibleEventAtomIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
+            var visibleEventGalaxyIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
 
             val selected =
                 remember(snapshot.atoms, selectedId) {
@@ -327,6 +354,205 @@ fun MemoryUniverseScreen(
                     )
                 }
 
+            LaunchedEffect(scene, width, height, labelEpoch) {
+                val current = scene
+                if (current == null || width <= 0 || height <= 0) {
+                    visibleEventAtomIds = emptySet()
+                    visibleEventGalaxyIds = emptySet()
+                } else {
+                    val projection = ProjectionBuffer()
+                    withContext(Dispatchers.Default) {
+                        UniverseProjection.project(
+                            scene = current,
+                            width = width.toFloat(),
+                            height = height.toFloat(),
+                            yaw = camera.yaw,
+                            pitch = camera.pitch,
+                            zoom = camera.zoom,
+                            targetX = camera.targetX,
+                            targetY = camera.targetY,
+                            targetZ = camera.targetZ,
+                            out = projection,
+                        )
+                    }
+                    visibleEventAtomIds =
+                        current.starAtomIds.indices
+                            .filter { projection.starVisible[it].toInt() != 0 }
+                            .mapTo(linkedSetOf()) { current.starAtomIds[it] }
+                    visibleEventGalaxyIds =
+                        current.galaxyIds.indices
+                            .filter { projection.galaxyVisible[it].toInt() != 0 }
+                            .mapTo(linkedSetOf()) { current.galaxyIds[it] }
+                }
+            }
+
+            val nebulaVisuals =
+                remember(latestNebulae, snapshot.pendingProposals, snapshot.version) {
+                    NebulaReadModel.build(
+                        analyzerNebulae = latestNebulae,
+                        pendingProposals = snapshot.pendingProposals,
+                        snapshot = snapshot,
+                    )
+                }
+            val eventMotionDisabled = env.reducedMotion || !budget.eventAnimationAllowed
+            val blockedStructuralGalaxyIds =
+                remember(snapshot.reviewGalaxies, snapshot.archivedGalaxies) {
+                    (snapshot.reviewGalaxies.map { it.id } + snapshot.archivedGalaxies.map { it.id }).toSet()
+                }
+            val eventPlan =
+                remember(
+                    snapshot.events,
+                    snapshot.version,
+                    visibleEventAtomIds,
+                    visibleEventGalaxyIds,
+                    eventMotionDisabled,
+                    memoryPolicy.eventsEnabled,
+                    playedEventIds,
+                    activeEventId,
+                    blockedStructuralGalaxyIds,
+                ) {
+                    EventDirector.plan(
+                        EventDirectorInput(
+                            events = snapshot.events,
+                            visibleAtomIds = visibleEventAtomIds,
+                            visibleGalaxyIds = visibleEventGalaxyIds,
+                            now = System.currentTimeMillis(),
+                            reducedMotion = eventMotionDisabled,
+                            eventsEnabled = memoryPolicy.eventsEnabled,
+                            playedEventIds = playedEventIds,
+                            activeEventId = activeEventId,
+                            blockedStructuralGalaxyIds = blockedStructuralGalaxyIds,
+                            galaxyByAtomId =
+                                snapshot.activeMembershipsByAtom
+                                    .mapValues { (_, memberships) -> memberships.firstOrNull()?.galaxyId }
+                                    .mapNotNull { (atomId, galaxyId) -> galaxyId?.let { atomId to it } }
+                                    .toMap(),
+                        )
+                    )
+                }
+            val recentPhenomena =
+                remember(snapshot.events, snapshot.atoms, snapshot.activeGalaxies) {
+                    PhenomenaReadModel.presentAll(
+                        events = snapshot.events,
+                        atomLabels = snapshot.atoms.associate { it.id to atomDetailTitle(it) },
+                        galaxyLabels = snapshot.activeGalaxies.associate { it.id to it.name },
+                    )
+                }
+            val selectedNebula =
+                remember(nebulaVisuals, selectedNebulaFingerprint) {
+                    nebulaVisuals.firstOrNull { it.fingerprint == selectedNebulaFingerprint }
+                }
+
+            LaunchedEffect(eventPlan.markSeenNow) {
+                eventPlan.markSeenNow.forEach(vm::markSeen)
+            }
+
+            LaunchedEffect(
+                mode,
+                selectedId,
+                eventPlan.playing?.id,
+                eventMotionDisabled,
+                memoryPolicy.eventsEnabled,
+                env.active,
+            ) {
+                val event = eventPlan.playing ?: run {
+                    activeEventId = null
+                    return@LaunchedEffect
+                }
+                if (
+                    !PhenomenaFramePolicy.allowed(
+                        active = env.active,
+                        reducedMotion = env.reducedMotion,
+                        eventsEnabled = memoryPolicy.eventsEnabled,
+                        eventAnimationAllowed = budget.eventAnimationAllowed,
+                        hasPlaying = true,
+                        cameraMoving = motion.moving,
+                        skyVisible = mode == MemoryDisplayMode.SKY,
+                        detailOpen = selectedId != null,
+                    )
+                ) {
+                    return@LaunchedEffect
+                }
+                activeEventId = event.id
+                eventProgressState.floatValue = 0f
+                val duration = PhenomenaAnimationSpec.durationMillis(event).coerceAtLeast(1L)
+                val startNanos = withFrameNanos { it }
+                while (activeEventId == event.id && !motion.moving) {
+                    val nowNanos = withFrameNanos { it }
+                    val elapsedMs = (nowNanos - startNanos) / 1_000_000L
+                    val progress = (elapsedMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    eventProgressState.floatValue = progress
+                    if (progress >= 1f) {
+                        playedEventIds = playedEventIds + event.id
+                        vm.markSeen(event.id)
+                        activeEventId = null
+                        break
+                    }
+                }
+            }
+
+            LaunchedEffect(scene, snapshot.version, width, height, env.reducedMotion, env.lowGpu, env.thermalSevere) {
+                val current = scene
+                if (current == null || width <= 0 || height <= 0) {
+                    extinguishState.value = emptyList()
+                    return@LaunchedEffect
+                }
+                val projection = ProjectionBuffer()
+                UniverseProjection.project(
+                    scene = current,
+                    width = width.toFloat(),
+                    height = height.toFloat(),
+                    yaw = camera.yaw,
+                    pitch = camera.pitch,
+                    zoom = camera.zoom,
+                    targetX = camera.targetX,
+                    targetY = camera.targetY,
+                    targetZ = camera.targetZ,
+                    out = projection,
+                )
+                val anchors =
+                    current.starAtomIds.indices
+                        .filter { projection.starVisible[it].toInt() != 0 }
+                        .associate { index ->
+                            val atomId = current.starAtomIds[index]
+                            atomId to
+                                ExtinguishAnchor(
+                                    atomId = atomId,
+                                    center = Offset(projection.starX[index], projection.starY[index]),
+                                    radius = projection.starRadius[index].coerceAtLeast(2f),
+                                )
+                        }
+                val currentIds = current.starAtomIds.toSet()
+                var visuals =
+                    extinguishTracker.update(
+                        currentAtomIds = currentIds,
+                        currentProjected = anchors,
+                        now = System.currentTimeMillis(),
+                        reducedMotion = env.reducedMotion,
+                        lowGpu = env.lowGpu || env.thermalSevere,
+                    )
+                extinguishState.value = visuals
+                while (visuals.isNotEmpty()) {
+                    withFrameNanos { }
+                    visuals =
+                        extinguishTracker.update(
+                            currentAtomIds = currentIds,
+                            currentProjected = anchors,
+                            now = System.currentTimeMillis(),
+                            reducedMotion = env.reducedMotion,
+                            lowGpu = env.lowGpu || env.thermalSevere,
+                        )
+                    extinguishState.value = visuals
+                }
+            }
+
+            fun interruptEventForCamera() {
+                val id = activeEventId ?: return
+                playedEventIds = playedEventIds + id
+                activeEventId = null
+                eventProgressState.floatValue = 1f
+            }
+
             fun stopFlight() {
                 flightRuntime.token += 1L
                 flightRuntime.job?.cancel()
@@ -341,6 +567,7 @@ fun MemoryUniverseScreen(
                 destination: CameraPose,
                 onComplete: () -> Unit = {},
             ) {
+                interruptEventForCamera()
                 stopFlight()
                 val flight =
                     CameraFlight(
@@ -604,6 +831,8 @@ fun MemoryUniverseScreen(
                             .universePointerInput(
                                 camera = camera,
                                 hitIndex = hitIndex,
+                                phenomenaHitIndex = phenomenaHitIndex,
+                                nebulaHitIndex = nebulaHitIndex,
                                 focusedGalaxyId = focused,
                                 enabled = selected == null && mode == MemoryDisplayMode.SKY,
                                 viewportMinPx = min(width, height).toFloat(),
@@ -622,8 +851,21 @@ fun MemoryUniverseScreen(
                                 onStarHit = { index ->
                                     currentScene.starAtomIds.getOrNull(index)?.let(::startAtomEntry)
                                 },
+                                onPhenomenonHit = { eventId ->
+                                    ambientEpoch += 1
+                                    if (activeEventId == eventId) {
+                                        interruptEventForCamera()
+                                    }
+                                    vm.markSeen(eventId)
+                                    governanceEntry = GovernanceEntry(eventId = eventId)
+                                },
+                                onNebulaHit = { fingerprint ->
+                                    ambientEpoch += 1
+                                    selectedNebulaFingerprint = fingerprint
+                                },
                                 onGestureStart = {
                                     ambientEpoch += 1
+                                    interruptEventForCamera()
                                     stopFlight()
                                     motion.moving = true
                                     labels = emptyList()
@@ -645,6 +887,15 @@ fun MemoryUniverseScreen(
                                 selectedAtomId = { searchHighlightId ?: selectedId },
                                 moving = { motion.moving },
                                 lowGpu = env.lowGpu,
+                                phenomenaHitIndex = phenomenaHitIndex,
+                                nebulaHitIndex = nebulaHitIndex,
+                                activePhenomenon = eventPlan.playing,
+                                eventProgress = { eventProgressState.floatValue },
+                                staticPhenomena = eventPlan.staticMarkers,
+                                nebulae = nebulaVisuals,
+                                extinguishVisuals = { extinguishState.value },
+                                shaders = env.shaders,
+                                night = night,
                             ),
                     ) {
                         UniverseSemanticsLayer(
@@ -736,6 +987,21 @@ fun MemoryUniverseScreen(
                                                 mode = MemoryDisplayMode.ARCHIVE
                                             }
                                             .testTag("memory.universe.review.count"),
+                                )
+                            }
+                            if (eventPlan.recent.isNotEmpty()) {
+                                Mono(
+                                    "最近天象 · ${eventPlan.recent.size}",
+                                    micro = true,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 12.dp, bottom = 52.dp)
+                                            .clickable {
+                                                ambientEpoch += 1
+                                                phenomenaSheetOpen = true
+                                            }
+                                            .testTag("memory.phenomena.recent"),
                                 )
                             }
                         }
@@ -1158,6 +1424,33 @@ fun MemoryUniverseScreen(
                     }
                 }
 
+                if (phenomenaSheetOpen) {
+                    RecentPhenomenaSheet(
+                        items = recentPhenomena,
+                        onDismiss = { phenomenaSheetOpen = false },
+                        onOpen = { item ->
+                            phenomenaSheetOpen = false
+                            vm.markSeen(item.eventId)
+                            governanceEntry = GovernanceEntry(eventId = item.eventId)
+                        },
+                    )
+                }
+
+                selectedNebula?.let { nebula ->
+                    NebulaInfoSheet(
+                        nebula = nebula,
+                        onDismiss = { selectedNebulaFingerprint = null },
+                        onEstablishGalaxy =
+                            if (nebula.proposalId != null) {
+                                {
+                                    selectedNebulaFingerprint = null
+                                    governanceEntry = GovernanceEntry(openProposals = true)
+                                }
+                            } else {
+                                null
+                            },
+                    )
+                }
                 previewGalaxy?.let { galaxy ->
                     GalaxyCardSheet(
                         galaxy = galaxy,

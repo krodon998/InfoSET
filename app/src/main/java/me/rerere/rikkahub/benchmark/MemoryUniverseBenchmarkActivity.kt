@@ -53,12 +53,13 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         val prepareOnly = intent.getBooleanExtra(EXTRA_PREPARE_ONLY, false)
         val useV2 = intent.getBooleanExtra(EXTRA_USE_V2, false)
         val p8Evidence = intent.getBooleanExtra(EXTRA_P8_EVIDENCE, false)
+        val p12EventHeavy = intent.getBooleanExtra(EXTRA_P12_EVENT_HEAVY, false)
         val startArchive = intent.getBooleanExtra(EXTRA_START_ARCHIVE, false)
         val memoryId =
-            if (p8Evidence) {
-                MemoryUniverseFixtures.P8_EVIDENCE_MEMORY_ID
-            } else {
-                "bench:" + atomCount
+            when {
+                p8Evidence -> MemoryUniverseFixtures.P8_EVIDENCE_MEMORY_ID
+                p12EventHeavy -> "bench:p12:" + atomCount
+                else -> "bench:" + atomCount
             }
 
         setContent {
@@ -91,10 +92,10 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
-            if (p8Evidence) {
-                MemoryUniverseFixtures.installP8OverviewEvidence(database)
-            } else {
-                MemoryUniverseFixtures.install(database, atomCount)
+            when {
+                p8Evidence -> MemoryUniverseFixtures.installP8OverviewEvidence(database)
+                p12EventHeavy -> MemoryUniverseFixtures.installP12EventHeavy(database, atomCount)
+                else -> MemoryUniverseFixtures.install(database, atomCount)
             }
             val loaded =
                 atomsRepository
@@ -109,6 +110,7 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
         const val EXTRA_PREPARE_ONLY = "prepareOnly"
         const val EXTRA_USE_V2 = "useV2"
         const val EXTRA_P8_EVIDENCE = "p8Evidence"
+        const val EXTRA_P12_EVENT_HEAVY = "p12EventHeavy"
         const val EXTRA_START_ARCHIVE = "startArchive"
     }
 }

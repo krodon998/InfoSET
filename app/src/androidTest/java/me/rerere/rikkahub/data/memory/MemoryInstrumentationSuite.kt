@@ -44,6 +44,8 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.ui.software.MemoryUniverseP11ManageComposeTest::class,
     me.rerere.rikkahub.ui.software.MemoryUniverseP11ReviewComposeTest::class,
     me.rerere.rikkahub.ui.software.MemoryUniverseP11SettingsComposeTest::class,
+    me.rerere.rikkahub.ui.software.MemoryUniverseP12ComposeTest::class,
+    me.rerere.rikkahub.ui.software.MemoryUniverseP12VisualTest::class,
     ArchiveActionsTest::class,
     MemoryAtomEditServiceTest::class,
     MemoryGalaxyServiceTest::class,

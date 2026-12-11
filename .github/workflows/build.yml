@@ -115,6 +115,23 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.software.universe.P8LabelAcceptanceTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticsTest
 
+      - name: Verify P12 phenomena JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.EventDirectorTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaRendererTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModelTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaAnimationSpecTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndexTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishSessionTrackerTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.NebulaLayerTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.NebulaHitIndexTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.LatestNebulaStateTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunnerNebulaTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderBudgetTest
       - name: Verify P11 governance JVM acceptance
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
@@ -249,10 +266,12 @@ jobs:
               if not source_root.exists():
                   continue
               for file in source_root.rglob("*.kt"):
-                  if "EventDirector" in file.read_text(encoding="utf-8"):
+                  if "object EventDirector" in file.read_text(encoding="utf-8"):
                       event_directors.append(file.as_posix())
-          if event_directors:
-              raise SystemExit("P6 accidentally implemented EventDirector: " + ", ".join(event_directors))
+          allowed_director = "软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/events/EventDirector.kt"
+          unexpected = [path for path in event_directors if path != allowed_director]
+          if unexpected:
+              raise SystemExit("EventDirector leaked outside P12 UI layer: " + ", ".join(unexpected))
 
           print("P6 event architecture boundary grep: clean")
           PY
@@ -473,6 +492,42 @@ jobs:
           print("P10 archive architecture boundary: clean")
           PY
 
+      - name: Verify P12 phenomena architecture boundary
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe")
+          director = (root / "events/EventDirector.kt").read_text(encoding="utf-8")
+          renderer = (root / "events/PhenomenaRenderer.kt").read_text(encoding="utf-8")
+          nebula = (root / "NebulaLayer.kt").read_text(encoding="utf-8")
+          screen = (root / "MemoryUniverseScreen.kt").read_text(encoding="utf-8")
+          visual_host = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/SoftwareVisualHost.kt").read_text(encoding="utf-8")
+
+          forbidden_renderer = ("Dao", "DAO", "Repository", "Service", "Flow", "Room")
+          found = [token for token in forbidden_renderer if token in renderer]
+          if found:
+              raise SystemExit("P12 renderer gained data-layer capability: " + ", ".join(found))
+          found_nebula = [token for token in ("Room", "DataStore", "@Entity", "Dao", "DAO") if token in nebula]
+          if found_nebula:
+              raise SystemExit("P12 nebula became persistent: " + ", ".join(found_nebula))
+          for forbidden in ("BLACK_HOLE", "SUPERNOVA", "GAMMA_RAY", "NEUTRON_STAR", "DEEP_ARCHIVE"):
+              if forbidden in director or forbidden in renderer or forbidden in nebula:
+                  raise SystemExit("forbidden P12 phenomenon leaked in: " + forbidden)
+          if "CameraFlight" in director or "camera." in director:
+              raise SystemExit("EventDirector is attempting camera pursuit")
+          if "UniverseAnalysisRunner" in screen:
+              raise SystemExit("opening MemoryUniverseScreen must not rerun analyzer")
+          if "ShaderKind.Nebula" not in visual_host:
+              raise SystemExit("Nebula AGSL shader is not registered")
+          if "PhenomenaFramePolicy.allowed" not in screen:
+              raise SystemExit("event frame loop is not guarded by P12 frame policy")
+          if "blockedStructuralGalaxyIds" not in director:
+              raise SystemExit("REVIEW / ARCHIVED structural animation defense missing")
+          print("P12 phenomena architecture boundary: clean")
+          PY
       - name: Verify P11 governance architecture boundary
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
         shell: bash
@@ -784,6 +839,8 @@ jobs:
           if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/memory-suite-xml"/; fi
           if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/memory-suite-report"/; fi
           timeout 15s adb logcat -d -s TestRunner:I > "$preview/suite-steps.txt" || true
+          mkdir -p "$preview/p12-screenshot-evidence"
+          adb pull /sdcard/Download/InfoSET-native-preview/. "$preview/p12-screenshot-evidence/" >/dev/null 2>&1 || true
 
           rm -rf "$connected" "$reports"
           adb logcat -c
@@ -1042,6 +1099,25 @@ jobs:
           }
           if not required_p9_edit_service <= p9_edit_service_cases:
               raise SystemExit("P9 edit service acceptance cases were not executed: " + str(sorted(required_p9_edit_service - p9_edit_service_cases)))
+          p12_compose_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP12ComposeTest")
+          }
+          required_p12_compose = {
+              "u11_reducedMotionHasZeroEventClockAndRecentListStillOpensDetail",
+              "eventsDisabledStillKeepsRecentListReachable",
+              "pendingBirthNebulaOffersExistingProposalInboxEntry",
+          }
+          if not required_p12_compose <= p12_compose_cases:
+              raise SystemExit("P12 Compose acceptance cases were not executed: " + str(sorted(required_p12_compose - p12_compose_cases)))
+          p12_visual_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP12VisualTest")
+          }
+          if "p12EveryPhenomenonHasStaticAndFinalScreenshotEvidence" not in p12_visual_cases:
+              raise SystemExit("P12 visual screenshot acceptance case was not executed")
           f5_log = Path("app/build/outputs/software-preview/suite-steps.txt")
           if not f5_log.exists() or "F5_ANALYZER_MS=" not in f5_log.read_text(encoding="utf-8", errors="replace"):
               raise SystemExit("P5 F5 analyzer timing evidence was not recorded")
@@ -1049,6 +1125,21 @@ jobs:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
+      - name: Verify P12 screenshot evidence
+        if: always()
+        run: |
+          evidence=app/build/outputs/software-preview/p12-screenshot-evidence
+          for kind in ignite starburst galaxy_born capture comet flare lens galaxy_merge galaxy_split galaxy_unmerge galaxy_unsplit atom_split atom_merge anniversary; do
+            test -s "$evidence/InfoSET-Memory-P12-$kind-static.png"
+            test -s "$evidence/InfoSET-Memory-P12-$kind-final.png"
+          done
+          for kind in ignite comet galaxy_merge atom_split; do
+            test -s "$evidence/InfoSET-Memory-P12-$kind-start.png"
+            test -s "$evidence/InfoSET-Memory-P12-$kind-mid.png"
+          done
+          test -s "$evidence/InfoSET-Memory-P12-reduced-motion.png"
+          test -s "$evidence/InfoSET-Memory-P12-low-gpu.png"
+          test -s "$evidence/InfoSET-Memory-P12-nebula-fallback.png"
       - name: Verify runtime routing acceptance result
         if: always()
         run: |
@@ -1153,7 +1244,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run P7/P8/P10 memory macrobenchmark
+      - name: Run P7/P8/P10/P12 memory macrobenchmark
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           emulator-build: 13610412
@@ -1174,8 +1265,14 @@ jobs:
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p8OverviewStateEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             adb logcat -c
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p10Archive5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            adb logcat -c
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventStatic1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventStatic5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventAnimation1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventAnimation5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             mkdir -p p8-screenshot-evidence
             adb logcat -d -s P10ArchivePerf:I > p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt
+            adb logcat -d -s P12EventPerf:I > p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt
             adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-100-atoms.png"
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-1000-atoms.png"
@@ -1191,9 +1288,17 @@ jobs:
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-night-host.png"
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-day-host.png"
             test -s "p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-event-heavy-static-1000.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-event-heavy-animation-1000.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-nebula-agsl.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
             grep -F "environment=API35_x86_64_pixel_6_swiftshader atoms=5000" "p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt"
+            grep -F "atoms=1000 events=20 nebula=4 mode=static" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "atoms=5000 events=20 nebula=4 mode=static" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "atoms=1000 events=20 nebula=4 mode=one_animation" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "atoms=5000 events=20 nebula=4 mode=one_animation" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
 
-      - name: Upload P7/P8/P10 macrobenchmark results
+      - name: Upload P7/P8/P10/P12 macrobenchmark results
         if: always()
         uses: actions/upload-artifact@v4
         with:

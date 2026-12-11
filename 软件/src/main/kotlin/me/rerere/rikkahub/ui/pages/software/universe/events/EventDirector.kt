@@ -13,6 +13,7 @@ data class EventDirectorInput(
     val playedEventIds: Set<String>,
     val activeEventId: String? = null,
     val blockedStructuralGalaxyIds: Set<String> = emptySet(),
+    val galaxyByAtomId: Map<String, String> = emptyMap(),
 )
 
 data class EventDirectorPlan(
@@ -52,7 +53,10 @@ object EventDirector {
                 it.isVisible(input.visibleAtomIds, input.visibleGalaxyIds) &&
                     it.mainMapEligible(input.blockedStructuralGalaxyIds)
             }
-        val staticVisible = visible.filter { it.staticMarkerEligible(input.now) }
+        val staticVisible =
+            visible
+                .filter { it.staticMarkerEligible(input.now) }
+                .limitStaticPresentation(input.galaxyByAtomId)
         if (input.reducedMotion) {
             return EventDirectorPlan(
                 playing = null,
@@ -155,6 +159,33 @@ object EventDirector {
             else -> true
         }
 
+    private fun List<UniverseEvent>.limitStaticPresentation(
+        galaxyByAtomId: Map<String, String>,
+    ): List<UniverseEvent> {
+        var igniteCount = 0
+        val flareCountByGalaxy = mutableMapOf<String, Int>()
+        return filter { event ->
+            when (event.kindOrNull()) {
+                UniverseEventKind.IGNITE -> {
+                    val allowed = igniteCount < MAX_IGNITE_MARKERS
+                    if (allowed) igniteCount += 1
+                    allowed
+                }
+                UniverseEventKind.FLARE -> {
+                    val galaxy = galaxyByAtomId[event.subjectId] ?: return@filter true
+                    val count = flareCountByGalaxy[galaxy] ?: 0
+                    if (count >= MAX_FLARE_MARKERS_PER_GALAXY) {
+                        false
+                    } else {
+                        flareCountByGalaxy[galaxy] = count + 1
+                        true
+                    }
+                }
+                else -> true
+            }
+        }
+    }
+
     private fun UniverseEvent.mainMapEligible(blockedStructuralGalaxyIds: Set<String>): Boolean {
         val kind = kindOrNull() ?: return false
         if (kind !in STRUCTURAL_KINDS) return true
@@ -197,6 +228,8 @@ object EventDirector {
             UniverseEventKind.GALAXY_UNSPLIT,
         )
 
+    private const val MAX_IGNITE_MARKERS = 6
+    private const val MAX_FLARE_MARKERS_PER_GALAXY = 3
     private const val SESSION_ANIMATION_LIMIT = 3
     private const val MAX_STARBURST_ANIMATIONS = 1
     private const val MAX_ATOM_SPLIT_ANIMATIONS = 1

@@ -17,7 +17,14 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseEvent
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishVisual
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaRenderer
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaStaticMarker
+import me.rerere.rikkahub.ui.pages.software.universe.events.drawExtinguish
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
+import me.rerere.rikkahub.ui.pages.software.visual.ShaderFactory
 import kotlin.collections.AbstractList
 import kotlin.math.PI
 import kotlin.math.cos
@@ -56,6 +63,15 @@ fun Modifier.universeRenderer(
     selectedAtomId: () -> String? = { null },
     moving: () -> Boolean = { false },
     lowGpu: Boolean = false,
+    phenomenaHitIndex: PhenomenaHitIndex? = null,
+    nebulaHitIndex: NebulaHitIndex? = null,
+    activePhenomenon: UniverseEvent? = null,
+    eventProgress: () -> Float = { 1f },
+    staticPhenomena: List<UniverseEvent> = emptyList(),
+    nebulae: List<NebulaVisual> = emptyList(),
+    extinguishVisuals: () -> List<ExtinguishVisual> = { emptyList() },
+    shaders: ShaderFactory? = null,
+    night: Boolean = false,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex)
@@ -98,6 +114,7 @@ fun Modifier.universeRenderer(
         val relationStroke = 0.82.dp.toPx()
         val pointScratch = ProjectionScratch()
         val worldScratch = WorldScratch()
+        val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
 
         onDrawBehind {
             val yaw = camera.yaw
@@ -127,6 +144,19 @@ fun Modifier.universeRenderer(
                 thinStroke = thinStroke,
                 overview = scene.mode == UniverseSceneMode.OVERVIEW,
             )
+            with(NebulaLayer) {
+                draw(
+                    nebulae = nebulae,
+                    scene = scene,
+                    projection = projection,
+                    budget = budget,
+                    palette = palette,
+                    shaders = shaders,
+                    night = night,
+                    lowGpu = lowGpu,
+                    hitIndex = nebulaHitIndex,
+                )
+            }
             drawGalaxies(
                 scene = scene,
                 projection = projection,
@@ -194,6 +224,37 @@ fun Modifier.universeRenderer(
                 maxHalos = budget.maxHalos,
                 lowGpu = lowGpu,
             )
+            phenomenonMarkers.clear()
+            staticPhenomena.forEach { event ->
+                with(PhenomenaRenderer) {
+                    drawStaticMarker(
+                        event = event,
+                        scene = scene,
+                        projection = projection,
+                        budget = budget,
+                        palette = palette,
+                        lowGpu = lowGpu,
+                    )
+                }?.let(phenomenonMarkers::add)
+            }
+            activePhenomenon?.let { event ->
+                with(PhenomenaRenderer) {
+                    render(
+                        event = event,
+                        progress = eventProgress(),
+                        scene = scene,
+                        projection = projection,
+                        budget = budget,
+                        palette = palette,
+                        lowGpu = lowGpu,
+                    )
+                    staticMarker(event, scene, projection)
+                }?.let(phenomenonMarkers::add)
+            }
+            extinguishVisuals().forEach { visual ->
+                drawExtinguish(visual, palette)
+            }
+            phenomenaHitIndex?.rebuild(phenomenonMarkers)
         }
     }
 

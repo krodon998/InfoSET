@@ -51,6 +51,18 @@ class MemoryUniverseBenchmark {
     fun newSky5000Atoms() = benchmark(5_000, useV2 = true)
 
     @Test
+    fun p12EventStatic1000Atoms() = p12EventBenchmark(1_000, animate = false)
+
+    @Test
+    fun p12EventStatic5000Atoms() = p12EventBenchmark(5_000, animate = false)
+
+    @Test
+    fun p12EventAnimation1000Atoms() = p12EventBenchmark(1_000, animate = true)
+
+    @Test
+    fun p12EventAnimation5000Atoms() = p12EventBenchmark(5_000, animate = true)
+
+    @Test
     fun p8ScaleEvidenceScreenshots() {
         val packageName =
             InstrumentationRegistry.getArguments().getString("targetAppId")
@@ -323,6 +335,84 @@ class MemoryUniverseBenchmark {
         )
     }
 
+    private fun p12EventBenchmark(
+        atomCount: Int,
+        animate: Boolean,
+    ) {
+        val packageName =
+            InstrumentationRegistry.getArguments().getString("targetAppId")
+                ?: error("targetAppId not passed as instrumentation runner arg")
+
+        rule.measureRepeated(
+            packageName = packageName,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.None(),
+            iterations = 1,
+            setupBlock = {
+                val scale = if (animate) "1" else "0"
+                device.executeShellCommand("settings put global animator_duration_scale " + scale)
+                device.executeShellCommand("settings put global transition_animation_scale " + scale)
+                device.executeShellCommand("settings put global window_animation_scale " + scale)
+                device.executeShellCommand("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                pressHome()
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = atomCount,
+                        prepareOnly = true,
+                        useV2 = true,
+                        p12EventHeavy = true,
+                    )
+                )
+                checkNotNull(
+                    device.wait(Until.findObject(By.res("memory.benchmark.prepared")), 30_000)
+                ) { "P12 event-heavy fixture did not prepare for " + atomCount }
+                pressHome()
+            },
+            measureBlock = {
+                startActivityAndWait(
+                    benchmarkIntent(
+                        packageName = packageName,
+                        atomCount = atomCount,
+                        prepareOnly = false,
+                        useV2 = true,
+                        p12EventHeavy = true,
+                    )
+                )
+                checkNotNull(
+                    device.wait(Until.findObject(By.res("memory.galaxy.canvas")), 20_000)
+                ) { "P12 event-heavy canvas missing for " + atomCount }
+                checkNotNull(
+                    device.wait(Until.findObject(By.res("memory.phenomena.recent")), 20_000)
+                ) { "P12 recent phenomena entry missing for " + atomCount }
+                if (animate) Thread.sleep(420) else Thread.sleep(180)
+                if (atomCount == 1_000) {
+                    val suffix = if (animate) "animation" else "static"
+                    device.executeShellCommand(
+                        "screencap -p /sdcard/Download/InfoSET-native-preview/" +
+                            "InfoSET-Memory-P12-event-heavy-" + suffix + "-1000.png"
+                    )
+                    if (!animate) {
+                        device.executeShellCommand(
+                            "screencap -p /sdcard/Download/InfoSET-native-preview/" +
+                                "InfoSET-Memory-P12-nebula-agsl.png"
+                        )
+                    }
+                }
+                val fingerprint =
+                    device.executeShellCommand("getprop ro.build.fingerprint")
+                        .trim()
+                        .replace("\n", " ")
+                val evidence =
+                    "environment=API35_x86_64_pixel_6_swiftshader atoms=" + atomCount +
+                        " events=20 nebula=4 mode=" + (if (animate) "one_animation" else "static") +
+                        " fingerprint=" + fingerprint
+                Log.i("P12EventPerf", evidence)
+                println("P12_EVENT_PERF " + evidence)
+            },
+        )
+    }
+
     private fun benchmark(
         atomCount: Int,
         useV2: Boolean,
@@ -410,6 +500,7 @@ class MemoryUniverseBenchmark {
         prepareOnly: Boolean,
         useV2: Boolean,
         p8Evidence: Boolean = false,
+        p12EventHeavy: Boolean = false,
         startArchive: Boolean = false,
     ) =
         Intent().apply {
@@ -419,6 +510,7 @@ class MemoryUniverseBenchmark {
             putExtra("prepareOnly", prepareOnly)
             putExtra("useV2", useV2)
             putExtra("p8Evidence", p8Evidence)
+            putExtra("p12EventHeavy", p12EventHeavy)
             putExtra("startArchive", startArchive)
         }
 

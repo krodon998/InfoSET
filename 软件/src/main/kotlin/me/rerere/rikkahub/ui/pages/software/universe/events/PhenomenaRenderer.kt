@@ -39,7 +39,7 @@ object PhenomenaRenderer {
     ) {
         val kind = event.kindOrNull() ?: return
         val t = progress.coerceIn(0f, 1f)
-        val simple = lowGpu || budget.simplifiedForJank
+        val simple = lowGpu || budget.particleTrailDetail <= 0 || budget.simplifiedForJank
         when (kind) {
             UniverseEventKind.IGNITE -> drawIgnite(event, t, scene, projection, palette, simple)
             UniverseEventKind.STARBURST -> drawStarburst(event, t, scene, projection, palette, simple)
@@ -68,7 +68,7 @@ object PhenomenaRenderer {
     ): PhenomenaStaticMarker? {
         val marker = staticMarker(event, scene, projection) ?: return null
         val kind = event.kindOrNull() ?: return marker
-        val simple = lowGpu || budget.simplifiedForJank
+        val simple = lowGpu || budget.particleTrailDetail <= 0 || budget.simplifiedForJank
         val stroke = if (simple) 1.1f else 1.45f
         val radius = (marker.hitRadiusPx * 0.42f).coerceIn(5f, 12f)
         when (kind) {

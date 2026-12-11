@@ -117,8 +117,10 @@ object NebulaLayer {
         shaders: ShaderFactory?,
         night: Boolean,
         lowGpu: Boolean,
+        hitIndex: NebulaHitIndex? = null,
     ) {
-        val simplified = lowGpu || budget.simplifiedForJank
+        val targets = ArrayList<NebulaHitTarget>(4)
+        val simplified = lowGpu || budget.nebulaDetail <= 0
         nebulae.take(4).forEach { nebula ->
             val points =
                 nebula.memberIds.mapNotNull { atomId ->
@@ -147,6 +149,14 @@ object NebulaLayer {
             val width = (maxX - minX + pad * 2f).coerceAtLeast(48f)
             val height = (maxY - minY + pad * 2f).coerceAtLeast(48f)
             val size = Size(width, height)
+            val center = Offset(left + width / 2f, top + height / 2f)
+            targets +=
+                NebulaHitTarget(
+                    fingerprint = nebula.fingerprint,
+                    center = center,
+                    radiusX = width / 2f,
+                    radiusY = height / 2f,
+                )
             val color = NebulaColorResolver.resolve(nebula, scene, palette)
 
             if (simplified) {
@@ -164,7 +174,7 @@ object NebulaLayer {
             }
 
             val shaderBrush =
-                shaders?.brush(
+                if (budget.nebulaDetail >= 2) shaders?.brush(
                     ShaderKind.Nebula,
                     left,
                     top,
@@ -172,7 +182,7 @@ object NebulaLayer {
                     height,
                     0f,
                     night,
-                )
+                ) else null
             if (shaderBrush != null) {
                 drawOval(
                     brush = shaderBrush,
@@ -200,6 +210,7 @@ object NebulaLayer {
                 style = Stroke(0.8f),
             )
         }
+        hitIndex?.rebuild(targets)
     }
 
 }

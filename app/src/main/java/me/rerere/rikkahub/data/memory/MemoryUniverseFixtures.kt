@@ -7,8 +7,12 @@ import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
+import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalBasis
+import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
 import me.rerere.rikkahub.data.model.MemoryAccessMode
 import me.rerere.rikkahub.data.repository.PRIMARY_MEMORY_GALAXIES
 import kotlin.random.Random
@@ -31,9 +35,12 @@ internal object MemoryUniverseFixtures {
         val galaxyIds: List<String>,
     )
 
-    suspend fun install(db: AppDatabase, atomCount: Int): Installed {
+    suspend fun install(
+        db: AppDatabase,
+        atomCount: Int,
+        memoryId: String = "bench:" + atomCount,
+    ): Installed {
         require(atomCount in supportedSizes) { "unsupported benchmark fixture size: " + atomCount }
-        val memoryId = "bench:" + atomCount
         val atomDao = db.memoryAtomDao()
         val galaxyDao = db.memoryGalaxyDao()
 
@@ -164,6 +171,131 @@ internal object MemoryUniverseFixtures {
         }
 
         return Installed(memoryId, atomCount, galaxyIds)
+    }
+
+    suspend fun installP12EventHeavy(
+        db: AppDatabase,
+        atomCount: Int,
+    ): Installed {
+        require(atomCount in setOf(1_000, 5_000))
+        val memoryId = "bench:p12:" + atomCount
+        val installed = install(db, atomCount, memoryId)
+        val universeDao = db.memoryUniverseDao()
+        val now = System.currentTimeMillis()
+        universeDao.clearEvents(memoryId)
+
+        val kinds = UniverseEventKind.entries
+        repeat(20) { index ->
+            val kind = kinds[index % kinds.size]
+            val galaxySubject =
+                kind in setOf(
+                    UniverseEventKind.GALAXY_BORN,
+                    UniverseEventKind.CAPTURE,
+                    UniverseEventKind.GALAXY_MERGE,
+                    UniverseEventKind.GALAXY_SPLIT,
+                    UniverseEventKind.GALAXY_UNMERGE,
+                    UniverseEventKind.GALAXY_UNSPLIT,
+                )
+            val sourceSubject = kind == UniverseEventKind.STARBURST
+            val subjectKind = if (sourceSubject) "SOURCE" else if (galaxySubject) "GALAXY" else "ATOM"
+            val subjectId =
+                when {
+                    sourceSubject -> "bench-source-" + index
+                    galaxySubject -> installed.galaxyIds[index % installed.galaxyIds.size]
+                    else -> atomId(memoryId, index % atomCount)
+                }
+            val related =
+                when (kind) {
+                    UniverseEventKind.STARBURST ->
+                        List(6) { offset -> atomId(memoryId, (index + offset) % atomCount) }
+                    UniverseEventKind.CAPTURE ->
+                        List(3) { offset -> atomId(memoryId, (index + offset + 7) % atomCount) }
+                    UniverseEventKind.LENS ->
+                        listOf(atomId(memoryId, (index + 1) % atomCount))
+                    UniverseEventKind.GALAXY_MERGE,
+                    UniverseEventKind.GALAXY_SPLIT,
+                    UniverseEventKind.GALAXY_UNMERGE,
+                    UniverseEventKind.GALAXY_UNSPLIT ->
+                        listOf(
+                            installed.galaxyIds[(index + 1) % installed.galaxyIds.size],
+                            installed.galaxyIds[(index + 2) % installed.galaxyIds.size],
+                        )
+                    UniverseEventKind.ATOM_SPLIT,
+                    UniverseEventKind.ATOM_MERGE ->
+                        listOf(
+                            atomId(memoryId, (index + 1) % atomCount),
+                            atomId(memoryId, (index + 2) % atomCount),
+                        )
+                    else -> emptyList()
+                }
+            universeDao.insertEvent(
+                MemoryUniverseEventEntity(
+                    id = "p12-event-" + index,
+                    memoryId = memoryId,
+                    kind = kind.name,
+                    subjectKind = subjectKind,
+                    subjectId = subjectId,
+                    relatedIdsJson = json.encodeToString(related),
+                    occurredAt = now - (20 - index) * 1_000L,
+                    sourceKind =
+                        when (kind) {
+                            UniverseEventKind.COMET,
+                            UniverseEventKind.FLARE,
+                            UniverseEventKind.LENS -> "TRACE"
+                            UniverseEventKind.GALAXY_BORN,
+                            UniverseEventKind.CAPTURE,
+                            UniverseEventKind.GALAXY_MERGE,
+                            UniverseEventKind.GALAXY_SPLIT,
+                            UniverseEventKind.GALAXY_UNMERGE,
+                            UniverseEventKind.GALAXY_UNSPLIT -> "CHANGE"
+                            UniverseEventKind.ATOM_SPLIT,
+                            UniverseEventKind.ATOM_MERGE -> "AUDIT"
+                            else -> "ATOM"
+                        },
+                    sourceId = "p12-source-" + index,
+                    intensity = 0.55 + (index % 4) * 0.1,
+                    payloadJson = "{}",
+                    seenAt = null,
+                    createdAt = now,
+                )
+            )
+        }
+
+        repeat(4) { index ->
+            val members =
+                List(5) { offset ->
+                    atomId(memoryId, (index * 17 + offset * 3) % atomCount)
+                }
+            val basis =
+                UniverseProposalBasis(
+                    memberIds = members,
+                    substantiveSize = members.size,
+                    cohesion = 0.86 - index * 0.08,
+                    distinctDays = 4 + index,
+                    distinctSources = 3 + index,
+                    runsObserved = 2 + index,
+                )
+            universeDao.upsertProposal(
+                MemoryGalaxyProposalEntity(
+                    id = "p12-nebula-" + index,
+                    memoryId = memoryId,
+                    kind = "BIRTH",
+                    status = "PENDING",
+                    fingerprint = "p12-nebula-fp-" + index,
+                    payloadJson = "{}",
+                    basisJson = json.encodeToString(basis),
+                    score = 0.86 - index * 0.08,
+                    runsObserved = 2 + index,
+                    firstSeenAt = now - (index + 2L) * DAY_MS,
+                    lastSeenAt = now,
+                    expiresAt = now + 30L * DAY_MS,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+
+        return installed
     }
 
     suspend fun installP8OverviewEvidence(db: AppDatabase): Installed {
