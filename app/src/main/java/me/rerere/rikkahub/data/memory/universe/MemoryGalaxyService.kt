@@ -1627,7 +1627,7 @@ class MemoryGalaxyService(
                     reason = "这次变化缺少可安全还原的前后快照。",
                 )
             }
-            if (actor !is UniverseActor.User && actor !is UniverseActor.Aire) {
+            if (actor !== UniverseActor.User && actor !is UniverseActor.Aire) {
                 return@withTransaction UndoPreviewResult.Unavailable(
                     changeId = change.id,
                     impact = impact,
