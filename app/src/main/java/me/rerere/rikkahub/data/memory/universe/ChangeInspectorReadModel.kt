@@ -281,8 +281,7 @@ internal class ChangeInspectorReadModel(
             setOf(
                 "ACCEPT_PROPOSAL",
                 "REJECT_PROPOSAL",
-                "SYNC_CONFLICT",
-                "SYNC_RESOLVE",
+                "FOLLOW_ATOM_ID",
                 "UNDO",
                 "MIGRATION",
             )
