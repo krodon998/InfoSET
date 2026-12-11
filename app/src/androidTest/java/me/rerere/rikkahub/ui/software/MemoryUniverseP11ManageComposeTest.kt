@@ -92,7 +92,15 @@ class MemoryUniverseP11ManageComposeTest {
         compose.onNodeWithTag("memory.galaxy.manage.color").performTextReplacement("blue")
         compose.onNodeWithTag("memory.galaxy.manage.form").performTextReplacement("RING")
         compose.onNodeWithTag("memory.galaxy.manage.save").performClick()
-        waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.name == "Alpha renamed" } }
+        waitFor {
+            runBlocking {
+                db.memoryGalaxyDao().getGalaxy("g-alpha")?.let {
+                    it.name == "Alpha renamed" &&
+                        it.formHint == "RING" &&
+                        it.revision >= 3
+                } == true
+            }
+        }
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 20, 0).any { it.kind == "RENAME" } })
         refresh { snapshot = it }
 
