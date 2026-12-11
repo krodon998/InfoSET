@@ -1634,7 +1634,7 @@ class MemoryGalaxyService(
         )
     }
 
-    suspend fun previewUndo(
+    internal suspend fun previewUndo(
         library: String,
         actor: UniverseActor,
         changeId: String,
