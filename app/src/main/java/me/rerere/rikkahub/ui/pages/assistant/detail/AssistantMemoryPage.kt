@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -75,6 +76,8 @@ import me.rerere.rikkahub.data.model.RecallPolicy
 import me.rerere.rikkahub.data.datastore.editRecallPolicy
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
@@ -83,6 +86,7 @@ import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
@@ -93,6 +97,7 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
 import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseEntry
+import me.rerere.rikkahub.ui.pages.software.universe.GovernanceEntry
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
@@ -140,8 +145,10 @@ fun AssistantMemoryPage(
     val conversationRepository = koinInject<ConversationRepository>()
     val memoryGalaxyRepository = koinInject<MemoryGalaxyRepository>()
     val memoryGalaxyService = koinInject<MemoryGalaxyService>()
+    val eventRunner = koinInject<EventRunner>()
+    val database = koinInject<AppDatabase>()
     val memoryGalaxies by remember(memoryGalaxyRepository, vm.memoryId) {
-        memoryGalaxyRepository.observe(vm.memoryId)
+        memoryGalaxyRepository.observeAll(vm.memoryId)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     LaunchedEffect(memoryGalaxyService, vm.memoryId) {
         memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
@@ -150,6 +157,62 @@ fun AssistantMemoryPage(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
     val returnToMap = navController::popBackStack
+    var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
+    var pendingProposalCount by remember(vm.memoryId) { mutableIntStateOf(0) }
+    var syncConflictCount by remember(vm.memoryId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(database, vm.memoryId) {
+        suspend fun refreshProposalCounts() {
+            val pending = database.memoryUniverseDao().proposalsByStatus(vm.memoryId, "PENDING")
+            syncConflictCount = pending.count { it.kind == "SYNC_CONFLICT" }
+            pendingProposalCount = pending.size - syncConflictCount
+        }
+        refreshProposalCounts()
+        database.invalidationTracker
+            .createFlow("memory_galaxy_proposal")
+            .collectLatest { refreshProposalCounts() }
+    }
+
+    if (management && galaxySettingsDestination != null) {
+        val destination = requireNotNull(galaxySettingsDestination)
+        Box(Modifier.fillMaxSize()) {
+            MemoryUniverseEntry(
+                useV2 = true,
+                memoryId = vm.memoryId,
+                atoms = visibleMemoryAtoms,
+                modifier = Modifier.fillMaxSize(),
+                initialArchive = destination == GalaxySettingsDestination.REVIEW,
+                initialGovernanceEntry =
+                    when (destination) {
+                        GalaxySettingsDestination.HISTORY -> GovernanceEntry()
+                        GalaxySettingsDestination.PROPOSALS -> GovernanceEntry(openProposals = true)
+                        GalaxySettingsDestination.SYNC -> GovernanceEntry(openSyncConflicts = true)
+                        GalaxySettingsDestination.REVIEW -> null
+                    },
+                onOpenMarkdownSource = { sourceMemoryId, path ->
+                    navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
+                },
+                onOpenChatSource = { conversationId, messageId ->
+                    scope.launch {
+                        val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
+                        if (sourceId != null && conversationRepository.getConversationById(sourceId) != null) {
+                            navController.openChatSurface(Screen.Chat(id = conversationId, messageId = messageId))
+                        }
+                    }
+                },
+                onUpdateAtom = vm::updateMemoryAtom,
+                onDeleteAtom = vm::deleteMemoryAtom,
+                overviewChrome = {
+                    RoundBack(
+                        onBack = { galaxySettingsDestination = null },
+                        label = "返回设置",
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
+                    )
+                },
+            )
+        }
+        return
+    }
 
     if (showInfo) AlertDialog(
         onDismissRequest = { showInfo = false },
@@ -272,6 +335,17 @@ fun AssistantMemoryPage(
                                 trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
                             )
                         }
+                        GalaxyOrganizationSettingsCard(
+                            memoryId = vm.memoryId,
+                            settings = settings,
+                            reviewCount = memoryGalaxies.count { it.status == "REVIEW" },
+                            pendingProposalCount = pendingProposalCount,
+                            syncConflictCount = syncConflictCount,
+                            service = memoryGalaxyService,
+                            eventRunner = eventRunner,
+                            onUpdateSettings = vm::updateSettings,
+                            onOpen = { galaxySettingsDestination = it },
+                        )
                     },
                 )
             }
