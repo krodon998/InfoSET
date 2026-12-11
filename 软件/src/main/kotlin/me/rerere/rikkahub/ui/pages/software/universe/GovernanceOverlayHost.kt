@@ -29,7 +29,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.inspector.ProposalInbox
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.SyncConflictScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.UndoPreview
 
-internal data class GovernanceEntry(
+data class GovernanceEntry(
     val galaxyId: String? = null,
     val atomId: String? = null,
     val openProposals: Boolean = false,
