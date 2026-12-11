@@ -87,7 +87,7 @@ class SettingsFieldsTest {
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
         assertEquals("LOW", stored["fast_model_reasoning_level"])
-        assertEquals(true, stored["memory_universe_v2"])
+        assertEquals(false, stored["memory_universe_v2"])
         assertEquals(true, stored["memory_universe_safe_view"])
         assertEquals("""[{"id":"00000000-0000-0000-0000-000000000007","name":"tag"}]""", stored["assistant_tags"])
         assertEquals("""{"resultSize":3}""", stored["search_common"])
@@ -198,7 +198,7 @@ private val SAMPLE = Settings(
     ),
     memoryUniverseEventWatermarks = mapOf("sample" to 123456789L),
     memoryUniverseCalibrationSummaryReadAt = mapOf("sample" to 987654321L),
-    memoryUniverseV2 = true,
+    memoryUniverseV2 = false,
     memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
