@@ -74,6 +74,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.universe.manage.GalaxyManageSheet
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
@@ -161,6 +162,7 @@ fun MemoryUniverseScreen(
             var searchHighlightId by remember(memoryId) { mutableStateOf<String?>(null) }
             var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
             var governanceEntry by remember(memoryId) { mutableStateOf<GovernanceEntry?>(null) }
+            var managedGalaxyId by remember(memoryId) { mutableStateOf<String?>(null) }
 
             val selected =
                 remember(snapshot.atoms, selectedId) {
@@ -880,6 +882,65 @@ fun MemoryUniverseScreen(
                                 }
                             }
                         },
+                        onReviewKeep = { galaxy ->
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    galaxyService.reviewKeep(
+                                        library = memoryId,
+                                        actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                                        galaxyId = galaxy.id,
+                                        expectedRevision = galaxy.revision,
+                                        reason = "memory_universe_review_keep",
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "保留待整理 Galaxy 失败"
+                                }
+                            }
+                        },
+                        onReviewMerge = { source, target ->
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    galaxyService.merge(
+                                        library = memoryId,
+                                        actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                                        sourceIds = listOf(source.id),
+                                        targetId = target.id,
+                                        reason = "memory_universe_review_merge",
+                                        expectedRevisions =
+                                            mapOf(
+                                                source.id to source.revision,
+                                                target.id to target.revision,
+                                            ),
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "合并待整理 Galaxy 失败"
+                                }
+                            }
+                        },
+                        onReviewArchive = { galaxy ->
+                            scope.launch {
+                                archiveActionError = null
+                                runCatching {
+                                    galaxyService.archive(
+                                        library = memoryId,
+                                        actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                                        galaxyId = galaxy.id,
+                                        expectedRevision = galaxy.revision,
+                                        reason = "memory_universe_review_archive",
+                                    )
+                                }.onFailure { failure ->
+                                    archiveActionError =
+                                        failure.message?.takeIf(String::isNotBlank)
+                                            ?: "归档待整理 Galaxy 失败"
+                                }
+                            }
+                        },
                         actionError = archiveActionError,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -1103,6 +1164,32 @@ fun MemoryUniverseScreen(
                         onViewAllChanges = {
                             previewGalaxyId = null
                             governanceEntry = GovernanceEntry(galaxyId = galaxy.id)
+                        },
+                        onManage = {
+                            previewGalaxyId = null
+                            managedGalaxyId = galaxy.id
+                        },
+                        onOpenPendingProposals = {
+                            previewGalaxyId = null
+                            governanceEntry =
+                                GovernanceEntry(
+                                    galaxyId = galaxy.id,
+                                    openProposals = true,
+                                )
+                        },
+                    )
+                }
+
+                managedGalaxyId?.let { galaxyId ->
+                    GalaxyManageSheet(
+                        memoryId = memoryId,
+                        galaxyId = galaxyId,
+                        snapshot = snapshot,
+                        service = galaxyService,
+                        onDismiss = { managedGalaxyId = null },
+                        onOpenInspector = { id ->
+                            managedGalaxyId = null
+                            governanceEntry = GovernanceEntry(galaxyId = id)
                         },
                     )
                 }
