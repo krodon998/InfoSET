@@ -1,57 +1,57 @@
 package me.rerere.rikkahub.ui.software
 
-import androidx.compose.ui.test.assertIsDisplayed
 import android.content.Intent
-import android.view.MotionEvent
+import android.util.Base64
 import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.lifecycle.Lifecycle
-import android.util.Base64
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.RequirePasscode
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.datastore.InfoSetMode
-import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
+import me.rerere.rikkahub.data.datastore.RequirePasscode
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.opening.OpeningDestination
+import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
 import me.rerere.rikkahub.ui.pages.setting.hashPasscode
-import org.koin.core.context.GlobalContext
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import me.rerere.rikkahub.R
-import me.rerere.rikkahub.RouteActivity
+import org.koin.core.context.GlobalContext
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class ConverterJourneyTest {
@@ -59,8 +59,10 @@ class ConverterJourneyTest {
 
     private fun firstWebView(view: View): WebView? {
         if (view is WebView) return view
-        if (view is ViewGroup) for (i in 0 until view.childCount) {
-            firstWebView(view.getChildAt(i))?.let { return it }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                firstWebView(view.getChildAt(i))?.let { return it }
+            }
         }
         return null
     }
@@ -70,8 +72,14 @@ class ConverterJourneyTest {
         var result: String? = null
         activity.onActivity { host ->
             val web = firstWebView(host.window.decorView)
-            if (web == null) done.countDown()
-            else web.evaluateJavascript(expression) { result = it; done.countDown() }
+            if (web == null) {
+                done.countDown()
+            } else {
+                web.evaluateJavascript(expression) {
+                    result = it
+                    done.countDown()
+                }
+            }
         }
         done.await(2, TimeUnit.SECONDS)
         return result
@@ -87,7 +95,8 @@ class ConverterJourneyTest {
     }
 
     private fun swipeVisibleEdge(activity: ActivityScenario<RouteActivity>) {
-        val geometry = script(activity, """
+        val geometry =
+            script(activity, """
             (() => {
                 window.edgeTrace = []
                 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend"]) {
@@ -116,7 +125,7 @@ class ConverterJourneyTest {
                     report.coordinates = [x/W,y/H,(x+ax*45)/W,(y+ay*45)/H]
                 return report
             })()
-        """.trimIndent())
+            """.trimIndent())
         val coordinates = geometry?.takeIf { it.startsWith("{") }?.let {
             org.json.JSONObject(it).optJSONArray("coordinates")
         } ?: throw AssertionError("Expected a visible canvas edge before swipe: $geometry")
@@ -125,8 +134,12 @@ class ConverterJourneyTest {
             val web = requireNotNull(firstWebView(host.window.decorView))
             android.util.Log.i("ConverterJourney", "web focused=${web.hasWindowFocus()} shown=${web.isShown}")
             web.setOnTouchListener { _, event ->
-                if (event.actionMasked in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
-                    android.util.Log.i("ConverterJourney", "WebView touch=${event.actionMasked} x=${event.x} y=${event.y}")
+                if (event.actionMasked in
+                    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+                    android.util.Log.i(
+                        "ConverterJourney",
+                        "WebView touch=${event.actionMasked} x=${event.x} y=${event.y}"
+                    )
                 }
                 false
             }
@@ -145,9 +158,14 @@ class ConverterJourneyTest {
                 else -> MotionEvent.ACTION_MOVE
             }
             val fraction = step / 12f
-            val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
+            val event = MotionEvent.obtain(
+                down,
+                android.os.SystemClock.uptimeMillis(),
+                action,
                 pixels[0] + (pixels[2] - pixels[0]) * fraction,
-                pixels[1] + (pixels[3] - pixels[1]) * fraction, 0)
+                pixels[1] + (pixels[3] - pixels[1]) * fraction,
+                0
+            )
             try {
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 check(automation.injectInputEvent(event, true)) { "System rejected edge touch $step" }
@@ -156,7 +174,11 @@ class ConverterJourneyTest {
             }
             if (step < 12) android.os.SystemClock.sleep(24)
         }
-        val trace = script(activity, "JSON.stringify([phase,route,W,H,document.hidden,fx.getBoundingClientRect(),window.edgeTrace])")
+        val trace =
+            script(
+                activity,
+                "JSON.stringify([phase,route,W,H,document.hidden,fx.getBoundingClientRect(),window.edgeTrace])"
+            )
         android.util.Log.i("ConverterJourney", "edge pixels=${pixels.toList()} state=$trace")
     }
 
@@ -201,7 +223,10 @@ class ConverterJourneyTest {
         val actor = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
         val tasks = GlobalContext.get().get<me.rerere.rikkahub.data.repository.TaskRepository>()
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(60_000) {
+                script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") ==
+                    "true"
+            }
             compose.waitUntil(30_000) {
                 var focused = false
                 activity.onActivity { focused = it.hasWindowFocus() }
@@ -271,9 +296,11 @@ class ConverterJourneyTest {
         val sharedTitle = "Shared fixture " + second.id
         val sharedLibrary = me.rerere.rikkahub.data.repository.MemoryRepository.GLOBAL_MEMORY_ID
         fun global(enabled: Boolean) = runBlocking {
-            store.update { settings -> settings.copy(assistants = settings.assistants.map {
-                if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
-            }) }
+            store.update { settings ->
+                settings.copy(assistants = settings.assistants.map {
+                    if (it.id == second.id) it.copy(useGlobalMemory = enabled) else it
+                })
+            }
         }
         val normalizedPath = requireNotNull(me.rerere.rikkahub.data.model.MemoryFile.normalizePath(path))
         val overview = hasTestTag("memory.galaxy.overview")
@@ -354,7 +381,10 @@ class ConverterJourneyTest {
             val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-                compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+                compose.waitUntil(60_000) {
+                    script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") ==
+                        "true"
+                }
                 compose.waitUntil(30_000) {
                     var focused = false
                     activity.onActivity { focused = it.hasWindowFocus() }
@@ -395,8 +425,12 @@ class ConverterJourneyTest {
             }
         } finally {
             runBlocking {
-                store.update { settings -> settings.copy(assistantId = previous,
-                    assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }) }
+                store.update { settings ->
+                    settings.copy(
+                        assistantId = previous,
+                        assistants = settings.assistants.filterNot { it.id == first.id || it.id == second.id }
+                    )
+                }
                 galaxies.deleteAll(first.id.toString())
                 galaxies.deleteAll(second.id.toString())
                 galaxies.deleteAll(sharedLibrary)
@@ -414,7 +448,10 @@ class ConverterJourneyTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val body = "Synthetic ring post " + java.util.UUID.randomUUID()
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(60_000) {
+                script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") ==
+                    "true"
+            }
             compose.waitUntil(30_000) {
                 var focused = false
                 activity.onActivity { focused = it.hasWindowFocus() }
@@ -477,7 +514,10 @@ class ConverterJourneyTest {
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(60_000) {
+                script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") ==
+                    "true"
+            }
             compose.waitUntil(30_000) {
                 var focused = false
                 activity.onActivity { focused = it.hasWindowFocus() }
@@ -576,7 +616,10 @@ class ConverterJourneyTest {
         val intent = Intent(ctx, RouteActivity::class.java).setAction(Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
-            compose.waitUntil(60_000) { script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") == "true" }
+            compose.waitUntil(60_000) {
+                script(activity, "typeof phase !== 'undefined' && phase === 'inspect'") ==
+                    "true"
+            }
             compose.waitUntil(30_000) {
                 var focused = false
                 activity.onActivity { focused = it.hasWindowFocus() }
@@ -630,14 +673,19 @@ class ConverterJourneyTest {
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             val momentLabel = compose.onNode(hasText("此刻"))
             val momentBounds = momentLabel.fetchSemanticsNode().boundsInRoot
-            val habitatBounds = compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).fetchSemanticsNode().boundsInRoot
+            val habitatBounds = compose.onNode(
+                hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))
+            ).fetchSemanticsNode().boundsInRoot
             org.junit.Assert.assertFalse(
                 "此刻 $momentBounds overlaps 栖所 $habitatBounds",
                 momentBounds.overlaps(habitatBounds),
             )
             momentLabel.performTouchInput { click() }
             awaitNode(hasText("写一条"))
-            android.util.Log.i("ConverterJourney", "axis: Moment composer entry visible after tapping the concentric label")
+            android.util.Log.i(
+                "ConverterJourney",
+                "axis: Moment composer entry visible after tapping the concentric label"
+            )
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             instrument.performTouchInput { swipeLeft() }
@@ -867,5 +915,4 @@ class ConverterJourneyTest {
             runBlocking { store.update { it.copy(infoOsSettings = old) } }
         }
     }
-
 }
