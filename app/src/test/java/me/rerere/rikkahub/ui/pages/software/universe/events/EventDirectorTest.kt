@@ -33,7 +33,7 @@ class EventDirectorTest {
 
     @Test
     fun twentyUnreadStillSchedulesOnlyThree() {
-        val plan = plan((0 until 20).map { event("e$it", UniverseEventKind.IGNITE, it.toLong()) })
+        val plan = plan((0 until 20).map { event("e$it", UniverseEventKind.COMET, it.toLong()) })
 
         assertEquals(3, listOfNotNull(plan.playing).size + plan.queue.size)
         assertEquals(20, plan.recent.size)
@@ -85,6 +85,7 @@ class EventDirectorTest {
         val plan =
             plan(
                 events = all,
+                now = DAY_MS / 2L,
                 reducedMotion = true,
                 galaxyByAtomId = flares.associate { it.subjectId to "g" },
             )

@@ -174,10 +174,12 @@ object PhenomenaReadModel {
             }
             UniverseEventKind.ATOM_SPLIT -> {
                 add("拆分结果：${payload.array("relatedAtomIds").size.coerceAtLeast(event.relatedIds().size)} 条")
+                payload.string("actorId")?.takeIf(String::isNotBlank)?.let { add("执行者：$it") }
                 payload.string("executionSource")?.takeIf(String::isNotBlank)?.let { add("执行来源：$it") }
             }
             UniverseEventKind.ATOM_MERGE -> {
                 add("参与合并：${payload.array("relatedAtomIds").size.coerceAtLeast(event.relatedIds().size)} 条")
+                payload.string("actorId")?.takeIf(String::isNotBlank)?.let { add("执行者：$it") }
                 payload.string("executionSource")?.takeIf(String::isNotBlank)?.let { add("执行来源：$it") }
             }
             UniverseEventKind.ANNIVERSARY -> {
