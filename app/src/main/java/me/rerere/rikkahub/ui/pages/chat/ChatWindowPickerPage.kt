@@ -43,6 +43,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.bindConfig
+import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
@@ -66,6 +67,7 @@ fun ChatWindowPickerPage(
     val chatService = koinInject<ChatService>()
     val settings = LocalSettings.current
     val context = LocalContext.current
+    val assistantName = settings.assistants.firstOrNull { it.id == owner }?.name
     val windows by remember(repository, owner) {
         repository.getConversationsOfAssistant(owner)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -252,7 +254,7 @@ fun ChatWindowPickerPage(
 
             item(key = "primary-window") {
                 WindowChoiceRow(
-                    title = "主时间线总窗口",
+                    title = conversationDisplayTitle("", assistantName),
                     subtitle = "总时间线 · 所有可见窗口按真实消息时间汇入",
                     selected = current == primary,
                     mode = modes[primary.toString()] ?: ConversationContextMode.FLOWING,
@@ -266,7 +268,7 @@ fun ChatWindowPickerPage(
             items(filteredOrdinary, key = { it.id.toString() }) { window ->
                 val folderName = folders.firstOrNull { it.id == window.folderId }?.name
                 WindowChoiceRow(
-                    title = window.title.ifBlank { "未命名窗口" },
+                    title = conversationDisplayTitle(window.title, assistantName),
                     subtitle = listOfNotNull(
                         if (window.id == current) "当前窗口" else "已有窗口",
                         folderName,
