@@ -142,6 +142,50 @@ jobs:
             --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
             --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
 
+      - name: Verify P13 source closeout JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.model.ConversationDisplayTitleTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
+            --tests me.rerere.rikkahub.data.datastore.MemoryUniversePolicySerializationTest
+
+      - name: Verify P13 default-enable and release architecture
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          settings = Path("app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt").read_text(encoding="utf-8")
+          entry = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/MemoryUniverseEntry.kt").read_text(encoding="utf-8")
+          health = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/SkyRenderHealth.kt").read_text(encoding="utf-8")
+          release = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+          upgrade = Path("scripts/verify-release-upgrade.sh").read_text(encoding="utf-8")
+
+          if "val memoryUniverseV2: Boolean = true" not in settings:
+              raise SystemExit("P13 V2 default is not enabled")
+          if "val memoryUniverseSafeView: Boolean = false" not in settings:
+              raise SystemExit("P13 safe-view setting changed unexpectedly")
+          for token in ("if (useV2)", "MemoryUniverseScreen(", "} else {", "MemoryStarMap("):
+              if token not in entry:
+                  raise SystemExit("P13 legacy/V2 entry contract missing: " + token)
+          for token in ("shouldStartMemoryArchive(", "safeViewEnabled", "consecutiveUnfinished >= 2", "SAFE_FALLBACK_MESSAGE"):
+              if token not in health:
+                  raise SystemExit("P13 safe-view contract missing: " + token)
+
+          for token in ("upgrade_from:", "-rc.", "Verify APK signatures", "scripts/verify-release-upgrade.sh",
+                        "InfoSET-arm64-release-candidate", "Publish GitHub release"):
+              if token not in release:
+                  raise SystemExit("P13 release workflow contract missing: " + token)
+          for token in ("package=com.infoset.app", "firstInstallTime", "versionCode", "versionName", "adb install -r"):
+              if token not in upgrade:
+                  raise SystemExit("P13 in-place upgrade verifier contract missing: " + token)
+
+          print("P13 default-enable/release architecture: clean")
+          PY
+
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         shell: bash

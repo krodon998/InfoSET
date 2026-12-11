@@ -109,7 +109,7 @@ data class Settings(
     val memoryUniverseAnalyzerObservations: Map<String, List<PreviousProposalSnapshot>> = emptyMap(),
     val memoryUniverseEventWatermarks: Map<String, Long> = emptyMap(),
     val memoryUniverseCalibrationSummaryReadAt: Map<String, Long> = emptyMap(),
-    val memoryUniverseV2: Boolean = false,
+    val memoryUniverseV2: Boolean = true,
     val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,

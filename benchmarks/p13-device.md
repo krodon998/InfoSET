@@ -1,6 +1,6 @@
 # P13 · vivo device acceptance and final P0–P13 matrix
 
-> Status: P13 source-audit checkpoint. This file is intentionally allowed to contain
+> Status: P13 source-closeout checkpoint (25–50%). This file is intentionally allowed to contain
 > `DEVICE-PENDING` until the Work / vivo V2507A phase. P13 is not complete while any
 > device gate remains pending.
 
@@ -13,8 +13,23 @@
 - P12 acceptance Actions: `#1137` / `48724254285` / completed success
 - P13-A1 source commit: `8883d38d3464540faf3b2baeb35e25be2bd70d15`
 - Latest public release seen during the P13 source audit: `v0.1.0-preview.770`
+- That release's actual arm64 asset: `InfoSET-0.1.0-preview.770-arm64-v8a.apk`
 - Actual vivo installed release: `DEVICE-PENDING`; Work must read
   `dumpsys package com.infoset.app` before selecting `upgrade_from`.
+
+## P13 25–50% source closeout
+
+- `Settings.memoryUniverseV2` default: **true**.
+- Explicit persisted `memoryUniverseV2=false`: retained and routes to legacy `MemoryStarMap`.
+- `memoryUniverseSafeView`: unchanged; `SkyRenderHealth` / Archive fallback retained.
+- Analyzer defaults: unchanged after calibration evidence audit.
+- D21: re-executed by the existing P5 instrumentation/architecture gates plus the P13 policy JVM gate.
+- P13-A1: shared Conversation display-title helper remains the only unnamed-window fallback path.
+- Main architecture document: updated to Room v53 / Memory Universe 2.0 current facts.
+- Aire-memory feature-table edits: suggestions only, stored in the InfoSET design folder; Aire-memory
+  itself is not modified in P13.
+- Release workflow architecture: P13 CI now asserts RC, signing, `upgrade_from`, package identity and
+  in-place-upgrade verifier contracts. Asset-name/baseline preparation remains a 50–75% RC-readiness task.
 
 ## Calibration evidence audit
 

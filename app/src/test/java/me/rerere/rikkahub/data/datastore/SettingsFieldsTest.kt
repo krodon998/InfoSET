@@ -110,11 +110,19 @@ class SettingsFieldsTest {
         assertEquals(emptyMap<String, List<PreviousProposalSnapshot>>(), settings.memoryUniverseAnalyzerObservations)
         assertEquals(emptyMap<String, Long>(), settings.memoryUniverseEventWatermarks)
         assertEquals(emptyMap<String, Long>(), settings.memoryUniverseCalibrationSummaryReadAt)
-        assertEquals(false, settings.memoryUniverseV2)
+        assertEquals(true, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
+    }
+
+    @Test
+    fun `memory universe v2 defaults on while explicit legacy choice survives preferences`() {
+        assertEquals(true, Settings().memoryUniverseV2)
+        val legacy = Settings(memoryUniverseV2 = false)
+        val restored = mutablePreferencesOf().apply { putSettings(legacy) }.toSettings()
+        assertEquals(false, restored.memoryUniverseV2)
     }
 
     @Test
