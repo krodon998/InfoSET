@@ -183,6 +183,36 @@ class MemoryGalaxyService(
             matched.drop(page * pageSize).take(pageSize)
         }
 
+    suspend fun pendingProposals(library: String): List<MemoryGalaxyProposalEntity> =
+        database.withTransaction {
+            require(library.isNotBlank())
+            universeDao.proposalsByStatus(library, "PENDING")
+        }
+
+    suspend fun proposal(
+        library: String,
+        proposalId: String,
+    ): MemoryGalaxyProposalEntity? =
+        database.withTransaction {
+            universeDao.proposal(proposalId)?.also { proposal ->
+                if (proposal.memoryId != library) {
+                    throw CrossLibrary(proposalId, library, proposal.memoryId)
+                }
+            }
+        }
+
+    suspend fun change(
+        library: String,
+        changeId: String,
+    ): MemoryGalaxyChangeEntity? =
+        database.withTransaction {
+            universeDao.change(changeId)?.also { change ->
+                if (change.memoryId != library) {
+                    throw CrossLibrary(changeId, library, change.memoryId)
+                }
+            }
+        }
+
     suspend fun ensureUniverseBootstrap(library: String) {
         require(library.isNotBlank()) { "library must not be blank" }
         bootstrapMutex.withLock {
@@ -1550,6 +1580,121 @@ class MemoryGalaxyService(
             undoable = false,
         )
     }
+
+    suspend fun previewUndo(
+        library: String,
+        actor: UniverseActor,
+        changeId: String,
+    ): UndoPreviewResult =
+        database.withTransaction {
+            val change = universeDao.change(changeId) ?: throw NotFound(changeId)
+            if (change.memoryId != library) throw CrossLibrary(changeId, library, change.memoryId)
+
+            val before = runCatching { codec.decode(change.beforeJson) }.getOrNull()
+            val after = runCatching { codec.decode(change.afterJson) }.getOrNull()
+            val impact =
+                if (before == null || after == null) {
+                    UndoImpact(emptyList(), change.affectedAtomCount)
+                } else {
+                    UndoImpact(
+                        galaxyNames =
+                            (before.galaxies + after.galaxies)
+                                .distinctBy { it.id }
+                                .map { it.name }
+                                .filter(String::isNotBlank),
+                        affectedAtomCount = changedAtoms(before, after).size,
+                    )
+                }
+
+            if (change.undoneByChangeId != null) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason = "这次变化已经撤销。",
+                )
+            }
+            if (change.kind in setOf("MIGRATION", "UNDO", "FOLLOW_ATOM_ID", "ACCEPT_PROPOSAL", "REJECT_PROPOSAL")) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason = "这类记录需要手动恢复，不能单独撤销。",
+                )
+            }
+            if (before == null || after == null) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason = "这次变化缺少可安全还原的前后快照。",
+                )
+            }
+            if (actor !is UniverseActor.User && actor !is UniverseActor.Aire) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason = "当前执行者不能撤销这次变化。",
+                )
+            }
+            if (
+                actor is UniverseActor.Aire &&
+                    change.actorKind != "AUTO" &&
+                    (change.actorKind != "AIRE" || change.actorId != actor.id)
+            ) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason =
+                        if (change.actorKind == "USER") {
+                            "需要隐确认后才能撤销这次变化。"
+                        } else {
+                            "Aire 只能撤销自己的变化或后台整理产生的变化。"
+                        },
+                )
+            }
+
+            val ids =
+                runCatching { json.decodeFromString<List<String>>(change.galaxyIdsJson) }
+                    .getOrDefault(emptyList())
+            val affectedAtoms = changedAtoms(before, after)
+            val missingOrTombstoned =
+                affectedAtoms.firstOrNull { atomId ->
+                    val atom = atomDao.getAtom(atomId)
+                    atom == null || atom.state == "TOMBSTONED"
+                }
+            if (missingOrTombstoned != null) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason = "涉及已删除的记忆，当前无法安全直接还原。",
+                )
+            }
+            if (codec.semanticallyEquals(before, after)) {
+                return@withTransaction UndoPreviewResult.Unavailable(
+                    changeId = change.id,
+                    impact = impact,
+                    reason = "这次记录没有需要恢复的结构变化。",
+                )
+            }
+
+            val current = captureSnapshot(library, ids)
+            if (codec.semanticallyEquals(after, current)) {
+                return@withTransaction UndoPreviewResult.Direct(change.id, impact)
+            }
+
+            val later = laterChanges(library, change, ids.toSet(), affectedAtoms)
+            if (later.isNotEmpty() && actor === UniverseActor.User) {
+                return@withTransaction UndoPreviewResult.CascadeRequired(
+                    changeId = change.id,
+                    impact = impact,
+                    laterChangeIds = later,
+                )
+            }
+
+            UndoPreviewResult.Unavailable(
+                changeId = change.id,
+                impact = impact,
+                reason = "当前结构已经发生后续变化，无法安全直接撤销。",
+            )
+        }
 
     suspend fun undo(
         library: String,
