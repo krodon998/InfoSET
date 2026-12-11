@@ -15,6 +15,7 @@ import me.rerere.rikkahub.data.ai.tools.MemoryGalaxyToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.galaxyTransferTool
 import me.rerere.rikkahub.data.ai.tools.memoryUniverseProposalsTool
+import me.rerere.rikkahub.data.ai.tools.memoryUniverseHistoryTool
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
@@ -37,6 +38,8 @@ import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.projectMemoryStars
+import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
+import me.rerere.rikkahub.ui.pages.software.universe.UniverseSearch
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.After
 import org.junit.Assert.*
@@ -1394,4 +1397,149 @@ class MemoryGalaxyServiceTest {
             }
         assertEquals(1, mergeChanges.size)
     }
+    @Test
+    fun p11_seedRenameKeepsIdentityAliasSearchAndToolResolution() = runBlocking<Unit> {
+        val assistant = Assistant(enableMemory = true)
+        val toolLibrary = assistant.memoryId
+        val toolService = MemoryGalaxyService(db, clock = { now++ })
+        val toolRepository = MemoryGalaxyRepository(dao, db.memoryAtomDao(), toolService) { now++ }
+        toolService.ensureUniverseBootstrap(toolLibrary)
+        val seed = requireNotNull(dao.findBySeedKey(toolLibrary, "current_focus"))
+        val oldName = seed.name
+        val renamed =
+            toolService.rename(
+                library = toolLibrary,
+                actor = UniverseActor.User,
+                galaxyId = seed.id,
+                name = "现在最关心",
+                expectedRevision = seed.revision,
+                reason = "p11 seed alias",
+            )
+        val after = requireNotNull(dao.getGalaxy(seed.id))
+        assertEquals(seed.id, after.id)
+        assertEquals(seed.seedKey, after.seedKey)
+        assertTrue(universe.aliasesForGalaxy(seed.id).any { it.alias == oldName })
+
+        val galaxies = dao.getGalaxies(toolLibrary)
+        val snapshot =
+            buildUniverseSnapshot(
+                memoryId = toolLibrary,
+                atoms = emptyList(),
+                galaxies = galaxies,
+                memberships = galaxies.flatMap { dao.getMembershipsForGalaxy(it.id) },
+                events = emptyList(),
+                proposals = universe.proposalsForAnalysis(toolLibrary),
+                aliases = universe.aliases(toolLibrary),
+                lineage = universe.lineage(toolLibrary),
+                changes = universe.changes(toolLibrary, 100, 0),
+            )
+        assertEquals(seed.id, UniverseSearch.search(snapshot, oldName).single().id)
+
+        val manage =
+            buildMemoryGalaxyTools(assistant, toolRepository, toolService)
+                .single { it.name == MemoryGalaxyToolNames.MANAGE }
+        val resolved =
+            Json.parseToJsonElement(
+                (manage.execute(
+                    buildJsonObject {
+                        put("action", "resolve")
+                        put("galaxy_id", oldName)
+                    }
+                ).single() as UIMessagePart.Text).text
+            ).jsonObject
+        assertEquals("resolved", resolved.getValue("status").jsonPrimitive.content)
+        assertEquals(seed.id, resolved.getValue("galaxy_id").jsonPrimitive.content)
+        assertEquals(after.revision, resolved.getValue("revision").jsonPrimitive.int)
+        assertNotNull(universe.change(renamed.changeId))
+    }
+
+    @Test
+    fun p11_restoreDefaultSeedsRestoresOnlyArchivedSeed() = runBlocking<Unit> {
+        service.ensureUniverseBootstrap(library)
+        val archived = requireNotNull(dao.findBySeedKey(library, "about_yin"))
+        val merged = requireNotNull(dao.findBySeedKey(library, "about_aire"))
+        val split = requireNotNull(dao.findBySeedKey(library, "long_arcs"))
+        service.archive(library, user, archived.id, archived.revision, "fixture archive")
+        create("restore-target", "Restore target")
+        service.merge(
+            library, user, listOf(merged.id), "restore-target", "fixture merge",
+            mapOf(merged.id to row(merged.id).revision, "restore-target" to row("restore-target").revision),
+        )
+        val a = atoms.create(library, "split seed a")
+        val b = atoms.create(library, "split seed b")
+        service.assign(library, user, listOf(a.id, b.id), split.id)
+        val splitRevision = row(split.id).revision
+        service.split(
+            library = library,
+            actor = user,
+            galaxyId = split.id,
+            groups =
+                listOf(
+                    GalaxySplitGroup("Seed child A", setOf(a.id), id = "seed-child-a"),
+                    GalaxySplitGroup("Seed child B", setOf(b.id), id = "seed-child-b"),
+                ),
+            retireSource = true,
+            reason = "fixture split",
+            expectedRevision = splitRevision,
+        )
+        val seedIdsBefore = dao.getGalaxies(library).filter { it.seedKey != null }.associate { it.seedKey to it.id }
+
+        service.restoreDefaultSeeds(library, user)
+
+        assertEquals("ACTIVE", row(archived.id).status)
+        assertEquals("MERGED", row(merged.id).status)
+        assertEquals("SPLIT", row(split.id).status)
+        assertEquals(seedIdsBefore, dao.getGalaxies(library).filter { it.seedKey != null }.associate { it.seedKey to it.id })
+        val statuses = service.defaultSeedStatuses(library).associateBy { it.seedKey }
+        assertEquals("ACTIVE", statuses.getValue("about_yin").status)
+        assertTrue(statuses.getValue("about_aire").targetNames.contains("Restore target"))
+        assertEquals(setOf("Seed child A", "Seed child B"), statuses.getValue("long_arcs").targetNames.toSet())
+    }
+
+    @Test
+    fun p11_historyToolReadsFactsAndAireUndoUserChangeNeedsUser() = runBlocking<Unit> {
+        val assistant = Assistant(enableMemory = true)
+        val toolLibrary = assistant.memoryId
+        val toolService = MemoryGalaxyService(db, clock = { now++ })
+        toolService.create(toolLibrary, UniverseActor.User, "History galaxy", id = "history-g")
+        val change =
+            toolService.rename(
+                library = toolLibrary,
+                actor = UniverseActor.User,
+                galaxyId = "history-g",
+                name = "History renamed",
+                expectedRevision = 1,
+                reason = "user renamed it",
+            )
+        val tool = memoryUniverseHistoryTool(assistant, db, toolService)
+        val history =
+            Json.parseToJsonElement(
+                (tool.execute(
+                    buildJsonObject {
+                        put("action", "history")
+                        put("galaxy_id", "history-g")
+                        put("limit", 20)
+                    }
+                ).single() as UIMessagePart.Text).text
+            ).jsonObject
+        assertEquals("ok", history.getValue("status").jsonPrimitive.content)
+        val entries = history.getValue("changes").jsonArray.map { it.jsonObject }
+        assertTrue(entries.any { it["summary"]?.jsonPrimitive?.content?.contains("History renamed") == true })
+        assertTrue(entries.any { it["change_id"]?.jsonPrimitive?.content == change.changeId })
+
+        val undo =
+            Json.parseToJsonElement(
+                (tool.execute(
+                    buildJsonObject {
+                        put("action", "undo")
+                        put("change_id", change.changeId)
+                    }
+                ).single() as UIMessagePart.Text).text
+            ).jsonObject
+        assertEquals("needs_user", undo.getValue("status").jsonPrimitive.content)
+        val proposalId = undo.getValue("proposal_id").jsonPrimitive.content
+        assertEquals("UNDO", universe.proposal(proposalId)?.kind)
+        assertEquals("History renamed", requireNotNull(dao.getGalaxy("history-g")).name)
+    }
+
 }
