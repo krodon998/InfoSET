@@ -67,6 +67,9 @@ internal fun ArchiveScreen(
     onPinSelection: () -> Unit,
     onDeleteSelection: () -> Unit,
     onRestoreArchivedGalaxy: (UniverseGalaxy) -> Unit,
+    onReviewKeep: (UniverseGalaxy) -> Unit = {},
+    onReviewMerge: (UniverseGalaxy, UniverseGalaxy) -> Unit = { _, _ -> },
+    onReviewArchive: (UniverseGalaxy) -> Unit = {},
     actionError: String?,
     modifier: Modifier = Modifier,
 ) {
@@ -77,6 +80,29 @@ internal fun ArchiveScreen(
     var galaxyPickerMode by remember { mutableStateOf<ArchiveGalaxyPickerMode?>(null) }
     var createGalaxyOpen by remember { mutableStateOf(false) }
     var deleteConfirmOpen by remember { mutableStateOf(false) }
+
+    reviewDetail?.let { group ->
+        ReviewGalaxyScreen(
+            group = group,
+            activeTargets = state.activeGalaxyTargets,
+            onBack = { reviewDetail = null },
+            onKeep = { galaxy ->
+                onReviewKeep(galaxy)
+                reviewDetail = null
+            },
+            onMerge = { source, target ->
+                onReviewMerge(source, target)
+                reviewDetail = null
+            },
+            onArchive = { galaxy ->
+                onReviewArchive(galaxy)
+                reviewDetail = null
+            },
+            actionError = actionError,
+            modifier = modifier,
+        )
+        return
+    }
 
     val selectionMode = state.selectedAtomIds.isNotEmpty()
     val selectedRows =
