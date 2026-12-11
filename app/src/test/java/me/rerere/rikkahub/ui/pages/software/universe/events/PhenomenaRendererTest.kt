@@ -39,6 +39,29 @@ class PhenomenaRendererTest {
     }
 
     @Test
+    fun structuralAtomAndAnniversaryKindsExposeStaticMarkers() {
+        val (scene, projection) = fixture()
+        val events =
+            listOf(
+                event("merge", UniverseEventKind.GALAXY_MERGE, "GALAXY", "g"),
+                event("unmerge", UniverseEventKind.GALAXY_UNMERGE, "GALAXY", "g"),
+                event("split-g", UniverseEventKind.GALAXY_SPLIT, "GALAXY", "g"),
+                event("unsplit", UniverseEventKind.GALAXY_UNSPLIT, "GALAXY", "g"),
+                event("split-a", UniverseEventKind.ATOM_SPLIT, "ATOM", "a", related = listOf("b", "c")),
+                event("merge-a", UniverseEventKind.ATOM_MERGE, "ATOM", "a", related = listOf("b", "c")),
+                event("anniversary", UniverseEventKind.ANNIVERSARY, "ATOM", "a"),
+            )
+
+        val markers = events.map { PhenomenaRenderer.staticMarker(it, scene, projection) }
+
+        assertTrue(markers.all { it != null })
+        assertEquals(
+            listOf("并合", "分开", "分离", "重新合拢", "由 1 条拆分", "恒星并合", "周年"),
+            markers.map { it?.label },
+        )
+    }
+
+    @Test
     fun invisibleSubjectHasNoMarkerAndDoesNotCreatePhantomHitTarget() {
         val (scene, projection) = fixture()
         projection.starVisible[0] = 0

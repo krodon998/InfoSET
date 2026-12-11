@@ -85,6 +85,7 @@ data class UniverseEvent(
 @Immutable
 data class UniverseProposal(
     val id: String,
+    val fingerprint: String = id,
     val kind: String,
     val status: String,
     val payloadJson: String,
@@ -441,6 +442,7 @@ private fun MemoryUniverseEventEntity.toSnapshot() =
 private fun MemoryGalaxyProposalEntity.toSnapshot() =
     UniverseProposal(
         id = id,
+        fingerprint = fingerprint,
         kind = kind,
         status = status,
         payloadJson = payloadJson,
@@ -508,6 +510,7 @@ private fun stableVersion(
     }
     proposals.forEach {
         mix(it.id)
+        mix(it.fingerprint)
         mix(it.status)
         mix(it.updatedAt)
     }

@@ -25,13 +25,17 @@ import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.ChangeDetailScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.ChangeListScreen
+import me.rerere.rikkahub.ui.pages.software.universe.inspector.EventDetailScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.ProposalInbox
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModel
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaSourceKind
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.SyncConflictScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.UndoPreview
 
 data class GovernanceEntry(
     val galaxyId: String? = null,
     val atomId: String? = null,
+    val eventId: String? = null,
     val openProposals: Boolean = false,
     val openSyncConflicts: Boolean = false,
 )
@@ -41,6 +45,7 @@ private sealed interface GovernanceRoute {
     data class Detail(val entry: GovernanceEntry, val change: InspectorChangeItem) : GovernanceRoute
     data class Proposals(val entry: GovernanceEntry) : GovernanceRoute
     data class Sync(val entry: GovernanceEntry) : GovernanceRoute
+    data class Event(val entry: GovernanceEntry, val eventId: String) : GovernanceRoute
 }
 
 @Composable
@@ -61,6 +66,7 @@ internal fun GovernanceOverlayHost(
     var route by remember(entry) {
         mutableStateOf<GovernanceRoute>(
             when {
+                entry.eventId != null -> GovernanceRoute.Event(entry, entry.eventId)
                 entry.openProposals -> GovernanceRoute.Proposals(entry)
                 entry.openSyncConflicts -> GovernanceRoute.Sync(entry)
                 else -> GovernanceRoute.Changes(entry)
@@ -73,6 +79,7 @@ internal fun GovernanceOverlayHost(
     var undoPreview by remember(entry) { mutableStateOf<UndoPreviewUiModel?>(null) }
     var proposalItems by remember(entry) { mutableStateOf<List<ProposalInboxItem>>(emptyList()) }
     var syncItems by remember(entry) { mutableStateOf<List<SyncConflictItem>>(emptyList()) }
+    var eventChange by remember(entry) { mutableStateOf<InspectorChangeItem?>(null) }
     var refreshToken by remember(entry) { mutableIntStateOf(0) }
 
     fun refresh() {
@@ -91,6 +98,7 @@ internal fun GovernanceOverlayHost(
         is GovernanceRoute.Detail -> current.entry
         is GovernanceRoute.Proposals -> current.entry
         is GovernanceRoute.Sync -> current.entry
+        is GovernanceRoute.Event -> current.entry
     }
 
     LaunchedEffect(route, filter, snapshot.version, refreshToken) {
@@ -108,9 +116,26 @@ internal fun GovernanceOverlayHost(
     }
 
     LaunchedEffect(route, snapshot.version, refreshToken) {
-        when (route) {
+        when (val current = route) {
             is GovernanceRoute.Proposals -> proposalItems = governance.proposals(memoryId)
             is GovernanceRoute.Sync -> syncItems = governance.syncConflicts(memoryId)
+            is GovernanceRoute.Event -> {
+                val event = snapshot.events.firstOrNull { it.id == current.eventId }
+                val presentation =
+                    event?.let {
+                        PhenomenaReadModel.present(
+                            event = it,
+                            atomLabels = snapshot.atoms.associate { atom -> atom.id to atomDetailTitle(atom) },
+                            galaxyLabels = snapshot.activeGalaxies.associate { galaxy -> galaxy.id to galaxy.name },
+                        )
+                    }
+                eventChange =
+                    if (presentation?.route?.sourceKind == PhenomenaSourceKind.CHANGE) {
+                        inspector.loadById(memoryId, presentation.route.sourceId)
+                    } else {
+                        null
+                    }
+            }
             else -> Unit
         }
     }
@@ -118,6 +143,7 @@ internal fun GovernanceOverlayHost(
     BackHandler(enabled = true) {
         when (route) {
             is GovernanceRoute.Changes -> onDismiss()
+            is GovernanceRoute.Event -> onDismiss()
             is GovernanceRoute.Detail, is GovernanceRoute.Proposals, is GovernanceRoute.Sync ->
                 route = GovernanceRoute.Changes(currentEntry)
         }
@@ -215,6 +241,42 @@ internal fun GovernanceOverlayHost(
                 },
                 actionError = actionError,
             )
+
+
+        is GovernanceRoute.Event -> {
+            val raw = snapshot.events.firstOrNull { it.id == current.eventId }
+            val presentation =
+                raw?.let {
+                    PhenomenaReadModel.present(
+                        event = it,
+                        atomLabels = snapshot.atoms.associate { atom -> atom.id to atomDetailTitle(atom) },
+                        galaxyLabels = snapshot.activeGalaxies.associate { galaxy -> galaxy.id to galaxy.name },
+                    )
+                }
+            val change = eventChange
+            if (presentation != null && presentation.route.sourceKind == PhenomenaSourceKind.CHANGE && change != null) {
+                ChangeDetailScreen(
+                    change = change,
+                    onBack = onDismiss,
+                    onOpenAtom = { atomId -> onDismiss(); onOpenAtom(atomId) },
+                    onOpenConversation = { conversationId -> onOpenChatSource(conversationId, null) },
+                    onUndoRequested = { selected ->
+                        scope.launch {
+                            runCatching { governance.undoPreview(memoryId, selected.id) }
+                                .onSuccess { undoPreview = it; actionError = null }
+                                .onFailure { actionError = humanError(it) }
+                        }
+                    },
+                    atomTitles = snapshot.atoms.associate { it.id to atomDetailTitle(it) },
+                )
+            } else if (presentation != null) {
+                EventDetailScreen(
+                    event = presentation,
+                    onBack = onDismiss,
+                    onOpenAtom = { atomId -> onDismiss(); onOpenAtom(atomId) },
+                )
+            }
+        }
     }
 
     undoPreview?.let { preview ->

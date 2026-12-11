@@ -270,25 +270,55 @@ private object AgslShaders {
         }
     """
 
+
+    private const val NEBULA = """
+        uniform float2 origin;
+        uniform float2 size;
+        uniform float time;
+        uniform float night;
+        half4 main(float2 p) {
+            float2 uv = (p - origin) / size;
+            float2 q = uv * 2.0 - 1.0;
+            float d = dot(q, q);
+            if (d > 1.0) return half4(0.0);
+            float haze = 1.0 - smoothstep(0.12, 1.0, d);
+            float n1 = 0.5 + 0.5 * sin(q.x * 5.1 + q.y * 3.7 + time * 0.08);
+            float n2 = 0.5 + 0.5 * sin(q.y * 7.3 - q.x * 2.9 + 1.7);
+            float noise = mix(n1, n2, 0.45);
+            float3 day = mix(float3(0.35, 0.53, 0.84), float3(0.57, 0.48, 0.78), noise);
+            float3 dark = day * 0.56;
+            float3 c = mix(day, dark, night);
+            float alpha = haze * (0.16 + noise * 0.20);
+            return half4(c, alpha);
+        }
+    """
+
     fun factoryOrNull(): ShaderFactory? =
         try {
-            val shader = RuntimeShader(CORE)
+            val coreShader = RuntimeShader(CORE)
+            val nebulaShader = RuntimeShader(NEBULA)
             ShaderFactory { kind, left, top, w, h, time, night ->
-                if (kind != ShaderKind.CoreGlobe) {
+                val shader =
+                    when (kind) {
+                        ShaderKind.CoreGlobe -> coreShader
+                        ShaderKind.Nebula -> nebulaShader
+                        else -> null
+                    }
+                if (shader == null) {
                     null
                 } else {
                     shader.setFloatUniform("origin", left, top)
                     shader.setFloatUniform("size", w, h)
                     shader.setFloatUniform("time", time)
                     shader.setFloatUniform("night", if (night) 1f else 0f)
-                    CoreBrush(shader)
+                    RuntimeBrush(shader)
                 }
             }
         } catch (_: Throwable) {
             null
         }
 
-    private class CoreBrush(
+    private class RuntimeBrush(
         private val shader: RuntimeShader,
     ) : ShaderBrush() {
         override fun createShader(size: androidx.compose.ui.geometry.Size): android.graphics.Shader =

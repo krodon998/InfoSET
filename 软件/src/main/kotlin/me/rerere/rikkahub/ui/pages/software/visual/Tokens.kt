@@ -160,7 +160,7 @@ fun interface ShaderFactory {
     fun brush(kind: ShaderKind, left: Float, top: Float, width: Float, height: Float, time: Float, night: Boolean): Brush?
 }
 
-enum class ShaderKind { CoreGlobe, WaxSeal, Ribbon }
+enum class ShaderKind { CoreGlobe, WaxSeal, Ribbon, Nebula }
 
 val LocalInfosetPalette = staticCompositionLocalOf { DayPalette }
 val LocalInfosetFonts = staticCompositionLocalOf { InfosetFonts() }

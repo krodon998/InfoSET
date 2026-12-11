@@ -12,6 +12,7 @@ data class EventDirectorInput(
     val eventsEnabled: Boolean,
     val playedEventIds: Set<String>,
     val activeEventId: String? = null,
+    val blockedStructuralGalaxyIds: Set<String> = emptySet(),
 )
 
 data class EventDirectorPlan(
@@ -46,7 +47,11 @@ object EventDirector {
             )
         }
 
-        val visible = recent.filter { it.isVisible(input.visibleAtomIds, input.visibleGalaxyIds) }
+        val visible =
+            recent.filter {
+                it.isVisible(input.visibleAtomIds, input.visibleGalaxyIds) &&
+                    it.mainMapEligible(input.blockedStructuralGalaxyIds)
+            }
         val staticVisible = visible.filter { it.staticMarkerEligible(input.now) }
         if (input.reducedMotion) {
             return EventDirectorPlan(
@@ -150,6 +155,15 @@ object EventDirector {
             else -> true
         }
 
+    private fun UniverseEvent.mainMapEligible(blockedStructuralGalaxyIds: Set<String>): Boolean {
+        val kind = kindOrNull() ?: return false
+        if (kind !in STRUCTURAL_KINDS) return true
+        if (subjectKind.equals("GALAXY", ignoreCase = true) && subjectId in blockedStructuralGalaxyIds) {
+            return false
+        }
+        return relatedAtomIds().none { it in blockedStructuralGalaxyIds }
+    }
+
     private fun UniverseEventKind.allowedAfter(counts: Map<UniverseEventKind, Int>): Boolean =
         when (this) {
             UniverseEventKind.STARBURST -> (counts[this] ?: 0) < MAX_STARBURST_ANIMATIONS
@@ -174,6 +188,14 @@ object EventDirector {
             UniverseEventKind.IGNITE -> 7
             UniverseEventKind.ANNIVERSARY -> 8
         }
+
+    private val STRUCTURAL_KINDS =
+        setOf(
+            UniverseEventKind.GALAXY_MERGE,
+            UniverseEventKind.GALAXY_SPLIT,
+            UniverseEventKind.GALAXY_UNMERGE,
+            UniverseEventKind.GALAXY_UNSPLIT,
+        )
 
     private const val SESSION_ANIMATION_LIMIT = 3
     private const val MAX_STARBURST_ANIMATIONS = 1

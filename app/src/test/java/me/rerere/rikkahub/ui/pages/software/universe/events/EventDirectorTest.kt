@@ -73,6 +73,24 @@ class EventDirectorTest {
     }
 
     @Test
+    fun reviewOrArchivedStructuralSubjectNeverAppearsOnMainMap() {
+        val structural =
+            event("merge", UniverseEventKind.GALAXY_MERGE, 10L, subjectId = "review")
+                .copy(subjectKind = "GALAXY")
+        val plan =
+            plan(
+                events = listOf(structural),
+                visibleAtomIds = setOf("review"),
+                blockedStructuralGalaxyIds = setOf("review"),
+            )
+
+        assertNull(plan.playing)
+        assertTrue(plan.queue.isEmpty())
+        assertTrue(plan.staticMarkers.isEmpty())
+        assertEquals(listOf("merge"), plan.recent.map { it.id })
+    }
+
+    @Test
     fun reducedMotionHasMarkersAndNoAnimation() {
         val plan = plan(listOf(event("e", UniverseEventKind.COMET, 1L)), reducedMotion = true)
 
@@ -131,6 +149,7 @@ class EventDirectorTest {
         reducedMotion: Boolean = false,
         eventsEnabled: Boolean = true,
         playedEventIds: Set<String> = emptySet(),
+        blockedStructuralGalaxyIds: Set<String> = emptySet(),
     ) = EventDirector.plan(
         EventDirectorInput(
             events = events,
@@ -140,6 +159,7 @@ class EventDirectorTest {
             reducedMotion = reducedMotion,
             eventsEnabled = eventsEnabled,
             playedEventIds = playedEventIds,
+            blockedStructuralGalaxyIds = blockedStructuralGalaxyIds,
         )
     )
 

@@ -27,6 +27,33 @@ class PhenomenaReadModelTest {
     }
 
     @Test
+    fun atomAndAuditPayloadsStayHumanReadable() {
+        val ignite =
+            PhenomenaReadModel.present(
+                event(
+                    kind = UniverseEventKind.IGNITE,
+                    sourceKind = "ATOM",
+                    payload = """{"creatorType":"MARKDOWN","sourceKind":"MARKDOWN","sourceRef":"markdown:notes.md","createdAt":123}""",
+                )
+            )
+        val merge =
+            PhenomenaReadModel.present(
+                event(
+                    kind = UniverseEventKind.ATOM_MERGE,
+                    sourceKind = "AUDIT",
+                    payload = """{"relatedAtomIds":["a","b"],"actorId":"user:self","executionSource":"MEMORY_UNIVERSE_UI"}""",
+                )
+            )
+
+        assertTrue(ignite.facts.any { it.contains("Markdown") })
+        assertTrue(ignite.facts.any { it.contains("创建时间") })
+        assertEquals(PhenomenaSourceKind.ATOM, ignite.route.sourceKind)
+        assertTrue(merge.facts.any { it.contains("执行者") })
+        assertTrue(merge.facts.any { it.contains("MEMORY_UNIVERSE_UI") })
+        assertEquals(PhenomenaSourceKind.AUDIT, merge.route.sourceKind)
+    }
+
+    @Test
     fun malformedPayloadFallsBackWithoutCrashing() {
         val item = PhenomenaReadModel.present(event(UniverseEventKind.LENS, payload = "not-json"))
 

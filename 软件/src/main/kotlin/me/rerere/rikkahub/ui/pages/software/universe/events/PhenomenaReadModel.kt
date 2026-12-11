@@ -124,6 +124,8 @@ object PhenomenaReadModel {
             UniverseEventKind.IGNITE -> {
                 payload.string("creatorType")?.takeIf(String::isNotBlank)?.let { add("形成来源：${creatorLabel(it)}") }
                 payload.string("sourceKind")?.takeIf(String::isNotBlank)?.let { add("来源类型：$it") }
+                payload.long("createdAt")?.let { add("创建时间：${formatTime(it)}") }
+                payload.string("sourceRef")?.takeIf(String::isNotBlank)?.let { add("来源：${sourceLabel(it)}") }
             }
             UniverseEventKind.STARBURST -> {
                 add("新增数量：${payload.int("count") ?: payload.array("atomIds").size}")
@@ -178,7 +180,10 @@ object PhenomenaReadModel {
                 add("参与合并：${payload.array("relatedAtomIds").size.coerceAtLeast(event.relatedIds().size)} 条")
                 payload.string("executionSource")?.takeIf(String::isNotBlank)?.let { add("执行来源：$it") }
             }
-            UniverseEventKind.ANNIVERSARY -> payload.int("years")?.let { add("$it 年前的今天") }
+            UniverseEventKind.ANNIVERSARY -> {
+                payload.int("years")?.let { add("$it 年前的今天") }
+                payload.long("occurredAt")?.let { add("原始发生时间：${formatTime(it)}") }
+            }
             null -> add("事件详情仍可从来源记录查看。")
         }
     }

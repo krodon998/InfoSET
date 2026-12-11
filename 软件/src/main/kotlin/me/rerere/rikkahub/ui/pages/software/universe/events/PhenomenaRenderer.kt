@@ -48,7 +48,13 @@ object PhenomenaRenderer {
             UniverseEventKind.COMET -> drawComet(event, t, scene, projection, palette, simple)
             UniverseEventKind.FLARE -> drawFlare(event, t, scene, projection, palette, simple)
             UniverseEventKind.LENS -> drawLens(event, t, scene, projection, palette, simple)
-            else -> Unit
+            UniverseEventKind.GALAXY_MERGE -> drawGalaxyMerge(event, t, scene, projection, palette, simple, reverse = false)
+            UniverseEventKind.GALAXY_UNMERGE -> drawGalaxyMerge(event, t, scene, projection, palette, simple, reverse = true)
+            UniverseEventKind.GALAXY_SPLIT -> drawGalaxySplit(event, t, scene, projection, palette, simple, reverse = false)
+            UniverseEventKind.GALAXY_UNSPLIT -> drawGalaxySplit(event, t, scene, projection, palette, simple, reverse = true)
+            UniverseEventKind.ATOM_SPLIT -> drawAtomSplit(event, t, scene, projection, palette, simple)
+            UniverseEventKind.ATOM_MERGE -> drawAtomMerge(event, t, scene, projection, palette, simple)
+            UniverseEventKind.ANNIVERSARY -> drawAnniversary(event, t, scene, projection, palette, simple)
         }
     }
 
@@ -165,7 +171,62 @@ object PhenomenaRenderer {
                     style = Stroke(stroke),
                 )
             }
-            else -> Unit
+            UniverseEventKind.GALAXY_MERGE,
+            UniverseEventKind.GALAXY_UNMERGE,
+            UniverseEventKind.GALAXY_SPLIT,
+            UniverseEventKind.GALAXY_UNSPLIT -> {
+                drawCircle(
+                    color = palette.accent.copy(alpha = 0.72f),
+                    radius = radius * 1.22f,
+                    center = marker.anchor,
+                    style = Stroke(stroke),
+                )
+                event.relatedIds()
+                    .mapNotNull { galaxyAnchor(it, scene, projection) }
+                    .take(3)
+                    .forEach { other ->
+                        drawLine(
+                            color = palette.lineFaint.copy(alpha = 0.58f),
+                            start = other,
+                            end = marker.anchor,
+                            strokeWidth = stroke,
+                        )
+                    }
+            }
+            UniverseEventKind.ATOM_SPLIT,
+            UniverseEventKind.ATOM_MERGE -> {
+                drawCircle(
+                    color = palette.ink.copy(alpha = 0.86f),
+                    radius = radius,
+                    center = marker.anchor,
+                    style = Stroke(stroke),
+                )
+                event.relatedIds()
+                    .mapNotNull { starAnchor(it, scene, projection) }
+                    .take(4)
+                    .forEach { other ->
+                        drawLine(
+                            color = palette.lineFaint.copy(alpha = 0.62f),
+                            start = other,
+                            end = marker.anchor,
+                            strokeWidth = stroke,
+                        )
+                    }
+            }
+            UniverseEventKind.ANNIVERSARY -> {
+                drawCircle(
+                    color = palette.gold.copy(alpha = 0.84f),
+                    radius = radius * 1.28f,
+                    center = marker.anchor,
+                    style = Stroke(stroke),
+                )
+                drawCircle(
+                    color = palette.gold.copy(alpha = 0.45f),
+                    radius = radius * 0.66f,
+                    center = marker.anchor,
+                    style = Stroke(stroke),
+                )
+            }
         }
         return marker
     }
@@ -182,6 +243,18 @@ object PhenomenaRenderer {
                 UniverseEventKind.CAPTURE ->
                     event.relatedIds().firstNotNullOfOrNull { starAnchor(it, scene, projection) }
                         ?: galaxyAnchor(event.subjectId, scene, projection)
+                UniverseEventKind.GALAXY_MERGE,
+                UniverseEventKind.GALAXY_UNMERGE ->
+                    galaxyAnchor(event.subjectId, scene, projection)
+                        ?: galaxyCentroid(event.relatedIds(), scene, projection)
+                UniverseEventKind.GALAXY_SPLIT,
+                UniverseEventKind.GALAXY_UNSPLIT ->
+                    galaxyAnchor(event.subjectId, scene, projection)
+                        ?: galaxyCentroid(event.relatedIds(), scene, projection)
+                UniverseEventKind.ATOM_SPLIT,
+                UniverseEventKind.ATOM_MERGE ->
+                    starAnchor(event.subjectId, scene, projection)
+                        ?: centroid(event.relatedIds(), scene, projection)
                 else ->
                     when (event.subjectKind.uppercase()) {
                         "ATOM" -> starAnchor(event.subjectId, scene, projection)
@@ -211,6 +284,13 @@ object PhenomenaRenderer {
                     UniverseEventKind.COMET -> "彗星回归"
                     UniverseEventKind.FLARE -> "耀斑"
                     UniverseEventKind.LENS -> "联想"
+                    UniverseEventKind.GALAXY_MERGE -> "并合"
+                    UniverseEventKind.GALAXY_UNMERGE -> "分开"
+                    UniverseEventKind.GALAXY_SPLIT -> "分离"
+                    UniverseEventKind.GALAXY_UNSPLIT -> "重新合拢"
+                    UniverseEventKind.ATOM_SPLIT -> "由 1 条拆分"
+                    UniverseEventKind.ATOM_MERGE -> "恒星并合"
+                    UniverseEventKind.ANNIVERSARY -> "周年"
                     else -> null
                 },
         )
@@ -520,12 +600,254 @@ object PhenomenaRenderer {
         )
     }
 
+    private fun DrawScope.drawGalaxyMerge(
+        event: UniverseEvent,
+        t: Float,
+        scene: Scene,
+        projection: ProjectionBuffer,
+        palette: UniverseRenderPalette,
+        simple: Boolean,
+        reverse: Boolean,
+    ) {
+        val target =
+            galaxyAnchor(event.subjectId, scene, projection)
+                ?: galaxyCentroid(event.relatedIds(), scene, projection)
+                ?: return
+        val targetIndex = scene.galaxyIds.indexOf(event.subjectId)
+        val extent =
+            if (targetIndex >= 0) projection.galaxyHitRadius[targetIndex].coerceAtLeast(34f)
+            else 44f
+        val phase = if (reverse) 1f - t else t
+        val related = event.relatedIds().mapNotNull { galaxyAnchor(it, scene, projection) }
+        if (simple || related.isEmpty()) {
+            drawCircle(
+                color = palette.accent.copy(alpha = 0.14f + phase * 0.28f),
+                radius = extent * (0.38f + phase * 0.16f),
+                center = target,
+            )
+            drawCircle(
+                color = palette.gold.copy(alpha = 0.18f + phase * 0.34f),
+                radius = extent * 0.72f,
+                center = target,
+                style = Stroke(1.2f),
+            )
+            return
+        }
+        related.take(3).forEachIndexed { index, source ->
+            val local = ((phase * 1.12f) - index * 0.06f).coerceIn(0f, 1f)
+            val delta = target - source
+            val normal = normalizedOr(Offset(-delta.y, delta.x), Offset(0f, 1f))
+            val control = (source + target) / 2f + normal * delta.getDistance() * 0.18f
+            val point = quadraticPoint(source, control, target, easeInOut(local))
+            drawLine(
+                color = palette.lineFaint.copy(alpha = 0.14f + 0.34f * (1f - local)),
+                start = source,
+                end = point,
+                strokeWidth = 1.1f,
+            )
+            drawCircle(
+                color = palette.accent.copy(alpha = 0.28f + 0.54f * (1f - local)),
+                radius = 4f + 3f * (1f - local),
+                center = point,
+            )
+        }
+        drawCircle(
+            color = palette.gold.copy(alpha = 0.18f + phase * 0.44f),
+            radius = extent * (0.56f + phase * 0.16f),
+            center = target,
+            style = Stroke(1.35f),
+        )
+    }
+
+    private fun DrawScope.drawGalaxySplit(
+        event: UniverseEvent,
+        t: Float,
+        scene: Scene,
+        projection: ProjectionBuffer,
+        palette: UniverseRenderPalette,
+        simple: Boolean,
+        reverse: Boolean,
+    ) {
+        val children = event.relatedIds().mapNotNull { galaxyAnchor(it, scene, projection) }
+        val source =
+            galaxyAnchor(event.subjectId, scene, projection)
+                ?: if (children.isNotEmpty()) children.reduce { a, b -> a + b } / children.size.toFloat() else null
+                ?: return
+        val phase = if (reverse) 1f - t else t
+        if (children.isEmpty()) {
+            drawCircle(
+                color = palette.accent.copy(alpha = 0.16f + phase * 0.26f),
+                radius = 24f + 16f * phase,
+                center = source,
+                style = Stroke(1.2f),
+            )
+            return
+        }
+        children.take(4).forEachIndexed { index, child ->
+            val local = ((phase * 1.15f) - index * 0.05f).coerceIn(0f, 1f)
+            val point =
+                if (simple) {
+                    mix(source, child, local)
+                } else {
+                    val delta = child - source
+                    val normal = normalizedOr(Offset(-delta.y, delta.x), Offset(0f, 1f))
+                    quadraticPoint(
+                        source,
+                        (source + child) / 2f + normal * delta.getDistance() * 0.20f,
+                        child,
+                        easeInOut(local),
+                    )
+                }
+            if (!simple) {
+                drawLine(
+                    color = palette.steel.copy(alpha = 0.12f + (1f - local) * 0.28f),
+                    start = source,
+                    end = point,
+                    strokeWidth = 1.0f,
+                )
+            }
+            drawCircle(
+                color = palette.accent.copy(alpha = 0.30f + local * 0.46f),
+                radius = 3f + local * 3f,
+                center = point,
+            )
+        }
+    }
+
+    private fun DrawScope.drawAtomSplit(
+        event: UniverseEvent,
+        t: Float,
+        scene: Scene,
+        projection: ProjectionBuffer,
+        palette: UniverseRenderPalette,
+        simple: Boolean,
+    ) {
+        val children = event.relatedIds().mapNotNull { starAnchor(it, scene, projection) }
+        val source =
+            starAnchor(event.subjectId, scene, projection)
+                ?: if (children.isNotEmpty()) children.reduce { a, b -> a + b } / children.size.toFloat() else null
+                ?: return
+        if (children.isEmpty()) {
+            drawCircle(
+                color = palette.ink.copy(alpha = 0.72f),
+                radius = 3f + 4f * t,
+                center = source,
+            )
+            return
+        }
+        val stretch = sin(t.coerceIn(0f, 0.45f) / 0.45f * PI.toFloat()).coerceAtLeast(0f)
+        if (!simple && stretch > 0f) {
+            drawOval(
+                color = palette.ink.copy(alpha = 0.50f * stretch),
+                topLeft = source - Offset(10f * stretch, 2.5f),
+                size = Size(20f * stretch, 5f),
+            )
+        }
+        val splitPhase = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        children.take(5).forEachIndexed { index, child ->
+            val local = ((splitPhase * 1.12f) - index * 0.035f).coerceIn(0f, 1f)
+            val point = mix(source, child, easeOut(local))
+            drawCircle(
+                color = palette.ink.copy(alpha = 0.36f + local * 0.58f),
+                radius = 2.2f + local * 1.8f,
+                center = point,
+            )
+        }
+    }
+
+    private fun DrawScope.drawAtomMerge(
+        event: UniverseEvent,
+        t: Float,
+        scene: Scene,
+        projection: ProjectionBuffer,
+        palette: UniverseRenderPalette,
+        simple: Boolean,
+    ) {
+        val target =
+            starAnchor(event.subjectId, scene, projection)
+                ?: centroid(event.relatedIds(), scene, projection)
+                ?: return
+        val donors = event.relatedIds().mapNotNull { starAnchor(it, scene, projection) }
+        donors.take(5).forEachIndexed { index, donor ->
+            val local = ((t * 1.12f) - index * 0.04f).coerceIn(0f, 1f)
+            val point =
+                if (simple) mix(donor, target, local)
+                else {
+                    val delta = target - donor
+                    val normal = normalizedOr(Offset(-delta.y, delta.x), Offset(0f, 1f))
+                    quadraticPoint(
+                        donor,
+                        (donor + target) / 2f + normal * delta.getDistance() * 0.15f,
+                        target,
+                        easeInOut(local),
+                    )
+                }
+            drawCircle(
+                color = palette.ink.copy(alpha = 0.62f * (1f - local)),
+                radius = 2.6f,
+                center = point,
+            )
+        }
+        drawCircle(
+            color = palette.accent.copy(alpha = 0.14f + t * 0.28f),
+            radius = 7f + t * 5f,
+            center = target,
+        )
+        drawCircle(
+            color = palette.ink.copy(alpha = 0.78f + t * 0.18f),
+            radius = 2.8f + t * 1.4f,
+            center = target,
+        )
+    }
+
+    private fun DrawScope.drawAnniversary(
+        event: UniverseEvent,
+        t: Float,
+        scene: Scene,
+        projection: ProjectionBuffer,
+        palette: UniverseRenderPalette,
+        simple: Boolean,
+    ) {
+        val center = starAnchor(event.subjectId, scene, projection) ?: return
+        val pulse = if (simple) 1f else (0.5f - 0.5f * cos(t * 2f * PI.toFloat()))
+        drawCircle(
+            color = palette.gold.copy(alpha = 0.32f + pulse * 0.34f),
+            radius = 8f + pulse * 4f,
+            center = center,
+            style = Stroke(1.2f),
+        )
+        if (!simple) {
+            drawCircle(
+                color = palette.gold.copy(alpha = 0.10f + pulse * 0.16f),
+                radius = 14f + pulse * 7f,
+                center = center,
+                style = Stroke(0.9f),
+            )
+        }
+    }
+
     private fun centroid(
         atomIds: List<String>,
         scene: Scene,
         projection: ProjectionBuffer,
     ): Offset? {
         val points = atomIds.mapNotNull { starAnchor(it, scene, projection) }
+        if (points.isEmpty()) return null
+        var x = 0f
+        var y = 0f
+        points.forEach {
+            x += it.x
+            y += it.y
+        }
+        return Offset(x / points.size, y / points.size)
+    }
+
+    private fun galaxyCentroid(
+        galaxyIds: List<String>,
+        scene: Scene,
+        projection: ProjectionBuffer,
+    ): Offset? {
+        val points = galaxyIds.mapNotNull { galaxyAnchor(it, scene, projection) }
         if (points.isEmpty()) return null
         var x = 0f
         var y = 0f

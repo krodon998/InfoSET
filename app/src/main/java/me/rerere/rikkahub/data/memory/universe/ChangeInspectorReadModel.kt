@@ -113,6 +113,12 @@ internal class ChangeInspectorReadModel(
         )
     }
 
+    suspend fun loadById(
+        library: String,
+        changeId: String,
+    ): InspectorChangeItem? =
+        service.change(library, changeId)?.let(::toItem)
+
     fun toItem(change: MemoryGalaxyChangeEntity): InspectorChangeItem {
         val before = runCatching { codec.decode(change.beforeJson) }.getOrElse { emptySnapshot() }
         val after = runCatching { codec.decode(change.afterJson) }.getOrElse { emptySnapshot() }
