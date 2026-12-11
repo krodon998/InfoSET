@@ -1265,13 +1265,13 @@ jobs:
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p8OverviewStateEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             adb logcat -c
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p10Archive5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            mkdir -p p8-screenshot-evidence
+            adb logcat -d -s P10ArchivePerf:I > p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt
             adb logcat -c
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventStatic1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventStatic5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventAnimation1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
             ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventAnimation5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
-            mkdir -p p8-screenshot-evidence
-            adb logcat -d -s P10ArchivePerf:I > p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt
             adb logcat -d -s P12EventPerf:I > p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt
             adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
             test -s "p8-screenshot-evidence/InfoSET-Memory-P8-100-atoms.png"
