@@ -89,7 +89,6 @@ internal class GovernanceReadModel(
 
     suspend fun proposals(library: String): List<ProposalInboxItem> =
         service.pendingProposals(library)
-            .asSequence()
             .filter { it.kind != "SYNC_CONFLICT" }
             .map { proposal ->
                 val operation =
