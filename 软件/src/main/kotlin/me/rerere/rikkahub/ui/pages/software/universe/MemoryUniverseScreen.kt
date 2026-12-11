@@ -160,6 +160,7 @@ fun MemoryUniverseScreen(
             var pendingAtomNavigation by remember(memoryId) { mutableStateOf<PendingAtomNavigation?>(null) }
             var searchHighlightId by remember(memoryId) { mutableStateOf<String?>(null) }
             var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
+            var governanceEntry by remember(memoryId) { mutableStateOf<GovernanceEntry?>(null) }
 
             val selected =
                 remember(snapshot.atoms, selectedId) {
@@ -934,6 +935,9 @@ fun MemoryUniverseScreen(
                         },
                         onOpenMarkdownSource = onOpenMarkdownSource,
                         onOpenChatSource = onOpenChatSource,
+                        onOpenInspectorForAtom = { atomId ->
+                            governanceEntry = GovernanceEntry(atomId = atomId)
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1096,7 +1100,25 @@ fun MemoryUniverseScreen(
                         galaxy = galaxy,
                         snapshot = snapshot,
                         onDismiss = { previewGalaxyId = null },
-                        onViewAllChanges = null,
+                        onViewAllChanges = {
+                            previewGalaxyId = null
+                            governanceEntry = GovernanceEntry(galaxyId = galaxy.id)
+                        },
+                    )
+                }
+
+                governanceEntry?.let { entry ->
+                    GovernanceOverlayHost(
+                        memoryId = memoryId,
+                        snapshot = snapshot,
+                        entry = entry,
+                        service = galaxyService,
+                        onDismiss = { governanceEntry = null },
+                        onOpenAtom = { atomId ->
+                            governanceEntry = null
+                            selectedId = atomId
+                        },
+                        onOpenChatSource = onOpenChatSource,
                     )
                 }
             }
