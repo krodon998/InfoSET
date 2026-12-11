@@ -40,7 +40,7 @@
 ## Device-only performance record
 
 Use `scripts/run-p13-vivo.sh` with the isolated benchmark package
-`com.infoset.app.benchmark`; the production package `com.infoset.app` must keep the same
+`com.infoset.app.debug`; the production package `com.infoset.app` must keep the same
 versionName/versionCode/firstInstallTime while benchmarks run.
 
 Record final numbers in `benchmarks/p13-device.md`:

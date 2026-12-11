@@ -177,7 +177,7 @@ Current status: source implemented; CI for the P13-A1 commit is tracked separate
   memory-p7-parity, memory-p8-overview, memory-p9-detail, memory-p10-archive,
   memory-p11-governance, context-recall, branch-os/branch-set and the remaining SET journeys
   executed on that checkpoint are green.
-- The generated `benchmarkRelease` application is isolated as `com.infoset.app.benchmark`, so
+- The generated `benchmarkRelease` application is isolated as `com.infoset.app.debug`, so
   vivo performance runs do not replace the installed production package `com.infoset.app`.
 - F5 has dedicated deterministic SceneBuilder/Analyzer 100/1000/5000 benchmark entry points.
 - `scripts/run-p13-vivo.sh` captures metadata and preserves per-test benchmark reports.

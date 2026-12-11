@@ -183,7 +183,7 @@ androidComponents {
         extension.buildTypes.findByName("benchmarkRelease")?.apply {
             signingConfig = extension.signingConfigs.getByName("debug")
             // P13 device benchmarks must never replace the user's installed production package.
-            applicationIdSuffix = ".benchmark"
+            applicationIdSuffix = ".debug"
         }
     }
 }

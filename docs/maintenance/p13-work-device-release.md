@@ -71,7 +71,7 @@ Before install, record `firstInstallTime`. Install the arm64 RC with `adb instal
 
 ## 5. Run isolated benchmarks
 
-The benchmark target is `com.infoset.app.benchmark`; it must not replace `com.infoset.app`.
+The benchmark target is `com.infoset.app.debug`; it must not replace `com.infoset.app`.
 
 Run:
 

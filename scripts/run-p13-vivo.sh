@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P13 vivo V2507A evidence helper. The benchmark app uses com.infoset.app.benchmark and does not
+# P13 vivo V2507A evidence helper. The benchmark app uses com.infoset.app.debug and does not
 # replace the user's installed com.infoset.app package.
 set -Eeuo pipefail
 trap 'echo "P13 vivo helper failed at line $LINENO" >&2' ERR
@@ -9,7 +9,7 @@ adb_cmd=(adb)
 if [[ -n "$serial" ]]; then adb_cmd+=( -s "$serial" ); fi
 ADB=("${adb_cmd[@]}")
 PACKAGE=com.infoset.app
-BENCH_PACKAGE=com.infoset.app.benchmark
+BENCH_PACKAGE=com.infoset.app.debug
 OUT="${P13_OUT:-p13-vivo-artifacts}"
 mkdir -p "$OUT"
 

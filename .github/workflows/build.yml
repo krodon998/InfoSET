@@ -202,7 +202,7 @@ jobs:
           for token in ("published-arm64-v8a.apk", "source-rebuilt-x86_64.apk", "gh release download"):
               if token not in upgrade_prepare:
                   raise SystemExit("P13 upgrade baseline preparation missing: " + token)
-          if 'applicationIdSuffix = ".benchmark"' not in gradle:
+          if 'applicationIdSuffix = ".debug"' not in gradle:
               raise SystemExit("P13 vivo benchmark package is not isolated from production")
           for token in ("EXTRA_P13_CPU_METRICS", "P13CpuPerf", "SceneBuilder.build", "UniverseAnalyzer.analyze"):
               if token not in benchmark_activity:
@@ -210,7 +210,7 @@ jobs:
           for token in ("p13CpuMetrics100Atoms", "p13CpuMetrics1000Atoms", "p13CpuMetrics5000Atoms"):
               if token not in macrobenchmark:
                   raise SystemExit("P13 CPU macrobenchmark entry missing: " + token)
-          for token in ("all-benchmarks", "idle-start", "power-saver-on", "com.infoset.app.benchmark"):
+          for token in ("all-benchmarks", "idle-start", "power-saver-on", "com.infoset.app.debug"):
               if token not in vivo_helper:
                   raise SystemExit("P13 vivo helper contract missing: " + token)
 
