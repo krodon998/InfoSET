@@ -250,7 +250,7 @@ private fun GalaxyStateCard(
     val t = Infoset.type
     Column(
         modifier
-            .background(p.base2, RoundedCornerShape(14.dp))
+            .background(p.base, RoundedCornerShape(14.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
