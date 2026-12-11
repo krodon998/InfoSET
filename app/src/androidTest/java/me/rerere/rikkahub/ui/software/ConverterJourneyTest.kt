@@ -336,7 +336,7 @@ class ConverterJourneyTest {
             val detail = hasTestTag("memory.atom.details/${atom.id}")
             awaitNode(detail)
             trace("details owner=$owner id=${atom.id}", detail)
-            val source = hasTestTag("memory.atom.editSource") and hasClickAction() and hasAnyAncestor(detail)
+            val source = hasText("↗ 来源") and hasClickAction() and hasAnyAncestor(detail)
             awaitNode(source)
             trace("editSource owner=$owner path=$normalizedPath", source)
             if (owner == first.id.toString()) capture("before-source")
