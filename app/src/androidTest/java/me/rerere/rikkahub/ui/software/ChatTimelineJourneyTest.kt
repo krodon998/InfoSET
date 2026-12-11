@@ -453,7 +453,8 @@ class ChatTimelineJourneyTest {
                 compose.waitUntil(10_000) { projectedWork() == 1 }
                 closeWindowsToChat()
                 val restoredWork = extra.messageNodes.single()
-                timeline.performScrollToKey(restoredWork.id)
+                val restoredWorkTimelineKey = "archive-${extra.id}-${restoredWork.id}"
+                timeline.performScrollToKey(restoredWorkTimelineKey)
                 val importedFrame = hasTestTag("chat.node.${restoredWork.id}")
                 awaitNode(importedFrame)
                 compose.onNode(hasText("fixtureworklog") and hasAnyAncestor(importedFrame)).assertIsDisplayed()
