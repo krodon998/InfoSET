@@ -8,9 +8,9 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
-import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalBasis
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
 import me.rerere.rikkahub.data.model.MemoryAccessMode
@@ -197,7 +197,13 @@ internal object MemoryUniverseFixtures {
                     UniverseEventKind.GALAXY_UNSPLIT,
                 )
             val sourceSubject = kind == UniverseEventKind.STARBURST
-            val subjectKind = if (sourceSubject) "SOURCE" else if (galaxySubject) "GALAXY" else "ATOM"
+            val subjectKind = if (sourceSubject) {
+                "SOURCE"
+            } else if (galaxySubject) {
+                "GALAXY"
+            } else {
+                "ATOM"
+            }
             val subjectId =
                 when {
                     sourceSubject -> "bench-source-" + index
@@ -238,20 +244,20 @@ internal object MemoryUniverseFixtures {
                     relatedIdsJson = json.encodeToString(related),
                     occurredAt = now - (20 - index) * 1_000L,
                     sourceKind =
-                        when (kind) {
-                            UniverseEventKind.COMET,
-                            UniverseEventKind.FLARE,
-                            UniverseEventKind.LENS -> "TRACE"
-                            UniverseEventKind.GALAXY_BORN,
-                            UniverseEventKind.CAPTURE,
-                            UniverseEventKind.GALAXY_MERGE,
-                            UniverseEventKind.GALAXY_SPLIT,
-                            UniverseEventKind.GALAXY_UNMERGE,
-                            UniverseEventKind.GALAXY_UNSPLIT -> "CHANGE"
-                            UniverseEventKind.ATOM_SPLIT,
-                            UniverseEventKind.ATOM_MERGE -> "AUDIT"
-                            else -> "ATOM"
-                        },
+                    when (kind) {
+                        UniverseEventKind.COMET,
+                        UniverseEventKind.FLARE,
+                        UniverseEventKind.LENS -> "TRACE"
+                        UniverseEventKind.GALAXY_BORN,
+                        UniverseEventKind.CAPTURE,
+                        UniverseEventKind.GALAXY_MERGE,
+                        UniverseEventKind.GALAXY_SPLIT,
+                        UniverseEventKind.GALAXY_UNMERGE,
+                        UniverseEventKind.GALAXY_UNSPLIT -> "CHANGE"
+                        UniverseEventKind.ATOM_SPLIT,
+                        UniverseEventKind.ATOM_MERGE -> "AUDIT"
+                        else -> "ATOM"
+                    },
                     sourceId = "p12-source-" + index,
                     intensity = 0.55 + (index % 4) * 0.1,
                     payloadJson = "{}",

@@ -40,11 +40,11 @@ class NebulaLayerTest {
         val snapshot =
             UniverseSnapshot.empty("m").copy(
                 activeMembershipsByAtom =
-                    mapOf(
-                        "a" to listOf(membership("a", "g1")),
-                        "b" to listOf(membership("b", "g1")),
-                        "d" to listOf(membership("d", "g2")),
-                    )
+                mapOf(
+                    "a" to listOf(membership("a", "g1")),
+                    "b" to listOf(membership("b", "g1")),
+                    "d" to listOf(membership("d", "g2")),
+                )
             )
 
         val result = NebulaReadModel.build(listOf(analyzer), listOf(proposal), snapshot)
@@ -150,15 +150,15 @@ class NebulaLayerTest {
             firstSeenAt = 1L,
             lastSeenAt = 2L,
             metrics =
-                ClusterMetrics(
-                    substantiveSize = members.size,
-                    cohesion = cohesion,
-                    distinctDays = days,
-                    distinctSources = sources,
-                    spanDays = days,
-                    maxOverlap = 0.1,
-                    maxOverlapGalaxyId = null,
-                ),
+            ClusterMetrics(
+                substantiveSize = members.size,
+                cohesion = cohesion,
+                distinctDays = days,
+                distinctSources = sources,
+                spanDays = days,
+                maxOverlap = 0.1,
+                maxOverlapGalaxyId = null,
+            ),
             reason = "forming",
         )
 

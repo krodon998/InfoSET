@@ -168,8 +168,11 @@ class PhenomenaRendererTest {
             subjectKind = subjectKind,
             subjectId = subjectId,
             relatedIdsJson =
-                if (related.isEmpty()) "[]"
-                else related.joinToString(prefix = "[\"", separator = "\",\"", postfix = "\"]"),
+            if (related.isEmpty()) {
+                "[]"
+            } else {
+                related.joinToString(prefix = "[\"", separator = "\",\"", postfix = "\"]")
+            },
             occurredAt = 1L,
             sourceKind = "ATOM",
             sourceId = subjectId,

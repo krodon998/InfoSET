@@ -48,10 +48,42 @@ object PhenomenaRenderer {
             UniverseEventKind.COMET -> drawComet(event, t, scene, projection, palette, simple)
             UniverseEventKind.FLARE -> drawFlare(event, t, scene, projection, palette, simple)
             UniverseEventKind.LENS -> drawLens(event, t, scene, projection, palette, simple)
-            UniverseEventKind.GALAXY_MERGE -> drawGalaxyMerge(event, t, scene, projection, palette, simple, reverse = false)
-            UniverseEventKind.GALAXY_UNMERGE -> drawGalaxyMerge(event, t, scene, projection, palette, simple, reverse = true)
-            UniverseEventKind.GALAXY_SPLIT -> drawGalaxySplit(event, t, scene, projection, palette, simple, reverse = false)
-            UniverseEventKind.GALAXY_UNSPLIT -> drawGalaxySplit(event, t, scene, projection, palette, simple, reverse = true)
+            UniverseEventKind.GALAXY_MERGE -> drawGalaxyMerge(
+                event,
+                t,
+                scene,
+                projection,
+                palette,
+                simple,
+                reverse = false
+            )
+            UniverseEventKind.GALAXY_UNMERGE -> drawGalaxyMerge(
+                event,
+                t,
+                scene,
+                projection,
+                palette,
+                simple,
+                reverse = true
+            )
+            UniverseEventKind.GALAXY_SPLIT -> drawGalaxySplit(
+                event,
+                t,
+                scene,
+                projection,
+                palette,
+                simple,
+                reverse = false
+            )
+            UniverseEventKind.GALAXY_UNSPLIT -> drawGalaxySplit(
+                event,
+                t,
+                scene,
+                projection,
+                palette,
+                simple,
+                reverse = true
+            )
             UniverseEventKind.ATOM_SPLIT -> drawAtomSplit(event, t, scene, projection, palette, simple)
             UniverseEventKind.ATOM_MERGE -> drawAtomMerge(event, t, scene, projection, palette, simple)
             UniverseEventKind.ANNIVERSARY -> drawAnniversary(event, t, scene, projection, palette, simple)
@@ -270,29 +302,29 @@ object PhenomenaRenderer {
             subjectId = event.subjectId,
             anchor = anchor,
             hitRadiusPx =
-                when (kind) {
-                    UniverseEventKind.STARBURST,
-                    UniverseEventKind.GALAXY_BORN -> 28f
-                    else -> 22f
-                },
+            when (kind) {
+                UniverseEventKind.STARBURST,
+                UniverseEventKind.GALAXY_BORN -> 28f
+                else -> 22f
+            },
             label =
-                when (kind) {
-                    UniverseEventKind.IGNITE -> "新"
-                    UniverseEventKind.STARBURST -> "新增 " + event.relatedIds().size + " 条"
-                    UniverseEventKind.GALAXY_BORN -> "新"
-                    UniverseEventKind.CAPTURE -> "归入"
-                    UniverseEventKind.COMET -> "彗星回归"
-                    UniverseEventKind.FLARE -> "耀斑"
-                    UniverseEventKind.LENS -> "联想"
-                    UniverseEventKind.GALAXY_MERGE -> "并合"
-                    UniverseEventKind.GALAXY_UNMERGE -> "分开"
-                    UniverseEventKind.GALAXY_SPLIT -> "分离"
-                    UniverseEventKind.GALAXY_UNSPLIT -> "重新合拢"
-                    UniverseEventKind.ATOM_SPLIT -> "由 1 条拆分"
-                    UniverseEventKind.ATOM_MERGE -> "恒星并合"
-                    UniverseEventKind.ANNIVERSARY -> "周年"
-                    else -> null
-                },
+            when (kind) {
+                UniverseEventKind.IGNITE -> "新"
+                UniverseEventKind.STARBURST -> "新增 " + event.relatedIds().size + " 条"
+                UniverseEventKind.GALAXY_BORN -> "新"
+                UniverseEventKind.CAPTURE -> "归入"
+                UniverseEventKind.COMET -> "彗星回归"
+                UniverseEventKind.FLARE -> "耀斑"
+                UniverseEventKind.LENS -> "联想"
+                UniverseEventKind.GALAXY_MERGE -> "并合"
+                UniverseEventKind.GALAXY_UNMERGE -> "分开"
+                UniverseEventKind.GALAXY_SPLIT -> "分离"
+                UniverseEventKind.GALAXY_UNSPLIT -> "重新合拢"
+                UniverseEventKind.ATOM_SPLIT -> "由 1 条拆分"
+                UniverseEventKind.ATOM_MERGE -> "恒星并合"
+                UniverseEventKind.ANNIVERSARY -> "周年"
+                else -> null
+            },
         )
     }
 
@@ -336,8 +368,11 @@ object PhenomenaRenderer {
         val visible =
             ids.mapNotNull { id ->
                 val index = scene.starAtomIds.indexOf(id)
-                if (index < 0 || projection.starVisible.getOrNull(index) != 1.toByte()) null
-                else Offset(projection.starX[index], projection.starY[index])
+                if (index < 0 || projection.starVisible.getOrNull(index) != 1.toByte()) {
+                    null
+                } else {
+                    Offset(projection.starX[index], projection.starY[index])
+                }
             }
         if (visible.isEmpty()) return
         val center = visible.reduce { a, b -> a + b } / visible.size.toFloat()
@@ -433,8 +468,11 @@ object PhenomenaRenderer {
         val target = galaxyAnchor(event.subjectId, scene, projection) ?: return
         val galaxyIndex = scene.galaxyIds.indexOf(event.subjectId)
         val halo =
-            if (galaxyIndex >= 0) projection.galaxyHitRadius[galaxyIndex].coerceAtLeast(36f)
-            else 48f
+            if (galaxyIndex >= 0) {
+                projection.galaxyHitRadius[galaxyIndex].coerceAtLeast(36f)
+            } else {
+                48f
+            }
         event.relatedIds().take(6).forEachIndexed { order, atomId ->
             val destination = starAnchor(atomId, scene, projection) ?: return@forEachIndexed
             val delayed = ((t * 1.18f) - order * 0.04f).coerceIn(0f, 1f)
@@ -492,12 +530,18 @@ object PhenomenaRenderer {
         val start = destination + direction * length + normal * length * 0.32f
         val control = destination - direction * length * 0.14f + normal * length * 0.46f
         val current =
-            if (simple) mix(start, destination, t)
-            else quadraticPoint(start, control, destination, easeInOut(t))
+            if (simple) {
+                mix(start, destination, t)
+            } else {
+                quadraticPoint(start, control, destination, easeInOut(t))
+            }
         val previousT = (t - 0.10f).coerceAtLeast(0f)
         val previous =
-            if (simple) mix(start, destination, previousT)
-            else quadraticPoint(start, control, destination, easeInOut(previousT))
+            if (simple) {
+                mix(start, destination, previousT)
+            } else {
+                quadraticPoint(start, control, destination, easeInOut(previousT))
+            }
         drawCircle(
             color = palette.ink.copy(alpha = 0.96f),
             radius = 2.6f,
@@ -615,8 +659,11 @@ object PhenomenaRenderer {
                 ?: return
         val targetIndex = scene.galaxyIds.indexOf(event.subjectId)
         val extent =
-            if (targetIndex >= 0) projection.galaxyHitRadius[targetIndex].coerceAtLeast(34f)
-            else 44f
+            if (targetIndex >= 0) {
+                projection.galaxyHitRadius[targetIndex].coerceAtLeast(34f)
+            } else {
+                44f
+            }
         val phase = if (reverse) 1f - t else t
         val related = event.relatedIds().mapNotNull { galaxyAnchor(it, scene, projection) }
         if (simple || related.isEmpty()) {
@@ -671,8 +718,12 @@ object PhenomenaRenderer {
         val children = event.relatedIds().mapNotNull { galaxyAnchor(it, scene, projection) }
         val source =
             galaxyAnchor(event.subjectId, scene, projection)
-                ?: if (children.isNotEmpty()) children.reduce { a, b -> a + b } / children.size.toFloat() else null
-                ?: return
+                ?: if (children.isNotEmpty()) {
+                    children.reduce { a, b -> a + b } / children.size.toFloat()
+                } else {
+                    null
+                        ?: return
+                }
         val phase = if (reverse) 1f - t else t
         if (children.isEmpty()) {
             drawCircle(
@@ -725,8 +776,12 @@ object PhenomenaRenderer {
         val children = event.relatedIds().mapNotNull { starAnchor(it, scene, projection) }
         val source =
             starAnchor(event.subjectId, scene, projection)
-                ?: if (children.isNotEmpty()) children.reduce { a, b -> a + b } / children.size.toFloat() else null
-                ?: return
+                ?: if (children.isNotEmpty()) {
+                    children.reduce { a, b -> a + b } / children.size.toFloat()
+                } else {
+                    null
+                        ?: return
+                }
         if (children.isEmpty()) {
             drawCircle(
                 color = palette.ink.copy(alpha = 0.72f),
@@ -771,8 +826,9 @@ object PhenomenaRenderer {
         donors.take(5).forEachIndexed { index, donor ->
             val local = ((t * 1.12f) - index * 0.04f).coerceIn(0f, 1f)
             val point =
-                if (simple) mix(donor, target, local)
-                else {
+                if (simple) {
+                    mix(donor, target, local)
+                } else {
                     val delta = target - donor
                     val normal = normalizedOr(Offset(-delta.y, delta.x), Offset(0f, 1f))
                     quadraticPoint(

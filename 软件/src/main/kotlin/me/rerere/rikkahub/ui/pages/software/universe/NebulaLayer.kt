@@ -165,24 +165,28 @@ object NebulaLayer {
                     topLeft = Offset(left, top),
                     size = size,
                     style =
-                        Stroke(
-                            width = 1.2f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 7f)),
-                        ),
+                    Stroke(
+                        width = 1.2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 7f)),
+                    ),
                 )
                 return@forEach
             }
 
             val shaderBrush =
-                if (budget.nebulaDetail >= 2) shaders?.brush(
-                    ShaderKind.Nebula,
-                    left,
-                    top,
-                    width,
-                    height,
-                    0f,
-                    night,
-                ) else null
+                if (budget.nebulaDetail >= 2) {
+                    shaders?.brush(
+                        ShaderKind.Nebula,
+                        left,
+                        top,
+                        width,
+                        height,
+                        0f,
+                        night,
+                    )
+                } else {
+                    null
+                }
             if (shaderBrush != null) {
                 drawOval(
                     brush = shaderBrush,
@@ -212,7 +216,6 @@ object NebulaLayer {
         }
         hitIndex?.rebuild(targets)
     }
-
 }
 
 internal object NebulaColorResolver {

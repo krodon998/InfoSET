@@ -13,12 +13,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
 import me.rerere.rikkahub.ui.pages.software.universe.NebulaInfoSheet
 import me.rerere.rikkahub.ui.pages.software.universe.NebulaVisual
-import me.rerere.rikkahub.ui.pages.software.universe.inspector.EventDetailScreen
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicy
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaInspectorRoute
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaPresentation
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaSourceKind
 import me.rerere.rikkahub.ui.pages.software.universe.events.RecentPhenomenaSheet
+import me.rerere.rikkahub.ui.pages.software.universe.inspector.EventDetailScreen
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -100,16 +100,16 @@ class MemoryUniverseP12ComposeTest {
             InfosetVisualTheme(night = true) {
                 NebulaInfoSheet(
                     nebula =
-                        NebulaVisual(
-                            fingerprint = "fp",
-                            memberIds = listOf("a", "b", "c"),
-                            cohesion = .82,
-                            days = 4,
-                            sources = 3,
-                            persistence = 3,
-                            proposalId = "proposal",
-                            anchorGalaxyIds = listOf("g"),
-                        ),
+                    NebulaVisual(
+                        fingerprint = "fp",
+                        memberIds = listOf("a", "b", "c"),
+                        cohesion = .82,
+                        days = 4,
+                        sources = 3,
+                        persistence = 3,
+                        proposalId = "proposal",
+                        anchorGalaxyIds = listOf("g"),
+                    ),
                     onDismiss = {},
                     onEstablishGalaxy = { opened = true },
                 )

@@ -12,8 +12,12 @@ data class NebulaHitTarget(
 class NebulaHitIndex {
     private var targets: List<NebulaHitTarget> = emptyList()
 
-    fun rebuild(next: List<NebulaHitTarget>) { targets = next.toList() }
-    fun clear() { targets = emptyList() }
+    fun rebuild(next: List<NebulaHitTarget>) {
+        targets = next.toList()
+    }
+    fun clear() {
+        targets = emptyList()
+    }
 
     fun hit(x: Float, y: Float): String? {
         var best: NebulaHitTarget? = null
