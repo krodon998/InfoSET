@@ -98,7 +98,9 @@ class MemoryUniverseP11ReviewComposeTest {
         compose.waitUntil(5_000) { runBlocking { db.memoryGalaxyDao().getGalaxy("review-merge")?.status == "MERGED" } }
         val current = runBlocking { snapshot() }
         assertFalse(current.activeGalaxies.any { it.id == "review-merge" })
-        assertTrue(runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("active-target").any { it.atomId == atomId } })
+        assertTrue(
+            runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("active-target").any { it.atomId == atomId } }
+        )
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 50, 0).any { it.kind == "MERGE" } })
     }
 
@@ -114,7 +116,9 @@ class MemoryUniverseP11ReviewComposeTest {
         )
         compose.onNodeWithTag("memory.archive.review/review-archive").performClick()
         compose.onNodeWithTag("memory.review.archive").performClick()
-        compose.waitUntil(5_000) { runBlocking { db.memoryGalaxyDao().getGalaxy("review-archive")?.status == "ARCHIVED" } }
+        compose.waitUntil(
+            5_000
+        ) { runBlocking { db.memoryGalaxyDao().getGalaxy("review-archive")?.status == "ARCHIVED" } }
         val current = runBlocking { snapshot() }
         assertFalse(current.activeGalaxies.any { it.id == "review-archive" })
         assertTrue(current.archivedGalaxies.any { it.id == "review-archive" })
@@ -123,7 +127,10 @@ class MemoryUniverseP11ReviewComposeTest {
 
     private fun renderArchive(
         onKeep: (me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy) -> Unit = {},
-        onMerge: (me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy, me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy) -> Unit = { _, _ -> },
+        onMerge: (
+            me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy,
+            me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
+        ) -> Unit = { _, _ -> },
         onArchive: (me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy) -> Unit = {},
     ) {
         var state by mutableStateOf(runBlocking { archiveState() })

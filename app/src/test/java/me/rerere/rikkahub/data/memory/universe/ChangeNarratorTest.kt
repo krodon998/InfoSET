@@ -46,14 +46,14 @@ class ChangeNarratorTest {
                     kind = "ASSIGN",
                     actorKind = "AUTO",
                     basisJson =
-                        """{"via":"consolidation","analysis_basis":{"substantiveSize":18,"distinctSources":5,"spanDays":11,"cohesion":0.75}}""",
+                    """{"via":"consolidation","analysis_basis":{"substantiveSize":18,"distinctSources":5,"spanDays":11,"cohesion":0.75}}""",
                 ),
                 before = GalaxyChangeSnapshot(listOf(galaxy()), emptyList()),
                 after =
-                    GalaxyChangeSnapshot(
-                        listOf(galaxy()),
-                        listOf(membership("g-source", "a-1")),
-                    ),
+                GalaxyChangeSnapshot(
+                    listOf(galaxy()),
+                    listOf(membership("g-source", "a-1")),
+                ),
             )
 
         assertTrue(narration.headline.startsWith("后台整理"))

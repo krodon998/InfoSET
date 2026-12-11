@@ -4,8 +4,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.descriptors.elementNames
+import kotlinx.serialization.json.Json
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
@@ -121,7 +121,9 @@ class SettingsFieldsTest {
     fun `unknown universe auto mode reads as suggest and calibration read does not change mode`() {
         assertEquals(UniverseAutoMode.SUGGEST, Json.decodeFromString<UniverseAutoMode>("\"FUTURE_MODE\""))
         val original = Settings(
-            memoryUniversePolicies = mapOf("memory" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF, calibrationUntil = 1L))
+            memoryUniversePolicies = mapOf(
+                "memory" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF, calibrationUntil = 1L)
+            )
         )
         val markedRead = original.copy(memoryUniverseCalibrationSummaryReadAt = mapOf("memory" to 2L))
         assertEquals(UniverseAutoMode.OFF, markedRead.memoryUniversePolicies.getValue("memory").autoMode)

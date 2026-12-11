@@ -110,7 +110,7 @@ internal class GovernanceReadModel(
                     (
                         operation?.sourceIds.orEmpty() +
                             listOfNotNull(operation?.targetId)
-                    ).distinct()
+                        ).distinct()
                 ProposalInboxItem(
                     id = proposal.id,
                     kind = proposal.kind,
@@ -149,32 +149,32 @@ internal class GovernanceReadModel(
                     proposalId = proposal.id,
                     galaxyName = local.galaxy.name,
                     diffLines =
-                        buildList {
-                            if (local.galaxy.name != remote.galaxy.name) {
-                                add("名称：本机「${local.galaxy.name}」→ 远端「${remote.galaxy.name}」")
-                            }
-                            if (local.galaxy.description != remote.galaxy.description) {
-                                add("说明内容不同")
-                            }
-                            if (local.galaxy.status != remote.galaxy.status) {
-                                add("状态：${statusLabel(local.galaxy.status)} → ${statusLabel(remote.galaxy.status)}")
-                            }
-                            if (local.galaxy.lockLevel != remote.galaxy.lockLevel) {
-                                add("锁定：${lockLabel(local.galaxy.lockLevel)} → ${lockLabel(remote.galaxy.lockLevel)}")
-                            }
-                            if (localMembers != remoteMembers) {
-                                val onlyLocal = (localMembers - remoteMembers).size
-                                val onlyRemote = (remoteMembers - localMembers).size
-                                add(
-                                    "归属：本机 ${localMembers.size} 颗，远端 ${remoteMembers.size} 颗" +
-                                        "（仅本机 ${onlyLocal}，仅远端 ${onlyRemote}）"
-                                )
-                            }
-                            if (localAliases != remoteAliases) {
-                                add("旧名记录不同")
-                            }
-                            if (isEmpty()) add("结构内容一致，来源版本不同")
-                        },
+                    buildList {
+                        if (local.galaxy.name != remote.galaxy.name) {
+                            add("名称：本机「${local.galaxy.name}」→ 远端「${remote.galaxy.name}」")
+                        }
+                        if (local.galaxy.description != remote.galaxy.description) {
+                            add("说明内容不同")
+                        }
+                        if (local.galaxy.status != remote.galaxy.status) {
+                            add("状态：${statusLabel(local.galaxy.status)} → ${statusLabel(remote.galaxy.status)}")
+                        }
+                        if (local.galaxy.lockLevel != remote.galaxy.lockLevel) {
+                            add("锁定：${lockLabel(local.galaxy.lockLevel)} → ${lockLabel(remote.galaxy.lockLevel)}")
+                        }
+                        if (localMembers != remoteMembers) {
+                            val onlyLocal = (localMembers - remoteMembers).size
+                            val onlyRemote = (remoteMembers - localMembers).size
+                            add(
+                                "归属：本机 ${localMembers.size} 颗，远端 ${remoteMembers.size} 颗" +
+                                    "（仅本机 $onlyLocal，仅远端 $onlyRemote）"
+                            )
+                        }
+                        if (localAliases != remoteAliases) {
+                            add("旧名记录不同")
+                        }
+                        if (isEmpty()) add("结构内容一致，来源版本不同")
+                    },
                     localName = local.galaxy.name,
                     remoteName = remote.galaxy.name,
                     localDescription = local.galaxy.description,
@@ -188,13 +188,13 @@ internal class GovernanceReadModel(
                     localAliases = localAliases,
                     remoteAliases = remoteAliases,
                     technicalInfo =
-                        buildMap {
-                            primitive(basis, "binding")?.let { put("binding", it) }
-                            primitive(basis, "branch")?.let { put("branch", it) }
-                            primitive(basis, "path")?.let { put("path", it) }
-                            primitive(basis, "localHash")?.let { put("localHash", it) }
-                            primitive(basis, "remoteHash")?.let { put("remoteHash", it) }
-                        },
+                    buildMap {
+                        primitive(basis, "binding")?.let { put("binding", it) }
+                        primitive(basis, "branch")?.let { put("branch", it) }
+                        primitive(basis, "path")?.let { put("path", it) }
+                        primitive(basis, "localHash")?.let { put("localHash", it) }
+                        primitive(basis, "remoteHash")?.let { put("remoteHash", it) }
+                    },
                 )
             }
             .toList()
@@ -224,9 +224,9 @@ internal class GovernanceReadModel(
                     galaxyNames = preview.impact.galaxyNames,
                     affectedAtomCount = preview.impact.affectedAtomCount,
                     laterChanges =
-                        preview.laterChangeIds.mapNotNull { laterId ->
-                            service.change(library, laterId)?.let(inspector::toItem)
-                        },
+                    preview.laterChangeIds.mapNotNull { laterId ->
+                        service.change(library, laterId)?.let(inspector::toItem)
+                    },
                 )
 
             is UndoPreviewResult.Unavailable ->

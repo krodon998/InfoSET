@@ -51,11 +51,15 @@ internal object ChangeNarrator {
                 "REVIEW_KEEP" -> "保留了待整理 Galaxy ${quoted(statusChangedName(before, after, "ACTIVE"))}"
                 "ASSIGN" -> {
                     val added = membershipDiff(before, after).first
-                    "给${quoted(membershipTargetName(before, after, added.firstOrNull()?.galaxyId))}加入了 ${added.map { it.atomId }.distinct().size} 颗星"
+                    "给${quoted(
+                        membershipTargetName(before, after, added.firstOrNull()?.galaxyId)
+                    )}加入了 ${added.map { it.atomId }.distinct().size} 颗星"
                 }
                 "UNASSIGN" -> {
                     val removed = membershipDiff(before, after).second
-                    "从${quoted(membershipTargetName(before, after, removed.firstOrNull()?.galaxyId))}移出了 ${removed.map { it.atomId }.distinct().size} 颗星"
+                    "从${quoted(
+                        membershipTargetName(before, after, removed.firstOrNull()?.galaxyId)
+                    )}移出了 ${removed.map { it.atomId }.distinct().size} 颗星"
                 }
                 "SET_ANCHOR" -> {
                     val target =
@@ -131,11 +135,16 @@ internal object ChangeNarrator {
     ): String {
         val sources =
             after.galaxies
-                .filter { it.status == "MERGED" && before.galaxies.any { old -> old.id == it.id && old.status != "MERGED" } }
+                .filter {
+                    it.status == "MERGED" &&
+                        before.galaxies.any { old -> old.id == it.id && old.status != "MERGED" }
+                }
         val targetId = sources.firstOrNull()?.redirectToId
-        val target = after.galaxies.firstOrNull { it.id == targetId } ?: before.galaxies.firstOrNull { it.id == targetId }
+        val target =
+            after.galaxies.firstOrNull { it.id == targetId } ?: before.galaxies.firstOrNull { it.id == targetId }
         val sourceText =
-            sources.map { it.name }.distinct().joinToString("、").takeIf { it.isNotBlank() } ?: primaryName(before, after)
+            sources.map { it.name }.distinct().joinToString("、").takeIf { it.isNotBlank() }
+                ?: primaryName(before, after)
         return "把${quoted(sourceText)}并入了${quoted(target?.name ?: primaryName(before, after))}"
     }
 

@@ -442,10 +442,10 @@ private fun activeOverlaps(
             galaxyId = galaxy.id,
             galaxyName = galaxy.name,
             overlap =
-                jaccard(
-                    reviewMembers,
-                    snapshot.membersByGalaxy[galaxy.id].orEmpty().toSet(),
-                ),
+            jaccard(
+                reviewMembers,
+                snapshot.membersByGalaxy[galaxy.id].orEmpty().toSet(),
+            ),
         )
     }.sortedWith(compareByDescending<ArchiveGalaxyOverlap> { it.overlap }.thenBy { it.galaxyName })
 }

@@ -3,9 +3,9 @@ package me.rerere.rikkahub.ui.software
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -85,7 +85,7 @@ class MemoryUniverseP11ManageComposeTest {
             }
         }
 
-        compose.onNodeWithText("删除 Galaxy").assertDoesNotExist()
+        assertTrue(compose.onAllNodesWithText("删除 Galaxy").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("memory.galaxy.manage.edit").performClick()
         compose.onNodeWithTag("memory.galaxy.manage.name").performTextReplacement("Alpha renamed")
         compose.onNodeWithTag("memory.galaxy.manage.description").performTextReplacement("managed description")
@@ -116,19 +116,30 @@ class MemoryUniverseP11ManageComposeTest {
         waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.status == "MERGED" } }
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 40, 0).any { it.kind == "MERGE" } })
 
-        refresh { snapshot = it; managedId = "g-split" }
+        refresh {
+            snapshot = it
+            managedId = "g-split"
+        }
         compose.onNodeWithTag("memory.galaxy.manage.split").performClick()
         val firstId = runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("g-split").first().atomId }
         compose.onNodeWithTag("memory.galaxy.split.atom/$firstId").performClick()
         compose.onNodeWithTag("memory.galaxy.split.name1").performTextReplacement("Spin child")
         compose.onNodeWithTag("memory.galaxy.split.confirm").performClick()
         waitFor {
-            runBlocking { db.memoryGalaxyDao().getGalaxies(library).any { it.name == "Spin child" && it.status == "ACTIVE" } }
+            runBlocking {
+                db.memoryGalaxyDao().getGalaxies(library).any {
+                    it.name == "Spin child" &&
+                        it.status == "ACTIVE"
+                }
+            }
         }
         assertEquals("ACTIVE", runBlocking { db.memoryGalaxyDao().getGalaxy("g-split")?.status })
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 50, 0).any { it.kind == "SPIN_OFF" } })
 
-        refresh { snapshot = it; managedId = "g-full" }
+        refresh {
+            snapshot = it
+            managedId = "g-full"
+        }
         compose.onNodeWithTag("memory.galaxy.manage.split").performClick()
         compose.onNodeWithTag("memory.galaxy.split.full").performClick()
         val fullFirstId = runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("g-full").first().atomId }

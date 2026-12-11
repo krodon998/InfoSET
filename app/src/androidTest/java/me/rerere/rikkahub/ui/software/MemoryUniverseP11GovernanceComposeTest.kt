@@ -57,12 +57,12 @@ class MemoryUniverseP11GovernanceComposeTest {
             InfosetVisualTheme(night = true) {
                 UndoPreview(
                     preview =
-                        UndoPreviewUiModel.CascadeRequired(
-                            changeId = "root",
-                            galaxyNames = listOf("关于隐"),
-                            affectedAtomCount = 1,
-                            laterChanges = listOf(change("later-a", "后来又改了名称"), change("later-b", "后来调整了归属")),
-                        ),
+                    UndoPreviewUiModel.CascadeRequired(
+                        changeId = "root",
+                        galaxyNames = listOf("关于隐"),
+                        affectedAtomCount = 1,
+                        laterChanges = listOf(change("later-a", "后来又改了名称"), change("later-b", "后来调整了归属")),
+                    ),
                     onDismiss = {},
                     onUndoDirect = {},
                     onUndoCascade = { requested = it },
@@ -109,6 +109,7 @@ class MemoryUniverseP11GovernanceComposeTest {
         compose.onNodeWithTag("memory.atom.why-here.inspector").performClick()
         compose.runOnIdle { assertTrue(opened) }
     }
+
     @Test
     fun proposalInboxShowsUserDecisionActions() {
         var accepted = false
@@ -117,22 +118,22 @@ class MemoryUniverseP11GovernanceComposeTest {
             InfosetVisualTheme(night = true) {
                 ProposalInbox(
                     proposals =
-                        listOf(
-                            ProposalInboxItem(
-                                id = "proposal",
-                                kind = "MERGE",
-                                category = ProposalInboxKind.AIRE_REQUEST,
-                                reason = "长期主题重叠",
-                                basisLines = listOf("重叠度：82%"),
-                                score = 0.82,
-                                runsObserved = 3,
-                                firstSeenAt = 1L,
-                                lastSeenAt = 2L,
-                                expiresAt = null,
-                                targetNames = listOf("学习"),
-                                atomCount = 2,
-                            )
-                        ),
+                    listOf(
+                        ProposalInboxItem(
+                            id = "proposal",
+                            kind = "MERGE",
+                            category = ProposalInboxKind.AIRE_REQUEST,
+                            reason = "长期主题重叠",
+                            basisLines = listOf("重叠度：82%"),
+                            score = 0.82,
+                            runsObserved = 3,
+                            firstSeenAt = 1L,
+                            lastSeenAt = 2L,
+                            expiresAt = null,
+                            targetNames = listOf("学习"),
+                            atomCount = 2,
+                        )
+                    ),
                     onBack = {},
                     onAccept = { accepted = true },
                     onReject = { rejected = true },
@@ -141,7 +142,10 @@ class MemoryUniverseP11GovernanceComposeTest {
         }
         compose.onNodeWithTag("memory.proposals.accept").performClick()
         compose.onNodeWithTag("memory.proposals.reject").performClick()
-        compose.runOnIdle { assertTrue(accepted); assertTrue(rejected) }
+        compose.runOnIdle {
+            assertTrue(accepted)
+            assertTrue(rejected)
+        }
     }
 
     @Test
@@ -151,26 +155,26 @@ class MemoryUniverseP11GovernanceComposeTest {
             InfosetVisualTheme(night = true) {
                 SyncConflictScreen(
                     conflicts =
-                        listOf(
-                            SyncConflictItem(
-                                proposalId = "sync",
-                                galaxyName = "当前关注",
-                                diffLines = listOf("名称：本机「当前关注」→ 远端「Focus」"),
-                                localName = "当前关注",
-                                remoteName = "Focus",
-                                localDescription = null,
-                                remoteDescription = null,
-                                localStatus = "ACTIVE",
-                                remoteStatus = "ACTIVE",
-                                localLock = "CONFIRM",
-                                remoteLock = "CONFIRM",
-                                localMembershipCount = 2,
-                                remoteMembershipCount = 3,
-                                localAliases = emptyList(),
-                                remoteAliases = emptyList(),
-                                technicalInfo = mapOf("remoteHash" to "secret-hash"),
-                            )
-                        ),
+                    listOf(
+                        SyncConflictItem(
+                            proposalId = "sync",
+                            galaxyName = "当前关注",
+                            diffLines = listOf("名称：本机「当前关注」→ 远端「Focus」"),
+                            localName = "当前关注",
+                            remoteName = "Focus",
+                            localDescription = null,
+                            remoteDescription = null,
+                            localStatus = "ACTIVE",
+                            remoteStatus = "ACTIVE",
+                            localLock = "CONFIRM",
+                            remoteLock = "CONFIRM",
+                            localMembershipCount = 2,
+                            remoteMembershipCount = 3,
+                            localAliases = emptyList(),
+                            remoteAliases = emptyList(),
+                            technicalInfo = mapOf("remoteHash" to "secret-hash"),
+                        )
+                    ),
                     onBack = {},
                     onResolve = { _, value -> choice = value },
                 )

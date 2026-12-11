@@ -3,9 +3,9 @@ package me.rerere.rikkahub.ui.software
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -56,14 +56,14 @@ class MemoryUniverseP11SettingsComposeTest {
                 atoms = atoms,
                 galaxyService = service,
                 watermarks =
-                    object : EventWatermarkStore {
-                        override suspend fun get(memoryId: String, defaultValue: Long): Long =
-                            watermark.takeIf { it != 0L } ?: defaultValue
+                object : EventWatermarkStore {
+                    override suspend fun get(memoryId: String, defaultValue: Long): Long =
+                        watermark.takeIf { it != 0L } ?: defaultValue
 
-                        override suspend fun set(memoryId: String, value: Long) {
-                            watermark = value
-                        }
-                    },
+                    override suspend fun set(memoryId: String, value: Long) {
+                        watermark = value
+                    }
+                },
             )
     }
 
@@ -76,13 +76,13 @@ class MemoryUniverseP11SettingsComposeTest {
             mutableStateOf(
                 Settings(
                     memoryUniversePolicies =
-                        mapOf(
-                            library to
-                                MemoryUniversePolicy(
-                                    autoMode = UniverseAutoMode.OFF,
-                                    calibrationUntil = 1L,
-                                )
-                        )
+                    mapOf(
+                        library to
+                            MemoryUniversePolicy(
+                                autoMode = UniverseAutoMode.OFF,
+                                calibrationUntil = 1L,
+                            )
+                    )
                 )
             )
         compose.setContent {
@@ -103,10 +103,10 @@ class MemoryUniverseP11SettingsComposeTest {
 
         compose.onNodeWithText("● 关闭").assertIsDisplayed()
         compose.onNodeWithText("○ 只提议").assertIsDisplayed()
-        compose.onNodeWithText("自动执行", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("自动整理 Galaxy", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("自动合并", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("自动拆分", substring = true).assertDoesNotExist()
+        assertTrue(compose.onAllNodesWithText("自动执行", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("自动整理 Galaxy", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("自动合并", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("自动拆分", substring = true).fetchSemanticsNodes().isEmpty())
 
         compose.onNodeWithTag("memory.galaxy.settings.mode.suggest").performClick()
         compose.runOnIdle {

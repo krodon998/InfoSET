@@ -156,9 +156,9 @@ internal class ChangeInspectorReadModel(
             affectedAtomCount = change.affectedAtomCount,
             createdAt = change.createdAt,
             undoable =
-                change.undoneByChangeId == null &&
-                    semanticChanged &&
-                    change.kind.uppercase() !in NON_UNDOABLE_KINDS,
+            change.undoneByChangeId == null &&
+                semanticChanged &&
+                change.kind.uppercase() !in NON_UNDOABLE_KINDS,
             undone = change.undoneByChangeId != null,
             beforeGalaxies = before.galaxies.map(::galaxyState),
             afterGalaxies = after.galaxies.map(::galaxyState),
