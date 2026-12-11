@@ -12,6 +12,8 @@ fun MemoryUniverseEntry(
     memoryId: String,
     atoms: List<MemoryAtom>,
     modifier: Modifier = Modifier,
+    initialArchive: Boolean = false,
+    initialGovernanceEntry: GovernanceEntry? = null,
     onOpenMarkdownSource: (memoryId: String, path: String) -> Unit = { _, _ -> },
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
@@ -22,6 +24,8 @@ fun MemoryUniverseEntry(
         MemoryUniverseScreen(
             memoryId = memoryId,
             modifier = modifier,
+            initialArchive = initialArchive,
+            initialGovernanceEntry = initialGovernanceEntry,
             onOpenMarkdownSource = onOpenMarkdownSource,
             onOpenChatSource = onOpenChatSource,
             onUpdateAtom = onUpdateAtom,
