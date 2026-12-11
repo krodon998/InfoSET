@@ -26,6 +26,7 @@ case "$1" in
   memory-p8-overview) class=MemoryUniverseP8JourneyTest; method=u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree ;;
   memory-p9-detail) class=MemoryUniverseP9JourneyTest; method=p9VisualEvidenceAndConflictFlow ;;
   memory-p10-archive) class=MemoryUniverseP10JourneyTest; method=u3_archiveSearchFiltersMultiMembershipRestoreAndLocate ;;
+  memory-p11-governance) class=MemoryUniverseP11ManageComposeTest; method=u6_manageJourneyUsesServiceForRenameLockArchiveRestoreMergeAndSpinOff ;;
   assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
   vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
