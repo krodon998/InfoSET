@@ -119,7 +119,7 @@ class SettingsFieldsTest {
 
     @Test
     fun `unknown universe auto mode reads as suggest and calibration read does not change mode`() {
-        assertEquals(UniverseAutoMode.SUGGEST, Json.decodeFromString<UniverseAutoMode>("\\\"FUTURE_MODE\\\""))
+        assertEquals(UniverseAutoMode.SUGGEST, Json.decodeFromString<UniverseAutoMode>("\"FUTURE_MODE\""))
         val original = Settings(
             memoryUniversePolicies = mapOf("memory" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF, calibrationUntil = 1L))
         )
