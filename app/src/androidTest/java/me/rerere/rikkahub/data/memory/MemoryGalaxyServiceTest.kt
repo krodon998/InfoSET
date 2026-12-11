@@ -38,6 +38,8 @@ import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.projectMemoryStars
+import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveControls
+import me.rerere.rikkahub.ui.pages.memory.universe.buildArchiveUiState
 import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseSearch
 import me.rerere.rikkahub.utils.JsonInstant
@@ -1434,6 +1436,35 @@ class MemoryGalaxyServiceTest {
                 changes = universe.changes(toolLibrary, 100, 0),
             )
         assertEquals(seed.id, UniverseSearch.search(snapshot, oldName).single().id)
+
+        val aliasAtom = atoms.create(toolLibrary, "alias search atom")
+        toolService.assign(
+            library = toolLibrary,
+            actor = UniverseActor.User,
+            atomIds = listOf(aliasAtom.id),
+            galaxyId = seed.id,
+            expectedRevision = after.revision,
+            reason = "p11 archive alias search",
+        )
+        val archiveGalaxies = dao.getGalaxies(toolLibrary)
+        val archiveSnapshot =
+            buildUniverseSnapshot(
+                memoryId = toolLibrary,
+                atoms = atoms.getAtoms(toolLibrary),
+                galaxies = archiveGalaxies,
+                memberships = archiveGalaxies.flatMap { dao.getMembershipsForGalaxy(it.id) },
+                events = emptyList(),
+                proposals = universe.proposalsForAnalysis(toolLibrary),
+                aliases = universe.aliases(toolLibrary),
+                lineage = universe.lineage(toolLibrary),
+                changes = universe.changes(toolLibrary, 100, 0),
+            )
+        val archiveSearch =
+            buildArchiveUiState(
+                snapshot = archiveSnapshot,
+                controls = ArchiveControls(searchQuery = oldName),
+            )
+        assertTrue(archiveSearch.searchRows.any { it.atom.id == aliasAtom.id && it.groupGalaxyId == seed.id })
 
         val manage =
             buildMemoryGalaxyTools(assistant, toolRepository, toolService)
