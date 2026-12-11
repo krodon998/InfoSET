@@ -13,6 +13,8 @@ import me.rerere.rikkahub.data.memory.universe.ProposalInboxKind
 import me.rerere.rikkahub.data.memory.universe.SyncConflictItem
 import me.rerere.rikkahub.data.memory.universe.UndoPreviewUiModel
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
+import me.rerere.rikkahub.ui.pages.software.universe.WhyHereFacts
+import me.rerere.rikkahub.ui.pages.software.universe.WhyHereSection
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.ProposalInbox
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.SyncConflictScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.UndoPreview
@@ -93,6 +95,20 @@ class MemoryUniverseP11GovernanceComposeTest {
         compose.runOnIdle { assertEquals("blocked", requested) }
     }
 
+    @Test
+    fun whyHereOffersInspectorEntry() {
+        var opened = false
+        compose.setContent {
+            InfosetVisualTheme(night = true) {
+                WhyHereSection(
+                    facts = WhyHereFacts(listOf("主归属是「当前关注」")),
+                    onOpenInspector = { opened = true },
+                )
+            }
+        }
+        compose.onNodeWithTag("memory.atom.why-here.inspector").performClick()
+        compose.runOnIdle { assertTrue(opened) }
+    }
     @Test
     fun proposalInboxShowsUserDecisionActions() {
         var accepted = false
