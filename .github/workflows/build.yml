@@ -115,6 +115,16 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.software.universe.P8LabelAcceptanceTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticsTest
 
+      - name: Verify P11 governance JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.memory.universe.ChangeNarratorTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSearchTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
+            --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
+
       - name: Verify P5 analyzer architecture boundaries
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         shell: bash
@@ -461,6 +471,68 @@ jobs:
                   raise SystemExit("P10 legacy test tag missing: " + tag)
 
           print("P10 archive architecture boundary: clean")
+          PY
+
+      - name: Verify P11 governance architecture boundary
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manage = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/manage/GalaxyManageSheet.kt").read_text(encoding="utf-8")
+          review = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/ReviewGalaxyScreen.kt").read_text(encoding="utf-8")
+          governance = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/GovernanceOverlayHost.kt").read_text(encoding="utf-8")
+          settings = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/GalaxyOrganizationSettings.kt").read_text(encoding="utf-8")
+          history_tool = Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/MemoryUniverseHistoryTool.kt").read_text(encoding="utf-8")
+          chat_factory = Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt").read_text(encoding="utf-8")
+          consolidator = Path("app/src/main/java/me/rerere/rikkahub/data/ai/MemoryConsolidator.kt").read_text(encoding="utf-8")
+          transfer = Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/GalaxyTransferTool.kt").read_text(encoding="utf-8")
+
+          forbidden_ui_writes = (
+              "memoryGalaxyDao(",
+              "memoryUniverseDao(",
+              ".insertGalaxy(",
+              ".updateGalaxy",
+              ".deleteGalaxy(",
+              ".insertMembership(",
+              ".deleteMembership(",
+          )
+          for token in forbidden_ui_writes:
+              if token in manage or token in review or token in governance:
+                  raise SystemExit("P11 UI bypasses MemoryGalaxyService: " + token)
+
+          if "删除 Galaxy" in manage or "Delete Galaxy" in manage:
+              raise SystemExit("P11 Galaxy UI exposes physical delete")
+          if '"delete"' not in Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/MemoryGalaxyTools.kt").read_text(encoding="utf-8"):
+              raise SystemExit("legacy delete compatibility action disappeared")
+          if "service.archive(" not in Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/MemoryGalaxyTools.kt").read_text(encoding="utf-8"):
+              raise SystemExit("legacy delete no longer maps through archive service")
+
+          required_modes = ("关闭", "只提议")
+          for label in required_modes:
+              if label not in settings:
+                  raise SystemExit("P11 Settings mode missing: " + label)
+          for forbidden in ("自动执行", "自动整理 Galaxy", "自动合并", "自动拆分"):
+              if forbidden in settings:
+                  raise SystemExit("P11 Settings exposed forbidden auto mode: " + forbidden)
+
+          if 'name = MEMORY_UNIVERSE_HISTORY_TOOL' not in history_tool:
+              raise SystemExit("memory_universe_history tool missing")
+          if "memoryUniverseHistoryTool(" not in chat_factory:
+              raise SystemExit("memory_universe_history not registered in ChatToolFactory")
+          if "memoryUniverseHistoryTool(" in consolidator or "memory_universe_history" in consolidator:
+              raise SystemExit("memory_universe_history leaked into MemoryConsolidator")
+          if 'in setOf("merge", "split")' not in transfer:
+              raise SystemExit("merge/split Tool approval boundary missing")
+
+          if "reviewKeep(" not in review and "onKeep" not in review:
+              raise SystemExit("P11 REVIEW keep UI missing")
+          for operation in ("service.undo(", "service.acceptProposal(", "service.rejectProposal(", "service.resolveSyncConflict("):
+              if operation not in governance:
+                  raise SystemExit("P11 governance UI is not using shared service: " + operation)
+
+          print("P11 governance architecture boundary: clean")
           PY
 
       - name: Verify P1 lint regression only
@@ -812,6 +884,66 @@ jobs:
           }
           if not required_p3 <= p2_cases:
               raise SystemExit("P3 galaxy acceptance cases were not executed: " + str(sorted(required_p3 - p2_cases)))
+          required_p11_service = {
+              "p11_undoPreviewCoversDirectCascadeAndUnavailable",
+              "p11_aireUndoUserChangeCreatesNeedsUserProposalWithoutMutation",
+              "p11_governanceReadModelSeparatesSyncConflictsFromProposalInbox",
+              "t6_uiUserAcceptAndAireToolAcceptCompeteForOneProposal",
+              "p11_seedRenameKeepsIdentityAliasSearchAndToolResolution",
+              "p11_restoreDefaultSeedsRestoresOnlyArchivedSeed",
+              "p11_historyToolReadsFactsAndAireUndoUserChangeNeedsUser",
+          }
+          if not required_p11_service <= p2_cases:
+              raise SystemExit("P11 service acceptance cases were not executed: " + str(sorted(required_p11_service - p2_cases)))
+
+          p11_governance_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11GovernanceComposeTest")
+          }
+          required_p11_governance = {
+              "u7_undoPreviewDirectExecutesOnlyAfterConfirmation",
+              "u7_undoPreviewCascadeListsDependentChanges",
+              "u7_undoPreviewUnavailableOffersManualRestoreSeam",
+              "whyHereOffersInspectorEntry",
+              "proposalInboxShowsUserDecisionActions",
+              "syncConflictKeepsTechnicalInfoFoldedAndUsesDedicatedChoices",
+          }
+          if not required_p11_governance <= p11_governance_cases:
+              raise SystemExit("P11 governance Compose cases were not executed: " + str(sorted(required_p11_governance - p11_governance_cases)))
+
+          p11_manage_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11ManageComposeTest")
+          }
+          required_p11_manage = {
+              "u6_manageJourneyUsesServiceForRenameLockArchiveRestoreMergeAndSpinOff",
+              "galaxyCardHasGovernanceEntriesAndNoDeleteAction",
+          }
+          if not required_p11_manage <= p11_manage_cases:
+              raise SystemExit("P11 U6 cases were not executed: " + str(sorted(required_p11_manage - p11_manage_cases)))
+
+          p11_review_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11ReviewComposeTest")
+          }
+          required_p11_review = {
+              "u15_reviewKeepPromotesToActiveAndRecordsChange",
+              "u15_reviewMergeRetiresSourceMovesMembersAndRecordsChange",
+              "u15_reviewArchiveMovesToArchiveAndRecordsChange",
+          }
+          if not required_p11_review <= p11_review_cases:
+              raise SystemExit("P11 U15 cases were not executed: " + str(sorted(required_p11_review - p11_review_cases)))
+
+          p11_settings_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11SettingsComposeTest")
+          }
+          if "settingsOnlyOffersOffAndSuggestAndCalibrationReadPreservesMode" not in p11_settings_cases:
+              raise SystemExit("P11 Settings acceptance case was not executed")
           p10_archive_cases = {
               case.get("name", "").split("[")[0]
               for case in cases
@@ -1082,7 +1214,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, memory-p7-parity, memory-p8-overview, memory-p9-detail, memory-p10-archive, github-mcp]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, memory-p7-parity, memory-p8-overview, memory-p9-detail, memory-p10-archive, memory-p11-governance, github-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -1095,7 +1227,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' || matrix.journey == 'memory-p9-detail' || matrix.journey == 'memory-p10-archive'
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' || matrix.journey == 'memory-p9-detail' || matrix.journey == 'memory-p10-archive' || matrix.journey == 'memory-p11-governance'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
