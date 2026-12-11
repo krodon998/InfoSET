@@ -288,7 +288,7 @@ private fun AtomChangeRow(
     ) {
         Mono(prefix, color = p.gold, micro = true)
         IText(
-            if (tombstoned) "已删除的记忆" else title?.takeIf(String::isNotBlank) ?: "记忆",
+            if (tombstoned || title.isNullOrBlank()) "已删除的记忆" else title,
             t.bodySmall,
             color = p.ink,
         )
