@@ -441,9 +441,11 @@ class ChatTimelineJourneyTest {
                     model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
                     finalReplyNode() != null
                 }
-                timeline.performScrollToKey(requireNotNull(finalReplyNode()).id)
-                awaitNode(hasText(model.finalText))
-                compose.onNode(hasText(model.finalText)).assertIsDisplayed()
+                val finalReply = requireNotNull(finalReplyNode())
+                timeline.performScrollToKey(finalReply.id)
+                val finalReplyFrame = hasTestTag("chat.node.${finalReply.id}")
+                awaitNode(finalReplyFrame)
+                compose.onNode(hasText(model.finalText) and hasAnyAncestor(finalReplyFrame)).assertIsDisplayed()
                 assertEquals(0, projectedWork())
                 openWindows()
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
