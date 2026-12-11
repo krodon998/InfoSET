@@ -213,7 +213,7 @@ object PhenomenaReadModel {
 
     private fun JsonObject?.array(key: String): List<String> =
         ((this?.get(key) as? JsonArray).orEmpty())
-            .mapNotNull { (it as? Json@rimitive)?.contentOrNull }
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
     private fun UniverseEvent.relatedIds(): List<String> =
         runCatching {

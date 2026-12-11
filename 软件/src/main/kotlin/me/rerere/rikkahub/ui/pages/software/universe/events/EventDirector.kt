@@ -47,11 +47,12 @@ object EventDirector {
         }
 
         val visible = recent.filter { it.isVisible(input.visibleAtomIds, input.visibleGalaxyIds) }
+        val staticVisible = visible.filter { it.staticMarkerEligible(input.now) }
         if (input.reducedMotion) {
             return EventDirectorPlan(
                 playing = null,
                 queue = emptyList(),
-                staticMarkers = visible,
+                staticMarkers = staticVisible,
                 recent = recent,
                 markSeenNow = expiredIds,
             )
@@ -107,7 +108,7 @@ object EventDirector {
         val playing = if (remainingQuota > 0) active ?: selected.firstOrNull() else null
         val queue = selected.filterNot { it.id == playing?.id }
         val reservedIds = selected.mapTo(hashSetOf()) { it.id }
-        val markers = visible.filterNot { it.id in reservedIds }
+        val markers = staticVisible.filterNot { it.id in reservedIds }
 
         return EventDirectorPlan(
             playing = playing,
@@ -142,6 +143,12 @@ object EventDirector {
 
     private fun UniverseEvent.kindOrNull(): UniverseEventKind? =
         runCatching { UniverseEventKind.valueOf(kind) }.getOrNull()
+
+    private fun UniverseEvent.staticMarkerEligible(now: Long): Boolean =
+        when (kindOrNull()) {
+            UniverseEventKind.IGNITE -> now - occurredAt <= DAY_MS
+            else -> true
+        }
 
     private fun UniverseEventKind.allowedAfter(counts: Map<UniverseEventKind, Int>): Boolean =
         when (this) {

@@ -53,6 +53,16 @@ class EventDirectorTest {
     }
 
     @Test
+    fun igniteStaticMarkerDisappearsAfterTwentyFourHours() {
+        val now = 6L * DAY_MS
+        val oldIgnite = event("ignite", UniverseEventKind.IGNITE, now - DAY_MS - 1L, seenAt = now - DAY_MS)
+        val plan = plan(listOf(oldIgnite), now = now)
+
+        assertTrue(plan.staticMarkers.isEmpty())
+        assertEquals(listOf("ignite"), plan.recent.map { it.id })
+    }
+
+    @Test
     fun invisibleSubjectWaitsUntilItBecomesVisible() {
         val comet = event("comet", UniverseEventKind.COMET, 10L, subjectId = "hidden")
         val hidden = plan(listOf(comet), visibleAtomIds = setOf("other"))
