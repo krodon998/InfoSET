@@ -14,6 +14,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.MemoryGalaxyToolNames
 import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.galaxyTransferTool
+import me.rerere.rikkahub.data.ai.tools.memoryUniverseProposalsTool
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
@@ -24,6 +25,7 @@ import me.rerere.rikkahub.data.memory.universe.*
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Codec
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncFileV2
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -41,6 +43,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
 
 @RunWith(AndroidJUnit4::class)
 class MemoryGalaxyServiceTest {
@@ -1315,18 +1318,21 @@ class MemoryGalaxyServiceTest {
     }
 
     @Test
-    fun t6_uiUserAndAireToolServicePathCompeteForOneProposal() = runBlocking<Unit> {
-        create("t6-source", "T6 source", actor = aire)
-        create("t6-target", "T6 target", actor = aire)
-        val source = row("t6-source")
-        val target = row("t6-target")
+    fun t6_uiUserAcceptAndAireToolAcceptCompeteForOneProposal() = runBlocking<Unit> {
+        val assistant = Assistant(enableMemory = true)
+        val toolLibrary = assistant.memoryId
+        val toolActor = UniverseActor.Aire(assistant.id.toString())
+        service.create(toolLibrary, toolActor, "T6 source", reason = "fixture", id = "t6-source")
+        service.create(toolLibrary, toolActor, "T6 target", reason = "fixture", id = "t6-target")
+        val source = requireNotNull(dao.getGalaxy("t6-source"))
+        val target = requireNotNull(dao.getGalaxy("t6-target"))
         assertEquals("OPEN", source.lockLevel)
         assertEquals("OPEN", target.lockLevel)
         val proposalId = "p11-t6-proposal"
         universe.upsertProposal(
             MemoryGalaxyProposalEntity(
                 id = proposalId,
-                memoryId = library,
+                memoryId = toolLibrary,
                 kind = "MERGE",
                 status = "PENDING",
                 fingerprint = "p11-t6-fingerprint",
@@ -1349,26 +1355,43 @@ class MemoryGalaxyServiceTest {
                 updatedAt = now++,
             )
         )
+        val runner = GlobalContext.get().get<UniverseAnalysisRunner>()
+        val proposalTool = memoryUniverseProposalsTool(assistant, db, service, runner)
 
         val results =
             coroutineScope {
                 listOf(
-                    async { runCatching { service.acceptProposal(library, user, proposalId) } },
-                    async { runCatching { service.acceptProposal(library, aire, proposalId) } },
+                    async {
+                        runCatching {
+                            service.acceptProposal(toolLibrary, UniverseActor.User, proposalId)
+                        }.fold(
+                            onSuccess = { "ui_accepted" },
+                            onFailure = { "ui_failed" },
+                        )
+                    },
+                    async {
+                        val output =
+                            (proposalTool.execute(
+                                buildJsonObject {
+                                    put("action", "accept")
+                                    put("proposal_id", proposalId)
+                                }
+                            ).single() as UIMessagePart.Text).text
+                        Json.parseToJsonElement(output).jsonObject
+                            .getValue("status").jsonPrimitive.content
+                    },
                 ).awaitAll()
             }
-        assertEquals(1, results.count { it.isSuccess })
-        assertEquals(1, results.count { it.isFailure })
+        assertEquals(1, results.count { it == "ui_accepted" || it == "accepted" })
         assertEquals("ACCEPTED", universe.proposal(proposalId)?.status)
-        assertEquals("MERGED", row(source.id).status)
-        assertEquals(target.id, row(source.id).redirectToId)
+        assertEquals("MERGED", requireNotNull(dao.getGalaxy(source.id)).status)
+        assertEquals(target.id, requireNotNull(dao.getGalaxy(source.id)).redirectToId)
         val mergeChanges =
-            changes().filter {
+            universe.changes(toolLibrary, 100, 0).filter {
                 it.kind == "MERGE" &&
                     it.galaxyIdsJson.contains(source.id) &&
                     it.galaxyIdsJson.contains(target.id)
             }
         assertEquals(1, mergeChanges.size)
     }
-
 }
