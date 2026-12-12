@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -839,26 +841,7 @@ fun MemoryUniverseScreen(
                 delay(LabelLayout.IDLE_LAYOUT_DELAY_MS)
                 if (!motion.moving) {
                     val showMeta = overviewLabelPresentation(env.fontScale).showMeta
-                    val maxWidth = (width * .42f).roundToInt().coerceAtLeast(1)
-                    val metrics = current.galaxyNames.mapIndexed { index, name ->
-                        val title = measurer.measure(
-                            name,
-                            labelStyle,
-                            maxLines = 1,
-                            constraints = Constraints(maxWidth = maxWidth),
-                        ).size
-                        val meta = if (showMeta) {
-                            measurer.measure(
-                                current.caption(index),
-                                metaStyle,
-                                maxLines = 1,
-                                constraints = Constraints(maxWidth = maxWidth),
-                            ).size
-                        } else {
-                            IntSize.Zero
-                        }
-                        IntSize(max(title.width, meta.width) + 2, title.height + meta.height + 2)
-                    }
+                    val metrics = measureGalaxyLabels(current, width, showMeta, measurer, labelStyle, metaStyle)
                     val pose = camera.pose()
                     labels =
                         withContext(Dispatchers.Default) {
@@ -1618,7 +1601,37 @@ private class MotionState {
     var moving: Boolean = false
 }
 
-private fun layoutLabels(
+internal fun measureGalaxyLabels(
+    current: Scene,
+    width: Int,
+    showMeta: Boolean,
+    measurer: TextMeasurer,
+    labelStyle: TextStyle,
+    metaStyle: TextStyle,
+): List<IntSize> {
+    val maxWidth = (width * .42f).roundToInt().coerceAtLeast(1)
+    return current.galaxyNames.mapIndexed { index, name ->
+        val title = measurer.measure(
+            name,
+            labelStyle,
+            maxLines = 1,
+            constraints = Constraints(maxWidth = maxWidth),
+        ).size
+        val meta = if (showMeta) {
+            measurer.measure(
+                current.caption(index),
+                metaStyle,
+                maxLines = 1,
+                constraints = Constraints(maxWidth = maxWidth),
+            ).size
+        } else {
+            IntSize.Zero
+        }
+        IntSize(max(title.width, meta.width) + 2, title.height + meta.height + 2)
+    }
+}
+
+internal fun layoutLabels(
     scene: Scene,
     camera: CameraPose,
     width: Float,
@@ -1720,7 +1733,7 @@ private fun Scene.caption(index: Int): String = buildString {
 }
 
 @Composable
-private fun GalaxyLabels(
+internal fun GalaxyLabels(
     scene: Scene,
     labels: List<PositionedLabel>,
     camera: UniverseCamera,

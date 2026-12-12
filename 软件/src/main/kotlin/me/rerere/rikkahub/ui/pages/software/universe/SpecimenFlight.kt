@@ -133,7 +133,6 @@ internal fun SpecimenMark(flight: SpecimenFlight?, pinned: Boolean) {
 
 @Composable
 internal fun SpecimenOverlay(flight: SpecimenFlight, onReturn: () -> Unit) {
-    val ink = Infoset.palette.accent
     val back = flight.returning
     LaunchedEffect(flight, back) {
         val target = if (back) 0f else 1f
@@ -143,6 +142,14 @@ internal fun SpecimenOverlay(flight: SpecimenFlight, onReturn: () -> Unit) {
         }
         if (back) onReturn()
     }
+    SpecimenTrace(flight)
+}
+
+/** The print and the sky share one position. Only the parent drives time. */
+@Composable
+internal fun SpecimenTrace(flight: SpecimenFlight) {
+    val ink = Infoset.palette.accent
+    val back = flight.returning
     // Once return begins, a second tap must not launch an editor on the disappearing sheet.
     val shield = if (back) {
         Modifier.pointerInput(Unit) {

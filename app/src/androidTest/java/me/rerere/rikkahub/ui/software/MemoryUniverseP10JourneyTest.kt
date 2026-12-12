@@ -309,6 +309,7 @@ class MemoryUniverseP10JourneyTest {
     }
 
     private fun screenshot(name: String) {
+        compose.awaitUniverseFrame()
         shell(
             "screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-" +
                 name +

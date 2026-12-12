@@ -56,7 +56,13 @@ class MemoryUniverseP12VisualTest {
                     out = projection,
                 )
                 val current = visual.value
-                val budget = RenderBudgetPolicy.forScene(100, focused = true, lowGpu = current.lowGpu, thermalSevere = false, jankDegraded = false)
+                val budget = RenderBudgetPolicy.forScene(
+                    100,
+                    focused = true,
+                    lowGpu = current.lowGpu,
+                    thermalSevere = false,
+                    jankDegraded = false
+                )
                 if (current.nebulaFallback) {
                     with(NebulaLayer) {
                         draw(
@@ -94,27 +100,63 @@ class MemoryUniverseP12VisualTest {
         }
 
         UniverseEventKind.entries.forEach { kind ->
-            capture(device, visual, VisualCase(event(kind), static = true, progress = 1f), "P12-${kind.name.lowercase()}-static.png")
-            capture(device, visual, VisualCase(event(kind), static = false, progress = 1f), "P12-${kind.name.lowercase()}-final.png")
+            capture(
+                device,
+                visual,
+                VisualCase(event(kind), static = true, progress = 1f),
+                "P12-${kind.name.lowercase()}-static.png"
+            )
+            capture(
+                device,
+                visual,
+                VisualCase(event(kind), static = false, progress = 1f),
+                "P12-${kind.name.lowercase()}-final.png"
+            )
         }
         listOf(
             UniverseEventKind.IGNITE,
             UniverseEventKind.COMET,
+            UniverseEventKind.LENS,
+            UniverseEventKind.FLARE,
             UniverseEventKind.GALAXY_MERGE,
             UniverseEventKind.ATOM_SPLIT,
         ).forEach { kind ->
-            capture(device, visual, VisualCase(event(kind), static = false, progress = 0f), "P12-${kind.name.lowercase()}-start.png")
-            capture(device, visual, VisualCase(event(kind), static = false, progress = .5f), "P12-${kind.name.lowercase()}-mid.png")
+            capture(
+                device,
+                visual,
+                VisualCase(event(kind), static = false, progress = 0f),
+                "P12-${kind.name.lowercase()}-start.png"
+            )
+            capture(
+                device,
+                visual,
+                VisualCase(event(kind), static = false, progress = .5f),
+                "P12-${kind.name.lowercase()}-mid.png"
+            )
         }
-        capture(device, visual, VisualCase(event(UniverseEventKind.COMET), static = true, progress = 1f), "P12-reduced-motion.png")
-        capture(device, visual, VisualCase(event(UniverseEventKind.COMET), static = false, progress = .5f, lowGpu = true), "P12-low-gpu.png")
-        capture(device, visual, VisualCase(event(UniverseEventKind.IGNITE), static = false, progress = 1f, nebulaFallback = true), "P12-nebula-fallback.png")
+        capture(
+            device,
+            visual,
+            VisualCase(event(UniverseEventKind.COMET), static = true, progress = 1f),
+            "P12-reduced-motion.png"
+        )
+        capture(
+            device,
+            visual,
+            VisualCase(event(UniverseEventKind.COMET), static = false, progress = .5f, lowGpu = true),
+            "P12-low-gpu.png"
+        )
+        capture(
+            device,
+            visual,
+            VisualCase(event(UniverseEventKind.IGNITE), static = false, progress = 1f, nebulaFallback = true),
+            "P12-nebula-fallback.png"
+        )
     }
 
     private fun capture(device: UiDevice, state: androidx.compose.runtime.MutableState<VisualCase>, next: VisualCase, name: String) {
         compose.runOnIdle { state.value = next }
-        compose.waitForIdle()
-        Thread.sleep(80)
+        compose.awaitUniverseFrame()
         val path = "/sdcard/Download/InfoSET-native-preview/InfoSET-Memory-" + name
         device.executeShellCommand("screencap -p " + path)
         device.executeShellCommand("sync")
@@ -129,15 +171,39 @@ class MemoryUniverseP12VisualTest {
     )
 
     private fun event(kind: UniverseEventKind): UniverseEvent {
-        val galaxy = kind in setOf(UniverseEventKind.GALAXY_BORN, UniverseEventKind.CAPTURE, UniverseEventKind.GALAXY_MERGE, UniverseEventKind.GALAXY_SPLIT, UniverseEventKind.GALAXY_UNMERGE, UniverseEventKind.GALAXY_UNSPLIT)
+        val galaxy =
+            kind in
+                setOf(
+                    UniverseEventKind.GALAXY_BORN,
+                    UniverseEventKind.CAPTURE,
+                    UniverseEventKind.GALAXY_MERGE,
+                    UniverseEventKind.GALAXY_SPLIT,
+                    UniverseEventKind.GALAXY_UNMERGE,
+                    UniverseEventKind.GALAXY_UNSPLIT
+                )
         val source = kind == UniverseEventKind.STARBURST
-        val subjectKind = if (source) "SOURCE" else if (galaxy) "GALAXY" else "ATOM"
-        val subjectId = if (source) "source" else if (galaxy) "g0" else "a"
+        val subjectKind = if (source) {
+            "SOURCE"
+        } else if (galaxy) {
+            "GALAXY"
+        } else {
+            "ATOM"
+        }
+        val subjectId = if (source) {
+            "source"
+        } else if (galaxy) {
+            "g0"
+        } else {
+            "a"
+        }
         val related = when (kind) {
             UniverseEventKind.STARBURST -> listOf("a", "b", "c")
             UniverseEventKind.CAPTURE -> listOf("d")
             UniverseEventKind.LENS -> listOf("b")
-            UniverseEventKind.GALAXY_MERGE, UniverseEventKind.GALAXY_SPLIT, UniverseEventKind.GALAXY_UNMERGE, UniverseEventKind.GALAXY_UNSPLIT -> listOf("g1", "g2")
+            UniverseEventKind.GALAXY_MERGE, UniverseEventKind.GALAXY_SPLIT, UniverseEventKind.GALAXY_UNMERGE, UniverseEventKind.GALAXY_UNSPLIT -> listOf(
+                "g1",
+                "g2"
+            )
             UniverseEventKind.ATOM_SPLIT, UniverseEventKind.ATOM_MERGE -> listOf("b", "c")
             else -> emptyList()
         }
@@ -146,7 +212,15 @@ class MemoryUniverseP12VisualTest {
             kind = kind.name,
             subjectKind = subjectKind,
             subjectId = subjectId,
-            relatedIdsJson = if (related.isEmpty()) "[]" else related.joinToString(prefix = "[\"", separator = "\",\"", postfix = "\"]"),
+            relatedIdsJson = if (related.isEmpty()) {
+                "[]"
+            } else {
+                related.joinToString(
+                    prefix = "[\"",
+                    separator = "\",\"",
+                    postfix = "\"]"
+                )
+            },
             occurredAt = 1L,
             sourceKind = "ATOM",
             sourceId = subjectId,

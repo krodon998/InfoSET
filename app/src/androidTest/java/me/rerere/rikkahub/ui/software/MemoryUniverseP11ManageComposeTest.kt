@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
@@ -86,11 +87,13 @@ class MemoryUniverseP11ManageComposeTest {
         }
 
         assertTrue(compose.onAllNodesWithText("删除 Galaxy").fetchSemanticsNodes().isEmpty())
+        captureManagement("open", "memory.galaxy.manage.edit")
         compose.onNodeWithTag("memory.galaxy.manage.edit").performClick()
         compose.onNodeWithTag("memory.galaxy.manage.name").performTextReplacement("Alpha renamed")
         compose.onNodeWithTag("memory.galaxy.manage.description").performTextReplacement("managed description")
         compose.onNodeWithTag("memory.galaxy.manage.color").performTextReplacement("blue")
         compose.onNodeWithTag("memory.galaxy.manage.form").performTextReplacement("RING")
+        captureManagement("edit", "memory.galaxy.manage.save")
         compose.onNodeWithTag("memory.galaxy.manage.save").performClick()
         waitFor {
             runBlocking {
@@ -105,6 +108,7 @@ class MemoryUniverseP11ManageComposeTest {
         refresh { snapshot = it }
 
         compose.onNodeWithTag("memory.galaxy.manage.lock").performClick()
+        captureManagement("lock", "memory.galaxy.lock.fixed")
         compose.onNodeWithTag("memory.galaxy.lock.fixed").performClick()
         waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.lockLevel == "FIXED" } }
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 20, 0).any { it.kind == "LOCK" } })
@@ -113,6 +117,7 @@ class MemoryUniverseP11ManageComposeTest {
         compose.onNodeWithTag("memory.galaxy.manage.archive").performClick()
         waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.status == "ARCHIVED" } }
         refresh { snapshot = it }
+        captureManagement("archived", "memory.galaxy.manage.restore")
         compose.onNodeWithTag("memory.galaxy.manage.restore").assertIsDisplayed().performClick()
         waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.status == "ACTIVE" } }
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 30, 0).any { it.kind == "RESTORE" } })
@@ -120,6 +125,7 @@ class MemoryUniverseP11ManageComposeTest {
 
         compose.onNodeWithTag("memory.galaxy.manage.merge").performClick()
         compose.onNodeWithTag("memory.galaxy.merge.target/g-beta").performClick()
+        captureManagement("merge", "memory.galaxy.merge.confirm")
         compose.onNodeWithTag("memory.galaxy.merge.confirm").performClick()
         waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.status == "MERGED" } }
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 40, 0).any { it.kind == "MERGE" } })
@@ -132,6 +138,7 @@ class MemoryUniverseP11ManageComposeTest {
         val firstId = runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("g-split").first().atomId }
         compose.onNodeWithTag("memory.galaxy.split.atom/$firstId").performClick()
         compose.onNodeWithTag("memory.galaxy.split.name1").performTextReplacement("Spin child")
+        captureManagement("split", "memory.galaxy.split.confirm")
         compose.onNodeWithTag("memory.galaxy.split.confirm").performClick()
         waitFor {
             runBlocking {
@@ -181,6 +188,16 @@ class MemoryUniverseP11ManageComposeTest {
         compose.onNodeWithTag("memory.galaxy.card.manage").performClick()
         compose.runOnIdle { assertTrue(managed) }
         compose.onNodeWithText("删除 Galaxy").assertDoesNotExist()
+    }
+
+    private fun captureManagement(name: String, control: String) {
+        if (InstrumentationRegistry.getArguments().getString("p14Manage") != "true") return
+        compose.onNodeWithTag(control).assertExists()
+        compose.awaitUniverseFrame()
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val directory = "/sdcard/Download/InfoSET-native-preview"
+        device.executeShellCommand("mkdir -p $directory")
+        device.executeShellCommand("screencap -p $directory/InfoSET-Memory-P11-manage-$name.png")
     }
 
     private fun waitFor(predicate: () -> Boolean) {

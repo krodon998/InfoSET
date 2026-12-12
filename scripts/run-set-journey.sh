@@ -82,6 +82,9 @@ if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 extra_args=()
+if [[ "$1" == memory-p11-governance ]]; then
+    extra_args=(-e p14Manage true)
+fi
 if [[ "$1" == wanxiang ]]; then
     adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
     adb shell settings put global enable_back_animation 1
@@ -133,6 +136,15 @@ ET.ElementTree(suite).write("journey-results/test.xml", encoding="utf-8", xml_de
 if not passed:
     sys.exit(f"Android runner status {status}, case events {events}; see instrumentation.txt")
 CHECK
+
+# Run separately so the original one-case journey and its XML stay independently verifiable.
+case "$1" in
+  memory-p7-parity) python3 scripts/check-p14-frames.py Phenomena ;;
+  memory-p8-overview) python3 scripts/check-p14-frames.py Continuity ;;
+  memory-p9-detail) python3 scripts/check-p14-frames.py Sky ;;
+  memory-p10-archive) python3 scripts/check-p14-frames.py Archive ;;
+  memory-p11-governance) python3 scripts/check-p14-frames.py Governance ;;
+esac
 
 case "$1" in
   mailbox) pictures=(Mail-sent Mail-inbox) ;;

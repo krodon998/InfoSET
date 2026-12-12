@@ -127,25 +127,34 @@ internal class AtlasTransfer(
                 val galaxy = scene.galaxyIds.indexOf(address.galaxyId ?: continue)
                 if (galaxy < 0 || projection.galaxyVisible[galaxy].toInt() == 0) continue
                 Link(
-                    address, Offset(projection.galaxyX[galaxy], projection.galaxyY[galaxy]),
-                    end, projection.galaxyDepth[galaxy], ink,
+                    address,
+                    Offset(projection.galaxyX[galaxy], projection.galaxyY[galaxy]),
+                    end,
+                    projection.galaxyDepth[galaxy],
+                    ink,
                 )
             } else {
                 val star = scene.starAtomIds.indexOf(atomId)
                 if (star < 0 || !visible[star]) continue
                 Link(
-                    address, Offset(projection.starX[star], projection.starY[star]),
-                    end, projection.starDepth[star], ink,
+                    address,
+                    Offset(projection.starX[star], projection.starY[star]),
+                    end,
+                    projection.starDepth[star],
+                    ink,
                 )
             }
             if (link.origin.x !in 0f..width.toFloat() ||
                 link.origin.y !in skyTop.toFloat()..(height - skyBottom).toFloat()
-            ) continue
+            ) {
+                continue
+            }
             if (atomId == null) {
                 chapters += link
             } else {
                 val old = atoms[atomId]
-                if (old == null || address.preference(scene.focusedGalaxyId) > old.address.preference(scene.focusedGalaxyId)) {
+                if (old == null ||
+                    address.preference(scene.focusedGalaxyId) > old.address.preference(scene.focusedGalaxyId)) {
                     atoms[atomId] = link
                 }
             }
@@ -218,7 +227,6 @@ internal fun Modifier.atlasMark(address: AtlasAddress?, color: Color): Modifier 
 
 @Composable
 internal fun AtlasTransferOverlay(transfer: AtlasTransfer, toPaper: Boolean, onFinish: () -> Unit) {
-    val ink = Infoset.palette.ink
     LaunchedEffect(transfer, toPaper) {
         val target = if (toPaper) 1f else 0f
         val duration = (abs(target - transfer.progress.value) * InfosetMotion.LONG).roundToInt()
@@ -227,6 +235,12 @@ internal fun AtlasTransferOverlay(transfer: AtlasTransfer, toPaper: Boolean, onF
         transfer.progress.animateTo(target, tween(duration, easing = LinearEasing))
         onFinish()
     }
+    AtlasTransferInk(transfer)
+}
+
+@Composable
+internal fun AtlasTransferInk(transfer: AtlasTransfer) {
+    val ink = Infoset.palette.ink
     Canvas(
         Modifier.fillMaxSize().onGloballyPositioned(transfer::attach).clearAndSetSemantics {},
     ) {

@@ -117,7 +117,13 @@ class MemoryUniverseP8JourneyTest {
 
                 shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
                 screenshot("Memory-P8-overview")
+                compose.onNode(focusGalaxy).performSemanticsAction(SemanticsActions.OnClick)
+                settleCameraFlight()
+                awaitNode(hasTestTag("memory.galaxy.focused.info"))
                 screenshot("Memory-P8-current-focus")
+                compose.onNodeWithContentDescription("返回全部星系").performClick()
+                settleCameraFlight()
+                awaitNode(targetGalaxy)
 
                 compose
                     .onNode(targetGalaxy)
@@ -166,6 +172,7 @@ class MemoryUniverseP8JourneyTest {
     }
 
     private fun screenshot(name: String) {
+        compose.awaitUniverseFrame()
         shell(
             "screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-" +
                 name +

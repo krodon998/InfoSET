@@ -47,6 +47,7 @@ class MemoryUniverseP9JourneyTest {
         var targetGalaxyId = ""
         var highCoreId = ""
         var longAtomId = ""
+        var markdownId = ""
 
         try {
             runBlocking {
@@ -139,6 +140,7 @@ class MemoryUniverseP9JourneyTest {
                     )
                 highCoreId = highCore.id
                 longAtomId = longAtom.id
+                markdownId = markdown.id
 
                 val incoming =
                     (1..4).map { index ->
@@ -194,16 +196,19 @@ class MemoryUniverseP9JourneyTest {
                 awaitNode(longAtom)
                 compose.waitForIdle()
 
-                listOf(
-                    "Memory-P9-high-core-bulge",
-                    "Memory-P9-new-high-core-pinned",
-                    "Memory-P9-dormant",
-                    "Memory-P9-white-dwarf",
-                    "Memory-P9-accretion-disk",
-                    "Memory-P9-binary",
-                    "Memory-P9-multi-membership-companion",
-                    "Memory-P9-markdown-atom",
-                ).forEach(::screenshot)
+                // Distinct feature close-ups are projected and checked in MemoryUniverseP14SkyTest.
+                // Keep the complete real host, then open an actual Markdown atom before capturing it.
+                screenshot("Memory-P9-focused-host")
+                val markdownAtom = hasTestTag("memory.universe.semantic.atom/" + markdownId)
+                awaitNode(markdownAtom)
+                compose.onNode(markdownAtom).performSemanticsAction(SemanticsActions.OnClick)
+                settleFlight()
+                awaitNode(hasTestTag("memory.atom.details/" + markdownId))
+                compose.onNodeWithContentDescription("在文档中编辑").assertExists()
+                screenshot("Memory-P9-markdown-atom")
+                compose.onNodeWithContentDescription("返回星图").performClick()
+                settleFlight()
+                awaitNode(longAtom)
 
                 compose.onNode(longAtom).performSemanticsAction(SemanticsActions.OnClick)
                 settleFlight()
@@ -268,6 +273,7 @@ class MemoryUniverseP9JourneyTest {
     }
 
     private fun screenshot(name: String) {
+        compose.awaitUniverseFrame()
         shell(
             "screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-" +
                 name +
