@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -15,15 +16,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,13 +35,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.ZoneId
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
@@ -50,9 +57,12 @@ import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
+import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import org.koin.compose.koinInject
+import java.time.Instant
+import java.time.ZoneId
 
 internal fun atomDetailTitle(atom: MemoryAtom): String =
     atom.topic
@@ -80,11 +90,21 @@ internal fun AtomDetailScreen(
     onOpenChatSource: (String, String?) -> Unit,
     onOpenInspectorForAtom: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    flight: SpecimenFlight? = null,
+    fromArchive: Boolean = false,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val zone = remember { ZoneId.systemDefault() }
     val scroll = rememberScrollState()
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    val titleFocus = remember(atom.id) { FocusRequester() }
+    var titleFocused by remember(atom.id) { mutableStateOf(false) }
+    LaunchedEffect(atom.id) { titleFocus.requestFocus() }
+    val title = remember(atom.topic, atom.statement) { atomDetailTitle(atom) }
+    val date = remember(atom.occurredAt, zone) {
+        atom.occurredAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() } ?: "发生时间未知"
+    }
     var moreOpen by remember { mutableStateOf(false) }
     var membershipsOpen by remember { mutableStateOf(false) }
     var provenanceOpen by remember { mutableStateOf(true) }
@@ -99,7 +119,8 @@ internal fun AtomDetailScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(p.base)
+            .specimenReveal(flight)
+            .cataloguePaper(p)
             .testTag("memory.atom.details/${atom.id}"),
     ) {
         Row(
@@ -109,16 +130,24 @@ internal fun AtomDetailScreen(
                 .testTag("memory.atom.detail.topbar"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundBack(onBack = onBack, label = "返回星图")
-            Spacer(Modifier.weight(1f))
+            RoundBack(onBack = onBack, label = if (fromArchive) "返回档案" else "返回星图")
+            Spacer(Modifier.width(8.dp))
+            SpecimenMark(flight, atom.pinned)
+            IText(
+                if (atom.pinned) "置顶标本" else "记忆标本",
+                t.label,
+                Modifier.weight(1f).padding(start = 6.dp),
+                color = p.ink2,
+            )
+            val sourceRef = atom.sourceRef
             if (
                 atom.sourceKind.equals("MARKDOWN", ignoreCase = true) &&
-                !atom.sourceRef.isNullOrBlank()
+                !sourceRef.isNullOrBlank()
             ) {
                 DetailGlyphAction(
                     glyph = Glyph.Pen,
                     label = "在文档中编辑",
-                    onClick = { onOpenMarkdownSource(memoryId, atom.sourceRef!!) },
+                    onClick = { onOpenMarkdownSource(memoryId, sourceRef) },
                 )
             } else if (atom.state != MemoryAtomState.TOMBSTONED) {
                 DetailGlyphAction(
@@ -136,13 +165,14 @@ internal fun AtomDetailScreen(
                 DropdownMenu(
                     expanded = moreOpen,
                     onDismissRequest = { moreOpen = false },
+                    containerColor = p.sheet,
                 ) {
                     if (
                         !atom.sourceKind.equals("MARKDOWN", ignoreCase = true) &&
                         atom.state != MemoryAtomState.TOMBSTONED
                     ) {
                         DropdownMenuItem(
-                            text = { Text("删除") },
+                            text = { IText("删除", t.action, color = p.signal) },
                             onClick = {
                                 moreOpen = false
                                 deleteConfirmOpen = true
@@ -151,7 +181,7 @@ internal fun AtomDetailScreen(
                     }
                     if (atom.sourceKind.equals("MARKDOWN", ignoreCase = true)) {
                         DropdownMenuItem(
-                            text = { Text("在文档中编辑") },
+                            text = { IText("在文档中编辑", t.action) },
                             onClick = {
                                 moreOpen = false
                                 atom.sourceRef?.let { onOpenMarkdownSource(memoryId, it) }
@@ -166,23 +196,24 @@ internal fun AtomDetailScreen(
         Column(
             Modifier
                 .weight(1f)
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 700.dp)
+                .fillMaxWidth()
+                .specimenReveal(flight, text = true)
                 .verticalScroll(scroll)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
                 .testTag("memory.atom.detail.body"),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            FolioDatum(date)
             IText(
-                atomDetailTitle(atom),
-                t.title,
-                color = if (atom.pinned) p.gold else p.ink,
+                title,
+                t.section,
+                Modifier.focusRequester(titleFocus).onFocusChanged { titleFocused = it.isFocused }
+                    .focusRing(titleFocused && keyboard).focusable().semantics { heading() },
+                color = archivePaper(p).ink,
+                maxLines = if (atom.topic.isNullOrBlank()) 2 else Int.MAX_VALUE,
             )
-            atom.occurredAt?.let { occurredAt ->
-                Mono(
-                    Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalDate().toString(),
-                    micro = true,
-                )
-            } ?: Mono("发生时间未知", micro = true)
-
             if (memberships.isNotEmpty()) {
                 Row(
                     Modifier
@@ -194,7 +225,7 @@ internal fun AtomDetailScreen(
                     memberships.forEach { membership ->
                         val galaxy = galaxyById[membership.galaxyId] ?: return@forEach
                         val anchor = snapshot.anchorByAtom[atom.id] == galaxy.id
-                        MembershipChip(
+                        MembershipLabel(
                             label = galaxy.name,
                             anchor = anchor,
                             onClick = { membershipsOpen = true },
@@ -202,19 +233,20 @@ internal fun AtomDetailScreen(
                     }
                 }
             } else {
-                QuietAction("游离星 · 选择 Galaxy", { membershipsOpen = true })
+                FolioAction("游离星 · 选择 Galaxy", { membershipsOpen = true })
             }
 
-            IText(atom.statement, t.body)
-
-            Spacer(Modifier.height(6.dp))
-            QuietAction(
+            FolioRule()
+            IText(atom.statement, t.bodyDetail, color = archivePaper(p).ink)
+            Spacer(Modifier.height(8.dp))
+            FolioRule()
+            FolioDisclosure(
                 if (provenanceOpen) "收起来历" else "来历",
-                { provenanceOpen = !provenanceOpen },
-                modifier = Modifier.testTag("memory.atom.provenance.toggle"),
-            )
+                provenanceOpen,
+                "memory.atom.provenance.toggle",
+            ) { provenanceOpen = !provenanceOpen }
             if (provenanceOpen) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(start = 9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     atom.sourceSummary?.takeIf(String::isNotBlank)?.let {
                         IText("来源 · $it", t.bodySmall, color = p.ink2)
                     }
@@ -238,8 +270,9 @@ internal fun AtomDetailScreen(
                             atom.confidence?.let { "可信 ${"%.2f".format(it.coerceIn(0.0, 1.0))}" },
                         )
                     if (factors.isNotEmpty()) {
-                        IText(factors.joinToString(" · "), t.bodySmall, color = p.ink2)
+                        FolioDatum(factors.joinToString(" · "))
                     }
+                    Spacer(Modifier.height(5.dp))
                     WhyHereSection(
                         facts = whyHere,
                         modifier = Modifier.fillMaxWidth(),
@@ -271,21 +304,20 @@ internal fun AtomDetailScreen(
                 ?.let { source ->
                     val conversationId = source.substringBefore('#')
                     val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
-                    QuietAction("↗ 来源", { onOpenChatSource(conversationId, messageId) })
+                    FolioAction("↗ 来源", { onOpenChatSource(conversationId, messageId) })
                 }
             atom.sourceRef
                 ?.takeIf { atom.sourceKind.equals("MARKDOWN", true) && it.isNotBlank() }
                 ?.let { source ->
-                    QuietAction("↗ 来源", { onOpenMarkdownSource(memoryId, source) })
+                    FolioAction("↗ 来源", { onOpenMarkdownSource(memoryId, source) })
                 }
-            QuietAction("◎ 在星图中定位", onLocateInGalaxy)
+            FolioAction("◎ 在星图中定位", onLocateInGalaxy)
         }
     }
 
     if (deleteConfirmOpen) {
-        AlertDialog(
+        FolioDialog(
             onDismissRequest = { deleteConfirmOpen = false },
-            containerColor = p.paper,
             title = { IText("删除这条记忆？", t.title) },
             text = {
                 IText(
@@ -295,7 +327,7 @@ internal fun AtomDetailScreen(
                 )
             },
             confirmButton = {
-                QuietAction(
+                FolioAction(
                     "确认删除",
                     {
                         deleteConfirmOpen = false
@@ -306,7 +338,7 @@ internal fun AtomDetailScreen(
                 )
             },
             dismissButton = {
-                QuietAction("取消", { deleteConfirmOpen = false })
+                FolioAction("取消", { deleteConfirmOpen = false })
             },
         )
     }
@@ -323,28 +355,20 @@ internal fun AtomDetailScreen(
 }
 
 @Composable
-private fun MembershipChip(
+private fun MembershipLabel(
     label: String,
     anchor: Boolean,
     onClick: () -> Unit,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val source = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(50))
-            .background(if (anchor) p.accent.copy(alpha = .16f) else p.paper)
-            .clickable(
-                interactionSource = source,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+    Row(
+        Modifier.atlasAction((if (anchor) "主归属 · " else "其他归属 · ") + label, onClick)
+            .padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        IText((if (anchor) "● " else "○ ") + label, t.label, color = if (anchor) p.accent else p.ink2)
+        IText(if (anchor) "● " else "○ ", t.label, color = if (anchor) p.accent else p.ink2)
+        IText(label, t.label, color = if (anchor) p.accent else p.ink2)
     }
 }
 
@@ -356,18 +380,8 @@ internal fun DetailGlyphAction(
     modifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
-    val source = remember { MutableInteractionSource() }
     Box(
-        modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(50))
-            .clickable(
-                interactionSource = source,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .semantics { contentDescription = label },
+        modifier.size(48.dp).atlasAction(label, onClick),
         contentAlignment = Alignment.Center,
     ) {
         GlyphIcon(glyph, p.ink, size = 18.dp)
@@ -395,15 +409,14 @@ private fun AtomMembershipEditorV2(
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         title = { IText("Galaxy 归属", t.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 snapshot.activeGalaxies.forEach { galaxy ->
                     val selected = galaxy.id in draft
-                    QuietAction(
+                    FolioAction(
                         (if (selected) "✓ " else "○ ") + galaxy.name,
                         {
                             draft =
@@ -418,7 +431,7 @@ private fun AtomMembershipEditorV2(
                         },
                     )
                     if (selected) {
-                        QuietAction(
+                        FolioAction(
                             if (anchor == galaxy.id) "● 主归属 · ${galaxy.name}" else "设为主归属 · ${galaxy.name}",
                             { anchor = galaxy.id },
                             enabled = anchor != galaxy.id,
@@ -429,10 +442,10 @@ private fun AtomMembershipEditorV2(
             }
         },
         confirmButton = {
-            QuietAction(
+            FolioAction(
                 "保存",
                 {
-                    if (saving) return@QuietAction
+                    if (saving) return@FolioAction
                     saving = true
                     failed = false
                     scope.launch {
@@ -444,7 +457,7 @@ private fun AtomMembershipEditorV2(
                                 galaxyIds = draft,
                                 anchorId = anchor?.takeIf { it in draft },
                                 expectedRevisions =
-                                    snapshot.activeGalaxies.associate { it.id to it.revision },
+                                snapshot.activeGalaxies.associate { it.id to it.revision },
                                 reason = "MEMORY_UNIVERSE_UI",
                             )
                         }.onSuccess {
@@ -458,6 +471,6 @@ private fun AtomMembershipEditorV2(
                 enabled = !saving,
             )
         },
-        dismissButton = { QuietAction("取消", onDismiss) },
+        dismissButton = { FolioAction("取消", onDismiss) },
     )
 }

@@ -3,8 +3,11 @@ package me.rerere.rikkahub.ui.pages.software.universe
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class UniverseRendererStateTest {
@@ -55,6 +58,56 @@ class UniverseRendererStateTest {
         } finally {
             observer.stop()
         }
+    }
+
+    @Test
+    fun specimenStartsAtTheRenderedStarAndRetracesWithTheLensAtEveryTurn() {
+        val scene = tinyScene().copy(
+            mode = UniverseSceneMode.FOCUSED,
+            focusedGalaxyId = "g",
+            starWorldX = floatArrayOf(.32f),
+            starWorldY = floatArrayOf(-.14f),
+            starWorldZ = floatArrayOf(-.35f),
+            starDepthBias = floatArrayOf(.18f),
+        )
+        val original = CameraPose(-.24f, .48f, 1.3f, .05f, -.02f, .09f)
+        val projection = ProjectionBuffer()
+        UniverseProjection.project(
+            scene, 320f, 480f, original.yaw, original.pitch, original.zoom,
+            original.targetX, original.targetY, original.targetZ, projection,
+        )
+        val expected = Offset(projection.starX[0], projection.starY[0])
+        val flight = requireNotNull(SpecimenFlight.from(scene, "a", original))
+        val mark = Offset(72f, 30f)
+        fun sample(p: Float): Offset {
+            flight.aim(p)
+            return specimenPoint(flight.project(), mark, p, 24f)
+        }
+
+        val stops = listOf(0f, .25f, .5f, .75f, 1f)
+        val outward = stops.map(::sample)
+        assertEquals(expected, outward.first())
+        assertNotEquals(expected, outward[2])
+        assertNotEquals(mark, outward[2])
+        assertEquals(mark, outward.last())
+        for (turn in 1..stops.lastIndex) {
+            for (i in 0..turn) assertEquals(outward[i], sample(stops[i]))
+            for (i in turn downTo 0) assertEquals(outward[i], sample(stops[i]))
+            assertEquals(original, flight.camera.pose())
+        }
+    }
+
+    @Test
+    fun specimenRejectsMissingAndOffscreenStarsAndLeavesTheOverviewStill() {
+        val pose = CameraPose(0f, 0f, 1f, 0f, 0f, 0f)
+        val scene = tinyScene()
+        assertNull(SpecimenFlight.from(scene, "other", pose))
+        assertNull(SpecimenFlight.from(scene.copy(viewport = UniverseViewport(0f, 0f)), "a", pose))
+        assertNull(SpecimenFlight.from(scene.copy(starWorldX = floatArrayOf(8f)), "a", pose))
+        val overview = requireNotNull(SpecimenFlight.from(scene, "a", pose))
+        overview.aim(.52f)
+        assertEquals(pose, overview.camera.pose())
+        assertEquals(Offset(160f, 240f), overview.project())
     }
 
     private fun tinyScene() =

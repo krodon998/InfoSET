@@ -163,11 +163,11 @@ fun SoftwareVisualHost(content: @Composable () -> Unit) {
             thermalSevere = severeThermal,
             fontScale = LocalDensity.current.fontScale,
             shaders =
-                if (!lowGpu && Build.VERSION.SDK_INT >= 33) {
-                    remember { AgslShaders.factoryOrNull() }
-                } else {
-                    null
-                },
+            if (!lowGpu && Build.VERSION.SDK_INT >= 33) {
+                remember { AgslShaders.factoryOrNull() }
+            } else {
+                null
+            },
         )
     InfosetVisualTheme(
         night = night,
@@ -270,7 +270,6 @@ private object AgslShaders {
         }
     """
 
-
     private const val NEBULA = """
         uniform float2 origin;
         uniform float2 size;
@@ -281,15 +280,16 @@ private object AgslShaders {
             float2 q = uv * 2.0 - 1.0;
             float d = dot(q, q);
             if (d > 1.0) return half4(0.0);
-            float haze = 1.0 - smoothstep(0.12, 1.0, d);
-            float n1 = 0.5 + 0.5 * sin(q.x * 5.1 + q.y * 3.7 + time * 0.08);
-            float n2 = 0.5 + 0.5 * sin(q.y * 7.3 - q.x * 2.9 + 1.7);
-            float noise = mix(n1, n2, 0.45);
-            float3 day = mix(float3(0.35, 0.53, 0.84), float3(0.57, 0.48, 0.78), noise);
-            float3 dark = day * 0.56;
-            float3 c = mix(day, dark, night);
-            float alpha = haze * (0.16 + noise * 0.20);
-            return half4(c, alpha);
+            float haze = 1.0 - smoothstep(0.06, 1.0, d);
+            float axis = q.y * 0.91 + q.x * 0.41;
+            float bend = axis + 0.12 * sin(q.x * 3.1 + time * 0.08);
+            float veil = 1.0 - smoothstep(0.0, 0.56, abs(bend));
+            float fold = 0.5 + 0.5 * sin(q.x * 3.2 - q.y * 2.3 + 1.7);
+            float density = haze * (0.11 + 0.18 * veil + 0.09 * fold);
+            float3 silver = float3(0.77, 0.80, 0.85);
+            float3 blue = mix(float3(0.14, 0.26, 0.84), float3(0.44, 0.58, 1.0), night);
+            float3 c = mix(blue, silver, 0.12 + 0.21 * fold);
+            return half4(c * density, density);
         }
     """
 

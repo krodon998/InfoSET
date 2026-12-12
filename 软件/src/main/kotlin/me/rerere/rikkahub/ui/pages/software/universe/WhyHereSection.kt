@@ -12,7 +12,6 @@ import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 
 internal data class WhyHereFacts(
     val lines: List<String>,
@@ -34,31 +33,34 @@ internal fun buildWhyHereFacts(
         atom.relations
             .asSequence()
             .mapNotNull { relationId -> snapshot.atoms.firstOrNull { it.id == relationId } }
-            .map { related -> related.topic?.takeIf(String::isNotBlank) ?: related.statement.lineSequence().firstOrNull().orEmpty() }
+            .map { related ->
+                related.topic?.takeIf(String::isNotBlank)
+                    ?: related.statement.lineSequence().firstOrNull().orEmpty()
+            }
             .filter(String::isNotBlank)
             .take(3)
             .toList()
 
     return WhyHereFacts(
         lines =
-            buildList {
-                anchorName?.let { add("主归属是「$it」") }
-                membershipOriginText(focusedMembership)?.let(::add)
-                coreResult?.explanationFacts?.forEach(::add)
-                if (sourceEdges > 0) add("共有 $sourceEdges 条来源证据")
-                if (memberships.size > 1) {
-                    val names =
-                        memberships
-                            .mapNotNull { galaxyById[it.galaxyId]?.name }
-                            .distinct()
-                    if (names.isNotEmpty()) {
-                        add("同时属于 ${names.joinToString("、")}")
-                    }
+        buildList {
+            anchorName?.let { add("主归属是「$it」") }
+            membershipOriginText(focusedMembership)?.let(::add)
+            coreResult?.explanationFacts?.forEach(::add)
+            if (sourceEdges > 0) add("共有 $sourceEdges 条来源证据")
+            if (memberships.size > 1) {
+                val names =
+                    memberships
+                        .mapNotNull { galaxyById[it.galaxyId]?.name }
+                        .distinct()
+                if (names.isNotEmpty()) {
+                    add("同时属于 ${names.joinToString("、")}")
                 }
-                if (relationTitles.isNotEmpty()) {
-                    add("相关记忆：${relationTitles.joinToString("、")}")
-                }
-            }.distinct(),
+            }
+            if (relationTitles.isNotEmpty()) {
+                add("相关记忆：${relationTitles.joinToString("、")}")
+            }
+        }.distinct(),
     )
 }
 
@@ -88,12 +90,12 @@ internal fun WhyHereSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Mono("WHY HERE", color = p.ink2, micro = true)
+        IText("这颗星为什么在这里", t.title, color = p.ink)
         facts.lines.forEach { line ->
-            IText("· $line", t.bodySmall, color = p.ink2)
+            FolioNote(line)
         }
         onOpenInspector?.let { open ->
-            QuietAction(
+            FolioAction(
                 "查看变化依据",
                 open,
                 modifier = Modifier.testTag("memory.atom.why-here.inspector"),

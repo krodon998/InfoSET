@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,10 +26,16 @@ import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.memory.universe.InspectorChangeItem
 import me.rerere.rikkahub.data.memory.universe.InspectorGalaxyState
 import me.rerere.rikkahub.data.memory.universe.InspectorLineageEdge
+import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDatum
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDisclosure
+import me.rerere.rikkahub.ui.pages.software.universe.FolioNote
+import me.rerere.rikkahub.ui.pages.software.universe.LedgerSection
+import me.rerere.rikkahub.ui.pages.software.universe.PlatePair
+import me.rerere.rikkahub.ui.pages.software.universe.cataloguePaper
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 
 @Composable
@@ -54,7 +61,7 @@ internal fun ChangeDetailScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(p.base)
+            .cataloguePaper(p)
             .testTag("memory.inspector.detail"),
     ) {
         LazyColumn(
@@ -68,8 +75,8 @@ internal fun ChangeDetailScreen(
                     Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    IText(change.headline, t.title, color = p.ink)
-                    Mono(change.executionSource, color = p.ink3, micro = true)
+                    IText(change.headline, t.section, color = p.ink)
+                    FolioDatum(change.executionSource)
                     change.reason?.takeIf(String::isNotBlank)?.let {
                         IText("“$it”", t.body, color = p.ink2)
                     }
@@ -85,7 +92,7 @@ internal fun ChangeDetailScreen(
 
             if (change.addedAtomIds.isNotEmpty() || change.removedAtomIds.isNotEmpty()) {
                 item {
-                    SectionCard("归属变化", "memory.inspector.detail.membership") {
+                    LedgerSection("归属变化", "memory.inspector.detail.membership") {
                         IText(
                             "加入 ${change.addedAtomIds.size} · 移出 ${change.removedAtomIds.size}",
                             t.bodySmall,
@@ -115,12 +122,12 @@ internal fun ChangeDetailScreen(
 
             if (change.basisLines.isNotEmpty() || change.conversationIds.isNotEmpty()) {
                 item {
-                    SectionCard("变化依据", "memory.inspector.detail.basis") {
+                    LedgerSection("变化依据", "memory.inspector.detail.basis") {
                         change.basisLines.forEach {
-                            IText("· $it", t.bodySmall, color = p.ink2)
+                            FolioNote(it)
                         }
                         change.conversationIds.forEachIndexed { index, conversationId ->
-                            QuietAction(
+                            FolioAction(
                                 "打开相关聊天 ${index + 1}",
                                 onClick = { onOpenConversation(conversationId) },
                                 modifier = Modifier.testTag("memory.inspector.detail.conversation"),
@@ -132,7 +139,7 @@ internal fun ChangeDetailScreen(
 
             if (change.lineage.isNotEmpty()) {
                 item {
-                    SectionCard("谱系", "memory.inspector.detail.lineage") {
+                    LedgerSection("谱系", "memory.inspector.detail.lineage") {
                         change.lineage.forEach { edge ->
                             LineageRow(edge, names)
                         }
@@ -141,13 +148,13 @@ internal fun ChangeDetailScreen(
             }
 
             item {
-                SectionCard("撤销", "memory.inspector.detail.undo") {
+                LedgerSection("撤销", "memory.inspector.detail.undo") {
                     when {
                         change.undone ->
                             IText("这次变化已经撤销。", t.bodySmall, color = p.ink2)
 
                         change.undoable ->
-                            QuietAction(
+                            FolioAction(
                                 "查看撤销预览",
                                 onClick = { onUndoRequested(change) },
                                 modifier = Modifier.testTag("memory.inspector.detail.undo.open"),
@@ -164,18 +171,12 @@ internal fun ChangeDetailScreen(
             }
 
             item {
-                SectionCard("更多", "memory.inspector.detail.more") {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { technicalOpen = !technicalOpen }
-                            .testTag("memory.inspector.detail.technical.toggle"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        IText("技术信息", t.body, color = p.ink)
-                        Mono(if (technicalOpen) "收起" else "展开", color = p.ink3, micro = true)
-                    }
+                LedgerSection("更多", "memory.inspector.detail.more") {
+                    FolioDisclosure(
+                        "技术信息",
+                        technicalOpen,
+                        "memory.inspector.detail.technical.toggle",
+                    ) { technicalOpen = !technicalOpen }
                     if (technicalOpen) {
                         Column(
                             Modifier
@@ -184,7 +185,7 @@ internal fun ChangeDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             change.technicalInfo.forEach { (key, value) ->
-                                Mono("$key · $value", color = p.ink2, micro = true)
+                                FolioDatum("$key · $value")
                             }
                         }
                     }
@@ -196,9 +197,9 @@ internal fun ChangeDetailScreen(
             onBack = onBack,
             label = "返回变化记录",
             modifier =
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 10.dp, top = 8.dp),
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 10.dp, top = 8.dp),
         )
     }
 }
@@ -214,57 +215,43 @@ private fun BeforeAfterSection(
     val afterById = after.associateBy { it.id }
     val ids = (beforeById.keys + afterById.keys).toList()
 
-    SectionCard("前后", "memory.inspector.detail.before-after") {
+    LedgerSection("前后", "memory.inspector.detail.before-after") {
         if (ids.isEmpty()) {
             IText("这次记录没有 Galaxy 状态快照。", t.bodySmall, color = p.ink2)
         }
         ids.forEach { id ->
             val old = beforeById[id]
             val current = afterById[id]
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                GalaxyStateCard(
-                    label = "之前",
-                    galaxy = old,
-                    modifier = Modifier.weight(1f),
-                )
-                GalaxyStateCard(
-                    label = "之后",
-                    galaxy = current,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            PlatePair(
+                first = { GalaxyPlate("之前", old) },
+                second = { GalaxyPlate("之后", current) },
+            )
         }
     }
 }
 
 @Composable
-private fun GalaxyStateCard(
+private fun GalaxyPlate(
     label: String,
     galaxy: InspectorGalaxyState?,
-    modifier: Modifier,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     Column(
-        modifier
-            .background(p.base, RoundedCornerShape(14.dp))
-            .padding(10.dp),
+        Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Mono(label, color = p.ink3, micro = true)
+        IText(label, t.label, color = p.accent)
         if (galaxy == null) {
-            IText("无", t.bodySmall, color = p.ink3)
+            IText("无", t.bodySmall, color = p.ink2)
             return@Column
         }
         IText(galaxy.name, t.body, color = p.ink)
         galaxy.description?.takeIf(String::isNotBlank)?.let {
             IText(it, t.bodySmall, color = p.ink2)
         }
-        Mono("锁定 · ${lockLabel(galaxy.lockLevel)}", color = p.ink2, micro = true)
-        Mono("状态 · ${statusLabel(galaxy.status)}", color = p.ink2, micro = true)
+        FolioDatum("锁定 · ${lockLabel(galaxy.lockLevel)}")
+        FolioDatum("状态 · ${statusLabel(galaxy.status)}")
     }
 }
 
@@ -281,7 +268,7 @@ private fun AtomChangeRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable { onOpenAtom(atomId) }
+            .heightIn(min = 48.dp).clickable { onOpenAtom(atomId) }
             .testTag("memory.inspector.detail.atom")
             .padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -309,28 +296,6 @@ private fun LineageRow(
         t.bodySmall,
         color = p.ink2,
     )
-}
-
-@Composable
-private fun SectionCard(
-    title: String,
-    tag: String,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .background(p.paper, RoundedCornerShape(18.dp))
-            .testTag(tag)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        IText(title, t.label, color = p.ink)
-        content()
-    }
 }
 
 private fun lockLabel(value: String): String =

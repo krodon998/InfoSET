@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,10 +20,13 @@ import me.rerere.rikkahub.data.memory.universe.StaleRevision
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDatum
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDialog
+import me.rerere.rikkahub.ui.pages.software.universe.FolioField
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 
 @Composable
 internal fun GalaxyManageSheet(
@@ -74,26 +75,33 @@ internal fun GalaxyManageSheet(
         }
     }
 
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         modifier = Modifier.testTag("memory.galaxy.manage"),
         title = { IText("管理 Galaxy", t.title, color = p.ink) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 IText(galaxy.name, t.title, color = p.ink)
                 galaxy.description?.takeIf(String::isNotBlank)?.let { IText(it, t.bodySmall, color = p.ink2) }
-                Mono("${statusLabel(galaxy.status)} · ${lockLabel(galaxy.lockLevel)} · REV ${galaxy.revision}", color = p.ink3, micro = true)
+                FolioDatum("${statusLabel(galaxy.status)} · ${lockLabel(galaxy.lockLevel)} · REV ${galaxy.revision}")
                 if (galaxy.seedKey != null) {
                     IText("默认 Galaxy 改名后仍保留原来的角色，旧名可继续搜索", t.bodySmall, color = p.ink2)
                 }
                 actionError?.let { IText(it, t.bodySmall, color = p.signal) }
-                QuietAction("编辑名称、说明与外观", { editorOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.edit"))
-                QuietAction("锁定方式", { lockOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.lock"))
+                FolioAction(
+                    "编辑名称、说明与外观",
+                    { editorOpen = true },
+                    modifier = Modifier.testTag("memory.galaxy.manage.edit")
+                )
+                FolioAction("锁定方式", { lockOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.lock"))
                 if (galaxy.status == "ACTIVE") {
-                    QuietAction("合并到…", { mergeOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.merge"))
-                    QuietAction("拆分 / 分出", { splitOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.split"))
-                    QuietAction(
+                    FolioAction("合并到…", { mergeOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.merge"))
+                    FolioAction(
+                        "拆分 / 分出",
+                        { splitOpen = true },
+                        modifier = Modifier.testTag("memory.galaxy.manage.split")
+                    )
+                    FolioAction(
                         "归档",
                         {
                             runAction {
@@ -111,7 +119,7 @@ internal fun GalaxyManageSheet(
                     )
                 }
                 if (galaxy.status == "ARCHIVED") {
-                    QuietAction(
+                    FolioAction(
                         "恢复",
                         {
                             runAction {
@@ -128,11 +136,19 @@ internal fun GalaxyManageSheet(
                         modifier = Modifier.testTag("memory.galaxy.manage.restore"),
                     )
                 }
-                QuietAction("最近变化", { onOpenInspector(galaxy.id) }, modifier = Modifier.testTag("memory.galaxy.manage.history"))
-                QuietAction("新建 Galaxy", { createOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.create"))
+                FolioAction(
+                    "最近变化",
+                    { onOpenInspector(galaxy.id) },
+                    modifier = Modifier.testTag("memory.galaxy.manage.history")
+                )
+                FolioAction(
+                    "新建 Galaxy",
+                    { createOpen = true },
+                    modifier = Modifier.testTag("memory.galaxy.manage.create")
+                )
             }
         },
-        confirmButton = { QuietAction("完成", onDismiss) },
+        confirmButton = { FolioAction("完成", onDismiss) },
     )
 
     if (editorOpen) {
@@ -194,9 +210,22 @@ internal fun GalaxyManageSheet(
             onSelect = { level ->
                 runAction {
                     if (level == "OPEN") {
-                        service.unlock(memoryId, UniverseActor.User, galaxy.id, galaxy.revision, "memory_universe_manage")
+                        service.unlock(
+                            memoryId,
+                            UniverseActor.User,
+                            galaxy.id,
+                            galaxy.revision,
+                            "memory_universe_manage"
+                        )
                     } else {
-                        service.lock(memoryId, UniverseActor.User, galaxy.id, level, galaxy.revision, "memory_universe_manage")
+                        service.lock(
+                            memoryId,
+                            UniverseActor.User,
+                            galaxy.id,
+                            level,
+                            galaxy.revision,
+                            "memory_universe_manage"
+                        )
                     }
                     lockOpen = false
                 }
@@ -260,27 +289,58 @@ private fun GalaxyEditorDialog(
     var description by remember(galaxy.id, galaxy.revision) { mutableStateOf(galaxy.description.orEmpty()) }
     var color by remember(galaxy.id, galaxy.revision) { mutableStateOf(galaxy.colorKey.orEmpty()) }
     var form by remember(galaxy.id, galaxy.revision) { mutableStateOf(galaxy.formHint.orEmpty()) }
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         title = { IText("编辑 Galaxy", t.title, color = p.ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                OutlinedTextField(name, { name = it }, label = { IText("名称", t.bodySmall) }, singleLine = true, modifier = Modifier.testTag("memory.galaxy.manage.name"))
-                OutlinedTextField(description, { description = it }, label = { IText("说明", t.bodySmall) }, minLines = 2, maxLines = 4, modifier = Modifier.testTag("memory.galaxy.manage.description"))
-                OutlinedTextField(color, { color = it }, label = { IText("颜色", t.bodySmall) }, singleLine = true, modifier = Modifier.testTag("memory.galaxy.manage.color"))
-                OutlinedTextField(form, { form = it }, label = { IText("形态 form", t.bodySmall) }, singleLine = true, modifier = Modifier.testTag("memory.galaxy.manage.form"))
+                FolioField(
+                    name,
+                    { name = it },
+                    label = "名称",
+                    singleLine = true,
+                    modifier = Modifier.testTag("memory.galaxy.manage.name")
+                )
+                FolioField(
+                    description,
+                    { description = it },
+                    label = "说明",
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.testTag("memory.galaxy.manage.description")
+                )
+                FolioField(
+                    color,
+                    { color = it },
+                    label = "颜色",
+                    singleLine = true,
+                    modifier = Modifier.testTag("memory.galaxy.manage.color")
+                )
+                FolioField(
+                    form,
+                    { form = it },
+                    label = "形态 form",
+                    singleLine = true,
+                    modifier = Modifier.testTag("memory.galaxy.manage.form")
+                )
             }
         },
         confirmButton = {
-            QuietAction(
+            FolioAction(
                 "保存",
-                { onSave(name.trim(), description.trim().takeIf(String::isNotEmpty), color.trim().takeIf(String::isNotEmpty), form.trim().takeIf(String::isNotEmpty)) },
+                {
+                    onSave(
+                        name.trim(),
+                        description.trim().takeIf(String::isNotEmpty),
+                        color.trim().takeIf(String::isNotEmpty),
+                        form.trim().takeIf(String::isNotEmpty)
+                    )
+                },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.testTag("memory.galaxy.manage.save"),
             )
         },
-        dismissButton = { QuietAction("取消", onDismiss) },
+        dismissButton = { FolioAction("取消", onDismiss) },
     )
 }
 
@@ -295,33 +355,46 @@ private fun GalaxyCreateDialog(
     var description by remember { mutableStateOf("") }
     var color by remember { mutableStateOf("") }
     var form by remember { mutableStateOf("") }
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         title = { IText("新建 Galaxy", t.title, color = p.ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                OutlinedTextField(name, { name = it }, label = { IText("名称", t.bodySmall) }, singleLine = true, modifier = Modifier.testTag("memory.galaxy.create.name"))
-                OutlinedTextField(description, { description = it }, label = { IText("说明", t.bodySmall) }, minLines = 2, maxLines = 4)
-                OutlinedTextField(color, { color = it }, label = { IText("颜色", t.bodySmall) }, singleLine = true)
-                OutlinedTextField(form, { form = it }, label = { IText("形态 form", t.bodySmall) }, singleLine = true)
+                FolioField(
+                    name,
+                    { name = it },
+                    label = "名称",
+                    singleLine = true,
+                    modifier = Modifier.testTag("memory.galaxy.create.name")
+                )
+                FolioField(description, { description = it }, label = "说明", minLines = 2, maxLines = 4)
+                FolioField(color, { color = it }, label = "颜色", singleLine = true)
+                FolioField(form, { form = it }, label = "形态 form", singleLine = true)
                 IText("由隐新建的 Galaxy 默认采用「需要确认」。", t.bodySmall, color = p.ink2)
             }
         },
         confirmButton = {
-            QuietAction(
+            FolioAction(
                 "建立",
-                { onCreate(name.trim(), description.trim().takeIf(String::isNotEmpty), color.trim().takeIf(String::isNotEmpty), form.trim().takeIf(String::isNotEmpty)) },
+                {
+                    onCreate(
+                        name.trim(),
+                        description.trim().takeIf(String::isNotEmpty),
+                        color.trim().takeIf(String::isNotEmpty),
+                        form.trim().takeIf(String::isNotEmpty)
+                    )
+                },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.testTag("memory.galaxy.create.confirm"),
             )
         },
-        dismissButton = { QuietAction("取消", onDismiss) },
+        dismissButton = { FolioAction("取消", onDismiss) },
     )
 }
 
 private fun allGalaxies(snapshot: UniverseSnapshot): List<UniverseGalaxy> =
-    snapshot.activeGalaxies + snapshot.reviewGalaxies + snapshot.archivedGalaxies + snapshot.mergedGalaxies + snapshot.splitGalaxies
+    snapshot.activeGalaxies + snapshot.reviewGalaxies + snapshot.archivedGalaxies + snapshot.mergedGalaxies +
+        snapshot.splitGalaxies
 
 private fun statusLabel(value: String): String = when (value) {
     "ACTIVE" -> "使用中"

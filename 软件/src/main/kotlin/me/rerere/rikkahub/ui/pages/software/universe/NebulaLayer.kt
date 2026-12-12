@@ -8,6 +8,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.decodeFromString
 import me.rerere.rikkahub.data.memory.universe.analyzer.AnalyzerNebula
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalBasis
@@ -108,6 +111,10 @@ object NebulaReadModel {
 }
 
 object NebulaLayer {
+    private val dottedContour by lazy {
+        Stroke(width = 1.25f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 6f)))
+    }
+
     fun DrawScope.draw(
         nebulae: List<NebulaVisual>,
         scene: Scene,
@@ -160,16 +167,11 @@ object NebulaLayer {
             val color = NebulaColorResolver.resolve(nebula, scene, palette)
 
             if (simplified) {
-                drawOval(
-                    color = color.copy(alpha = 0.34f),
-                    topLeft = Offset(left, top),
-                    size = size,
-                    style =
-                    Stroke(
-                        width = 1.2f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 7f)),
-                    ),
-                )
+                drawOval(color, Offset(left, top), size, alpha = .36f, style = dottedContour)
+                val arm = minOf(3.dp.toPx(), width / 10f)
+                val offset = Offset(width / 2f, 0f)
+                drawLine(color, center - offset, center - offset + Offset(arm, 0f), .75.dp.toPx())
+                drawLine(color, center + offset, center + offset - Offset(arm, 0f), .75.dp.toPx())
                 return@forEach
             }
 
@@ -195,24 +197,23 @@ object NebulaLayer {
                     alpha = (0.38f + nebula.cohesion.toFloat() * 0.22f).coerceAtMost(0.68f),
                 )
             } else {
+                // Gradient brushes resolve their centre against DrawScope.size. Use a
+                // square local canvas, then stretch it to the same bounds as the hit ellipse.
                 val brushes = NebulaFallbackBrushCache.brushes(color)
-                brushes.forEachIndexed { index, brush ->
-                    val grow = index * 5f
-                    drawOval(
-                        brush = brush,
-                        topLeft = Offset(left - grow, top - grow),
-                        size = Size(width + grow * 2f, height + grow * 2f),
-                        alpha = 0.70f - index * 0.15f,
-                    )
+                inset(left, top, this.size.width - left - width, this.size.height - top - width) {
+                    scale(1f, height / width, Offset.Zero) {
+                        drawCircle(brushes[0], width * .5f, this.center, .82f)
+                        scale(.68f, .42f, this.center) {
+                            drawCircle(brushes[1], width * .5f, this.center, .56f)
+                        }
+                    }
                 }
             }
 
-            drawOval(
-                color = color.copy(alpha = 0.30f),
-                topLeft = Offset(left, top),
-                size = size,
-                style = Stroke(0.8f),
-            )
+            // Only two short limbs of the measured footprint survive on the luminous layer.
+            val rim = Stroke(.75.dp.toPx())
+            drawArc(color, 152f, 38f, false, Offset(left, top), size, .26f, rim)
+            drawArc(color, 332f, 38f, false, Offset(left, top), size, .26f, rim)
         }
         hitIndex?.rebuild(targets)
     }
@@ -274,9 +275,6 @@ private object NebulaFallbackBrushCache {
                 ),
                 Brush.radialGradient(
                     listOf(color.copy(alpha = .14f), color.copy(alpha = .045f), Color.Transparent)
-                ),
-                Brush.radialGradient(
-                    listOf(color.copy(alpha = .09f), color.copy(alpha = .025f), Color.Transparent)
                 ),
             )
         }

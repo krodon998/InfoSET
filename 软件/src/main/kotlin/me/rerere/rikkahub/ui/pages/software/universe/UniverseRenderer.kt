@@ -77,6 +77,7 @@ fun Modifier.universeRenderer(
     night: Boolean = false,
     frameTopPx: Int = 0,
     frameBottomPx: Int = 0,
+    carriedStar: Int = -1,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex)
@@ -248,7 +249,7 @@ fun Modifier.universeRenderer(
                 )
             }
             drawStars(
-                scene = scene,
+                carriedStar = carriedStar, scene = scene,
                 projection = projection,
                 palette = palette,
                 sprites = sprites,
@@ -826,6 +827,7 @@ private fun DrawScope.drawSecondaryMemberships(
 }
 
 private fun DrawScope.drawStars(
+    carriedStar: Int,
     scene: Scene,
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
@@ -840,6 +842,7 @@ private fun DrawScope.drawStars(
 
     var acceptedStars = 0
     projection.starOrder.forEach { starIndex ->
+        if (starIndex == carriedStar) return@forEach
         if (acceptedStars >= maxVisibleStars) return@forEach
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val rawColor = scene.starColorBuckets[starIndex].toInt()
@@ -892,6 +895,7 @@ private fun DrawScope.drawStars(
     }
 
     projection.starOrder.forEach { starIndex ->
+        if (starIndex == carriedStar) return@forEach
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val center = Offset(projection.starX[starIndex], projection.starY[starIndex])
         val radius = projection.starRadius[starIndex].coerceAtLeast(.8f)
@@ -1003,7 +1007,7 @@ private fun DrawScope.drawStars(
     scene.companionOwnerStar.indices.forEach { companionIndex ->
         val owner = scene.companionOwnerStar[companionIndex]
         if (
-            owner !in projection.starX.indices ||
+            owner == carriedStar || owner !in projection.starX.indices ||
             projection.starVisible[owner].toInt() == 0
         ) {
             return@forEach
@@ -1046,6 +1050,7 @@ private fun DrawScope.drawStars(
 
     var drawnHalos = 0
     projection.starOrder.forEach { starIndex ->
+        if (starIndex == carriedStar) return@forEach
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val selected = scene.starAtomIds[starIndex] == selectedAtomId
         val special =

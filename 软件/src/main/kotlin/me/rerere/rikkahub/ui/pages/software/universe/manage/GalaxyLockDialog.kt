@@ -3,14 +3,14 @@ package me.rerere.rikkahub.ui.pages.software.universe.manage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDialog
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 
 @Composable
 internal fun GalaxyLockDialog(
@@ -20,9 +20,8 @@ internal fun GalaxyLockDialog(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         modifier = Modifier.testTag("memory.galaxy.lock-dialog"),
         title = { IText("Galaxy 锁定", t.title, color = p.ink) },
         text = {
@@ -51,7 +50,7 @@ internal fun GalaxyLockDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { QuietAction("取消", onDismiss) },
+        dismissButton = { FolioAction("取消", onDismiss) },
     )
 }
 
@@ -66,7 +65,7 @@ private fun LockChoice(
     val p = Infoset.palette
     val t = Infoset.type
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        QuietAction(
+        FolioAction(
             (if (selected) "● " else "○ ") + title,
             onClick,
             modifier = Modifier.testTag("memory.galaxy.lock.$tag"),

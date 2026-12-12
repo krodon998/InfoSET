@@ -5,8 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,16 +21,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDatum
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDisclosure
+import me.rerere.rikkahub.ui.pages.software.universe.FolioNote
+import me.rerere.rikkahub.ui.pages.software.universe.LedgerSection
+import me.rerere.rikkahub.ui.pages.software.universe.cataloguePaper
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaPresentation
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaSourceKind
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun EventDetailScreen(
@@ -44,7 +52,7 @@ internal fun EventDetailScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(p.base)
+            .cataloguePaper(p)
             .testTag("memory.phenomena.detail"),
     ) {
         LazyColumn(
@@ -58,30 +66,36 @@ internal fun EventDetailScreen(
                     Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Mono(event.kindLabel, color = p.gold, micro = true)
-                    IText(event.subjectLabel, t.title, color = p.ink)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PhenomenonGlyph(event.kind)
+                        IText(event.kindLabel, t.label, color = p.accent)
+                    }
+                    IText(event.subjectLabel, t.section, color = p.ink)
                     IText(event.summary, t.body, color = p.ink2)
-                    Mono(formatOccurredAt(event.occurredAt), color = p.ink3, micro = true)
+                    FolioDatum(formatOccurredAt(event.occurredAt))
                 }
             }
 
             item {
-                EventSectionCard("为什么发生", "memory.phenomena.detail.why") {
+                LedgerSection("为什么发生", "memory.phenomena.detail.why") {
                     if (event.facts.isEmpty()) {
                         IText("这次天象来自现有记忆事实记录。", t.bodySmall, color = p.ink2)
                     } else {
                         event.facts.forEach { fact ->
-                            IText("· $fact", t.bodySmall, color = p.ink2)
+                            FolioNote(fact)
                         }
                     }
                 }
             }
 
             item {
-                EventSectionCard("来源", "memory.phenomena.detail.source") {
+                LedgerSection("来源", "memory.phenomena.detail.source") {
                     IText(sourceLabel(event.route.sourceKind), t.bodySmall, color = p.ink2)
                     if (event.route.sourceKind == PhenomenaSourceKind.ATOM) {
-                        QuietAction(
+                        FolioAction(
                             "查看记忆",
                             onClick = { onOpenAtom(event.route.sourceId) },
                             modifier = Modifier.testTag("memory.phenomena.detail.atom"),
@@ -91,20 +105,15 @@ internal fun EventDetailScreen(
             }
 
             item {
-                EventSectionCard("技术信息", "memory.phenomena.detail.technical") {
-                    IText(
+                LedgerSection("技术信息", "memory.phenomena.detail.technical") {
+                    FolioDisclosure(
                         if (technicalOpen) "收起" else "展开",
-                        t.bodySmall,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { technicalOpen = !technicalOpen }
-                                .testTag("memory.phenomena.detail.technical.toggle"),
-                        color = p.ink2,
-                    )
+                        technicalOpen,
+                        "memory.phenomena.detail.technical.toggle",
+                    ) { technicalOpen = !technicalOpen }
                     if (technicalOpen) {
                         event.technicalFacts.forEach { fact ->
-                            Mono(fact, color = p.ink3, micro = true)
+                            FolioDatum(fact)
                         }
                     }
                 }
@@ -116,28 +125,6 @@ internal fun EventDetailScreen(
             label = "返回",
             modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp),
         )
-    }
-}
-
-@Composable
-private fun EventSectionCard(
-    title: String,
-    testTag: String,
-    content: @Composable () -> Unit,
-) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .background(p.paper, RoundedCornerShape(18.dp))
-            .testTag(testTag)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Mono(title, color = p.ink3, micro = true)
-        content()
     }
 }
 

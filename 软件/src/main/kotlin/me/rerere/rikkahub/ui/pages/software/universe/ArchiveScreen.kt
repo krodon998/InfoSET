@@ -26,11 +26,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -90,6 +91,7 @@ internal fun ArchiveScreen(
     actionError: String?,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    restoreRow: AtlasAddress? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -144,7 +146,7 @@ internal fun ArchiveScreen(
                     state.preparedGroups.review.flatMap { it.rows } +
                     state.preparedGroups.archived.flatMap { it.rows } +
                     state.preparedGroups.drifting
-            ).distinctBy { it.atom.id }
+                ).distinctBy { it.atom.id }
                 .filter { it.atom.id in state.selectedAtomIds }
         }
     val containsMarkdown =
@@ -166,7 +168,9 @@ internal fun ArchiveScreen(
             item("archive-title") { CatalogueMasthead(state.visibleAtomIds.size) }
             item("archive-search") {
                 AtlasSearchField(
-                    state.searchQuery, onSearchQueryChange, "搜索记忆",
+                    state.searchQuery,
+                    onSearchQueryChange,
+                    "搜索记忆",
                     Modifier.testTag("memory.archive.search"),
                 )
             }
@@ -201,10 +205,10 @@ internal fun ArchiveScreen(
                         t.bodySmall,
                         color = p.signal,
                         modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .testTag("memory.archive.error"),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .testTag("memory.archive.error"),
                     )
                 }
             }
@@ -222,6 +226,7 @@ internal fun ArchiveScreen(
                 ) { row ->
                     ArchiveAtomRowView(
                         row = row,
+                        restoreRow = restoreRow,
                         selected = row.atom.id in state.selectedAtomIds,
                         selectionMode = selectionMode,
                         onClick = { openRow(row) },
@@ -239,6 +244,7 @@ internal fun ArchiveScreen(
                     ) { row ->
                         ArchiveAtomRowView(
                             row = row,
+                            restoreRow = restoreRow,
                             selected = row.atom.id in state.selectedAtomIds,
                             selectionMode = selectionMode,
                             onClick = { openRow(row) },
@@ -278,6 +284,7 @@ internal fun ArchiveScreen(
                     ) { row ->
                         ArchiveAtomRowView(
                             row = row,
+                            restoreRow = restoreRow,
                             selected = row.atom.id in state.selectedAtomIds,
                             selectionMode = selectionMode,
                             onClick = { openRow(row) },
@@ -363,11 +370,11 @@ internal fun ArchiveScreen(
     galaxyPickerMode?.let { mode ->
         ArchiveGalaxyPickerDialog(
             title =
-                if (mode == ArchiveGalaxyPickerMode.ASSIGN) {
-                    "加入 Galaxy"
-                } else {
-                    "设为主归属"
-                },
+            if (mode == ArchiveGalaxyPickerMode.ASSIGN) {
+                "加入 Galaxy"
+            } else {
+                "设为主归属"
+            },
             galaxies = state.activeGalaxyTargets,
             onSelect = { galaxy ->
                 galaxyPickerMode = null
@@ -392,9 +399,8 @@ internal fun ArchiveScreen(
     }
 
     if (deleteConfirmOpen) {
-        AlertDialog(
+        FolioDialog(
             onDismissRequest = { deleteConfirmOpen = false },
-            containerColor = p.paper,
             title = { IText("删除选中的记忆？", t.title, color = p.ink) },
             text = {
                 IText(
@@ -404,7 +410,7 @@ internal fun ArchiveScreen(
                 )
             },
             confirmButton = {
-                QuietAction(
+                FolioAction(
                     "确认删除",
                     {
                         deleteConfirmOpen = false
@@ -415,7 +421,7 @@ internal fun ArchiveScreen(
                 )
             },
             dismissButton = {
-                QuietAction("取消", { deleteConfirmOpen = false })
+                FolioAction("取消", { deleteConfirmOpen = false })
             },
         )
     }
@@ -462,7 +468,8 @@ private fun ArchiveSectionHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CatalogueMark(
-                p.accent, chapter = true,
+                p.accent,
+                chapter = true,
                 address = galaxyId?.let { AtlasAddress(null, it, false) },
             )
             Column(Modifier.weight(1f)) {
@@ -479,6 +486,7 @@ private fun ArchiveSectionHeader(
 @Composable
 private fun ArchiveAtomRowView(
     row: ArchiveAtomRow,
+    restoreRow: AtlasAddress?,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -489,6 +497,13 @@ private fun ArchiveAtomRowView(
     val date = archiveDate(row.atom.occurredAt ?: row.atom.createdAt)
     val mark = row.membershipDots.firstOrNull { it.galaxyId == row.groupGalaxyId }?.let(::archiveDotColor) ?: p.accent
     val address = AtlasAddress(row.atom.id, row.groupGalaxyId, row.anchorInGroup)
+    val restore = if (address == restoreRow) {
+        val requester = remember { FocusRequester() }
+        LaunchedEffect(requester) { requester.requestFocus() }
+        Modifier.focusRequester(requester)
+    } else {
+        Modifier
+    }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val status = buildList {
@@ -499,6 +514,7 @@ private fun ArchiveAtomRowView(
         Modifier.fillMaxWidth()
             .background(if (selected) p.accent.copy(alpha = .09f) else Color.Transparent)
             .focusRing(focused)
+            .then(restore)
             .combinedClickable(
                 interactionSource = source,
                 indication = androidx.compose.foundation.LocalIndication.current,
@@ -516,7 +532,8 @@ private fun ArchiveAtomRowView(
             val separateTitle = title != row.atom.statement.trim()
             if (separateTitle) IText(title, t.title, color = p.ink, maxLines = 2)
             IText(
-                row.atom.statement, t.body.copy(lineHeight = 22.sp),
+                row.atom.statement,
+                t.body.copy(lineHeight = 22.sp),
                 color = if (separateTitle) p.ink2 else p.ink,
                 maxLines = 2,
             )
@@ -590,10 +607,10 @@ private fun ReviewGalaxyRow(
         )
         val overlap =
             group.nearestActiveGalaxyName?.let { activeName ->
-                " · 与 ${activeName} 重叠 ${(group.nearestActiveOverlap * 100.0).roundToInt()}%"
+                " · 与 $activeName 重叠 ${(group.nearestActiveOverlap * 100.0).roundToInt()}%"
             }.orEmpty()
         IText(
-            "${group.memberCount} 颗${overlap}",
+            "${group.memberCount} 颗$overlap",
             t.bodySmall,
             color = p.ink2,
         )
@@ -627,13 +644,13 @@ private fun ArchivedGalaxyRow(
                 color = p.ink2,
             )
         }
-        QuietAction(
+        FolioAction(
             "恢复",
             onRestore,
             modifier =
-                Modifier.heightIn(min = 48.dp).testTag(
-                    "memory.archive.archived.restore/${group.galaxy.id}"
-                ),
+            Modifier.heightIn(min = 48.dp).testTag(
+                "memory.archive.archived.restore/${group.galaxy.id}"
+            ),
         )
     }
 }
@@ -645,9 +662,8 @@ private fun ReviewGalaxyDetail(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         title = {
             IText(
                 group.galaxy.name,
@@ -658,8 +674,7 @@ private fun ReviewGalaxyDetail(
         text = {
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 IText(
@@ -674,7 +689,7 @@ private fun ReviewGalaxyDetail(
                 )
                 group.nearestActiveGalaxyName?.let { name ->
                     IText(
-                        "与最接近的 ${name} 重叠 ${(group.nearestActiveOverlap * 100.0).roundToInt()}%",
+                        "与最接近的 $name 重叠 ${(group.nearestActiveOverlap * 100.0).roundToInt()}%",
                         t.bodySmall,
                         color = p.ink2,
                     )
@@ -698,13 +713,13 @@ private fun ReviewGalaxyDetail(
             }
         },
         confirmButton = {
-            QuietAction(
+            FolioAction(
                 "关闭",
                 onDismiss,
                 modifier =
-                    Modifier.testTag(
-                        "memory.archive.review.close"
-                    ),
+                Modifier.testTag(
+                    "memory.archive.review.close"
+                ),
             )
         },
     )
@@ -724,9 +739,8 @@ private fun ArchiveGalaxyPickerDialog(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         title = { IText(title, t.title, color = p.ink) },
         text = {
             LazyColumn(
@@ -762,7 +776,7 @@ private fun ArchiveGalaxyPickerDialog(
             }
         },
         confirmButton = {
-            QuietAction("取消", onDismiss)
+            FolioAction("取消", onDismiss)
         },
     )
 }
@@ -778,31 +792,30 @@ private fun ArchiveCreateGalaxyDialog(
     var description by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
 
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         title = { IText("用选中的星建立 Galaxy", t.title, color = p.ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                FolioField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Galaxy 名称") },
+                    label = "Galaxy 名称",
                     singleLine = true,
                     modifier = Modifier.testTag("memory.archive.create.name"),
                 )
-                OutlinedTextField(
+                FolioField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("说明（可选）") },
+                    label = "说明（可选）",
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.testTag("memory.archive.create.description"),
                 )
-                OutlinedTextField(
+                FolioField(
                     value = reason,
                     onValueChange = { reason = it },
-                    label = { Text("原因（可选）") },
+                    label = "原因（可选）",
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.testTag("memory.archive.create.reason"),
@@ -811,7 +824,7 @@ private fun ArchiveCreateGalaxyDialog(
         },
         confirmButton = {
             if (name.isNotBlank()) {
-                QuietAction(
+                FolioAction(
                     "建立",
                     {
                         onCreate(
@@ -825,7 +838,7 @@ private fun ArchiveCreateGalaxyDialog(
             }
         },
         dismissButton = {
-            QuietAction("取消", onDismiss)
+            FolioAction("取消", onDismiss)
         },
     )
 }

@@ -3,16 +3,17 @@ package me.rerere.rikkahub.ui.pages.software.universe.inspector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.memory.universe.UndoPreviewUiModel
+import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
+import me.rerere.rikkahub.ui.pages.software.universe.FolioDialog
+import me.rerere.rikkahub.ui.pages.software.universe.FolioRule
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 
 @Composable
 internal fun UndoPreview(
@@ -25,9 +26,8 @@ internal fun UndoPreview(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    AlertDialog(
+    FolioDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.paper,
         modifier = Modifier.testTag("memory.inspector.undo-preview"),
         title = {
             IText(
@@ -56,6 +56,7 @@ internal fun UndoPreview(
                         IText("撤销后会恢复到这次变化之前的 Galaxy 与归属状态。", t.body, color = p.ink)
 
                     is UndoPreviewUiModel.CascadeRequired -> {
+                        FolioRule()
                         IText("之后还有 ${preview.laterChanges.size} 次改动依赖这次变化。", t.body, color = p.ink)
                         preview.laterChanges.forEach { change ->
                             IText("· ${change.headline}", t.bodySmall, color = p.ink2)
@@ -73,27 +74,27 @@ internal fun UndoPreview(
         confirmButton = {
             when (preview) {
                 is UndoPreviewUiModel.Direct ->
-                    QuietAction(
+                    FolioAction(
                         "撤销",
                         { onUndoDirect(preview.changeId) },
                         modifier = Modifier.testTag("memory.inspector.undo.direct"),
                     )
 
                 is UndoPreviewUiModel.CascadeRequired ->
-                    QuietAction(
+                    FolioAction(
                         "一起撤销 ${preview.laterChanges.size + 1} 条",
                         { onUndoCascade(preview.changeId) },
                         modifier = Modifier.testTag("memory.inspector.undo.cascade"),
                     )
 
                 is UndoPreviewUiModel.Unavailable ->
-                    QuietAction(
+                    FolioAction(
                         "手动恢复",
                         { onManualRestore(preview.changeId) },
                         modifier = Modifier.testTag("memory.inspector.undo.manual"),
                     )
             }
         },
-        dismissButton = { QuietAction("取消", onDismiss) },
+        dismissButton = { FolioAction("取消", onDismiss) },
     )
 }

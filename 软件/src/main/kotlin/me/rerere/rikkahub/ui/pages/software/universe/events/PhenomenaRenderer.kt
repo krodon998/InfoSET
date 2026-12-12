@@ -161,13 +161,13 @@ object PhenomenaRenderer {
             }
             UniverseEventKind.FLARE -> {
                 drawCircle(
-                    color = palette.gold.copy(alpha = 0.48f),
+                    color = palette.accent.copy(alpha = 0.48f),
                     radius = radius * 1.35f,
                     center = marker.anchor,
                     style = Stroke(stroke),
                 )
                 drawArc(
-                    color = palette.gold.copy(alpha = 0.9f),
+                    color = palette.accent.copy(alpha = 0.9f),
                     startAngle = 300f,
                     sweepAngle = 80f,
                     useCenter = false,
@@ -535,32 +535,25 @@ object PhenomenaRenderer {
             } else {
                 quadraticPoint(start, control, destination, easeInOut(t))
             }
-        val previousT = (t - 0.10f).coerceAtLeast(0f)
-        val previous =
-            if (simple) {
-                mix(start, destination, previousT)
-            } else {
-                quadraticPoint(start, control, destination, easeInOut(previousT))
-            }
-        drawCircle(
-            color = palette.ink.copy(alpha = 0.96f),
-            radius = 2.6f,
-            center = current,
-        )
         if (!simple) {
-            drawLine(
-                color = palette.accent.copy(alpha = 0.42f * (1f - t * 0.3f)),
-                start = previous,
-                end = current,
-                strokeWidth = 1.4f,
-            )
-            drawLine(
-                color = palette.steel.copy(alpha = 0.18f),
-                start = start,
-                end = previous,
-                strokeWidth = 0.7f,
-            )
+            // Short tapered sections sample the actual arrival curve, including its slowing tip.
+            var head = current
+            for (segment in 1..8) {
+                val at = (t - segment * .035f).coerceAtLeast(0f)
+                val tail = quadraticPoint(start, control, destination, easeInOut(at))
+                val brightness = (9 - segment) / 8f
+                drawLine(
+                    palette.accent,
+                    tail,
+                    head,
+                    strokeWidth = (.75f + 1.25f * brightness) * density,
+                    alpha = brightness * .62f,
+                )
+                head = tail
+                if (at == 0f) break
+            }
         }
+        drawCircle(palette.ink, 2.6f, current, .96f)
         if (t > 0.84f) {
             drawCircle(
                 color = palette.accent.copy(alpha = (t - 0.84f) / 0.16f * 0.24f),
@@ -584,16 +577,16 @@ object PhenomenaRenderer {
         val base = max(3f, projection.starRadius[index])
         val pulse = sin(t * PI.toFloat()).coerceAtLeast(0f)
         drawCircle(
-            color = palette.gold.copy(alpha = 0.16f + pulse * 0.30f),
+            color = palette.accent.copy(alpha = 0.10f + pulse * 0.22f),
             radius = base * (2.1f + pulse * 1.4f),
             center = center,
         )
         if (!simple) {
             val radius = base * (2.6f + pulse * 2.1f)
             drawArc(
-                color = palette.gold.copy(alpha = 0.68f * pulse),
-                startAngle = 300f,
-                sweepAngle = 82f,
+                color = palette.ink.copy(alpha = 0.68f * pulse),
+                startAngle = 276f + t * 48f,
+                sweepAngle = 92f * pulse,
                 useCenter = false,
                 topLeft = center - Offset(radius, radius),
                 size = Size(radius * 2f, radius * 2f),
@@ -627,13 +620,10 @@ object PhenomenaRenderer {
                 color = palette.steel.copy(alpha = 0.28f + alpha * 0.40f),
                 style = Stroke(1.25f),
             )
-            val vector = normalizedOr(atomA - atomB, Offset(1f, 0f))
-            val normal = Offset(-vector.y, vector.x)
-            drawCircle(
-                color = palette.accent.copy(alpha = 0.22f * alpha),
-                radius = 4.2f,
-                center = atomA + normal * 5.5f,
-                style = Stroke(1f),
+            drawPath(
+                path = curvedPath(atomB, atomA, bend = -.24f * alpha),
+                color = palette.accent.copy(alpha = .46f * alpha),
+                style = Stroke(1.25f),
             )
         }
         drawCircle(

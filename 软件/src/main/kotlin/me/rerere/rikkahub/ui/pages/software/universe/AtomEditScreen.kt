@@ -10,12 +10,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -28,9 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.memory.MemoryAtomEditDraft
 import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
@@ -40,9 +38,11 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.PrimaryCapsule
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import org.koin.compose.koinInject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Composable
 internal fun AtomEditScreen(
@@ -77,7 +77,8 @@ internal fun AtomEditScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(p.base)
+            .cataloguePaper(p)
+            .imePadding()
             .testTag("memory.atom.edit/${atom.id}"),
     ) {
         Row(
@@ -89,7 +90,8 @@ internal fun AtomEditScreen(
         ) {
             RoundBack(onBack = onBack, label = "返回记忆详情")
             Spacer(Modifier.weight(1f))
-            Mono("EDIT ATOM", color = p.ink2, micro = true)
+            SpecimenMark(null, pinned)
+            IText("编辑记忆", t.title, Modifier.padding(start = 8.dp), color = p.ink)
         }
         HorizontalDivider(color = p.lineFaint)
 
@@ -111,9 +113,9 @@ internal fun AtomEditScreen(
                     failure = null
                 },
                 modifier =
-                    Modifier
-                        .weight(1f)
-                        .testTag("memory.atom.edit.conflict"),
+                Modifier
+                    .weight(1f)
+                    .testTag("memory.atom.edit.conflict"),
             )
         } else {
             Column(
@@ -123,25 +125,26 @@ internal fun AtomEditScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedTextField(
+                FolioField(
                     value = topic,
                     onValueChange = { topic = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { IText("标题 / 主题", t.bodySmall) },
+                    label = "标题 / 主题",
                     singleLine = true,
                 )
-                OutlinedTextField(
+                FolioField(
                     value = statement,
                     onValueChange = { statement = it },
                     modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 260.dp, max = 420.dp)
-                            .testTag("memory.atom.edit.statement"),
-                    label = { IText("正文", t.bodySmall) },
-                    minLines = 10,
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 350.dp)
+                        .testTag("memory.atom.edit.statement"),
+                    label = "正文",
+                    minLines = 6,
+                    maxLines = 12,
                 )
-                QuietAction(
+                FolioAction(
                     occurredAt?.let {
                         "发生日期 · " +
                             Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString()
@@ -167,7 +170,7 @@ internal fun AtomEditScreen(
                     },
                 )
                 if (occurredAt != null) {
-                    QuietAction("清除发生日期", { occurredAt = null })
+                    FolioAction("清除发生日期", { occurredAt = null })
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -192,10 +195,10 @@ internal fun AtomEditScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QuietAction("取消", onBack)
+            FolioAction("取消", onBack)
             PrimaryCapsule(
                 label = if (saving) "保存中" else "保存",
-                modifier = Modifier.testTag("memory.atom.edit.save"),
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("memory.atom.edit.save"),
                 enabled = !saving && statement.isNotBlank() && conflict == null,
                 onClick = {
                     if (saving || statement.isBlank()) return@PrimaryCapsule
@@ -242,30 +245,22 @@ private fun AtomEditConflict(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         IText("这条记忆刚刚在其它位置改过", t.title, color = p.signal)
-        IText("数据库当前内容", t.label, color = p.ink2)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(p.paper)
-                .padding(12.dp),
-        ) {
-            IText(conflict.current.statement, t.body, color = p.ink)
-        }
-        IText("你正在编辑的内容", t.label, color = p.ink2)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(p.paper)
-                .padding(12.dp),
-        ) {
-            IText(conflict.attempted.statement, t.body, color = p.ink)
-        }
-        QuietAction(
+        PlatePair(
+            first = {
+                IText("数据库当前内容", t.label, color = p.accent)
+                IText(conflict.current.statement, t.body, color = p.ink)
+            },
+            second = {
+                IText("你正在编辑的内容", t.label, color = p.accent)
+                IText(conflict.attempted.statement, t.body, color = p.ink)
+            },
+        )
+        FolioAction(
             "使用数据库当前内容",
             { onUseCurrent(conflict.current) },
             modifier = Modifier.testTag("memory.atom.edit.conflict.current"),
         )
-        QuietAction(
+        FolioAction(
             "保留我的内容继续编辑",
             { onKeepMine(conflict.current) },
             modifier = Modifier.testTag("memory.atom.edit.conflict.mine"),

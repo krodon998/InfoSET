@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -83,8 +86,8 @@ object UniverseSemantics {
                     kind = UniverseSemanticKind.GALAXY,
                     id = scene.galaxyIds[index],
                     description =
-                        "星系 ${scene.galaxyNames[index]}，" +
-                            "${scene.galaxyMemberCounts.getOrElse(index) { 0 }} 条记忆",
+                    "星系 ${scene.galaxyNames[index]}，" +
+                        "${scene.galaxyMemberCounts.getOrElse(index) { 0 }} 条记忆",
                     priority = priority,
                 )
             }
@@ -110,9 +113,9 @@ object UniverseSemantics {
                     id = atom.id,
                     description = "漂流记忆 ${atomTitle(atom)}",
                     priority =
-                        2_000_000_000L +
-                            (if (atom.pinned) 500_000_000L else 0L) +
-                            (((atom.importance ?: 0.0) * 100_000.0).toLong()),
+                    2_000_000_000L +
+                        (if (atom.pinned) 500_000_000L else 0L) +
+                        (((atom.importance ?: 0.0) * 100_000.0).toLong()),
                 )
             }
             .sortedWith(
@@ -168,11 +171,22 @@ fun UniverseSemanticsLayer(
     modifier: Modifier = Modifier,
     scene: Scene? = null,
     camera: UniverseCamera? = null,
+    restoreAtom: String? = null,
+    onRestored: () -> Unit = {},
 ) {
     // These are semantic and keyboard targets. The existing canvas still owns gestures and
     // hit order, even when several 48 dp focus areas overlap on the sky.
+    val returnFocus = remember { FocusRequester() }
+    val targets = items.take(UniverseSemantics.MAX_ITEMS)
+    LaunchedEffect(restoreAtom) {
+        if (restoreAtom == null) return@LaunchedEffect
+        if (targets.any { it.kind == UniverseSemanticKind.ATOM && it.id == restoreAtom }) {
+            returnFocus.requestFocus()
+        }
+        onRestored()
+    }
     Box(modifier.fillMaxSize()) {
-        items.take(UniverseSemantics.MAX_ITEMS).forEach { item ->
+        targets.forEach { item ->
             key(item.kind, item.id) {
                 val galaxy = item.kind == UniverseSemanticKind.GALAXY
                 val index = remember(scene, item.kind, item.id) {
@@ -205,6 +219,7 @@ fun UniverseSemanticsLayer(
                                 true
                             }
                         }
+                        .then(if (!galaxy && restoreAtom == item.id) Modifier.focusRequester(returnFocus) else Modifier)
                         .onFocusChanged { focused = it.isFocused }
                         .focusRing(focused)
                         .onKeyEvent { event ->
