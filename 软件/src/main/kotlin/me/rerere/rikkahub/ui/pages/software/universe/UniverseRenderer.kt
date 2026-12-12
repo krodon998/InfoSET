@@ -131,7 +131,10 @@ fun Modifier.universeRenderer(
         val thinStroke = .75.dp.toPx()
         val relationStroke = .75.dp.toPx()
         val field = observationFrame(
-            size, 12.dp.toPx(), frameTopPx + 6.dp.toPx(), size.height - frameBottomPx - 6.dp.toPx(),
+            size,
+            12.dp.toPx(),
+            frameTopPx + 6.dp.toPx(),
+            size.height - frameBottomPx - 6.dp.toPx(),
         )
         val hairline = Stroke(thinStroke)
         val rim = Stroke(1.25.dp.toPx())
@@ -577,7 +580,14 @@ private fun DrawScope.drawGalaxies(
                 }
                 val inFront = pointScratch.depth > projection.galaxyDepth[galaxyIndex] + extent * .18f
                 if (inFront) {
-                    if (near) frontRail.lineTo(pointScratch.x, pointScratch.y) else frontRail.moveTo(pointScratch.x, pointScratch.y)
+                    if (near) {
+                        frontRail.lineTo(
+                            pointScratch.x,
+                            pointScratch.y
+                        )
+                    } else {
+                        frontRail.moveTo(pointScratch.x, pointScratch.y)
+                    }
                 }
                 near = inFront
             }
