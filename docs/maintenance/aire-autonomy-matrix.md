@@ -1,0 +1,42 @@
+# Aire 全系统自主操作能力矩阵 v2
+
+基线：InfoSET PR #106 `195bc0ddcf062eedbb73098d8b731606c6c0fb53`；独立分支 `feature/aire-autonomy-v2`。
+产品权威：Aire-memory 全产品功能实现总表 blob `e5f20a22c00da46e6a5d642fd62689512659765e`，P1–P268、Q1–Q44。
+本文件与 [逐功能 ID 索引](aire-autonomy-feature-index.csv) 配套。索引保留产品表全部 560 行（560 个不同 ID），是逐项审核入口，不能把索引登记视为功能验收。产品表后续变化时同步更新索引。已有证据另见 [原验收矩阵](aire-tool-service-acceptance.md)；历史验收不得升级为本轮通过。
+
+## 1. 新增与复审过的真实业务链
+| 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
+|---|---|---|---|
+| DADDY-009/011/012/018/036；GitHub | `github_repository_bindings`；`github_project_files` branches/list/search/read/history/compare/duplicates/apply/rollback；绑定、分页、正文搜索、行范围、历史版本、树差异、原子 put/move/delete、受保护回滚 | GitHubHomeGateway → 已绑定仓库 Git commit/tree；TOOL_EXECUTE、仓库读写 capability、路径边界、apply/rollback 原确认；工具发现不授权 | 81da699e / 0fb9c2ed；GitHubSnapshotDiscoveryTest；本轮纯 Kotlin 6 项断言通过。树差异不等于文本 diff；超大二进制文件及外部账号枚举、部分旧版本恢复独立动作待补。 |
+| MAIL-016/025；资料发现 | `discover_history_sources` contentQuery/branch/revision/path/blob/after；`github_project_files` search/read；`memory_import_github_archive`、`historical_import_github` scan/import | 已授权 binding，固定 revision，现有历史导入 adapter；任意目录，不写死新目录；结果带候选 Tool 与参数 | 90825739 / 0fb9c2ed；现有 MailboxDraftSourceDiscoveryTest；generic files 可查任意文本，跨领域内容识别仍由现有解析器/模型完成。 |
+| MAIL-016/022/023/024/025/026/027 | `mailbox_draft` discover/import/bulk_import/list/read/create/update/archive/restore/send 等已有操作 + 分页、日期范围、批量归档/恢复 | MailboxDraftService → MailboxLetterDAO/Room；actor、归属、原确认策略，批次回执及回滚；MailboxSourceDescriptor 保留 externalId、repo、branch、路径、blob、revision、原始/导入时间、lastSyncedAt、sourceHistory | 90825739 / 8f935e24；MailboxSourceIdentityTest、MailboxDraftSourceParserTest、MailboxDraftServiceTest。唯一同 blob 的移动自动绑定；同内容独立副本不合并，歧义报冲突。跨仓库、同时移动并改写、所有 Domain 共享 Source Registry 待补。 |
+| MAIL-002/003/004/006/007/008/010/011 | `mailbox_query` sent/inbox/upcoming/ready/opened/sent_upcoming/sent_ready/sent_opened、日期与 ID 搜索、已拆收信正文搜索；`mailbox_open_letter`、`mailbox_write_letter`、`mailbox_export_opened` | MailboxLetterDAO 真实封存状态、收寄身份，封存不查正文且不返回原写信时间；UI 同表观察；已寄正文不因来源重新导入而覆盖 | 8f935e24 / 0fb9c2ed；本轮 SQLite 合成查询 7 项断言通过，Room/设备仍待验证；已寄正文检索及全部历史信件格式迁移待补。 |
+| TODO-002/003/004/005/006/007/010/013 | `infoset_tasks` list/read/create/edit/complete/reopen/archive/restore/delete + bulk complete/reopen/archive/restore/delete；支持子任务、计划和截止时间、历史 createdAt、稳定 ID | TaskRepository → TaskDAO → Room → TaskPage；默认仅当前 actor；管理隐的待办需单独 TASK_USER_MANAGE 授权，删除逐项确认；真实回读及审计 | 8f935e24；既有 TaskLifecycleTest/TaskListsTest 覆盖底层语义，新 Tool 执行链及跨模式刷新待设备验证；恢复归档、对象级批量管理及加密 owner-state receipt rollback 已补；提醒绑定与重复规则待补。 |
+| DADDY-018/036 | `infoset_tool_directory` catalog/search/describe/execute | ChatToolFactory / ToolDirectoryTool / Runtime；目标 Tool 的原权限、approval、结果不改变；按需 Schema | 复用已有链与 ToolDirectoryToolTest；本轮多轮模型自动规划/中断恢复端到端待验。 |
+
+## 2. 全域复审入口（继承原验收矩阵，逐 ID 核验尚未完成）
+下表 Tool 名来自原工程验收表及现有入口；列出真实既有业务落点供继续逐项核对，非本轮完整执行证明。
+| 功能域（完整 ID 见 CSV） | 既有 Tool / 业务操作 | 共享业务层/事实源与权限边界 | 本轮余项 |
+|---|---|---|---|
+| CHAT | archive_bulk_insert / archive_bulk_patch / archive_relocate / archive_batch_rollback / archive_purge / window_remove / window_timeline_visibility / conversation_read / conversation_message_manage | ChatService / ConversationSession / Archive Repository；assistant/window/message ID、原文与版本 | 分支/引用/附件的全部 UI 对应写操作和逐项设备验收 |
+| MEM | memory_atom_find/read/write/revision/split/merge/batch/exchange/provenance；memory_segment / memory_regenerate_segment；memory_galaxy_manage/assign；memory_universe_proposals list/accept/reject/analyze；memory_graph_edge/projection | AtomicMemoryRepository / MemoryGalaxyService / UniverseAnalysisRunner / Room proposal persistence / graph；memoryId、atomId、galaxyId、proposalId、revision；分析器与 Worker 只生成 Proposal，Aire 仅聊天 Tool 可接受，CONFIRM 返回 needs_user | P5 已接 BIRTH/CAPTURE/FOLLOW_ATOM_ID 人工接受、dry-run 与 Proposal 生命周期；设备 D20/D21/T6 接入 Memory instrumentation，R3/R8/R9/F5 留本阶段后半验收 |
+| MEM / SYS context | memory_recall / memory_recall_trace / memory_recall_settings / memory_vector_recall / infoset_context_workbench / configuration_transfer | Recall trace / Context Composer / Settings；授权范围、预算与 revision | 请求实际注入、重载及时生效 |
+| NOW | `infoset_now_post` / `infoset_now_interact` / `infoset_now_manage` / `infoset_shared_state` / `historical_import` | DynamicPostRepository / DynamicPostDAO / Shared State Repository；actor、正文、评论、历史时间 | 自有动态已补 read/list/search 与原子 bulk archive/restore/delete；批量生命周期保存加密 before/after receipt，rollback 冲突检查后恢复帖子、对象与互动；历史导入/去重/导入批次 rollback 复用 HistoricalImportService；同 externalId 文件搬家或来源类型切换会迁移 canonical sourceRef，保留 locationHistory + sourceHistory；sourceType/sourceUri/repository/branch/contentHash/metadata 均为 provenance，迁移本身也纳入 import receipt rollback。 |
+| HOME | infoset_favorites / infoset_habitat_room / infoset_habitat_maintenance / activity_journal | FavoriteRepository / Habitat / Activity Journal；当前 actor、ref 与 receipt | 全部物件/收藏/活动操作逐项回读 |
+| CAL / TODO | `infoset_tasks`；`calendar_query/read/create/update/delete`；`infoset_recovery_schedule` | TaskRepository / TaskDAO / Room；Android CalendarContract；durable scheduler；时区、actor、checkpoint、系统日历权限 | 系统 Calendar Event 已补完整 CRUD；纪念日/纪事与 Reminder/Task 关联待审。 |
+| READ | 书架、分类、书籍、批注、进度、导入、导出需逐项核对真实 Reading 业务 | 不将 SetMemoryLibrary 的记忆选择器或文档解析器视作阅读业务事实源 | 未验证完整 Reading Service 与 Tool，不声称补齐；保留 memory-library 冻结验收 |
+| DADDY / workspace | project_context / workspace_list_files / workspace_search_files / workspace_inventory / workspace_read_file / workspace_write_file / workspace_edit_file / workspace_move_file / workspace_delete_file / workspace_text_batch / workspace_historical_import | ChatService.replaceProjectContext / WorkspaceRepository；工作区绑定、路径隔离、快照、回执 | 跨窗口项目和工作区全操作逐项验收 |
+| RUN | `task_runtime_profile` read/set/export/import/restore/rollback；`model_routing` / `memory_stage_models` / `configuration_transfer` | Runtime / 模型候选池 / Provider 授权实时门；任务与 attempt/usage/cost；profile mutation receipt 绑定 history tail | 临时任务档位可按 receipt 恢复上一档并拒绝覆盖后续修改；完整多轮自治、权限变化与错误恢复端到端仍待验。 |
+| SYS / XAPP | infoset_settings / domain_snapshot / domain_transfer / infoset_backup_scope / infoset_object_reference / infoset_cross_app_operation / infoset_navigation_path | Settings / Domain snapshots / ObjectRef / Recovery；安全字段与凭据隔离，事务回滚 | 所有可编辑 UI 安全字段、批次恢复与交叉引用核验 |
+| VAULT | infoset_vault_search/recall/read/append/organize/delete/sources | 原独立 OAuth scopes、opaque ref、记录级权限；不经普通导出泄露 | 保持既有独立授权；本轮不读取或操作真实私密数据 |
+| DIARY / PHOTO / WAL / MUSIC / PHONE / HEALTH / DEVICE | 按 CSV 原 ID 继续核对 | 现有业务才补能力；Later 不提前开发 | 逐项源码和测试未完成 |
+| FUT | 按最新产品裁决核实 Later；不提前实现 | OS/软件/Game 共用业务能力 | FUT-006 已有实际 Directory，旧 Later 标签需按最新裁决核对 |
+
+## 3. 本轮证据
+- 纯 Kotlin：从 GitHub 精确取 GitHubSnapshotDiscovery.kt（blob 7be76452ba900b87262eff7b0ebccbaf13b72d1d），校验 git hash-object，Kotlin 1.9 / JDK 21 编译运行，204 路径分页、空结果、唯一移动、相同内容歧义、内容变化、不变树 6 项全部通过。
+- SQLite：复制当前 MailboxLetterDAO.queryActorMailboxStatus SQL，使用 8 封合成记录；身份隔离、封存投影、封存正文不参与搜索、已拆搜索、寄出身份、拆阅状态、日期与游标 7 项全部通过。此验证不是 Room/KSP 或 Android 设备测试。
+- 基线 #757：android / memory instrumentation / mailbox / memory-library / github-mcp 成功；video-ui 失败，日志 adb pull 目标目录不存在。原分支由并行窗口处理。本轮未修改冻结测试、未发布 APK、未执行真实资料迁移。
+- 本轮新增 JVM/设备测试源码需独立 CI 验证；完整业务链、模型多步规划和 UI 刷新不能以纯函数/SQL 验证替代。
+
+## 4. 永久维护规则
+每次新增、修改、移动、重构业务功能，在同一提交/PR 同步更新对应产品功能 ID 的矩阵记录：UI 入口、Tool 与 action、Service/Repository、事实源、actor/capability/approval、稳定 ID/来源、真实结果与错误、持久化/各模式刷新、测试文件及 run/commit。记录不适用的具体理由；未执行的标待验，缺失的标缺口。Tool Directory 按需发现，禁止重复实现业务或绕过敏感/不可逆确认。已授权可逆普通操作无需重新请求授权；现有高风险策略保持。来源路径是可变定位符，指纹不能单独替代对象身份。OS/软件/Game 共用业务层。

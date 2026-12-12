@@ -1,8 +1,5 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
@@ -18,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -74,7 +73,6 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
-import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
@@ -87,6 +85,7 @@ private const val ScrollBottomKey = "ScrollBottomKey"
 
 @Composable
 fun ChatList(
+    archive: LazyPagingItems<MessageNode>? = null,
     innerPadding: PaddingValues,
     conversation: Conversation,
     assistant: Assistant,
@@ -108,6 +107,7 @@ fun ChatList(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
+    onHideSelected: (List<UIMessage>) -> Unit = {},
     onDeleteSelected: (List<UIMessage>) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
@@ -120,10 +120,19 @@ fun ChatList(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
+    onTimelineRegenerate: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineEdit: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit = { _, _, _ -> },
+    onTimelineDelete: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineHideSelected: (Map<Uuid, List<UIMessage>>) -> Unit = {},
+    onTimelineDeleteSelected: (Map<Uuid, List<UIMessage>>) -> Unit = {},
+    onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)? = null,
+    onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
 ) {
     ChatListNormal(
+        archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
         conversation = conversation,
@@ -143,6 +152,7 @@ fun ChatList(
         onCorrectText = onCorrectText,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
+        onHideSelected = onHideSelected,
         onDeleteSelected = onDeleteSelected,
         onRestoreHidden = onRestoreHidden,
         onReply = onReply,
@@ -155,6 +165,14 @@ fun ChatList(
         onToolAnswer = onToolAnswer,
         onToggleFavorite = onToggleFavorite,
         onToggleReaction = onToggleReaction,
+        onTimelineRegenerate = onTimelineRegenerate,
+        onTimelineEdit = onTimelineEdit,
+        onTimelineFork = onTimelineFork,
+        onTimelineDelete = onTimelineDelete,
+        onTimelineHideSelected = onTimelineHideSelected,
+        onTimelineDeleteSelected = onTimelineDeleteSelected,
+        onTimelineToggleFavorite = onTimelineToggleFavorite,
+        onTimelineToggleReaction = onTimelineToggleReaction,
         onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
@@ -183,6 +201,7 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
 
 @Composable
 private fun ChatListNormal(
+    archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
     conversation: Conversation,
@@ -202,6 +221,7 @@ private fun ChatListNormal(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)?,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onHideSelected: (List<UIMessage>) -> Unit,
     onDeleteSelected: (List<UIMessage>) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
@@ -214,6 +234,14 @@ private fun ChatListNormal(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
+    onTimelineRegenerate: (Uuid, UIMessage) -> Unit,
+    onTimelineEdit: (Uuid, UIMessage) -> Unit,
+    onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit,
+    onTimelineDelete: (Uuid, UIMessage) -> Unit,
+    onTimelineHideSelected: (Map<Uuid, List<UIMessage>>) -> Unit,
+    onTimelineDeleteSelected: (Map<Uuid, List<UIMessage>>) -> Unit,
+    onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)?,
+    onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)?,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
@@ -222,7 +250,6 @@ private fun ChatListNormal(
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
     var isRecentScroll by remember { mutableStateOf(false) }
-    val conversationUpdated by rememberUpdatedState(conversation)
     val density = LocalDensity.current
     val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
 
@@ -270,6 +297,23 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
+    val archiveNodeIds = loadedArchiveNodes.mapTo(hashSetOf()) { it.id }
+    val latestLoadedGlobalTime = loadedArchiveNodes.lastOrNull()?.currentMessage?.createdAt
+    val latestLoadedCurrentIndex = conversation.messageNodes.indexOfLast { it.id in archiveNodeIds }
+    val liveUnifiedTail = if (archive == null) {
+        emptyList()
+    } else {
+        conversation.messageNodes
+            .drop(latestLoadedCurrentIndex + 1)
+            .filter { node ->
+                node.id !in archiveNodeIds &&
+                    !node.currentMessage.isHiddenFromTimeline &&
+                    !node.currentMessage.isPermanentlyDeleted &&
+                    (latestLoadedGlobalTime == null || node.currentMessage.createdAt >= latestLoadedGlobalTime)
+            }
+    }
+    val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
         !settings.init && settings.getChatModelOf(conversation) == null
@@ -286,11 +330,32 @@ private fun ChatListNormal(
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
                     if (!state.isScrollInProgress && loadingState) {
                         if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
+                            state.requestScrollToItem(state.layoutInfo.totalItemsCount - 1)
                             // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
                         }
                     }
                 }
+            }
+        }
+
+        val lastLiveMessage = conversation.messageNodes.lastOrNull()?.currentMessage
+        LaunchedEffect(
+            settings.displaySetting.enableAutoScroll,
+            loadingState,
+            state.isScrollInProgress,
+            lastLiveMessage?.id,
+            lastLiveMessage?.parts,
+        ) {
+            if (!settings.displaySetting.enableAutoScroll || !loadingState || state.isScrollInProgress) return@LaunchedEffect
+            val layout = state.layoutInfo
+            val total = layout.totalItemsCount
+            val lastVisible = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: return@LaunchedEffect
+            // A long tool chain grows inside one LazyColumn item. Merely scrolling to the item index
+            // reveals its top, not the final assistant text at its bottom.
+            if (lastVisible >= (total - 4).coerceAtLeast(0) && total > 0) {
+                // A huge multi-tool reply is one item; a very large offset is clamped to the list
+                // end and reveals the final text without a second layout read/scroll mutation.
+                state.scrollToItem(total - 1, Int.MAX_VALUE)
             }
         }
 
@@ -306,8 +371,6 @@ private fun ChatListNormal(
             }
         }
 
-        val river = LocalSoftwareSurface.current
-        val riverColor = MaterialTheme.colorScheme.outlineVariant
         val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
@@ -321,13 +384,106 @@ private fun ChatListNormal(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("chat.timeline")
-                    .then(if (river) Modifier.drawBehind {
-                        val x = 8.dp.toPx()
-                        drawLine(riverColor, Offset(x, 0f), Offset(x, size.height), .75.dp.toPx())
-                    } else Modifier)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
+            if (archive != null) {
+                val count = archive.itemCount
+                items(
+                    count = count,
+                    key = archive.itemKey { node ->
+                        if (node.sourceConversationId == conversation.id && node.id !in liveUnifiedTailIds) {
+                            node.id
+                        } else {
+                            "archive-${node.sourceConversationId}-${node.id}"
+                        }
+                    },
+                ) { index ->
+                    archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
+                        val currentSource = archivedNode.sourceConversationId == conversation.id
+                        val node = if (currentSource) {
+                            conversation.messageNodes.firstOrNull { it.id == archivedNode.id } ?: archivedNode
+                        } else {
+                            archivedNode
+                        }
+                        val current = node.currentMessage
+                        val previousTime = if (index == 0) null
+                            else runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage?.createdAt
+                        if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                            Text(
+                                text = formatChatTimelineTime(current),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                            )
+                        }
+                        ChatBranchFrame(
+                            node.id,
+                            current.role,
+                            settings.displaySetting.bubbleOpacity,
+                            showControl = archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
+                        ) {
+                            val sourceWindow = archivedNode.sourceConversationId
+                            ListSelectableItem(
+                                key = node.id,
+                                onSelectChange = {
+                                    if (!selectedItems.contains(node.id)) selectedItems.add(node.id)
+                                    else selectedItems.remove(node.id)
+                                },
+                                selectedKeys = selectedItems,
+                                enabled = selectionState.selecting,
+                            ) {
+                            ChatMessage(
+                                node = node,
+                                model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                assistant = assistant,
+                                loading = false,
+                                lastMessage = currentSource && node.id == conversation.messageNodes.lastOrNull()?.id,
+                                readOnly = sourceWindow == null,
+                                onFork = { partId ->
+                                    sourceWindow?.let { onTimelineFork(it, current, partId) }
+                                },
+                                onRegenerate = {
+                                    sourceWindow?.let { onTimelineRegenerate(it, current) }
+                                },
+                                onEdit = {
+                                    sourceWindow?.let { onTimelineEdit(it, current.forOrdinaryChat()) }
+                                },
+                                onCorrectText = onCorrectText.takeIf { currentSource },
+                                onShare = { selectionState.start(listOf(node.id)) },
+                                onDelete = {
+                                    sourceWindow?.let { onTimelineDelete(it, current) }
+                                },
+                                onReply = { partIndex, segmentIndex ->
+                                    onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                },
+                                onOpenReplyReference = if (currentSource) onOpenReplyReference else ({}),
+                                onUpdate = if (currentSource) onUpdateMessage else ({}),
+                                isFavorite = node.isFavorite,
+                                onToggleFavorite = sourceWindow?.takeIf { onTimelineToggleFavorite != null }?.let { id ->
+                                    { onTimelineToggleFavorite?.invoke(id, node) }
+                                },
+                                onToggleReaction = sourceWindow?.takeIf { onTimelineToggleReaction != null }?.let { id ->
+                                    { partId, segment, emoji ->
+                                        onTimelineToggleReaction?.invoke(id, node, partId, segment, emoji)
+                                    }
+                                },
+                                onTapAssistant = onTapAssistant,
+                                onTranslate = onTranslate.takeIf { currentSource },
+                                onClearTranslation = if (currentSource) onClearTranslation else ({}),
+                                onToolApproval = onToolApproval.takeIf { currentSource },
+                                onToolAnswer = onToolAnswer.takeIf { currentSource },
+                            )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            }
+            if (archive == null) {
             itemsIndexed(
                 items = conversation.messageNodes,
                 key = { _, item -> item.id },
@@ -338,8 +494,6 @@ private fun ChatListNormal(
                 val hidden = current.isHiddenFromTimeline
                 val deleted = current.isPermanentlyDeleted
 
-                // Keep the model index for quoted-message jumps and paged history. An erased node
-                // emits neither a placeable nor spacing; its branch join can still appear here.
                 val showMessage = !deleted && (!hidden || focused)
                 if (showMessage) {
                     val previousTime = conversation.messageNodes
@@ -472,7 +626,63 @@ private fun ChatListNormal(
                 }
                 val joins = joinsByNode[node.id].orEmpty()
                 joins.forEach { BranchJoinRecord(it) }
-                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(12.dp))
+                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(6.dp))
+            }
+
+            } else {
+                items(
+                    count = liveUnifiedTail.size,
+                    key = { index -> liveUnifiedTail[index].id },
+                ) { index ->
+                    val live = liveUnifiedTail[index]
+                    val current = live.currentMessage
+                    ChatBranchFrame(
+                        live.id,
+                        current.role,
+                        settings.displaySetting.bubbleOpacity,
+                        showControl = !selectionState.selecting,
+                    ) {
+                        ListSelectableItem(
+                            key = live.id,
+                            onSelectChange = {
+                                if (!selectedItems.contains(live.id)) selectedItems.add(live.id)
+                                else selectedItems.remove(live.id)
+                            },
+                            selectedKeys = selectedItems,
+                            enabled = selectionState.selecting,
+                        ) {
+                            ChatMessage(
+                                node = live,
+                                model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                assistant = assistant,
+                                loading = loading && !compressing && live.id == conversation.messageNodes.lastOrNull()?.id,
+                                lastMessage = live.id == conversation.messageNodes.lastOrNull()?.id,
+                                onRegenerate = { onRegenerate(current) },
+                                onEdit = { onEdit(current.forOrdinaryChat()) },
+                                onCorrectText = onCorrectText,
+                                onFork = { partId -> onForkMessage(current, partId) },
+                                onDelete = { onDelete(current) },
+                                onReply = { partIndex, segmentIndex ->
+                                    onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                },
+                                onOpenReplyReference = onOpenReplyReference,
+                                onShare = { selectionState.start(listOf(live.id)) },
+                                onUpdate = onUpdateMessage,
+                                isFavorite = live.isFavorite,
+                                onToggleFavorite = { onToggleFavorite?.invoke(live) },
+                                onToggleReaction = { partId, segment, emoji ->
+                                    onToggleReaction?.invoke(live, partId, segment, emoji)
+                                },
+                                onTapAssistant = onTapAssistant,
+                                onTranslate = onTranslate,
+                                onClearTranslation = onClearTranslation,
+                                onToolApproval = onToolApproval,
+                                onToolAnswer = onToolAnswer,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
             }
 
             joinsByNode[null].orEmpty().forEach { archived ->
@@ -540,43 +750,41 @@ private fun ChatListNormal(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // 错误消息卡片
-            ErrorCardsDisplay(
-                errors = errors,
-                onDismissError = onDismissError,
-                onClearAllErrors = onClearAllErrors,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .zIndex(5f)
-            )
-
             // 完成选择
+            val selectableNodes = (loadedArchiveNodes + conversation.messageNodes)
+                .distinctBy { it.id }
+                .filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+            val selectedNodes = selectableNodes.filter { it.id in selectedItems }
+            val selectedGroups = selectedNodes.groupBy { it.sourceConversationId ?: conversation.id }
+                .mapValues { (_, nodes) -> nodes.map { it.currentMessage } }
+
             ChatSelectionToolbar(
                 state = selectionState,
-                allIds = conversation.messageNodes.map { it.id },
+                allIds = selectableNodes.map { it.id },
                 onConfirm = {
                     selectionState.selecting = false
-                    if (conversation.messageNodes.any { it.id in selectedItems }) {
-                        showExportSheet = true
-                    }
+                    if (selectedNodes.isNotEmpty()) showExportSheet = true
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset(y = -(48).dp),
             )
 
-            // 导出对话框
+            // 跨窗口多选仍可统一导出；隐藏/永久删除按真实来源窗口分组执行。
             ChatExportSheet(
                 visible = showExportSheet,
                 onDismissRequest = {
                     showExportSheet = false
                     selectedItems.clear()
                 },
-                conversation = conversation,
-                selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage },
-                onDelete = { messages ->
-                    onDeleteSelected(messages)
+                conversation = conversation.copy(messageNodes = selectedNodes),
+                selectedMessages = selectedNodes.map { it.currentMessage },
+                onHide = {
+                    if (archive == null) onHideSelected(it) else onTimelineHideSelected(selectedGroups)
+                    selectedItems.clear()
+                },
+                onDelete = {
+                    if (archive == null) onDeleteSelected(it) else onTimelineDeleteSelected(selectedGroups)
                     selectedItems.clear()
                 },
             )

@@ -17,20 +17,21 @@ import me.rerere.rikkahub.ui.pages.favorite.FavoriteVM
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.pages.home.ActivityDetailVM
 import me.rerere.rikkahub.ui.pages.home.ActivityJournalVM
-import me.rerere.rikkahub.ui.pages.software.MomentDetailVM
-import me.rerere.rikkahub.ui.pages.software.SoftwareHomeVM
 import me.rerere.rikkahub.ui.pages.home.DaddyHomeVM
 import me.rerere.rikkahub.ui.pages.imggen.ImgGenVM
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsVM
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryFileVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorVM
+import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartVM
 import me.rerere.rikkahub.ui.pages.search.SearchVM
-import me.rerere.rikkahub.ui.pages.setting.SettingVM
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationVM
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferenceVM
+import me.rerere.rikkahub.ui.pages.setting.SettingVM
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerVM
+import me.rerere.rikkahub.ui.pages.software.MomentDetailVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareHomeVM
 import me.rerere.rikkahub.ui.pages.stats.StatsVM
 import me.rerere.rikkahub.ui.pages.translator.TranslatorVM
 import org.koin.core.module.dsl.viewModel
@@ -76,10 +77,12 @@ val viewModelModule = module {
             settingsStore = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryAtomEditService = get(),
             memoryConsolidationScheduler = get(),
             filesManager = get(),
             skillManager = get(),
             workspaceRepository = get(),
+            diagnosticCenter = get(),
         )
     }
     viewModel<MemoryFileVM> {
@@ -93,6 +96,13 @@ val viewModelModule = module {
         MemoryRecallInspectorVM(
             memoryId = it.get(),
             repository = get(),
+        )
+    }
+    viewModel<MemoryUniverseViewModel> {
+        MemoryUniverseViewModel(
+            memoryId = it.get(),
+            atoms = get(),
+            database = get(),
         )
     }
     viewModelOf(::TranslatorVM)

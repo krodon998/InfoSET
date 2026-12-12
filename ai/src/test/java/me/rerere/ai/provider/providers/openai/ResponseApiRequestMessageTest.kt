@@ -356,8 +356,8 @@ class ResponseApiRequestMessageTest {
     }
 
     @Test
-    fun `unencrypted reasoning should replay plaintext content`() {
-        val reasoningItem = invokeBuildMessages(listOf(
+    fun `plaintext capable endpoint should replay unencrypted reasoning content`() {
+        val reasoningItem = api.buildMessages(listOf(
             UIMessage(
                 role = MessageRole.ASSISTANT,
                 parts = listOf(UIMessagePart.Reasoning(
@@ -366,7 +366,7 @@ class ResponseApiRequestMessageTest {
                     reasoningType = ReasoningType.REASONING_TEXT,
                 )),
             ),
-        )).single().jsonObject
+        ), resolveResponseProviderCapabilities("ark.cn-beijing.volces.com")).single().jsonObject
 
         val content = reasoningItem["content"]?.jsonArray
         assertEquals(1, content?.size)

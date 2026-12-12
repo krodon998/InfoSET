@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.db.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -19,6 +20,9 @@ interface MemoryAtomDAO {
 
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     suspend fun getAtoms(memoryId: String): List<MemoryAtomEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM memory_atom WHERE source_kind = 'CHAT' AND source_ref IN (:refs))")
+    suspend fun referencesArchiveBatch(refs: List<String>): Boolean
 
     @Query("SELECT * FROM memory_atom WHERE id = :id")
     suspend fun getAtom(id: String): MemoryAtomEntity?
@@ -53,7 +57,12 @@ interface MemoryAtomDAO {
             "AND last_surfaced_at IS :surfacedAt"
     )
     suspend fun updateDormancy(
-        id: String, expected: String, next: String, updatedAt: Long, recalledAt: Long?, surfacedAt: Long?,
+        id: String,
+        expected: String,
+        next: String,
+        updatedAt: Long,
+        recalledAt: Long?,
+        surfacedAt: Long?,
     ): Int
 
     @Upsert
@@ -121,6 +130,9 @@ interface MemoryAtomDAO {
         candidates: List<MemoryRecallCandidateEntity>,
         injectedAtomIds: List<String>,
     ): Boolean {
+        require(trace.mode != MemoryAccessMode.SIMULATION.name) {
+            "SIMULATION recall results are in-memory only"
+        }
         if (insertTrace(trace) == -1L) return false
         if (candidates.isNotEmpty()) insertCandidates(candidates)
         if (injectedAtomIds.isNotEmpty()) {
@@ -141,8 +153,11 @@ interface MemoryAtomDAO {
     ): Pair<MemoryRecallTraceEntity, Set<String>> {
         val inserted = recordAccess(trace, candidates, injectedAtomIds)
         val stored = checkNotNull(getTrace(trace.id))
-        val retained = if (inserted) candidates.map { it.atomId }.toSet() - deletedCandidateIds(trace.id).toSet()
-        else emptySet()
+        val retained = if (inserted) {
+            candidates.map { it.atomId }.toSet() - deletedCandidateIds(trace.id).toSet()
+        } else {
+            emptySet()
+        }
         return stored to retained
     }
 
@@ -159,14 +174,106 @@ interface MemoryAtomDAO {
     @Query("SELECT * FROM memory_recall_trace WHERE id = :traceId")
     suspend fun getTrace(traceId: String): MemoryRecallTraceEntity?
 
+    @Query("DELETE FROM memory_recall_trace WHERE id = :traceId AND memory_id = :memoryId")
+    suspend fun deleteTrace(memoryId: String, traceId: String): Int
+
     @Query("SELECT * FROM memory_recall_candidate WHERE trace_id = :traceId ORDER BY rank, atom_id")
     suspend fun getCandidates(traceId: String): List<MemoryRecallCandidateEntity>
 
-    @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND filtered_reason = 'SOURCE_DELETED'")
+    @Query(
+        "SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND filtered_reason = 'SOURCE_DELETED'"
+    )
     suspend fun deletedCandidateIds(traceId: String): List<String>
 
     @Query("SELECT atom_id FROM memory_recall_candidate WHERE trace_id = :traceId AND injected = 1")
     suspend fun getInjectedAtomIds(traceId: String): List<String>
+
+    @Query(
+        """
+        SELECT *
+        FROM memory_atom
+        WHERE memory_id = :memoryId
+          AND created_at >= :fromInclusive
+          AND created_at <= :throughInclusive
+        ORDER BY created_at, id
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun eventAtomsCreated(
+        memoryId: String,
+        fromInclusive: Long,
+        throughInclusive: Long,
+        limit: Int,
+        offset: Int,
+    ): List<MemoryAtomEntity>
+
+    @Query(
+        """
+        SELECT trace.id AS trace_id,
+               candidate.atom_id AS atom_id,
+               candidate.injected AS injected,
+               candidate.lexical_score AS lexical_score,
+               COALESCE(candidate.relation_score, 0.0) AS relation_score,
+               candidate.state_at_selection AS state_at_selection,
+               trace.mode AS mode,
+               trace.created_at AS created_at,
+               trace.destination AS destination,
+               trace.query AS trace_query,
+               trace.conversation_id AS conversation_id
+        FROM memory_recall_candidate candidate
+        JOIN memory_recall_trace trace ON trace.id = candidate.trace_id
+        WHERE trace.memory_id = :memoryId
+          AND trace.created_at >= :fromInclusive
+          AND trace.created_at <= :throughInclusive
+          AND trace.destination != 'RECALL_INSPECTOR'
+          AND candidate.injected = 1
+        ORDER BY trace.created_at, trace.id, candidate.atom_id
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun eventRecallRows(
+        memoryId: String,
+        fromInclusive: Long,
+        throughInclusive: Long,
+        limit: Int,
+        offset: Int,
+    ): List<MemoryEventRecallRow>
+
+    @Query(
+        """
+        SELECT candidate.atom_id AS atom_id, COUNT(*) AS recall_count
+        FROM memory_recall_candidate candidate
+        JOIN memory_recall_trace trace ON trace.id = candidate.trace_id
+        WHERE trace.memory_id = :memoryId
+          AND trace.created_at >= :since
+          AND trace.destination != 'RECALL_INSPECTOR'
+          AND candidate.injected = 1
+        GROUP BY candidate.atom_id
+        ORDER BY candidate.atom_id
+        """
+    )
+    suspend fun recentInjectedRecallCounts(
+        memoryId: String,
+        since: Long,
+    ): List<MemoryRecentRecallCountRow>
+
+    @Query(
+        """
+        SELECT c1.atom_id AS atom_a, c2.atom_id AS atom_b, COUNT(*) AS co_count
+        FROM memory_recall_candidate c1
+        JOIN memory_recall_candidate c2
+          ON c1.trace_id = c2.trace_id AND c1.atom_id < c2.atom_id
+        JOIN memory_recall_trace trace ON trace.id = c1.trace_id
+        WHERE trace.memory_id = :memoryId
+          AND trace.created_at >= :since
+          AND trace.destination != 'RECALL_INSPECTOR'
+          AND c1.injected = 1
+          AND c2.injected = 1
+        GROUP BY c1.atom_id, c2.atom_id
+        ORDER BY c1.atom_id, c2.atom_id
+        """
+    )
+    suspend fun analyzerCoRecallPairs(memoryId: String, since: Long): List<MemoryRecallCoOccurrenceRow>
 
     @Query("UPDATE memory_recall_trace SET feedback = :feedback WHERE id = :traceId")
     suspend fun updateTraceFeedback(traceId: String, feedback: String)
@@ -205,3 +312,28 @@ interface MemoryAtomDAO {
         updateTraceFeedback(traceId, feedback)
     }
 }
+
+data class MemoryRecallCoOccurrenceRow(
+    @ColumnInfo("atom_a") val atomA: String,
+    @ColumnInfo("atom_b") val atomB: String,
+    @ColumnInfo("co_count") val count: Long,
+)
+
+data class MemoryEventRecallRow(
+    @ColumnInfo("trace_id") val traceId: String,
+    @ColumnInfo("atom_id") val atomId: String,
+    val injected: Boolean,
+    @ColumnInfo("lexical_score") val lexicalScore: Double,
+    @ColumnInfo("relation_score") val relationScore: Double,
+    @ColumnInfo("state_at_selection") val stateAtSelection: String?,
+    val mode: String,
+    @ColumnInfo("created_at") val createdAt: Long,
+    val destination: String,
+    @ColumnInfo("trace_query") val query: String,
+    @ColumnInfo("conversation_id") val conversationId: String?,
+)
+
+data class MemoryRecentRecallCountRow(
+    @ColumnInfo("atom_id") val atomId: String,
+    @ColumnInfo("recall_count") val count: Int,
+)

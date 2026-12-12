@@ -190,7 +190,23 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(HABITAT_SETTING, Settings::habitatSetting) { copy(habitatSetting = it) },
         json(INFO_OS_SETTINGS, Settings::infoOsSettings) { copy(infoOsSettings = it) },
         json(STYLE_PROFILE, Settings::styleProfile) { copy(styleProfile = it) },
+        json(GRAPH_EDGE_STYLES, Settings::graphEdgeStyles) { copy(graphEdgeStyles = it) },
+        json(TIMELINE_HIDDEN_WINDOWS, Settings::timelineHiddenWindows) { copy(timelineHiddenWindows = it) },
         json(MEMORY_SYNC, Settings::memorySync) { copy(memorySync = it) },
+        json(MEMORY_UNIVERSE_POLICIES, Settings::memoryUniversePolicies) { copy(memoryUniversePolicies = it) },
+        json(
+            MEMORY_UNIVERSE_ANALYZER_OBSERVATIONS,
+            Settings::memoryUniverseAnalyzerObservations
+        ) { copy(memoryUniverseAnalyzerObservations = it) },
+        json(MEMORY_UNIVERSE_EVENT_WATERMARKS, Settings::memoryUniverseEventWatermarks) {
+            copy(memoryUniverseEventWatermarks = it)
+        },
+        json(
+            MEMORY_UNIVERSE_CALIBRATION_SUMMARY_READ_AT,
+            Settings::memoryUniverseCalibrationSummaryReadAt
+        ) { copy(memoryUniverseCalibrationSummaryReadAt = it) },
+        plain(MEMORY_UNIVERSE_V2, Settings::memoryUniverseV2) { copy(memoryUniverseV2 = it) },
+        plain(MEMORY_UNIVERSE_SAFE_VIEW, Settings::memoryUniverseSafeView) { copy(memoryUniverseSafeView = it) },
         json(CONTEXT_CONFIGURATION, Settings::contextConfiguration) { copy(contextConfiguration = it) },
 
         // 赞助提醒

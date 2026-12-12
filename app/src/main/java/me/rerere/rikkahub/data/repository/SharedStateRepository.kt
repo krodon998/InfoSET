@@ -34,6 +34,13 @@ class SharedStateRepository(
     fun observeHistory(actorId: String, limit: Int = 100): Flow<List<SharedStateEventEntity>> =
         dao.observeHistory(actorId, limit)
 
+    suspend fun deleteHistory(actorId: String, id: String): Boolean {
+        require(actorId.isNotBlank() && id.isNotBlank())
+        requireNotNull(dao.getOwned(actorId, id)) { "Shared-state history row not found" }
+        return dao.deleteOwned(actorId, id) == 1
+    }
+
+
     /**
      * Update one or both values with one shared duration.
      *

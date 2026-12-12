@@ -178,6 +178,13 @@ baselineProfile {
 androidComponents {
     finalizeDsl { extension ->
         extension.buildTypes.findByName("nonMinifiedRelease")?.optimization?.enable = false
+        // Macrobenchmark variants are test-only and must be installable on CI without the
+        // production preview/release keystore. Keep release and preview signing untouched.
+        extension.buildTypes.findByName("benchmarkRelease")?.apply {
+            signingConfig = extension.signingConfigs.getByName("debug")
+            // P13 device benchmarks must never replace the user's installed production package.
+            applicationIdSuffix = ".debug"
+        }
     }
 }
 
@@ -224,6 +231,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.androidx.metrics.performance)
     implementation(libs.termux.terminal.view) {
         // terminal-emulator 由仓库内的 :terminal 模块提供, 不再引入上游 aar
         exclude(group = "com.termux.termux-app", module = "terminal-emulator")
@@ -385,6 +393,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
+    androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(libs.androidx.room.testing)
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)

@@ -24,7 +24,20 @@ data class RuntimePreparedModelStep(
 
 class RuntimeExecutionWaitingException(
     val execution: RuntimeTaskExecution,
-) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}")
+    val failedAttempts: List<ModelAttemptFact> = emptyList(),
+) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}") {
+    val failureSummary: String?
+        get() = failedAttempts
+            .sortedBy(ModelAttemptFact::startedAt)
+            .joinToString("；") { attempt ->
+                val detail = attempt.failureDetail?.takeIf(String::isNotBlank)
+                    ?: attempt.failureReason?.takeIf(String::isNotBlank)
+                    ?: "unknown_failure"
+                "${attempt.modelName}: $detail"
+            }
+            .takeIf(String::isNotBlank)
+            ?.take(2400)
+}
 
 /**
  * The only app-layer bridge that turns a Runtime model decision into a concrete Provider call.
@@ -44,6 +57,13 @@ class RuntimeModelExecutor(
     suspend fun claimResume(taskId: String): RuntimeTaskExecution? =
         routingEngine.claimResume(taskId)
 
+    suspend fun changeRequestProfile(taskId: String, conversationId: kotlin.uuid.Uuid, profile: TaskRequestProfile?) =
+        routingEngine.changeRequestProfile(taskId, conversationId, profile)
+
+    suspend fun taskDetail(taskId: String) = runtimeFacts.taskDetail(taskId)
+
+    suspend fun effectiveRequestProfile(task: RuntimeTaskExecution) = routingEngine.effectiveRequestProfile(task)
+
     suspend fun prepareStep(
         taskId: String,
         operation: ModelOperation,
@@ -53,6 +73,7 @@ class RuntimeModelExecutor(
         preferredCandidate: ModelCandidateRef? = null,
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
+        initialProfile: TaskRequestProfile? = null,
     ): RuntimePreparedModelStep {
         routingEngine.startTask(
             taskId = taskId,
@@ -63,16 +84,17 @@ class RuntimeModelExecutor(
             preferredCandidate = preferredCandidate,
             requiredAbilities = requiredAbilities,
             requiredInputModalities = requiredInputModalities,
+            initialProfile = initialProfile,
         )
         val selection = routingEngine.selectNext(taskId)
-        val attempt = selection.attempt ?: throw RuntimeExecutionWaitingException(selection.task)
+        val attempt = selection.attempt ?: throw waitingException(selection.task)
         val model = selection.model ?: run {
             routingEngine.finishAttempt(
                 attemptId = attempt.id,
                 succeeded = false,
                 failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
             )
-            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+            throw waitingException(routingEngine.selectNext(taskId).task)
         }
         val providerSetting = selection.providerSetting ?: run {
             routingEngine.finishAttempt(
@@ -158,6 +180,16 @@ class RuntimeModelExecutor(
         }
     }
 
+    private fun waitingException(execution: RuntimeTaskExecution): RuntimeExecutionWaitingException {
+        val failedAttempts = state.value.attempts.filter { attempt ->
+            attempt.taskId == execution.taskId &&
+                attempt.stepKey == execution.currentStepKey &&
+                attempt.attemptEpoch == execution.attemptEpoch &&
+                attempt.status == ModelAttemptStatus.FAILED
+        }
+        return RuntimeExecutionWaitingException(execution, failedAttempts)
+    }
+
     suspend fun annotateAttempt(
         attemptId: String,
         params: me.rerere.ai.provider.TextGenerationParams,
@@ -197,6 +229,7 @@ class RuntimeModelExecutor(
             attemptId = attemptId,
             succeeded = false,
             failureKind = classifyFailure(error),
+            failureDetail = buildFailureDetail(error),
         )
     }
 
@@ -235,9 +268,32 @@ class RuntimeModelExecutor(
         toolName = toolName,
     )
 
+    suspend fun endChatTask(taskId: String, cancelled: Boolean = false) {
+        val task = state.value.tasks.firstOrNull { it.taskId == taskId } ?: return
+        if (task.operation == ModelOperation.CHAT && task.status == RuntimeExecutionStatus.RUNNING) {
+            routingEngine.failTask(taskId, if (cancelled) "user_stopped" else "chat_failed", cancelled)
+        }
+    }
+
     suspend fun completeTask(taskId: String) {
         routingEngine.finishTask(taskId)
     }
+
+    /**
+     * End a non-chat auxiliary Runtime task after the caller deliberately skips the work.
+     * A terminal task lets the same checkpoint start a fresh attempt epoch later.
+     */
+    suspend fun abandonTask(taskId: String, reason: String) {
+        routingEngine.failTask(taskId, reason)
+    }
+
+    private fun buildFailureDetail(error: Throwable): String = buildString {
+        append(error::class.qualifiedName ?: error.javaClass.name)
+        error.message?.takeIf { it.isNotBlank() }?.let { message ->
+            append(": ")
+            append(message.replace(Regex("\\s+"), " ").trim())
+        }
+    }.take(1200)
 
     private fun classifyFailure(error: Throwable): ModelFailureKind {
         val message = error.message.orEmpty().lowercase()

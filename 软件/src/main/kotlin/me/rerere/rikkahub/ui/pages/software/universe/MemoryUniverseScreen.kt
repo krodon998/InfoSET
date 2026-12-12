@@ -1,0 +1,1814 @@
+package me.rerere.rikkahub.ui.pages.software.universe
+
+import android.os.Trace
+import android.util.Log
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.recalculateWindowInsets
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
+import me.rerere.rikkahub.data.memory.universe.ChangeInspectorReadModel
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActions
+import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
+import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
+import me.rerere.rikkahub.ui.pages.software.SAFE_FALLBACK_MESSAGE
+import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.shouldStartMemoryArchive
+import me.rerere.rikkahub.ui.pages.software.universe.events.EventDirector
+import me.rerere.rikkahub.ui.pages.software.universe.events.EventDirectorInput
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishAnchor
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishSessionTracker
+import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishVisual
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaAnimationSpec
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicy
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModel
+import me.rerere.rikkahub.ui.pages.software.universe.events.RecentPhenomenaSheet
+import me.rerere.rikkahub.ui.pages.software.universe.manage.GalaxyManageSheet
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
+import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
+import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
+import org.koin.core.parameter.parametersOf
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MemoryUniverseScreen(
+    memoryId: String,
+    modifier: Modifier = Modifier,
+    initialArchive: Boolean = false,
+    initialGovernanceEntry: GovernanceEntry? = null,
+    onOpenMarkdownSource: (String, String) -> Unit = { _, _ -> },
+    onOpenChatSource: (String, String?) -> Unit = { _, _ -> },
+    onUpdateAtom: (MemoryAtom) -> Unit = {},
+    onDeleteAtom: (MemoryAtom) -> Unit = {},
+    overviewChrome: @Composable BoxScope.() -> Unit = {},
+) {
+    val vm: MemoryUniverseViewModel =
+        koinViewModel(
+            key = "memory-universe-v2/$memoryId",
+            parameters = { parametersOf(memoryId) },
+        )
+    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val archiveState by vm.archiveState.collectAsStateWithLifecycle()
+    val latestNebulae by vm.latestNebulae.collectAsStateWithLifecycle()
+    val settingsStore = koinInject<SettingsStore>()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val memoryPolicy = settings.memoryUniversePolicies[memoryId] ?: MemoryUniversePolicy()
+    val galaxyService = koinInject<MemoryGalaxyService>()
+    val archiveActions = koinInject<ArchiveActions>()
+    val atomEditService = koinInject<MemoryAtomEditService>()
+    val eventRunner = koinInject<EventRunner>()
+    val context = LocalContext.current
+    val health = remember(context) { SkyRenderHealth(context) }
+    val layoutCache =
+        remember(context.filesDir, memoryId) {
+            GalaxyLayoutCache.forMemory(context.filesDir, memoryId)
+        }
+    val fallback =
+        remember(memoryId, settings.memoryUniverseSafeView) {
+            shouldStartMemoryArchive(
+                settings.memoryUniverseSafeView,
+                health.consecutiveUnfinishedCount(),
+            )
+        }
+
+    SoftwareVisualHost {
+        val archiveNight = Infoset.palette.night
+        ObservationSurface {
+            val palette = Infoset.palette
+            val type = Infoset.type
+            val env = Infoset.env
+            val density = LocalDensity.current.density
+            val camera = rememberUniverseCamera(memoryId)
+            val archiveList = rememberLazyListState()
+            val focusManager = LocalFocusManager.current
+            val searchButton = remember { FocusRequester() }
+            var toolbarHeight by remember { mutableIntStateOf(0) }
+            var footerHeight by remember { mutableIntStateOf(0) }
+            var crossing by remember(memoryId) { mutableStateOf<AtlasTransfer?>(null) }
+            val hitIndex = remember(memoryId) { HitIndex() }
+            val motion = remember(memoryId) { MotionState() }
+            val flightRuntime = remember(memoryId) { FlightRuntime() }
+            val scope = rememberCoroutineScope()
+            val jank = rememberJankBudgetController()
+            TrackUniverseJank(jank)
+            val phenomenaHitIndex = remember(memoryId) { PhenomenaHitIndex() }
+            val nebulaHitIndex = remember(memoryId) { NebulaHitIndex() }
+            val extinguishTracker = remember(memoryId) { ExtinguishSessionTracker() }
+            val eventProgressState = remember(memoryId) { mutableFloatStateOf(0f) }
+            val extinguishState = remember(memoryId) { mutableStateOf<List<ExtinguishVisual>>(emptyList()) }
+            val night = palette.base.luminance() < .4f
+
+            var width by remember { mutableIntStateOf(0) }
+            var height by remember { mutableIntStateOf(0) }
+            var focused by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
+            var selectedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
+            var editingId by remember { mutableStateOf<String?>(null) }
+            var mode by
+                rememberSaveable(memoryId, initialArchive) {
+                    mutableStateOf(
+                        if (fallback || initialArchive) {
+                            MemoryDisplayMode.ARCHIVE
+                        } else {
+                            MemoryDisplayMode.SKY
+                        }
+                    )
+                }
+            var safeNotice by rememberSaveable(memoryId) { mutableStateOf(fallback) }
+            var renderAttempt by remember(memoryId) { mutableIntStateOf(0) }
+            var renderedAttempt by remember(memoryId) { mutableIntStateOf(-1) }
+            var labelEpoch by remember(memoryId) { mutableIntStateOf(0) }
+            var labels by remember(memoryId) { mutableStateOf<List<PositionedLabel>>(emptyList()) }
+            var ambientEpoch by remember(memoryId) { mutableIntStateOf(0) }
+            var overviewReturnPose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
+            var previewGalaxyId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
+            var searchOpen by rememberSaveable(memoryId) { mutableStateOf(false) }
+            var searchQuery by rememberSaveable(memoryId) { mutableStateOf("") }
+            var searchResults by remember(memoryId) { mutableStateOf<List<UniverseSearchResult>>(emptyList()) }
+            var pendingGalaxyEntryId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var pendingAtomNavigation by remember(memoryId) { mutableStateOf<PendingAtomNavigation?>(null) }
+            var searchHighlightId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
+            var governanceEntry by remember(memoryId, initialGovernanceEntry) { mutableStateOf(initialGovernanceEntry) }
+            var managedGalaxyId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var playedEventIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
+            var activeEventId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var phenomenaSheetOpen by remember(memoryId) { mutableStateOf(false) }
+            var selectedNebulaFingerprint by remember(memoryId) { mutableStateOf<String?>(null) }
+            var visibleEventAtomIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
+            var visibleEventGalaxyIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
+
+            val selected =
+                remember(snapshot.atoms, selectedId) {
+                    snapshot.atoms.firstOrNull { it.id == selectedId }
+                }
+            val selectedCoreContext =
+                remember(
+                    snapshot.version,
+                    selectedId,
+                    focused,
+                    mode,
+                    archiveState.currentGalaxyGroupContext,
+                    settings.graphEdgeStyles[memoryId],
+                ) {
+                    selectedId?.let { atomId ->
+                        detailCoreContext(
+                            snapshot = snapshot,
+                            atomId = atomId,
+                            preferredGalaxyId =
+                            if (mode == MemoryDisplayMode.ARCHIVE) {
+                                archiveState.currentGalaxyGroupContext
+                            } else {
+                                focused
+                            },
+                            graphEdgeStyles = settings.graphEdgeStyles[memoryId].orEmpty(),
+                        )
+                    } ?: DetailCoreContext(null, null)
+                }
+            val previewGalaxy =
+                remember(snapshot.activeGalaxies, previewGalaxyId) {
+                    snapshot.activeGalaxies.firstOrNull { it.id == previewGalaxyId }
+                }
+
+            LaunchedEffect(searchQuery, snapshot.version) {
+                val query = searchQuery
+                searchResults = if (query.isBlank()) {
+                    emptyList()
+                } else {
+                    withContext(Dispatchers.Default) { UniverseSearch.search(snapshot, query) }
+                }
+            }
+
+            val currentFocusGalaxyId by
+                produceState<String?>(
+                    initialValue = null,
+                    memoryId,
+                    snapshot.version,
+                    galaxyService,
+                ) {
+                    value =
+                        runCatching {
+                            galaxyService.seedRole(memoryId, "current_focus")?.id
+                        }.getOrNull()
+                }
+            val overviewInputs by
+                produceState(
+                    initialValue =
+                    OverviewSceneInputs(
+                        currentFocusGalaxyId = currentFocusGalaxyId,
+                        nowMillis = System.currentTimeMillis(),
+                    ),
+                    snapshot.version,
+                    currentFocusGalaxyId,
+                    layoutCache,
+                ) {
+                    val prepared =
+                        withContext(Dispatchers.Default) {
+                            val bridges = Coupling.bridgeCandidates(snapshot)
+                            Triple(
+                                bridges,
+                                Coupling.revision(bridges),
+                                galaxyLayoutRequests(snapshot),
+                            )
+                        }
+                    val positions =
+                        withContext(Dispatchers.IO) {
+                            layoutCache.resolve(
+                                requests = prepared.third,
+                                couplings = prepared.first,
+                                couplingRevision = prepared.second,
+                            )
+                        }
+                    value =
+                        OverviewSceneInputs(
+                            galaxyPositions = positions,
+                            currentFocusGalaxyId = currentFocusGalaxyId,
+                            nowMillis = System.currentTimeMillis(),
+                            bridges = prepared.first,
+                        )
+                }
+
+            LaunchedEffect(memoryId, galaxyService, eventRunner) {
+                galaxyService.ensureUniverseBootstrap(memoryId)
+                withContext(Dispatchers.Default) {
+                    runCatching { eventRunner.run(memoryId) }
+                        .onFailure { Log.w("MemoryUniverse", "v2 event projection failed", it) }
+                }
+            }
+            LaunchedEffect(memoryId, settings.memoryUniverseSafeView) {
+                if (
+                    shouldStartMemoryArchive(
+                        settings.memoryUniverseSafeView,
+                        health.consecutiveUnfinishedCount(),
+                    )
+                ) {
+                    mode = MemoryDisplayMode.ARCHIVE
+                    safeNotice = true
+                }
+            }
+
+            val sceneMode =
+                if (focused == null) UniverseSceneMode.OVERVIEW else UniverseSceneMode.FOCUSED
+            val focusedSceneInputs =
+                remember(snapshot.version, settings.graphEdgeStyles[memoryId]) {
+                    FocusedSceneInputs(
+                        graphEdgeStyles = settings.graphEdgeStyles[memoryId].orEmpty(),
+                        nowMillis = System.currentTimeMillis(),
+                    )
+                }
+            val scene by
+                produceState<Scene?>(
+                    initialValue = null,
+                    snapshot.version,
+                    width,
+                    height,
+                    sceneMode,
+                    focused,
+                    overviewInputs,
+                    focusedSceneInputs,
+                ) {
+                    value =
+                        withContext(Dispatchers.Default) {
+                            Trace.beginSection("MemoryUniverse.SceneBuild")
+                            try {
+                                SceneBuilder.build(
+                                    snapshot,
+                                    UniverseViewport(width.toFloat(), height.toFloat()),
+                                    sceneMode,
+                                    focused,
+                                    overviewInputs =
+                                    overviewInputs.takeIf {
+                                        sceneMode == UniverseSceneMode.OVERVIEW
+                                    },
+                                    focusedInputs =
+                                    focusedSceneInputs.takeIf {
+                                        sceneMode == UniverseSceneMode.FOCUSED
+                                    },
+                                )
+                            } finally {
+                                Trace.endSection()
+                            }
+                        }
+                }
+            val budget =
+                remember(snapshot.atoms.size, focused, env.lowGpu, env.thermalSevere, jank.degraded) {
+                    RenderBudgetPolicy.forScene(
+                        totalAtomCount = snapshot.atoms.size,
+                        focused = focused != null,
+                        lowGpu = env.lowGpu,
+                        thermalSevere = env.thermalSevere,
+                        jankDegraded = jank.degraded,
+                    )
+                }
+
+            LaunchedEffect(scene, width, height, labelEpoch) {
+                val current = scene
+                if (current == null || width <= 0 || height <= 0) {
+                    visibleEventAtomIds = emptySet()
+                    visibleEventGalaxyIds = emptySet()
+                } else {
+                    val projection = ProjectionBuffer()
+                    withContext(Dispatchers.Default) {
+                        UniverseProjection.project(
+                            scene = current,
+                            width = width.toFloat(),
+                            height = height.toFloat(),
+                            yaw = camera.yaw,
+                            pitch = camera.pitch,
+                            zoom = camera.zoom,
+                            targetX = camera.targetX,
+                            targetY = camera.targetY,
+                            targetZ = camera.targetZ,
+                            out = projection,
+                        )
+                    }
+                    visibleEventAtomIds =
+                        current.starAtomIds.indices
+                            .filter { projection.starVisible[it].toInt() != 0 }
+                            .mapTo(linkedSetOf()) { current.starAtomIds[it] }
+                    visibleEventGalaxyIds =
+                        current.galaxyIds.indices
+                            .filter { projection.galaxyVisible[it].toInt() != 0 }
+                            .mapTo(linkedSetOf()) { current.galaxyIds[it] }
+                }
+            }
+
+            val nebulaVisuals =
+                remember(latestNebulae, snapshot.pendingProposals, snapshot.version) {
+                    NebulaReadModel.build(
+                        analyzerNebulae = latestNebulae,
+                        pendingProposals = snapshot.pendingProposals,
+                        snapshot = snapshot,
+                    )
+                }
+            val eventMotionDisabled = env.reducedMotion || !budget.eventAnimationAllowed
+            val blockedStructuralGalaxyIds =
+                remember(snapshot.reviewGalaxies, snapshot.archivedGalaxies) {
+                    (snapshot.reviewGalaxies.map { it.id } + snapshot.archivedGalaxies.map { it.id }).toSet()
+                }
+            val eventPlan =
+                remember(
+                    snapshot.events,
+                    snapshot.version,
+                    visibleEventAtomIds,
+                    visibleEventGalaxyIds,
+                    eventMotionDisabled,
+                    memoryPolicy.eventsEnabled,
+                    playedEventIds,
+                    activeEventId,
+                    blockedStructuralGalaxyIds,
+                ) {
+                    EventDirector.plan(
+                        EventDirectorInput(
+                            events = snapshot.events,
+                            visibleAtomIds = visibleEventAtomIds,
+                            visibleGalaxyIds = visibleEventGalaxyIds,
+                            now = System.currentTimeMillis(),
+                            reducedMotion = eventMotionDisabled,
+                            eventsEnabled = memoryPolicy.eventsEnabled,
+                            playedEventIds = playedEventIds,
+                            activeEventId = activeEventId,
+                            blockedStructuralGalaxyIds = blockedStructuralGalaxyIds,
+                            galaxyByAtomId =
+                            snapshot.activeMembershipsByAtom
+                                .mapValues { (_, memberships) -> memberships.firstOrNull()?.galaxyId }
+                                .mapNotNull { (atomId, galaxyId) -> galaxyId?.let { atomId to it } }
+                                .toMap(),
+                        )
+                    )
+                }
+            val recentPhenomena =
+                remember(snapshot.events, snapshot.atoms, snapshot.activeGalaxies) {
+                    PhenomenaReadModel.presentAll(
+                        events = snapshot.events,
+                        atomLabels = snapshot.atoms.associate { it.id to atomDetailTitle(it) },
+                        galaxyLabels = snapshot.activeGalaxies.associate { it.id to it.name },
+                    )
+                }
+            val selectedNebula =
+                remember(nebulaVisuals, selectedNebulaFingerprint) {
+                    nebulaVisuals.firstOrNull { it.fingerprint == selectedNebulaFingerprint }
+                }
+
+            LaunchedEffect(eventPlan.markSeenNow) {
+                eventPlan.markSeenNow.forEach(vm::markSeen)
+            }
+
+            LaunchedEffect(
+                mode,
+                selectedId,
+                eventPlan.playing?.id,
+                eventMotionDisabled,
+                memoryPolicy.eventsEnabled,
+                env.active,
+            ) {
+                val event = eventPlan.playing ?: run {
+                    activeEventId = null
+                    return@LaunchedEffect
+                }
+                if (
+                    !PhenomenaFramePolicy.allowed(
+                        active = env.active,
+                        reducedMotion = env.reducedMotion,
+                        eventsEnabled = memoryPolicy.eventsEnabled,
+                        eventAnimationAllowed = budget.eventAnimationAllowed,
+                        hasPlaying = true,
+                        cameraMoving = motion.moving,
+                        skyVisible = mode == MemoryDisplayMode.SKY,
+                        detailOpen = selectedId != null,
+                    )
+                ) {
+                    return@LaunchedEffect
+                }
+                activeEventId = event.id
+                eventProgressState.floatValue = 0f
+                val duration = PhenomenaAnimationSpec.durationMillis(event).coerceAtLeast(1L)
+                val startNanos = withFrameNanos { it }
+                while (activeEventId == event.id && !motion.moving) {
+                    val nowNanos = withFrameNanos { it }
+                    val elapsedMs = (nowNanos - startNanos) / 1_000_000L
+                    val progress = (elapsedMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    eventProgressState.floatValue = progress
+                    if (progress >= 1f) {
+                        playedEventIds = playedEventIds + event.id
+                        vm.markSeen(event.id)
+                        activeEventId = null
+                        break
+                    }
+                }
+            }
+
+            LaunchedEffect(scene, snapshot.version, width, height, env.reducedMotion, env.lowGpu, env.thermalSevere) {
+                val current = scene
+                if (current == null || width <= 0 || height <= 0) {
+                    extinguishState.value = emptyList()
+                    return@LaunchedEffect
+                }
+                val projection = ProjectionBuffer()
+                UniverseProjection.project(
+                    scene = current,
+                    width = width.toFloat(),
+                    height = height.toFloat(),
+                    yaw = camera.yaw,
+                    pitch = camera.pitch,
+                    zoom = camera.zoom,
+                    targetX = camera.targetX,
+                    targetY = camera.targetY,
+                    targetZ = camera.targetZ,
+                    out = projection,
+                )
+                val anchors =
+                    current.starAtomIds.indices
+                        .filter { projection.starVisible[it].toInt() != 0 }
+                        .associate { index ->
+                            val atomId = current.starAtomIds[index]
+                            atomId to
+                                ExtinguishAnchor(
+                                    atomId = atomId,
+                                    center = Offset(projection.starX[index], projection.starY[index]),
+                                    radius = projection.starRadius[index].coerceAtLeast(2f),
+                                )
+                        }
+                val currentIds = current.starAtomIds.toSet()
+                var visuals =
+                    extinguishTracker.update(
+                        currentAtomIds = currentIds,
+                        currentProjected = anchors,
+                        now = System.currentTimeMillis(),
+                        reducedMotion = env.reducedMotion,
+                        lowGpu = env.lowGpu || env.thermalSevere,
+                    )
+                extinguishState.value = visuals
+                while (visuals.isNotEmpty()) {
+                    withFrameNanos { }
+                    visuals =
+                        extinguishTracker.update(
+                            currentAtomIds = currentIds,
+                            currentProjected = anchors,
+                            now = System.currentTimeMillis(),
+                            reducedMotion = env.reducedMotion,
+                            lowGpu = env.lowGpu || env.thermalSevere,
+                        )
+                    extinguishState.value = visuals
+                }
+            }
+
+            fun interruptEventForCamera() {
+                val id = activeEventId ?: return
+                playedEventIds = playedEventIds + id
+                activeEventId = null
+                eventProgressState.floatValue = 1f
+            }
+
+            fun stopFlight() {
+                flightRuntime.token += 1L
+                flightRuntime.job?.cancel()
+                flightRuntime.job = null
+                flightRuntime.highlightJob?.cancel()
+                flightRuntime.highlightJob = null
+                motion.moving = false
+                searchHighlightId = null
+            }
+
+            fun flyCamera(
+                destination: CameraPose,
+                onComplete: () -> Unit = {},
+            ) {
+                interruptEventForCamera()
+                stopFlight()
+                val flight =
+                    CameraFlight(
+                        start = camera.pose(),
+                        end = destination,
+                        reducedMotion = env.reducedMotion,
+                    )
+                if (env.reducedMotion) {
+                    camera.applyPose(flight.sample(0L).pose)
+                    labelEpoch += 1
+                    onComplete()
+                    return
+                }
+
+                val token = ++flightRuntime.token
+                motion.moving = true
+                labels = emptyList()
+                flightRuntime.job =
+                    scope.launch {
+                        val startNanos = withFrameNanos { it }
+                        while (flightRuntime.token == token) {
+                            val now = withFrameNanos { it }
+                            val sample = flight.sample((now - startNanos) / 1_000_000L)
+                            camera.applyPose(sample.pose)
+                            if (sample.finished) {
+                                if (flightRuntime.token == token) {
+                                    flightRuntime.job = null
+                                    motion.moving = false
+                                    labelEpoch += 1
+                                    onComplete()
+                                }
+                                break
+                            }
+                        }
+                    }
+            }
+
+            fun returnToOverview() {
+                val focusedId = focused ?: return
+                stopFlight()
+                selectedId = null
+                val destination =
+                    overviewReturnPose
+                        ?: CameraPose(
+                            yaw = camera.yaw,
+                            pitch = camera.pitch,
+                            zoom = 1f,
+                            targetX = 0f,
+                            targetY = 0f,
+                            targetZ = 0f,
+                        )
+                val origin = overviewInputs.galaxyPositions[focusedId]
+                val overviewStart =
+                    camera.pose().copy(
+                        targetX = origin?.x ?: 0f,
+                        targetY = 0f,
+                        targetZ = origin?.y ?: 0f,
+                    )
+                focused = null
+                camera.applyPose(overviewStart)
+                if (env.reducedMotion) {
+                    camera.applyPose(destination)
+                    labelEpoch += 1
+                } else {
+                    scope.launch {
+                        withFrameNanos { }
+                        flyCamera(destination)
+                    }
+                }
+            }
+
+            var passage by remember(memoryId) { mutableStateOf<SpecimenFlight?>(null) }
+            var restoreStar by remember(memoryId) { mutableStateOf<String?>(null) }
+            var archiveOrigin by remember(memoryId) { mutableStateOf<AtlasAddress?>(null) }
+            // Only the originating occurrence may reclaim focus, and only on the first layout.
+            LaunchedEffect(archiveOrigin, selectedId) {
+                if (archiveOrigin != null && selectedId == null) {
+                    withFrameNanos { }
+                    archiveOrigin = null
+                }
+            }
+            val sky = mode == MemoryDisplayMode.SKY
+            val allowPassage = sky && env.atlasMotion && !safeNotice && !jank.degraded && crossing == null
+            val specimen = passage?.takeIf {
+                allowPassage && it.atomId == selected?.id && it.scene === scene &&
+                    it.scene.sourceVersion == snapshot.version &&
+                    it.scene.viewport == UniverseViewport(width.toFloat(), height.toFloat())
+            }
+
+            fun finishReading() {
+                if (sky) restoreStar = selectedId
+                passage = null
+                selectedId = null
+            }
+
+            fun closeDetail() {
+                if (specimen == null) finishReading() else specimen.returning = true
+            }
+
+            LaunchedEffect(specimen, passage) {
+                val old = passage ?: return@LaunchedEffect
+                if (specimen == null) {
+                    if (old.returning && old.atomId == selectedId) finishReading() else passage = null
+                }
+            }
+
+            fun startAtomEntry(atomId: String) {
+                interruptEventForCamera()
+                stopFlight()
+                ambientEpoch += 1
+                crossing = null
+                val current = scene
+                passage = if (allowPassage && current != null && current.mode == sceneMode &&
+                    current.sourceVersion == snapshot.version && current.focusedGalaxyId == focused
+                ) {
+                    SpecimenFlight.from(current, atomId, camera.pose())
+                } else {
+                    null
+                }
+                selectedId = atomId
+            }
+
+            fun startGalaxyEntry(galaxyId: String) {
+                if (focused != null) {
+                    pendingGalaxyEntryId = galaxyId
+                    returnToOverview()
+                    return
+                }
+                val current = scene
+                if (current == null || current.mode != UniverseSceneMode.OVERVIEW) {
+                    pendingGalaxyEntryId = galaxyId
+                    return
+                }
+                val index = current.galaxyIds.indexOf(galaxyId)
+                if (index < 0) return
+                pendingGalaxyEntryId = null
+                overviewReturnPose = camera.pose()
+                val destination =
+                    camera.pose().copy(
+                        zoom = max(camera.zoom, 1.82f),
+                        targetX = current.galaxyWorldX[index],
+                        targetY = current.galaxyWorldY[index],
+                        targetZ = current.galaxyWorldZ[index],
+                    )
+                flyCamera(destination) {
+                    focused = galaxyId
+                    selectedId = null
+                    camera.target(0f, 0f, 0f)
+                    labelEpoch += 1
+                }
+            }
+
+            UniverseAmbientRotationEffect(
+                enabled = mode == MemoryDisplayMode.SKY && selected == null && !searchOpen && crossing == null,
+                moving = motion.moving,
+                interactionEpoch = ambientEpoch,
+                onFrame = camera::ambientRotate,
+            )
+
+            LaunchedEffect(memoryId, mode) {
+                if (mode == MemoryDisplayMode.SKY) {
+                    health.markPending()
+                    renderAttempt += 1
+                }
+            }
+            LaunchedEffect(mode, renderAttempt, width, height, scene) {
+                val attempt = renderAttempt
+                if (
+                    mode == MemoryDisplayMode.SKY &&
+                    attempt > 0 &&
+                    attempt != renderedAttempt &&
+                    width > 0 &&
+                    height > 0 &&
+                    scene != null
+                ) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    if (renderAttempt == attempt && mode == MemoryDisplayMode.SKY) {
+                        health.markRendered()
+                        renderedAttempt = attempt
+                    }
+                }
+            }
+
+            LaunchedEffect(focused, scene, pendingGalaxyEntryId) {
+                val request = pendingGalaxyEntryId ?: return@LaunchedEffect
+                val current = scene ?: return@LaunchedEffect
+                if (focused == null && current.mode == UniverseSceneMode.OVERVIEW) {
+                    startGalaxyEntry(request)
+                }
+            }
+
+            LaunchedEffect(scene, focused, pendingAtomNavigation) {
+                val request = pendingAtomNavigation ?: return@LaunchedEffect
+                if (request.galaxyId != focused) return@LaunchedEffect
+                val current = scene ?: return@LaunchedEffect
+                if (
+                    (focused == null && current.mode != UniverseSceneMode.OVERVIEW) ||
+                    (focused != null && current.mode != UniverseSceneMode.FOCUSED)
+                ) {
+                    return@LaunchedEffect
+                }
+                val starIndex = current.starAtomIds.indexOf(request.atomId)
+                pendingAtomNavigation = null
+                if (starIndex < 0) {
+                    selectedId = request.atomId
+                    return@LaunchedEffect
+                }
+                val destination =
+                    camera.pose().copy(
+                        zoom = max(camera.zoom, 2.08f),
+                        targetX = current.starWorldX[starIndex],
+                        targetY = current.starWorldY[starIndex],
+                        targetZ = current.starWorldZ[starIndex],
+                    )
+                flyCamera(destination) {
+                    searchHighlightId = request.atomId
+                    flightRuntime.highlightJob?.cancel()
+                    flightRuntime.highlightJob =
+                        scope.launch {
+                            delay(1_500L)
+                            if (searchHighlightId == request.atomId) {
+                                searchHighlightId = null
+                                selectedId = request.atomId
+                            }
+                        }
+                }
+            }
+
+            val measurer = rememberTextMeasurer()
+            val labelStyle = type.label.copy(fontSize = 12.sp, lineHeight = 16.sp)
+            val metaStyle = type.mono.copy(fontSize = 10.sp, lineHeight = 14.sp)
+            LaunchedEffect(
+                scene,
+                mode,
+                toolbarHeight,
+                footerHeight,
+                width,
+                height,
+                labelEpoch,
+                density,
+                env.fontScale,
+                previewGalaxyId,
+            ) {
+                val current = scene ?: return@LaunchedEffect
+                if (mode != MemoryDisplayMode.SKY || current.mode != UniverseSceneMode.OVERVIEW || width <= 0 ||
+                    height <= 0) {
+                    labels = emptyList()
+                    return@LaunchedEffect
+                }
+                delay(LabelLayout.IDLE_LAYOUT_DELAY_MS)
+                if (!motion.moving) {
+                    val showMeta = overviewLabelPresentation(env.fontScale).showMeta
+                    val metrics = measureGalaxyLabels(current, width, showMeta, measurer, labelStyle, metaStyle)
+                    val pose = camera.pose()
+                    labels =
+                        withContext(Dispatchers.Default) {
+                            layoutLabels(
+                                scene = current,
+                                camera = pose,
+                                width = width.toFloat(),
+                                height = height.toFloat(),
+                                density = density,
+                                metrics = metrics,
+                                top = toolbarHeight,
+                                bottom = footerHeight,
+                                selectedGalaxyId = previewGalaxyId,
+                            )
+                        }
+                }
+            }
+
+            val canTransfer = env.atlasMotion && !safeNotice && !jank.degraded && selected == null
+            val transfer = crossing?.takeIf {
+                canTransfer && it.scene.sourceVersion == snapshot.version && it.width == width && it.height == height
+            }
+            LaunchedEffect(transfer, crossing) {
+                if (transfer == null) crossing = null
+            }
+
+            fun closeSearch() {
+                focusManager.clearFocus()
+                searchOpen = false
+                searchQuery = ""
+                if (sky && selected == null) searchButton.requestFocus()
+            }
+
+            fun changeMode(next: MemoryDisplayMode) {
+                if (mode == next) return
+                val current = scene
+                ambientEpoch += 1
+                focusManager.clearFocus()
+                searchOpen = false
+                searchQuery = ""
+                crossing = transfer ?: if (
+                    canTransfer && width > 0 && height > 0 && current != null &&
+                    current.mode == sceneMode && current.sourceVersion == snapshot.version
+                ) {
+                    AtlasTransfer(
+                        current,
+                        camera.pose(),
+                        width,
+                        height,
+                        budget.maxVisibleStars,
+                        sky,
+                        toolbarHeight,
+                        footerHeight,
+                    )
+                } else {
+                    null
+                }
+                if (next == MemoryDisplayMode.ARCHIVE) {
+                    stopFlight()
+                    pendingGalaxyEntryId = null
+                    pendingAtomNavigation = null
+                    focused = null
+                    selectedId = null
+                    camera.applyPose(
+                        overviewReturnPose ?: camera.pose().copy(targetX = 0f, targetY = 0f, targetZ = 0f),
+                    )
+                } else {
+                    safeNotice = false
+                    vm.clearArchiveSelection()
+                    // A mid-flight reversal goes back to the exact view which was still on screen.
+                    if (transfer != null) {
+                        focused = transfer.scene.focusedGalaxyId
+                        camera.applyPose(transfer.camera.pose())
+                    }
+                }
+                mode = next
+            }
+
+            BackHandler(
+                enabled = (searchOpen && sky) || transfer != null || selected != null ||
+                    focused != null || archiveState.selectedAtomIds.isNotEmpty(),
+            ) {
+                when {
+                    searchOpen && sky -> closeSearch()
+                    transfer != null -> changeMode(if (sky) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY)
+                    archiveState.selectedAtomIds.isNotEmpty() -> vm.clearArchiveSelection()
+                    editingId != null -> editingId = null
+                    selected != null -> closeDetail()
+                    else -> returnToOverview()
+                }
+            }
+
+            val topInset = with(LocalDensity.current) { toolbarHeight.toDp() }
+            Box(
+                modifier.fillMaxSize().background(palette.base).recalculateWindowInsets()
+                    .systemBarsPadding().onSizeChanged {
+                        width = it.width
+                        height = it.height
+                    },
+            ) {
+                val currentScene = transfer?.scene ?: scene
+                if ((sky || transfer != null || selected != null) && currentScene != null) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .atlasLayer(transfer, paper = false, active = sky)
+                            .testTag("memory.galaxy.canvas")
+                            .universePointerInput(
+                                camera = camera,
+                                hitIndex = hitIndex,
+                                phenomenaHitIndex = phenomenaHitIndex,
+                                nebulaHitIndex = nebulaHitIndex,
+                                focusedGalaxyId = focused,
+                                enabled = selected == null && mode == MemoryDisplayMode.SKY,
+                                viewportMinPx = min(width, height).toFloat(),
+                                onGalaxyHit = { index ->
+                                    currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
+                                },
+                                onGalaxyLongPress = { index ->
+                                    currentScene.galaxyIds.getOrNull(index)?.let {
+                                        previewGalaxyId = it
+                                        labelEpoch += 1
+                                    }
+                                },
+                                onZoomEnterGalaxy = { index ->
+                                    currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
+                                },
+                                onStarHit = { index ->
+                                    currentScene.starAtomIds.getOrNull(index)?.let(::startAtomEntry)
+                                },
+                                onPhenomenonHit = { eventId ->
+                                    ambientEpoch += 1
+                                    if (activeEventId == eventId) {
+                                        interruptEventForCamera()
+                                    }
+                                    vm.markSeen(eventId)
+                                    governanceEntry = GovernanceEntry(eventId = eventId)
+                                },
+                                onNebulaHit = { fingerprint ->
+                                    ambientEpoch += 1
+                                    selectedNebulaFingerprint = fingerprint
+                                },
+                                onGestureStart = {
+                                    crossing = null
+                                    if (searchOpen) closeSearch()
+                                    ambientEpoch += 1
+                                    interruptEventForCamera()
+                                    stopFlight()
+                                    motion.moving = true
+                                    labels = emptyList()
+                                },
+                                onGestureEnd = {
+                                    ambientEpoch += 1
+                                    if (flightRuntime.job == null) {
+                                        motion.moving = false
+                                    }
+                                    labelEpoch += 1
+                                },
+                            )
+                            .universeRenderer(
+                                scene = currentScene,
+                                camera = specimen?.camera ?: transfer?.camera ?: camera,
+                                carriedStar = specimen?.index ?: -1,
+                                frameTopPx = toolbarHeight,
+                                frameBottomPx = footerHeight,
+                                hitIndex = hitIndex,
+                                palette = palette.toUniverseRenderPalette(),
+                                budget = budget,
+                                selectedAtomId = { if (specimen == null) searchHighlightId ?: selectedId else null },
+                                moving = { motion.moving },
+                                lowGpu = env.lowGpu || env.thermalSevere || jank.degraded,
+                                phenomenaHitIndex = phenomenaHitIndex,
+                                nebulaHitIndex = nebulaHitIndex,
+                                activePhenomenon = eventPlan.playing,
+                                eventProgress = { eventProgressState.floatValue },
+                                staticPhenomena = eventPlan.staticMarkers,
+                                nebulae = nebulaVisuals,
+                                extinguishVisuals = { extinguishState.value },
+                                shaders = env.shaders,
+                                night = night,
+                            ),
+                    ) {
+                        if (sky && selected == null && !searchOpen) {
+                            UniverseSemanticsLayer(
+                                restoreAtom = restoreStar,
+                                highlightedAtomId = searchHighlightId,
+                                onRestored = { restoreStar = null },
+                                scene = currentScene,
+                                camera = camera,
+                                items =
+                                remember(
+                                    snapshot.version,
+                                    currentScene,
+                                    focused,
+                                    previewGalaxyId,
+                                ) {
+                                    UniverseSemantics.items(
+                                        snapshot = snapshot,
+                                        scene = currentScene,
+                                        focusedGalaxyId = focused,
+                                        selectedGalaxyId = previewGalaxyId,
+                                    )
+                                },
+                                onActivate = { item ->
+                                    crossing = null
+                                    ambientEpoch += 1
+                                    when (item.kind) {
+                                        UniverseSemanticKind.GALAXY -> startGalaxyEntry(item.id)
+                                        UniverseSemanticKind.ATOM -> startAtomEntry(item.id)
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.TopStart),
+                            )
+                        }
+                        if (selected == null && sky && !searchOpen) {
+                            if (focused == null) {
+                                GalaxyLabels(
+                                    scene = currentScene,
+                                    labels = labels,
+                                    camera = camera,
+                                    fontScale = env.fontScale,
+                                )
+                            }
+                            ObservationReadout(
+                                scene = currentScene,
+                                hidden = max(0, currentScene.galaxyIds.size - labels.size),
+                                drifting = snapshot.driftingAtoms.size,
+                                review = if (focused == null) snapshot.reviewGalaxies.size else 0,
+                                recent = eventPlan.recent.size,
+                                jankMessage = jank.message,
+                                onReview = { changeMode(MemoryDisplayMode.ARCHIVE) },
+                                onRecent = {
+                                    crossing = null
+                                    ambientEpoch += 1
+                                    phenomenaSheetOpen = true
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged {
+                                    footerHeight =
+                                        it.height
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if ((!sky || transfer != null) && selected == null) {
+                    InfosetVisualTheme(night = archiveNight, env = env, fonts = Infoset.fonts) {
+                        CompositionLocalProvider(LocalAtlasTransfer provides transfer) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .atlasLayer(transfer, paper = true, active = !sky)
+                                    .background(archivePaper(Infoset.palette).sheet)
+                                    .padding(top = topInset)
+                                    .imePadding()
+                                    .pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                            crossing = null
+                                        }
+                                    },
+                            ) {
+                                ArchiveScreen(
+                                    state = archiveState,
+                                    listState = archiveList,
+                                    restoreRow = archiveOrigin,
+                                    onSearchQueryChange = vm::updateArchiveSearchQuery,
+                                    onFilterChange = vm::updateArchiveFilter,
+                                    onSelectAtom = { row ->
+                                        vm.setArchiveGalaxyGroupContext(row.groupGalaxyId)
+                                        archiveOrigin = AtlasAddress(row.atom.id, row.groupGalaxyId, row.anchorInGroup)
+                                        selectedId = row.atom.id
+                                    },
+                                    onToggleSelection = { row ->
+                                        if (archiveState.selectedAtomIds.isEmpty()) {
+                                            vm.setArchiveGalaxyGroupContext(row.groupGalaxyId)
+                                        }
+                                        vm.toggleArchiveSelection(row.atom.id)
+                                    },
+                                    onSelectAllVisible = vm::selectAllVisibleArchiveAtoms,
+                                    onClearSelection = vm::clearArchiveSelection,
+                                    onAssignSelection = { galaxyId ->
+                                        val ids = archiveState.selectedAtomIds.toList()
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.assign(
+                                                    memoryId = memoryId,
+                                                    atomIds = ids,
+                                                    galaxyId = galaxyId,
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "加入 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    onUnassignSelection = {
+                                        val ids = archiveState.selectedAtomIds.toList()
+                                        val groupGalaxyId = archiveState.currentGalaxyGroupContext
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.unassign(
+                                                    memoryId = memoryId,
+                                                    atomIds = ids,
+                                                    galaxyId = requireNotNull(groupGalaxyId),
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "移出 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    onSetPrimarySelection = { galaxyId ->
+                                        val ids = archiveState.selectedAtomIds.toList()
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.setPrimary(
+                                                    memoryId = memoryId,
+                                                    atomIds = ids,
+                                                    galaxyId = galaxyId,
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "设置主归属失败"
+                                            }
+                                        }
+                                    },
+                                    onCreateGalaxyFromSelection = { name, description, reason ->
+                                        val ids = archiveState.selectedAtomIds.toList()
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.createGalaxy(
+                                                    memoryId = memoryId,
+                                                    atomIds = ids,
+                                                    name = name,
+                                                    description = description,
+                                                    reason = reason,
+                                                )
+                                            }.onSuccess {
+                                                vm.clearArchiveSelection()
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "建立 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    onPinSelection = {
+                                        val ids = archiveState.selectedAtomIds.toList()
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.pin(
+                                                    memoryId = memoryId,
+                                                    atomIds = ids,
+                                                )
+                                            }.onSuccess {
+                                                vm.clearArchiveSelection()
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "批量置顶失败"
+                                            }
+                                        }
+                                    },
+                                    onDeleteSelection = {
+                                        val ids = archiveState.selectedAtomIds.toList()
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.delete(
+                                                    memoryId = memoryId,
+                                                    atomIds = ids,
+                                                )
+                                            }.onSuccess {
+                                                vm.clearArchiveSelection()
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "批量删除失败"
+                                            }
+                                        }
+                                    },
+                                    onRestoreArchivedGalaxy = { galaxy ->
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                archiveActions.restoreGalaxy(
+                                                    memoryId = memoryId,
+                                                    galaxyId = galaxy.id,
+                                                    expectedRevision = galaxy.revision,
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "恢复 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    onReviewKeep = { galaxy ->
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                galaxyService.reviewKeep(
+                                                    library = memoryId,
+                                                    actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                                                    galaxyId = galaxy.id,
+                                                    expectedRevision = galaxy.revision,
+                                                    reason = "memory_universe_review_keep",
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "保留待整理 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    onReviewMerge = { source, target ->
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                galaxyService.merge(
+                                                    library = memoryId,
+                                                    actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                                                    sourceIds = listOf(source.id),
+                                                    targetId = target.id,
+                                                    reason = "memory_universe_review_merge",
+                                                    expectedRevisions =
+                                                    mapOf(
+                                                        source.id to source.revision,
+                                                        target.id to target.revision,
+                                                    ),
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "合并待整理 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    onReviewArchive = { galaxy ->
+                                        scope.launch {
+                                            archiveActionError = null
+                                            runCatching {
+                                                galaxyService.archive(
+                                                    library = memoryId,
+                                                    actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                                                    galaxyId = galaxy.id,
+                                                    expectedRevision = galaxy.revision,
+                                                    reason = "memory_universe_review_archive",
+                                                )
+                                            }.onFailure { failure ->
+                                                archiveActionError =
+                                                    failure.message?.takeIf(String::isNotBlank)
+                                                        ?: "归档待整理 Galaxy 失败"
+                                            }
+                                        }
+                                    },
+                                    actionError = archiveActionError,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                selected?.let { atom ->
+                    InfosetVisualTheme(night = archiveNight, env = env, fonts = Infoset.fonts) {
+                        key(atom.id) {
+                            AtomDetailScreen(
+                                memoryId = memoryId,
+                                atom = atom,
+                                snapshot = snapshot,
+                                focusedGalaxyId = selectedCoreContext.galaxyId,
+                                coreResult = selectedCoreContext.result,
+                                onBack = ::closeDetail,
+                                flight = specimen,
+                                fromArchive = !sky,
+                                onEdit = { editingId = atom.id },
+                                onDelete = {
+                                    scope.launch {
+                                        when (
+                                            atomEditService.delete(
+                                                memoryId = memoryId,
+                                                atomId = atom.id,
+                                                expectedUpdatedAt = atom.updatedAt,
+                                            )
+                                        ) {
+                                            is MemoryAtomEditResult.Success -> {
+                                                selectedId = null
+                                                editingId = null
+                                            }
+                                            is MemoryAtomEditResult.Conflict -> Unit
+                                        }
+                                    }
+                                },
+                                onLocateInGalaxy = {
+                                    ambientEpoch += 1
+                                    val target =
+                                        UniverseSearch.locateAtom(
+                                            snapshot = snapshot,
+                                            atomId = atom.id,
+                                            focusedGalaxyId = focused,
+                                        )
+                                    selectedId = null
+                                    mode = MemoryDisplayMode.SKY
+                                    safeNotice = false
+                                    pendingAtomNavigation =
+                                        PendingAtomNavigation(
+                                            atomId = atom.id,
+                                            galaxyId = target.galaxyId,
+                                        )
+                                    when {
+                                        target.galaxyId == focused -> Unit
+                                        target.galaxyId != null -> startGalaxyEntry(target.galaxyId)
+                                        focused != null -> returnToOverview()
+                                    }
+                                },
+                                onOpenMarkdownSource = onOpenMarkdownSource,
+                                onOpenChatSource = onOpenChatSource,
+                                onOpenInspectorForAtom = { atomId ->
+                                    governanceEntry = GovernanceEntry(atomId = atomId)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            specimen?.let { current ->
+                                SpecimenOverlay(current) {
+                                    if (passage === current && selectedId == current.atomId) finishReading()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                editingId?.let { id ->
+                    snapshot.atoms.firstOrNull { it.id == id }?.let { atom ->
+                        InfosetVisualTheme(night = archiveNight, env = env, fonts = Infoset.fonts) {
+                            AtomEditScreen(
+                                atom = atom,
+                                onBack = { editingId = null },
+                                onSaved = {
+                                    editingId = null
+                                    selectedId = it.id
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                                service = atomEditService,
+                            )
+                        }
+                    }
+                }
+
+                if (selected == null) {
+                    transfer?.let { current ->
+                        AtlasTransferOverlay(current, toPaper = !sky) {
+                            if (crossing === current) crossing = null
+                        }
+                    }
+                    InfosetVisualTheme(night = sky || archiveNight, env = env, fonts = Infoset.fonts) {
+                        val surface = Infoset.palette
+                        Column(
+                            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                .onSizeChanged { toolbarHeight = it.height }
+                                .background(if (sky) surface.base.copy(alpha = .80f) else archivePaper(surface).sheet),
+                        ) {
+                            UniverseToolbar(
+                                mode = mode,
+                                changeMode = ::changeMode,
+                                focused = focused != null && !searchOpen,
+                                name = snapshot.activeGalaxies.firstOrNull { it.id == focused }?.name,
+                                onOverview = {
+                                    crossing = null
+                                    if (searchOpen) closeSearch()
+                                    returnToOverview()
+                                },
+                                onInfo = {
+                                    crossing = null
+                                    if (searchOpen) closeSearch()
+                                    previewGalaxyId = focused
+                                },
+                                onSearch = {
+                                    crossing = null
+                                    ambientEpoch += 1
+                                    if (searchOpen) closeSearch() else searchOpen = true
+                                },
+                                searchButton = searchButton,
+                                chrome = overviewChrome,
+                            )
+                            if (safeNotice && !sky) {
+                                Column(
+                                    Modifier.fillMaxWidth().testTag("memory.sky.safe.notice")
+                                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                                ) {
+                                    IText(SAFE_FALLBACK_MESSAGE, Infoset.type.bodySmall, color = surface.ink)
+                                    QuietAction(
+                                        "重试星图",
+                                        onClick = {
+                                            health.clearForRetry()
+                                            changeMode(MemoryDisplayMode.SKY)
+                                        },
+                                        modifier = Modifier.testTag("memory.sky.safe.retry").heightIn(min = 48.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (searchOpen && sky) {
+                        UniverseSearchOverlay(
+                            query = searchQuery,
+                            results = searchResults,
+                            onClose = ::closeSearch,
+                            onQueryChange = {
+                                searchResults = emptyList()
+                                searchQuery = it
+                            },
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset),
+                            onSelect = { result ->
+                                ambientEpoch += 1
+                                closeSearch()
+                                when (result.kind) {
+                                    UniverseSearchKind.GALAXY -> startGalaxyEntry(result.id)
+                                    UniverseSearchKind.ATOM -> {
+                                        val target =
+                                            UniverseSearch.locateAtom(
+                                                snapshot = snapshot,
+                                                atomId = result.id,
+                                                focusedGalaxyId = focused,
+                                            )
+                                        pendingAtomNavigation =
+                                            PendingAtomNavigation(
+                                                atomId = result.id,
+                                                galaxyId = target.galaxyId,
+                                            )
+                                        when {
+                                            target.galaxyId == focused -> Unit
+                                            target.galaxyId != null -> startGalaxyEntry(target.galaxyId)
+                                            focused != null -> returnToOverview()
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+
+                if (phenomenaSheetOpen) {
+                    RecentPhenomenaSheet(
+                        items = recentPhenomena,
+                        onDismiss = { phenomenaSheetOpen = false },
+                        onOpen = { item ->
+                            phenomenaSheetOpen = false
+                            vm.markSeen(item.eventId)
+                            governanceEntry = GovernanceEntry(eventId = item.eventId)
+                        },
+                    )
+                }
+
+                selectedNebula?.let { nebula ->
+                    NebulaInfoSheet(
+                        nebula = nebula,
+                        onDismiss = { selectedNebulaFingerprint = null },
+                        onEstablishGalaxy =
+                        if (nebula.proposalId != null) {
+                            {
+                                selectedNebulaFingerprint = null
+                                governanceEntry = GovernanceEntry(openProposals = true)
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+                previewGalaxy?.let { galaxy ->
+                    GalaxyCardSheet(
+                        galaxy = galaxy,
+                        snapshot = snapshot,
+                        onDismiss = { previewGalaxyId = null },
+                        onViewAllChanges = {
+                            previewGalaxyId = null
+                            governanceEntry = GovernanceEntry(galaxyId = galaxy.id)
+                        },
+                        onManage = {
+                            previewGalaxyId = null
+                            managedGalaxyId = galaxy.id
+                        },
+                        onOpenPendingProposals = {
+                            previewGalaxyId = null
+                            governanceEntry =
+                                GovernanceEntry(
+                                    galaxyId = galaxy.id,
+                                    openProposals = true,
+                                )
+                        },
+                    )
+                }
+
+                managedGalaxyId?.let { galaxyId ->
+                    GalaxyManageSheet(
+                        memoryId = memoryId,
+                        galaxyId = galaxyId,
+                        snapshot = snapshot,
+                        service = galaxyService,
+                        onDismiss = { managedGalaxyId = null },
+                        onOpenInspector = { id ->
+                            managedGalaxyId = null
+                            governanceEntry = GovernanceEntry(galaxyId = id)
+                        },
+                    )
+                }
+
+                governanceEntry?.let { entry ->
+                    GovernanceOverlayHost(
+                        memoryId = memoryId,
+                        snapshot = snapshot,
+                        entry = entry,
+                        service = galaxyService,
+                        onDismiss = { governanceEntry = null },
+                        onOpenAtom = { atomId ->
+                            governanceEntry = null
+                            selectedId = atomId
+                        },
+                        onOpenChatSource = onOpenChatSource,
+                        onOpenReview = {
+                            governanceEntry = null
+                            mode = MemoryDisplayMode.ARCHIVE
+                        },
+                        onManualRestoreRequested = { changeId ->
+                            scope.launch {
+                                val change = galaxyService.change(memoryId, changeId)
+                                val item =
+                                    change?.let {
+                                        ChangeInspectorReadModel(galaxyService).toItem(it)
+                                    }
+                                val galaxyId =
+                                    (item?.afterGalaxies.orEmpty() + item?.beforeGalaxies.orEmpty())
+                                        .firstOrNull()
+                                        ?.id
+                                if (galaxyId != null) {
+                                    governanceEntry = null
+                                    managedGalaxyId = galaxyId
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class MotionState {
+    @Volatile
+    var moving: Boolean = false
+}
+
+internal fun measureGalaxyLabels(
+    current: Scene,
+    width: Int,
+    showMeta: Boolean,
+    measurer: TextMeasurer,
+    labelStyle: TextStyle,
+    metaStyle: TextStyle,
+): List<IntSize> {
+    val maxWidth = (width * .42f).roundToInt().coerceAtLeast(1)
+    return current.galaxyNames.mapIndexed { index, name ->
+        val title = measurer.measure(
+            name,
+            labelStyle,
+            maxLines = 1,
+            constraints = Constraints(maxWidth = maxWidth),
+        ).size
+        val meta = if (showMeta) {
+            measurer.measure(
+                current.caption(index),
+                metaStyle,
+                maxLines = 1,
+                constraints = Constraints(maxWidth = maxWidth),
+            ).size
+        } else {
+            IntSize.Zero
+        }
+        IntSize(max(title.width, meta.width) + 2, title.height + meta.height + 2)
+    }
+}
+
+internal fun layoutLabels(
+    scene: Scene,
+    camera: CameraPose,
+    width: Float,
+    height: Float,
+    density: Float,
+    metrics: List<IntSize>,
+    top: Int,
+    bottom: Int,
+    selectedGalaxyId: String?,
+): List<PositionedLabel> {
+    val projection = ProjectionBuffer()
+    UniverseProjection.project(
+        scene,
+        width,
+        height,
+        camera.yaw,
+        camera.pitch,
+        camera.zoom,
+        camera.targetX,
+        camera.targetY,
+        camera.targetZ,
+        projection,
+    )
+    val blocked = ArrayList<LabelRect>(scene.starAtomIds.size + scene.galaxyIds.size)
+    scene.galaxyIds.indices.forEach { index ->
+        if (projection.galaxyVisible[index].toInt() == 0) return@forEach
+        val r = max(14f * density, projection.galaxyHitRadius[index] * 0.14f)
+        blocked +=
+            LabelRect(
+                projection.galaxyX[index] - r,
+                projection.galaxyY[index] - r,
+                projection.galaxyX[index] + r,
+                projection.galaxyY[index] + r,
+            )
+    }
+    scene.starAtomIds.indices.forEach { index ->
+        if (projection.starVisible[index].toInt() == 0) return@forEach
+        // Match HitIndex's radius in pixels, including its fixed 18 px floor.
+        val r = max(18f, projection.starRadius[index] * 2.2f)
+        blocked +=
+            LabelRect(
+                projection.starX[index] - r,
+                projection.starY[index] - r,
+                projection.starX[index] + r,
+                projection.starY[index] + r,
+            )
+    }
+    val maxExtent = scene.galaxyExtent.maxOrNull() ?: 0f
+    val largeThreshold = maxExtent * .72f
+    val candidates =
+        scene.galaxyIds.indices.mapNotNull { index ->
+            if (projection.galaxyX[index] !in 0f..width ||
+                projection.galaxyY[index] !in top.toFloat()..(height - bottom)
+            ) {
+                return@mapNotNull null
+            }
+            val flags = scene.galaxyFlags[index]
+            val priority =
+                when {
+                    scene.galaxyIds[index] == selectedGalaxyId -> 5_000_000
+                    flags and GalaxySceneFlags.NEAR_FIELD != 0 -> 4_000_000
+                    scene.galaxyExtent[index] >= largeThreshold ->
+                        3_000_000 + (scene.galaxyExtent[index] * 10_000f).toInt()
+                    scene.galaxyUnreadEventCounts[index] > 0 ->
+                        2_000_000 + scene.galaxyUnreadEventCounts[index]
+                    else -> 1_000_000 - index
+                }
+            LabelCandidate(
+                id = scene.galaxyIds[index],
+                anchorX = projection.galaxyX[index],
+                anchorY = projection.galaxyY[index],
+                width = metrics[index].width.toFloat(),
+                height = metrics[index].height.toFloat(),
+                priority = priority,
+            )
+        }
+    return LabelLayout.layout(
+        candidates = candidates,
+        bounds =
+        LabelRect(
+            16f * density,
+            top + 12f * density,
+            width - 16f * density,
+            height - bottom - 12f * density,
+        ),
+        blocked = blocked,
+        gap = ATLAS_LABEL_GAP_DP * density,
+        maxLeaderDistance = 72f * density,
+    )
+}
+
+private fun Scene.caption(index: Int): String = buildString {
+    append("${galaxyMemberCounts[index]} 颗")
+    when {
+        galaxyFlags[index] and GalaxySceneFlags.DORMANT != 0 -> append(" · 沉睡")
+        galaxyFlags[index] and GalaxySceneFlags.NEAR_FIELD != 0 -> append(" · 近场")
+        galaxyUnreadEventCounts[index] > 0 -> append(" · ${galaxyUnreadEventCounts[index]} 未读")
+    }
+}
+
+@Composable
+internal fun GalaxyLabels(
+    scene: Scene,
+    labels: List<PositionedLabel>,
+    camera: UniverseCamera,
+    fontScale: Float,
+) {
+    val palette = Infoset.palette
+    val type = Infoset.type
+    val presentation = overviewLabelPresentation(fontScale)
+    val density = LocalDensity.current
+    labels.forEach { label ->
+        val index = scene.galaxyIds.indexOf(label.id)
+        if (index < 0) return@forEach
+        val scratch = remember { ProjectionScratch() }
+        val rect = label.rect
+        val width = with(density) { (rect.right - rect.left).toDp() }
+        val height = with(density) { (rect.bottom - rect.top).toDp() }
+        // Only placement observes the camera. Idle rotation keeps the leader attached without
+        // remeasuring text, restarting the collision pass or recomposing the surrounding screen.
+        Column(
+            Modifier
+                .offset {
+                    UniverseProjection.projectPoint(
+                        scene.galaxyWorldX[index] - camera.targetX,
+                        scene.galaxyWorldY[index] - camera.targetY,
+                        scene.galaxyWorldZ[index] - camera.targetZ,
+                        scene.viewport.widthPx, scene.viewport.heightPx,
+                        camera.yaw, camera.pitch, camera.zoom, scratch, scene.galaxyDepthBias[index],
+                    )
+                    IntOffset(
+                        (rect.left + scratch.x - label.anchorX).roundToInt(),
+                        (rect.top + scratch.y - label.anchorY).roundToInt(),
+                    )
+                }
+                .width(width).height(height)
+                .clearAndSetSemantics {}
+                .drawBehind {
+                    if (presentation.showLeaderLines) {
+                        val x = label.anchorX - rect.left
+                        val y = label.anchorY - rect.top
+                        val end = Offset(x.coerceIn(0f, size.width), y.coerceIn(0f, size.height))
+                        val start = Offset(x, y)
+                        val delta = end - start
+                        val trim = min(.65f, 7.dp.toPx() / delta.getDistance().coerceAtLeast(1f))
+                        drawLine(palette.line2.copy(alpha = .49f), start + delta * trim, end, .75.dp.toPx())
+                        drawCircle(palette.accent, 1.1.dp.toPx(), end)
+                    }
+                },
+            verticalArrangement = Arrangement.Center,
+        ) {
+            IText(
+                scene.galaxyNames[index],
+                type.label.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                color = palette.ink,
+                maxLines = 1,
+            )
+            if (presentation.showMeta) {
+                IText(
+                    scene.caption(index),
+                    type.mono.copy(fontSize = 10.sp, lineHeight = 14.sp),
+                    color = palette.ink2,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private data class PendingAtomNavigation(
+    val atomId: String,
+    val galaxyId: String?,
+)
+
+private class FlightRuntime {
+    var token: Long = 0L
+    var job: Job? = null
+    var highlightJob: Job? = null
+}

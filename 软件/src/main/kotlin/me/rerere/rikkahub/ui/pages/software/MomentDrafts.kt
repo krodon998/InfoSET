@@ -40,14 +40,6 @@ internal fun MomentDraftBox(
         { open = true },
         enabled = !vm.draftBusy && !vm.publishing,
     )
-    if (hasComposerContent && editingScheduledAt == null) {
-        QuietAction(
-            if (editingId == null) "保存草稿" else "保存草稿修改",
-            { vm.saveDraft(authorLabel, files) },
-            enabled = !vm.draftBusy && !vm.publishing && !vm.importingVideo,
-        )
-    }
-    if (vm.draftFailed) IText("草稿操作失败，请重试。", Infoset.type.bodySmall)
 
     if (!open) return
     AlertDialog(
@@ -55,25 +47,35 @@ internal fun MomentDraftBox(
         onDismissRequest = { if (!vm.draftBusy) open = false },
         title = { IText("草稿箱", Infoset.type.title) },
         text = {
-            if (drafts.isEmpty()) {
-                IText("还没有保存的动态草稿。", Infoset.type.body)
-            } else {
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(drafts, key = { it.id }) { row ->
-                        Column {
-                            Mono(draftTime.format(Date(row.updatedAt)), micro = true)
-                            IText(row.body?.takeIf { it.isNotBlank() } ?: "附件草稿", Infoset.type.body, maxLines = 3)
-                            QuietAction("继续编辑", {
-                                vm.loadDraft(row.id)
-                                open = false
-                                onContinue()
-                            }, enabled = !vm.draftBusy)
-                            QuietAction("直接发布", {
-                                vm.publishDraft(row.id)
-                            }, enabled = !vm.draftBusy)
-                            QuietAction("删除草稿", {
-                                vm.deleteDraft(row.id)
-                            }, enabled = !vm.draftBusy, color = Infoset.palette.ink3)
+            Column {
+                if (hasComposerContent && editingScheduledAt == null) {
+                    QuietAction(
+                        if (editingId == null) "保存当前内容" else "保存草稿修改",
+                        { vm.saveDraft(authorLabel, files) },
+                        enabled = !vm.draftBusy && !vm.publishing && !vm.importingVideo,
+                    )
+                }
+                if (vm.draftFailed) IText("草稿操作失败，请重试。", Infoset.type.bodySmall)
+                if (drafts.isEmpty()) {
+                    IText("还没有保存的动态草稿。", Infoset.type.body)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(drafts, key = { it.id }) { row ->
+                            Column {
+                                Mono(draftTime.format(Date(row.updatedAt)), micro = true)
+                                IText(row.body?.takeIf { it.isNotBlank() } ?: "附件草稿", Infoset.type.body, maxLines = 3)
+                                QuietAction("继续编辑", {
+                                    vm.loadDraft(row.id)
+                                    open = false
+                                    onContinue()
+                                }, enabled = !vm.draftBusy)
+                                QuietAction("直接发布", {
+                                    vm.publishDraft(row.id)
+                                }, enabled = !vm.draftBusy)
+                                QuietAction("删除草稿", {
+                                    vm.deleteDraft(row.id)
+                                }, enabled = !vm.draftBusy, color = Infoset.palette.ink3)
+                            }
                         }
                     }
                 }

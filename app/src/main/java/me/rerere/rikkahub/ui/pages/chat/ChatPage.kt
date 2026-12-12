@@ -13,6 +13,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import android.net.Uri
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
+import me.rerere.rikkahub.data.model.MessageNode
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -74,6 +78,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -126,6 +131,9 @@ import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
+
+internal fun shouldReadImportedHistory(pagedTimeline: Boolean, reachedStart: Boolean): Boolean =
+    pagedTimeline && reachedStart
 
 @Composable
 fun ChatPage(
@@ -257,7 +265,10 @@ fun ChatPage(
                         val resumeTyping = inputState.composerFocused &&
                             ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
-                            id = next.conversationId.toString(), nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(), branchOffset = offset,
+                            id = next.conversationId.toString(),
+                            nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(),
+                            branchOffset = offset,
+                            unifiedTimeline = pagedTimeline,
                         ))
                         if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
                     }
@@ -271,14 +282,102 @@ fun ChatPage(
         }
     }
     val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
-    LaunchedEffect(chatListState, vm, pagedTimeline) {
+    val reachedStart by vm.reachedStart.collectAsStateWithLifecycle()
+    val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
+    val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
+    // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
+    // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
+    var archiveInitialKey by remember(vm) { mutableStateOf<Int?>(null) }
+    val archive = if (pagedTimeline) remember(
+        repository,
+        conversation.assistantId,
+        id,
+        hiddenWindows,
+        archiveInitialKey,
+    ) {
+        repository.importedHistory(
+            conversation.assistantId,
+            id,
+            hiddenWindows,
+            initialKey = archiveInitialKey,
+        )
+    }.collectAsLazyPagingItems() else null
+    val historyCount = archive?.itemCount ?: 0
+    LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
         if (pagedTimeline) androidx.compose.runtime.snapshotFlow {
-            vm.chatListInitialized && chatListState.isScrollInProgress && chatListState.firstVisibleItemIndex < 6
-        }.collect { nearTop -> if (nearTop) vm.prependHistory() }
+            chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
+                conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
+        }.collect { nearTop ->
+            if (nearTop) {
+                if (archive != null) {
+                    if (archive.itemCount > 0) archive[0]
+                } else if (!reachedStart) {
+                    vm.prependHistory()
+                }
+            }
+        }
+    }
+    LaunchedEffect(historyCount > 0, vm) {
+        if (historyCount > 0 && conversation.messageNodes.isEmpty() && !vm.chatListInitialized) {
+            chatListState.requestScrollToItem(historyCount)
+            vm.chatListInitialized = true
+        }
     }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
-    LaunchedEffect(pendingReply, conversation, sessionReady) {
+    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
         val reference = pendingReply ?: return@LaunchedEffect
+
+        if (pagedTimeline && archive != null) {
+            val loaded = archive.itemSnapshotList.items
+            val archiveIndex = loaded.indexOfFirst { node ->
+                node.messages.any { it.id == reference.targetMessageId }
+            }
+            if (archiveIndex >= 0) {
+                val node = loaded[archiveIndex]
+                val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
+                if (node.sourceConversationId == conversation.id &&
+                    branchIndex >= 0 &&
+                    conversation.messageNodes.firstOrNull { it.id == node.id }?.selectIndex != branchIndex
+                ) {
+                    vm.selectMessageNode(node.id, branchIndex)
+                    return@LaunchedEffect
+                }
+                Log.i("ChatReplyJump", "loaded target index=$archiveIndex snapshot=${loaded.size} historyCount=$historyCount initialKey=$archiveInitialKey")
+                chatListState.requestScrollToItem(archiveIndex)
+                pendingReply = null
+                return@LaunchedEffect
+            }
+
+            val directPage = repository.importedHistoryPageStart(
+                assistantId = conversation.assistantId,
+                current = id,
+                hidden = hiddenWindows,
+                targetMessageId = reference.targetMessageId,
+            )
+            if (directPage != null) {
+                Log.i("ChatReplyJump", "directPage=$directPage initialKey=$archiveInitialKey snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount")
+                if (archiveInitialKey != directPage) {
+                    archiveInitialKey = directPage
+                    return@LaunchedEffect
+                }
+                val targetIndex = androidx.compose.runtime.snapshotFlow {
+                    archive.itemSnapshotList.items.indexOfFirst { node ->
+                        node.messages.any { it.id == reference.targetMessageId }
+                    }
+                }.first { it >= 0 }
+                Log.i("ChatReplyJump", "target became available index=$targetIndex snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount")
+                chatListState.requestScrollToItem(targetIndex)
+                pendingReply = null
+                return@LaunchedEffect
+            }
+
+            if (historyCount > 0) {
+                archive[0]
+                chatListState.scrollToItem(0)
+                return@LaunchedEffect
+            }
+        }
+
         val location = conversation.locateReplyTarget(reference)
         if (location == null) {
             if (!sessionReady) vm.fullConversation()
@@ -306,7 +405,7 @@ fun ChatPage(
         if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
             vm.selectMessageNode(location.nodeId, location.branchIndex)
         }
-        chatListState.scrollToItem(location.nodeIndex)
+        chatListState.scrollToItem(historyCount + location.nodeIndex)
         vm.chatListInitialized = true
         onMomentOriginHandled()
     }
@@ -346,9 +445,9 @@ fun ChatPage(
                 }
                 // partIndexOf also resolves deterministic IDs for legacy messages that predate persisted part IDs.
                 partId?.let { node.messages[branchIndex].partIndexOf(it) }
-                chatListState.scrollToItem(index, -(branchOffset ?: 0))
+                chatListState.scrollToItem(historyCount + index, -(branchOffset ?: 0))
             } else if (!hasExplicitTarget) {
-                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
+                chatListState.requestScrollToItem((archive?.itemCount ?: 0) + conversation.currentMessages.size + 5)
             }
             vm.chatListInitialized = true
             if (branchOffset != null && !arrived) {
@@ -360,6 +459,8 @@ fun ChatPage(
 
     CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
         ChatPageContent(
+            hideCurrentFromTimeline = hideCurrentFromTimeline,
+            archive = archive,
             onOpenReplyReference = { pendingReply = it },
             onStartVoiceMode = startVoiceMode,
             inputState = inputState,
@@ -384,6 +485,8 @@ fun ChatPage(
 
 @Composable
 private fun ChatPageContent(
+    hideCurrentFromTimeline: Boolean,
+    archive: LazyPagingItems<MessageNode>?,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onStartVoiceMode: () -> Unit,
     inputState: ChatInputState,
@@ -435,8 +538,28 @@ private fun ChatPageContent(
         listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
     }?.takeIf { it.isNotBlank() }
     val aireMoment = aireMomentEvent?.value?.takeIf { it.isNotBlank() }
-    var lifecycleTarget by remember { mutableStateOf<UIMessage?>(null) }
-    var permanentDeleteTarget by remember { mutableStateOf<UIMessage?>(null) }
+    var editTarget by remember(conversation.id) { mutableStateOf<Pair<Uuid, UIMessage>?>(null) }
+    editTarget?.let { (sourceWindow, target) ->
+        val editor = remember(target) { ChatInputState().apply { editingMessage = target.id; setContents(target.parts) } }
+        me.rerere.rikkahub.ui.components.message.MessageEditorPage(
+            value = editor.textContent.text.toString(), onChange = editor::setMessageText, onClose = { editTarget = null },
+            canSave = !editor.isEmpty(),
+            onSave = {
+                vm.handleMessageEdit(editor.getContents(), target.id, conversationId = sourceWindow)
+                editTarget = null
+            },
+            onFork = {
+                val parts = editor.getContents()
+                scope.launch {
+                    val fork = vm.forkEditedMessage(target.id, parts, conversationId = sourceWindow)
+                    editTarget = null
+                    navigateToChatPage(navController, chatId = fork.id)
+                }
+            },
+        )
+    }
+    var lifecycleTarget by remember { mutableStateOf<Pair<Uuid, UIMessage>?>(null) }
+    var permanentDeleteTarget by remember { mutableStateOf<Pair<Uuid, UIMessage>?>(null) }
 
     val selectionState = rememberChatSelectionState()
     val hazeState = rememberHazeState()
@@ -496,17 +619,26 @@ private fun ChatPageContent(
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
-    lifecycleTarget?.let { target ->
+    lifecycleTarget?.let { (sourceWindow, target) ->
         MessageRemovalDialog(
             onDismiss = { lifecycleTarget = null },
-            onHide = { lifecycleTarget = null; vm.hideMessage(target) },
-            onDelete = { lifecycleTarget = null; permanentDeleteTarget = target },
+            onHide = {
+                lifecycleTarget = null
+                vm.hideMessage(target, conversationId = sourceWindow)
+            },
+            onDelete = {
+                lifecycleTarget = null
+                permanentDeleteTarget = sourceWindow to target
+            },
         )
     }
-    permanentDeleteTarget?.let { target ->
+    permanentDeleteTarget?.let { (sourceWindow, target) ->
         MessageRemovalDialog(
             onDismiss = { permanentDeleteTarget = null },
-            onDelete = { permanentDeleteTarget = null; vm.permanentlyDeleteMessage(target) },
+            onDelete = {
+                permanentDeleteTarget = null
+                vm.permanentlyDeleteMessage(target, conversationId = sourceWindow)
+            },
         )
     }
 
@@ -589,7 +721,7 @@ private fun ChatPageContent(
                             )
                             scope.launch {
                                 delay(100.milliseconds)
-                                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
+                                chatListState.requestScrollToItem((archive?.itemCount ?: 0) + conversation.currentMessages.size + 5)
                             }
                         }
                         inputState.clearInput()
@@ -613,7 +745,7 @@ private fun ChatPageContent(
                                 answer = false,
                             )
                             scope.launch {
-                                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
+                                chatListState.requestScrollToItem((archive?.itemCount ?: 0) + conversation.currentMessages.size + 5)
                             }
                             inputState.clearInput()
                         }
@@ -632,9 +764,10 @@ private fun ChatPageContent(
         ) { innerPadding ->
             CompositionLocalProvider(LocalChatQuestionnaireHandler provides questionnaireHandler) {
                 ChatList(
+                    archive = archive,
                     assistant = assistant,
                     innerPadding = innerPadding,
-                    conversation = conversation,
+                    conversation = if (hideCurrentFromTimeline) conversation.copy(messageNodes = emptyList()) else conversation,
                     state = chatListState,
                     selectionState = selectionState,
                     loading = loadingJob != null,
@@ -651,10 +784,7 @@ private fun ChatPageContent(
                         vm.regenerateAtMessage(it)
                     },
                     onCorrectText = vm::correctTextPart,
-                    onEdit = {
-                        inputState.editingMessage = it.id
-                        inputState.setContents(it.parts)
-                    },
+                    onEdit = { editTarget = conversation.id to it },
                 onForkMessage = { message, throughPartId ->
                     scope.launch {
                         val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
@@ -665,7 +795,14 @@ private fun ChatPageContent(
                     if (loadingJob != null) {
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
-                        lifecycleTarget = it
+                        lifecycleTarget = conversation.id to it
+                    }
+                },
+                onHideSelected = { messages ->
+                    if (loadingJob != null) {
+                        vm.showDeleteBlockedWhileGeneratingError()
+                    } else {
+                        vm.hideMessages(messages)
                     }
                 },
                 onDeleteSelected = { messages ->
@@ -738,16 +875,70 @@ private fun ChatPageContent(
                 onToggleFavorite = { node ->
                     vm.toggleMessageFavorite(node)
                 },
+                onTimelineRegenerate = { sourceWindow, message ->
+                    vm.regenerateAtMessage(message, conversationId = sourceWindow)
+                },
+                onTimelineEdit = { sourceWindow, message ->
+                    editTarget = sourceWindow to message
+                },
+                onTimelineFork = { sourceWindow, message, throughPartId ->
+                    scope.launch {
+                        val fork = vm.forkMessage(
+                            message = message,
+                            throughPartId = throughPartId,
+                            conversationId = sourceWindow,
+                        )
+                        navigateToChatPage(navController, chatId = fork.id)
+                    }
+                },
+                onTimelineDelete = { sourceWindow, message ->
+                    lifecycleTarget = sourceWindow to message
+                },
+                onTimelineHideSelected = { groups ->
+                    groups.forEach { (sourceWindow, messages) ->
+                        vm.hideMessages(messages, conversationId = sourceWindow)
+                    }
+                },
+                onTimelineDeleteSelected = { groups ->
+                    groups.forEach { (sourceWindow, messages) ->
+                        vm.permanentlyDeleteMessages(messages, conversationId = sourceWindow)
+                    }
+                },
+                onTimelineToggleFavorite = { sourceWindow, node ->
+                    vm.toggleMessageFavorite(node, conversationId = sourceWindow)
+                },
+                onTimelineToggleReaction = { sourceWindow, node, targetPartId, segmentIndex, emoji ->
+                    vm.toggleMessageReaction(
+                        nodeId = node.id,
+                        messageId = node.currentMessage.id,
+                        partId = targetPartId,
+                        segmentIndex = segmentIndex,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                        emoji = emoji,
+                        conversationId = sourceWindow,
+                    )
+                },
                 onConversationSystemPromptChange = { newPrompt ->
                     vm.updateConversationSystemPrompt(newPrompt)
                 },
                 )
-                vm.failedHistoryPage?.let { anchor ->
+                val failedHistoryAnchor = vm.failedHistoryPage
+                val pagingHistoryFailed = archive?.loadState?.let { state ->
+                    state.refresh is androidx.paging.LoadState.Error ||
+                        state.prepend is androidx.paging.LoadState.Error
+                } == true
+                if (failedHistoryAnchor != null || pagingHistoryFailed) {
                     Box(
                         Modifier.fillMaxWidth().padding(top = innerPadding.calculateTopPadding()),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        FilledTonalButton(onClick = { scope.launch { vm.prependHistory(retryAt = anchor) } }) {
+                        FilledTonalButton(onClick = {
+                            archive?.retry()
+                            failedHistoryAnchor?.let { anchor ->
+                                scope.launch { vm.prependHistory(retryAt = anchor) }
+                            }
+                        }) {
                             Text("加载旧消息失败，点此重试")
                         }
                     }

@@ -77,6 +77,30 @@ class ModelRoutingEngine(
             .filter { it.operation == operation && it.checkpointRef == checkpointRef && it.status !in TERMINAL_STATUSES }
             .maxByOrNull { it.updatedAt }
 
+    suspend fun changeRequestProfile(taskId: String, conversationId: kotlin.uuid.Uuid, profile: TaskRequestProfile?): RuntimeTaskExecution {
+        daddyHome.requireCapability(DaddyCapability.CONTEXT_TUNE)
+        if (profile?.model != null) daddyHome.requireCapability(DaddyCapability.MODEL_SWITCH)
+        val state = runtimeStore.update { previous ->
+            val task = previous.tasks.first { it.taskId == taskId }
+            check(task.status == RuntimeExecutionStatus.RUNNING && task.operation == ModelOperation.CHAT && task.conversationId == conversationId)
+            require(profile?.model == null || profile.model in task.routingSnapshot.candidates) { "Model outside task routing pool" }
+            if (task.profileChanges.lastOrNull()?.profile == profile) previous else {
+                val now = System.currentTimeMillis()
+                val updated = task.copy(profileChanges = task.profileChanges + TaskProfileChange(now, profile), updatedAt = now)
+                previous.copy(tasks = previous.tasks.map { if (it.taskId == taskId) updated else it })
+            }
+        }
+        return state.tasks.first { it.taskId == taskId }
+    }
+
+    suspend fun effectiveRequestProfile(task: RuntimeTaskExecution): TaskRequestProfile? {
+        if (task.status in TERMINAL_STATUSES) return null
+        val profile = task.profileChanges.lastOrNull()?.profile ?: return null
+        if (!daddyHome.hasCapability(DaddyCapability.CONTEXT_TUNE)) return null
+        return if (profile.model != null && !daddyHome.hasCapability(DaddyCapability.MODEL_SWITCH))
+            profile.copy(model = null) else profile
+    }
+
     suspend fun startTask(
         taskId: String,
         operation: ModelOperation,
@@ -87,6 +111,7 @@ class ModelRoutingEngine(
         preferredCandidate: ModelCandidateRef? = null,
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
+        initialProfile: TaskRequestProfile? = null,
     ): RuntimeTaskExecution {
         val previousTask = runtimeStore.task(taskId)
         previousTask?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
@@ -118,6 +143,8 @@ class ModelRoutingEngine(
             ),
             checkpointRef = checkpointRef,
             requiredCapability = requiredCapability?.name,
+            profileChanges = initialProfile?.takeIf { daddyHome.hasCapability(DaddyCapability.CONTEXT_TUNE) }
+                ?.let { listOf(TaskProfileChange(now, it)) }.orEmpty(),
             attemptEpoch = previousTask?.attemptEpoch?.plus(1) ?: 0,
             createdAt = now,
             updatedAt = now,
@@ -213,9 +240,12 @@ class ModelRoutingEngine(
         }
 
         val metrics = usageMetrics()
+        val requested = effectiveRequestProfile(initial)?.model
         val preferred = initial.routingSnapshot.preferredCandidate
         val ranked = ready.sortedWith(
             compareBy<Triple<ModelCandidateRef, me.rerere.ai.provider.ProviderSetting, Model>> {
+                if (it.first == requested) 0 else 1
+            }.thenBy {
                 initial.routingSnapshot.priority.indexOf(it.first).let { index -> if (index < 0) Int.MAX_VALUE else index }
             }.thenBy {
                 if (it.first == preferred) 0 else 1
@@ -305,6 +335,7 @@ class ModelRoutingEngine(
         attemptId: String,
         succeeded: Boolean,
         failureKind: ModelFailureKind? = null,
+        failureDetail: String? = null,
         usageRecordId: Long? = null,
     ) {
         val now = System.currentTimeMillis()
@@ -322,6 +353,7 @@ class ModelRoutingEngine(
                     if (it.id == attemptId) it.copy(
                         status = if (succeeded) ModelAttemptStatus.SUCCEEDED else ModelAttemptStatus.FAILED,
                         failureReason = failureKind?.name,
+                        failureDetail = failureDetail,
                         usageRecordId = usageRecordId,
                         endedAt = now,
                     ) else it
@@ -522,12 +554,15 @@ class ModelRoutingEngine(
     suspend fun failTask(
         taskId: String,
         reason: String,
+        cancelled: Boolean = false,
     ): RuntimeTaskExecution {
         val now = System.currentTimeMillis()
         val state = runtimeStore.update { current ->
+            val task = current.tasks.firstOrNull { it.taskId == taskId } ?: return@update current
+            if (task.status in TERMINAL_STATUSES) return@update current
             current.copy(tasks = current.tasks.map { task ->
                 if (task.taskId != taskId) task else task.copy(
-                    status = RuntimeExecutionStatus.FAILED,
+                    status = if (cancelled) RuntimeExecutionStatus.CANCELLED else RuntimeExecutionStatus.FAILED,
                     currentAttemptId = null,
                     waitingReason = reason,
                     waitingFingerprint = null,
@@ -539,12 +574,17 @@ class ModelRoutingEngine(
                     activeToolName = null,
                     updatedAt = now,
                 )
+            }, attempts = current.attempts.map { attempt ->
+                if (attempt.taskId == taskId && attempt.status == ModelAttemptStatus.RUNNING)
+                    attempt.copy(status = if (cancelled) ModelAttemptStatus.CANCELLED else ModelAttemptStatus.FAILED,
+                        endedAt = now, failureReason = reason)
+                else attempt
             })
         }
         daddyHome.recordAudit(
-            action = "RUNTIME_TASK_FAILED",
+            action = if (cancelled) "RUNTIME_TASK_CANCELLED" else "RUNTIME_TASK_FAILED",
             sourceRef = "task:$taskId",
-            result = "FAILED",
+            result = if (cancelled) "CANCELLED" else "FAILED",
             detail = "reason=$reason",
             executionSource = "RUNTIME",
         )

@@ -64,6 +64,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.sync.BackupManager
+import me.rerere.rikkahub.data.db.PreMigrationBackup
 import me.rerere.rikkahub.ui.pages.backup.components.BackupDialog
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
@@ -73,6 +74,8 @@ import me.rerere.rikkahub.utils.CrashHandler
 import org.koin.android.ext.android.inject
 import java.io.File
 import java.time.LocalDateTime
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.time.format.DateTimeFormatter
 import kotlin.uuid.Uuid
 
@@ -104,6 +107,7 @@ class SafeModeActivity : ComponentActivity() {
                 var showImportConfirm by remember { mutableStateOf(false) }
                 var restoreStaged by remember { mutableStateOf(false) }
                 val busy = exporting || importing
+                val preMigrationBackup = remember { PreMigrationBackup.latestDirectory(this@SafeModeActivity) }
                 val scope = rememberCoroutineScope()
                 val context = LocalContext.current
                 // 崩溃后进不去主界面时的兜底：导出和备份页一样的完整备份包，之后能在备份页正常导入
@@ -136,6 +140,32 @@ class SafeModeActivity : ComponentActivity() {
                             Toast.makeText(context, "Export failed: ${e.message ?: e}", Toast.LENGTH_LONG).show()
                         } finally {
                             exporting = false
+                        }
+                    }
+                }
+
+                val preMigrationExportLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/zip")
+                ) { uri ->
+                    val directory = preMigrationBackup
+                    if (uri == null || directory == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val output = contentResolver.openOutputStream(uri)
+                                    ?: error("Cannot open the selected file")
+                                ZipOutputStream(output).use { zip ->
+                                    directory.listFiles().orEmpty().filter(File::isFile).forEach { file ->
+                                        zip.putNextEntry(ZipEntry(file.name))
+                                        file.inputStream().use { input -> input.copyTo(zip) }
+                                        zip.closeEntry()
+                                    }
+                                }
+                            }
+                            Toast.makeText(context, "迁移前数据库已导出", Toast.LENGTH_SHORT).show()
+                        } catch (e: Throwable) {
+                            Log.e(TAG, "Failed to export pre-migration database", e)
+                            Toast.makeText(context, "导出失败: ${e.message ?: e}", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -235,6 +265,20 @@ class SafeModeActivity : ComponentActivity() {
                                     if (exporting) R.string.backup_page_exporting else R.string.backup_page_export_desc
                                 )
                             )
+                        }
+
+                        if (preMigrationBackup != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    val timestamp = LocalDateTime.now()
+                                        .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+                                    preMigrationExportLauncher.launch("infoset_pre_migration_$timestamp.zip")
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("导出迁移前数据库")
+                            }
                         }
 
                         OutlinedButton(

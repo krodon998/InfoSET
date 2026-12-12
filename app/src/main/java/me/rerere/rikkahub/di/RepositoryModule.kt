@@ -1,36 +1,54 @@
 package me.rerere.rikkahub.di
 
-import me.rerere.rikkahub.data.repository.TaskRepository
-import me.rerere.rikkahub.data.db.AppDatabase
 import android.content.Context
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamer
+import me.rerere.rikkahub.data.memory.universe.analyzer.RoomUniverseAnalysisSource
+import me.rerere.rikkahub.data.memory.universe.analyzer.RoomUniverseProposalPersistence
+import me.rerere.rikkahub.data.memory.universe.analyzer.RuntimeUniverseEmbeddingProvider
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisSource
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseEmbeddingProvider
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalPersistence
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
+import me.rerere.rikkahub.data.memory.universe.events.EventWatermarkStore
+import me.rerere.rikkahub.data.memory.universe.events.SettingsEventWatermarkStore
+import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.AtomSnapshotStore
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostNotifier
+import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.GenMediaRepository
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
+import me.rerere.rikkahub.data.repository.MailboxDraftService
+import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
+import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
+import me.rerere.rikkahub.data.repository.MailboxRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
-import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
-import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
+import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
-import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
 import me.rerere.rikkahub.data.repository.RuntimePermissionGate
-import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
+import me.rerere.rikkahub.data.repository.TaskRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.search.AppDrawerNavigationSearchProvider
@@ -40,23 +58,33 @@ import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
 import me.rerere.rikkahub.data.search.SettingsAppLocalSearchStateStore
 import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
 import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator
-import me.rerere.workspace.ProotShellRunner
-import me.rerere.workspace.RootfsInstaller
-import me.rerere.workspace.WorkspaceBindMount
-import me.rerere.workspace.WorkspaceManager
-import me.rerere.workspace.ssh.SshConnectionPool
+import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
+import me.rerere.rikkahub.data.sync.importer.RikkaHubBackupMigrator
 import me.rerere.rikkahub.service.AndroidDynamicPostNotifier
 import me.rerere.rikkahub.service.AndroidMailboxLetterNotifier
 import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
 import me.rerere.rikkahub.service.AndroidReminderNotifier
 import me.rerere.rikkahub.service.AndroidRuntimePermissionGate
+import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActions
+import me.rerere.workspace.ProotShellRunner
+import me.rerere.workspace.RootfsInstaller
+import me.rerere.workspace.WorkspaceBindMount
+import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.ssh.SshConnectionPool
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
+    single {
+        me.rerere.rikkahub.data.repository.HistoricalImportService(
+            get(),
+            File(get<android.content.Context>().noBackupFilesDir, "historical-imports")
+        )
+    }
+    single { MailboxRepository(get<AppDatabase>().mailboxLetterDao()) }
+    single { MailboxDraftService(get(), get(), get(), get()) }
     single { me.rerere.rikkahub.data.repository.MomentTaskReferences(get(), get(), get()) }
     single { TaskRepository(get<AppDatabase>().taskDao()) }
     single {
@@ -85,7 +113,99 @@ val repositoryModule = module {
     }
 
     single {
-        MemoryGalaxyRepository(get(), get())
+        AtomSnapshotStore(File(get<Context>().noBackupFilesDir, "atom-revisions"))
+    }
+
+    single {
+        MemoryAtomEditService(
+            database = get<AppDatabase>(),
+            repository = get(),
+            snapshots = get(),
+        )
+    }
+
+    single {
+        GalaxyNamer(
+            runtime = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single<UniverseAnalysisSource> {
+        RoomUniverseAnalysisSource(
+            database = get<AppDatabase>(),
+            atoms = get(),
+        )
+    }
+
+    single<UniverseProposalPersistence> {
+        RoomUniverseProposalPersistence(get<AppDatabase>())
+    }
+
+    single<UniverseEmbeddingProvider> {
+        RuntimeUniverseEmbeddingProvider(
+            runtime = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single {
+        UniverseAnalysisRunner(
+            source = get(),
+            proposalPersistence = get(),
+            settingsStore = get(),
+            embeddings = get(),
+        )
+    }
+
+    single {
+        MemoryGalaxyService(
+            database = get<AppDatabase>(),
+            settingsStore = get(),
+            galaxyNamer = get(),
+        )
+    }
+
+    single<EventWatermarkStore> {
+        SettingsEventWatermarkStore(get())
+    }
+
+    single {
+        EventRunner(
+            database = get<AppDatabase>(),
+            atoms = get(),
+            galaxyService = get(),
+            watermarks = get(),
+        )
+    }
+
+    single {
+        MemoryGalaxyRepository(get(), get(), get())
+    }
+
+    single {
+        GalaxyTransferService(
+            get<AppDatabase>(),
+            get(),
+            File(get<Context>().noBackupFilesDir, "galaxy-transfers"),
+        )
+    }
+
+    single {
+        AtomMergeService(
+            get<AppDatabase>(),
+            get(),
+            get(),
+            File(get<Context>().noBackupFilesDir, "atom-merges"),
+        )
+    }
+
+    single {
+        ArchiveActions(
+            galaxies = get(),
+            atomMerges = get(),
+            atoms = get(),
+        )
     }
 
     single {
@@ -231,5 +351,8 @@ val repositoryModule = module {
     }
     single {
         ChatGptExportMigrator(get(), get(), get(), get())
+    }
+    single {
+        RikkaHubBackupMigrator(get(), get(), get(), get())
     }
 }

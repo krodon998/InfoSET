@@ -45,6 +45,7 @@ import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Message02
@@ -154,6 +155,7 @@ fun AssistantDetailPage(id: String) {
                     )
                     item(
                         onClick = { navController.navigate(Screen.AssistantActivity(id)) },
+                        leadingContent = { CardGroupIcon(HugeIcons.Clock01, containerColor = containerColor, contentColor = contentColor) },
                         headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
                     )
                     item(

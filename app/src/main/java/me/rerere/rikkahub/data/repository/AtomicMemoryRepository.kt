@@ -2,23 +2,24 @@ package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
-import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
-import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.MemoryRecallFeedback
+import me.rerere.rikkahub.data.model.MemoryRecallFilters
 import me.rerere.rikkahub.data.model.MemoryRecallResult
+import me.rerere.rikkahub.data.model.RecallWeights
 import java.security.MessageDigest
 import kotlin.uuid.Uuid
 
@@ -55,6 +56,80 @@ class AtomicMemoryRepository(
         atom.primarySourceOrNull()?.let(edges::add)
         return edges.distinct()
     }
+
+    internal suspend fun revision(memoryId: String, id: String): AtomRevision {
+        val atom = requireNotNull(getAtom(memoryId, id))
+        val scope = objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, id)
+            .firstOrNull { it.slotKey == "recall_scope" }?.sourceObjectId ?: "library"
+        return AtomRevision(atom, sourcesOf(memoryId, id).toSet(), scope)
+    }
+
+    /** Called inside the maintenance transaction, after validating the complete post-edit state. */
+    internal suspend fun restoreRevision(saved: AtomRevision, current: AtomRevision): MemoryAtom {
+        val atom = saved.atom
+        require(atom.id == current.atom.id && atom.memoryId == current.atom.memoryId)
+        check(current.sources.containsAll(saved.sources)) { "An original source no longer exists" }
+        validateRelations(atom.memoryId, atom.id, atom.relations)
+        return replaceRevision(saved, current)
+    }
+
+    /** Callers validate source availability and relations for the entire change set first. */
+    internal suspend fun replaceRevision(saved: AtomRevision, current: AtomRevision): MemoryAtom {
+        val atom = saved.atom
+        require(atom.id == current.atom.id && atom.memoryId == current.atom.memoryId)
+        val restored = atom.copy(updatedAt = maxOf(clock(), current.atom.updatedAt + 1))
+        upsert(restored)
+        for ((kind, ref) in saved.sources - current.sources) {
+            upsertSourceEdge(atom.memoryId, atom.id, kind, ref, restored.updatedAt)
+        }
+        for ((kind, ref) in current.sources - saved.sources) {
+            val edge = requireNotNull(encodeSource(kind, ref))
+            objectReferenceDao.deleteOwnerSourceEdges(
+                MEMORY_APP_ID,
+                MEMORY_ATOM_OBJECT_TYPE,
+                atom.id,
+                edge.appId,
+                edge.objectType,
+                listOf(edge.objectId)
+            )
+        }
+        if (saved.scope != current.scope) setScope(atom, saved.scope)
+        return restored
+    }
+
+    internal suspend fun insertRevision(revision: AtomRevision) {
+        val atom = revision.atom
+        require(dao.getAtom(atom.id) == null)
+        upsert(atom)
+        if (revision.scope != "library") setScope(atom, revision.scope)
+        for ((kind, ref) in revision.sources) upsertSourceEdge(atom.memoryId, atom.id, kind, ref, atom.createdAt)
+    }
+
+    private suspend fun setScope(atom: MemoryAtom, scope: String) {
+        if (scope == "library") {
+            objectReferenceDao.deleteOwnerSlot(
+                atom.memoryId,
+                MEMORY_APP_ID,
+                MEMORY_ATOM_OBJECT_TYPE,
+                atom.id,
+                "recall_scope"
+            )
+            return
+        }
+        require(
+            ':' in scope && scope.substringBefore(':') in setOf("assistant", "conversation", "project") &&
+                scope.substringAfter(':').isNotBlank()
+        )
+        objectReferenceDao.replaceOwnerSlot(ObjectReferenceEdgeEntity(
+            id = "atom_scope_" + digest(atom.id), ownerActorId = atom.memoryId, ownerAppId = MEMORY_APP_ID,
+            ownerObjectType = MEMORY_ATOM_OBJECT_TYPE, ownerObjectId = atom.id, slotKey = "recall_scope",
+            sourceAppId = MEMORY_APP_ID, sourceObjectType = "atom_recall_scope", sourceObjectId = scope,
+            createdByActorId = atom.memoryId, createdAt = clock(),
+        ))
+    }
+
+    internal suspend fun recallScopes(library: String) =
+        objectReferenceDao.atomRecallScopes(library).associate { it.ownerObjectId to it.sourceObjectId }
 
     private suspend fun sourceEdgesOf(atomId: String): List<Pair<String, String>> =
         objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
@@ -240,6 +315,19 @@ class AtomicMemoryRepository(
         updatedAt = clock(),
     )
 
+    /**
+     * A Markdown rewrite changes the statement-derived id. Keep the old fact and path intact so
+     * FOLLOW_ATOM_ID can compare the two immutable facts; ordinary source deletion still uses
+     * [tombstone] above and removes semantic content.
+     */
+    private fun markdownRewriteTombstone(atom: MemoryAtom): MemoryAtom =
+        atom.copy(
+            activation = 0.0,
+            state = MemoryAtomState.TOMBSTONED,
+            pinned = false,
+            updatedAt = clock(),
+        )
+
     suspend fun deleteAll(memoryId: String) {
         getAtoms(memoryId).forEach { atom ->
             objectReferenceDao.deleteOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atom.id)
@@ -300,7 +388,8 @@ class AtomicMemoryRepository(
                 positiveFeedbackCount = old?.positiveFeedbackCount ?: 0,
                 negativeFeedbackCount = old?.negativeFeedbackCount ?: 0,
                 state = old?.state ?: MemoryAtomState.ACTIVE.name,
-                pinned = old?.pinned ?: (file.path == MemoryFile.PROFILE_PATH || file.path == MemoryFile.PREFERENCES_PATH),
+                pinned =
+                old?.pinned ?: (file.path == MemoryFile.PROFILE_PATH || file.path == MemoryFile.PREFERENCES_PATH),
                 createdAt = old?.createdAt ?: importedAt,
                 updatedAt = if (old?.statement == statement) old.updatedAt else importedAt,
             )
@@ -330,7 +419,7 @@ class AtomicMemoryRepository(
                     sourceObjectType = source.objectType,
                     sourceObjectIds = listOf(file.path),
                 )
-                dao.upsertAtom(tombstone(old.toModel()).toEntity())
+                dao.upsertAtom(markdownRewriteTombstone(old.toModel()).toEntity())
             }
         return atoms.size
     }
@@ -357,6 +446,10 @@ class AtomicMemoryRepository(
         tokenBudget: Int,
         conversationId: String? = null,
         traceKey: String? = null,
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        scopeKeys: Set<String> = emptySet(),
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
@@ -364,7 +457,9 @@ class AtomicMemoryRepository(
         conversationId = conversationId,
         destination = "PASSIVE_SURFACE",
         traceKey = traceKey,
-        mode = MemoryAccessMode.PASSIVE_SURFACE,
+        mode = MemoryAccessMode.PASSIVE_SURFACE, scopeKeys = scopeKeys,
+        weights = weights,
+        topK = topK, threshold = threshold,
     )
 
     suspend fun activeRecall(
@@ -374,15 +469,67 @@ class AtomicMemoryRepository(
         conversationId: String? = null,
         destination: String = "ACTIVE_RECALL",
         filters: MemoryRecallFilters = MemoryRecallFilters(),
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        includeAtoms: Boolean = true,
+        scopeKeys: Set<String> = emptySet(),
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
         tokenBudget = tokenBudget,
         conversationId = conversationId,
         destination = destination,
+        includeAtoms = includeAtoms, scopeKeys = scopeKeys,
         mode = MemoryAccessMode.ACTIVE_RECALL,
+        weights = weights,
         filters = filters,
+        topK = topK,
+        threshold = threshold,
     )
+
+    suspend fun simulate(
+        memoryId: String,
+        query: String,
+        tokenBudget: Int,
+        filters: MemoryRecallFilters = MemoryRecallFilters(),
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        scopeKeys: Set<String> = emptySet(),
+    ): MemoryRecallResult {
+        val now = clock()
+        val scopes = recallScopes(memoryId)
+        val atoms = filterRecallAtoms(
+            memoryId = memoryId,
+            atoms = getAtoms(memoryId).map { atom -> atom.copy(state = deriveDormancy(atom, now)) },
+            scopes = scopes,
+            effectiveKeys = scopeKeys,
+            filters = filters,
+        )
+        val selection = AtomicMemoryRecallEngine.recall(
+            atoms = atoms,
+            query = query,
+            tokenBudget = tokenBudget,
+            allowNonLexicalMatch = query.isBlank(),
+            topK = topK,
+            threshold = threshold,
+            weights = weights,
+            now = now,
+        )
+        return MemoryRecallResult(
+            traceId = "simulation:" + Uuid.random().toString(),
+            memoryId = memoryId,
+            query = query,
+            createdAt = now,
+            tokenBudget = tokenBudget,
+            injectedContent = selection.content,
+            injectedTokens = selection.tokens,
+            destination = "RECALL_INSPECTOR",
+            candidates = selection.candidates,
+            mode = MemoryAccessMode.SIMULATION,
+        )
+    }
 
     /** Compatibility entry point for callers compiled against recall v1. New code should choose a mode explicitly. */
     suspend fun recall(
@@ -411,31 +558,43 @@ class AtomicMemoryRepository(
         mode: MemoryAccessMode,
         traceKey: String? = null,
         filters: MemoryRecallFilters = MemoryRecallFilters(),
+        topK: Int = Int.MAX_VALUE,
+        threshold: Double = 0.0,
+        weights: RecallWeights = RecallWeights(),
+        includeAtoms: Boolean = true,
+        scopeKeys: Set<String> = emptySet(),
     ): MemoryRecallResult {
         val now = clock()
-        refreshDormancy(memoryId, now)
-        val traceId = traceKey?.let { stableTraceId(memoryId, mode, it) } ?: Uuid.random().toString()
+        if (includeAtoms) refreshDormancy(memoryId, now)
+        val scopes = recallScopes(memoryId)
+        val effectiveKeys = scopeKeys + listOfNotNull(conversationId?.let { "conversation:$it" })
+        val scopeStamp = if (scopes.isEmpty()) {
+            ""
+        } else {
+            digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
+        }
+        val traceId = traceKey?.let { stableTraceId(memoryId, mode, it + scopeStamp) } ?: Uuid.random().toString()
         dao.getTrace(traceId)?.let { return it.toRecallResult() }
-        val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
-        val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
-        val atoms = buildList {
-            for (atom in getAtoms(memoryId)) {
-                if (!contentFilters.matches(atom)) continue
-                if (sourceFilter != null) {
-                    val sourceMatches = sourcesOf(memoryId, atom.id).any { (kind, ref) ->
-                        ref == sourceFilter ||
-                            (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
-                    }
-                    if (!sourceMatches) continue
-                }
-                add(atom)
-            }
+        val atoms = if (!includeAtoms) {
+            emptyList()
+        } else {
+            filterRecallAtoms(
+                memoryId = memoryId,
+                atoms = getAtoms(memoryId),
+                scopes = scopes,
+                effectiveKeys = effectiveKeys,
+                filters = filters,
+            )
         }
         val selection = AtomicMemoryRecallEngine.recall(
             atoms = atoms,
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
+            topK = topK,
+            threshold = threshold,
+            weights = weights,
+            now = now,
         )
         val (stored, retainedIds) = dao.recordAndReadAccess(
             trace = MemoryRecallTraceEntity(
@@ -464,12 +623,44 @@ class AtomicMemoryRepository(
                     filteredReason = candidate.filteredReason?.name,
                     injected = candidate.injected,
                     tokenCost = candidate.tokenCost,
+                    stateAtSelection = candidate.stateAtSelection?.name,
+                    relationScore = candidate.relationScore,
                 )
             },
             injectedAtomIds = selection.candidates.filter { it.injected }.map { it.atom.id },
         )
         // A concurrent writer may have deleted a selected atom or committed this trace key first.
         return stored.toRecallResult().copy(candidates = selection.candidates.filter { it.atom.id in retainedIds })
+    }
+
+    private suspend fun filterRecallAtoms(
+        memoryId: String,
+        atoms: List<MemoryAtom>,
+        scopes: Map<String, String>,
+        effectiveKeys: Set<String>,
+        filters: MemoryRecallFilters,
+    ): List<MemoryAtom> {
+        val sourceFilter = filters.sourceRef?.trim()?.takeIf(String::isNotEmpty)
+        val contentFilters = if (sourceFilter == null) filters else filters.copy(sourceRef = null)
+        return buildList {
+            for (atom in atoms) {
+                if (scopes[atom.id]?.let { it !in effectiveKeys } == true || !contentFilters.matches(atom)) continue
+                if (sourceFilter != null) {
+                    val evidence = sourcesOf(memoryId, atom.id)
+                    if (filters.conversationRef != null && evidence.none { (kind, ref) ->
+                            kind == CHAT_SOURCE && ref.substringBefore('#') == filters.conversationRef
+                        }) {
+                        continue
+                    }
+                    val sourceMatches = evidence.any { (kind, ref) ->
+                        ref == sourceFilter ||
+                            (kind == CHAT_SOURCE && ref.startsWith("$sourceFilter#"))
+                    }
+                    if (!sourceMatches) continue
+                }
+                add(atom)
+            }
+        }
     }
 
     private fun MemoryRecallTraceEntity.toRecallResult(): MemoryRecallResult =
@@ -491,22 +682,17 @@ class AtomicMemoryRepository(
      * do not need a second decay clock. Pinned atoms stay active; tombstones never wake.
      */
     private suspend fun refreshDormancy(memoryId: String, now: Long) {
-        val coolingAfter = 45L * DAY_MS
-        val dormantAfter = 120L * DAY_MS
         getAtoms(memoryId).forEach { atom ->
-            if (atom.pinned || atom.state == MemoryAtomState.TOMBSTONED) return@forEach
-            val lastTouch = listOfNotNull(atom.lastRecalledAt, atom.lastSurfacedAt, atom.updatedAt).maxOrNull()
-                ?: atom.createdAt
-            val age = (now - lastTouch).coerceAtLeast(0L)
-            val next = when {
-                age >= dormantAfter -> MemoryAtomState.DORMANT
-                age >= coolingAfter -> MemoryAtomState.COOLING
-                else -> MemoryAtomState.ACTIVE
-            }
+            val next = deriveDormancy(atom, now)
             if (next != atom.state) {
                 // Preserve updatedAt: dormancy is derived state, not a semantic edit.
                 dao.updateDormancy(
-                    atom.id, atom.state.name, next.name, atom.updatedAt, atom.lastRecalledAt, atom.lastSurfacedAt,
+                    atom.id,
+                    atom.state.name,
+                    next.name,
+                    atom.updatedAt,
+                    atom.lastRecalledAt,
+                    atom.lastSurfacedAt,
                 )
             }
         }
@@ -516,6 +702,9 @@ class AtomicMemoryRepository(
 
     suspend fun trace(traceId: String) = dao.getTrace(traceId)
 
+    suspend fun deleteTrace(memoryId: String, traceId: String): Boolean =
+        dao.deleteTrace(memoryId, traceId) == 1
+
     suspend fun recordFeedback(traceId: String, feedback: MemoryRecallFeedback) {
         dao.recordFeedback(traceId, feedback.name)
     }
@@ -524,7 +713,6 @@ class AtomicMemoryRepository(
         const val MARKDOWN_SOURCE = "MARKDOWN"
         const val CHAT_SOURCE = "CHAT"
         const val SOURCE_DELETED_STATEMENT = "[来源消息已永久删除]"
-        private const val DAY_MS = 24L * 60 * 60 * 1000
 
         fun chatSourceRef(conversationId: String, messageId: String): String =
             "$conversationId#$messageId"
@@ -543,10 +731,28 @@ class AtomicMemoryRepository(
     }
 }
 
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+internal fun deriveDormancy(
+    atom: MemoryAtom,
+    now: Long,
+): MemoryAtomState {
+    if (atom.pinned || atom.state == MemoryAtomState.TOMBSTONED) return atom.state
+    val lastTouch = listOfNotNull(atom.lastRecalledAt, atom.lastSurfacedAt, atom.updatedAt).maxOrNull()
+        ?: atom.createdAt
+    val age = (now - lastTouch).coerceAtLeast(0L)
+    return when {
+        age >= 120L * DAY_MS -> MemoryAtomState.DORMANT
+        age >= 45L * DAY_MS -> MemoryAtomState.COOLING
+        else -> MemoryAtomState.ACTIVE
+    }
+}
+
 internal object MarkdownMemoryImporter {
     private val bullet = Regex("^\\s*[-*+]\\s+(?:\\[[ xX]]\\s*)?(?:\\[stated\\]\\s*)?(.*)$", RegexOption.IGNORE_CASE)
 
     fun extract(file: MemoryFile): List<String> {
+        if (file.isMemorySegment) return emptyList()
         val lines = file.displayBody.lines()
         val bullets = lines.mapNotNull { line -> bullet.matchEntire(line)?.groupValues?.get(1)?.cleanStatement() }
         if (bullets.isNotEmpty()) return bullets.distinct()
@@ -564,9 +770,13 @@ private val atomJson = Json { ignoreUnknownKeys = true }
 
 private fun List<String>.toJsonOrNull(): String? = takeIf { it.isNotEmpty() }?.let(atomJson::encodeToString)
 
-private fun String?.toStringList(): List<String> = if (this.isNullOrBlank()) emptyList() else runCatching {
-    atomJson.decodeFromString<List<String>>(this)
-}.getOrDefault(emptyList())
+private fun String?.toStringList(): List<String> = if (this.isNullOrBlank()) {
+    emptyList()
+} else {
+    runCatching {
+        atomJson.decodeFromString<List<String>>(this)
+    }.getOrDefault(emptyList())
+}
 
 private data class AtomSourceDescriptor(
     val appId: String,
@@ -678,23 +888,28 @@ private fun MemoryAtomEntity.toModel() = MemoryAtom(
 
 private fun String.normalizedForIdentity() = replace(Regex("\\s+"), " ").trim()
 
-
 private fun MemoryRecallFilters.matches(atom: MemoryAtom): Boolean {
     exactPhrase?.takeIf { it.isNotBlank() }?.let { phrase ->
         if (!atom.statement.contains(phrase, ignoreCase = true) &&
             atom.sourceExcerpt?.contains(phrase, ignoreCase = true) != true
-        ) return false
+        ) {
+            return false
+        }
     }
     person?.takeIf { it.isNotBlank() }?.let { value ->
         if (atom.people.none { it.contains(value, ignoreCase = true) } &&
             !atom.statement.contains(value, ignoreCase = true)
-        ) return false
+        ) {
+            return false
+        }
     }
     topic?.takeIf { it.isNotBlank() }?.let { value ->
         if (atom.topic?.contains(value, ignoreCase = true) != true &&
             atom.tags.none { it.contains(value, ignoreCase = true) } &&
             !atom.statement.contains(value, ignoreCase = true)
-        ) return false
+        ) {
+            return false
+        }
     }
     occurredFrom?.let { from ->
         if (atom.occurredAt == null || atom.occurredAt < from) return false

@@ -83,6 +83,22 @@ class ConversationSession(
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
      * 加载完成前会话不接受修改，所以不会出现加载结果覆盖新内容的情况。
      */
+    internal suspend fun lockUnloadedArchive() {
+        initializationMutex.lock()
+        if (isInitialized) {
+            initializationMutex.unlock()
+            error("Close the archive window before changing its messages")
+        }
+    }
+
+    internal fun unlockArchive() = initializationMutex.unlock()
+
+    internal suspend fun <T> changeUnloadedArchive(block: suspend () -> T): T =
+        initializationMutex.withLock {
+            check(!isInitialized) { "Close the archive window before changing this batch" }
+            block()
+        }
+
     suspend fun initialize(
         load: suspend () -> Conversation?,
         create: suspend () -> Conversation = { throw IllegalStateException("Conversation $id not found") },
@@ -312,9 +328,9 @@ class ConversationSession(
     }
 
     @Synchronized
-    fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
+    fun cancelJobs(cause: CancellationException? = null): List<Job> = activeJobs.toList().also { jobs ->
         // Cancel waiters first so a predecessor finishing cannot start the next approval.
-        jobs.asReversed().forEach { it.cancel() }
+        jobs.asReversed().forEach { it.cancel(cause) }
     }
 
     private fun scheduleIdleCheck() {

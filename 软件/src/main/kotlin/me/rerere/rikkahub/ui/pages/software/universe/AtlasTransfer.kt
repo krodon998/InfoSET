@@ -1,0 +1,249 @@
+package me.rerere.rikkahub.ui.pages.software.universe
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.visual.mix
+import me.rerere.rikkahub.ui.pages.software.visual.window
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Each chapter and each occurrence of a memory has its own address on the page. */
+internal data class AtlasAddress(
+    val atomId: String?,
+    val galaxyId: String?,
+    val primary: Boolean,
+)
+
+internal fun AtlasAddress.preference(focusedId: String?): Int = when {
+    focusedId != null && galaxyId == focusedId -> 2
+    primary -> 1
+    else -> 0
+}
+
+internal fun atlasPoint(origin: Offset, destination: Offset, depth: Float, press: Float, lift: Float): Offset {
+    val bend = 4f * press * (1f - press)
+    return Offset(
+        mix(origin.x, destination.x, press),
+        mix(origin.y, destination.y, press) - depth.coerceIn(-1f, 1f) * lift * bend,
+    )
+}
+
+internal val LocalAtlasTransfer = staticCompositionLocalOf<AtlasTransfer?> { null }
+
+/**
+ * One short-lived projection at the instant the user leaves either surface. Never retain the
+ * renderer's mutable projection or sample the camera from composition. The same progress and
+ * endpoints survive a reversal. The archive only registers marks for composed, visible rows.
+ */
+internal class AtlasTransfer(
+    val scene: Scene,
+    pose: CameraPose,
+    val width: Int,
+    val height: Int,
+    maxStars: Int,
+    fromSky: Boolean,
+    private val skyTop: Int,
+    private val skyBottom: Int,
+) {
+    val camera = UniverseCamera().also { it.applyPose(pose) }
+    val progress = Animatable(if (fromSky) 0f else 1f)
+    private val projection = ProjectionBuffer()
+    private val visible = BooleanArray(scene.starAtomIds.size)
+    private val marks = linkedMapOf<AtlasAddress, Pair<LayoutCoordinates, Color>>()
+    private var root: LayoutCoordinates? = null
+    private var links: List<Link>? = null
+
+    private data class Link(
+        val address: AtlasAddress,
+        val origin: Offset,
+        val destination: Offset,
+        val depth: Float,
+        val ink: Color,
+    )
+
+    init {
+        UniverseProjection.project(
+            scene, width.toFloat(), height.toFloat(),
+            pose.yaw, pose.pitch, pose.zoom, pose.targetX, pose.targetY, pose.targetZ, projection,
+        )
+        var remaining = maxStars
+        for (i in projection.starOrder) {
+            if (remaining <= 0) break
+            if (projection.starVisible[i].toInt() != 0) {
+                visible[i] = true
+                remaining--
+            }
+        }
+    }
+
+    fun attach(coordinates: LayoutCoordinates) {
+        root = coordinates
+        links = null
+    }
+
+    fun register(address: AtlasAddress, point: LayoutCoordinates, color: Color) {
+        marks[address] = point to color
+        links = null
+    }
+
+    fun forget(address: AtlasAddress) {
+        marks.remove(address)
+        links = null
+    }
+
+    private fun pairVisibleMarks(): List<Link> {
+        val frame = root?.takeIf { it.isAttached } ?: return emptyList()
+        val atoms = mutableMapOf<String, Link>()
+        val chapters = mutableListOf<Link>()
+        for ((address, entry) in marks) {
+            val (node, ink) = entry
+            if (!node.isAttached) continue
+            val half = Offset(node.size.width / 2f, node.size.height / 2f)
+            val end = frame.localPositionOf(node, half)
+            val bounds = frame.localBoundingBoxOf(node, clipBounds = true)
+            if (!bounds.contains(end)) continue
+            val atomId = address.atomId
+            val link = if (atomId == null) {
+                val galaxy = scene.galaxyIds.indexOf(address.galaxyId ?: continue)
+                if (galaxy < 0 || projection.galaxyVisible[galaxy].toInt() == 0) continue
+                Link(
+                    address,
+                    Offset(projection.galaxyX[galaxy], projection.galaxyY[galaxy]),
+                    end,
+                    projection.galaxyDepth[galaxy],
+                    ink,
+                )
+            } else {
+                val star = scene.starAtomIds.indexOf(atomId)
+                if (star < 0 || !visible[star]) continue
+                Link(
+                    address,
+                    Offset(projection.starX[star], projection.starY[star]),
+                    end,
+                    projection.starDepth[star],
+                    ink,
+                )
+            }
+            if (link.origin.x !in 0f..width.toFloat() ||
+                link.origin.y !in skyTop.toFloat()..(height - skyBottom).toFloat()
+            ) {
+                continue
+            }
+            if (atomId == null) {
+                chapters += link
+            } else {
+                val old = atoms[atomId]
+                if (old == null ||
+                    address.preference(scene.focusedGalaxyId) > old.address.preference(scene.focusedGalaxyId)) {
+                    atoms[atomId] = link
+                }
+            }
+        }
+        return chapters + atoms.values
+    }
+
+    fun carries(address: AtlasAddress): Boolean = links?.any { it.address == address } == true
+
+    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, star: Color) = with(scope) {
+        val p = progress.value
+        val paths = links ?: pairVisibleMarks().also { links = it }
+        val press = window(p, .06f, .94f)
+        val fade = window(p, 0f, .1f) * (1f - window(p, .9f, 1f))
+        val lift = 22.dp.toPx()
+        // Only actual visible membership pairs can straighten into the gutter of a chapter.
+        val thread = window(p, .12f, .48f) * (1f - window(p, .72f, 1f))
+        for (link in paths) {
+            if (link.address.atomId == null || link.address.galaxyId == null) continue
+            val group = paths.firstOrNull {
+                it.address.atomId == null && it.address.galaxyId == link.address.galaxyId
+            } ?: continue
+            val from = atlasPoint(group.origin, group.destination, group.depth, press, lift)
+            val to = atlasPoint(link.origin, link.destination, link.depth, press, lift)
+            drawLine(link.ink, from, to, .75.dp.toPx(), alpha = .32f * thread)
+        }
+        for (link in paths) {
+            val point = atlasPoint(link.origin, link.destination, link.depth, press, lift)
+            val chapter = link.address.atomId == null
+            val radius = mix(if (chapter) 5f else 2.5f, if (chapter) 6f else 3.5f, press) * density
+            val tint = lerp(star, link.ink, press)
+            val light = 1f - window(p, .03f, .65f)
+            if (light > 0f) {
+                drawCircle(star, radius * (1f + light * 3f), point, alpha = light * .15f * fade)
+                drawCircle(star, radius * (1f + light), point, alpha = light * .32f * fade)
+            }
+            if (chapter || (!link.address.primary && link.address.galaxyId != null)) {
+                drawCircle(tint, radius, point, fade, Stroke(1.25.dp.toPx()))
+                if (chapter) drawCircle(tint, radius * .3f, point, fade)
+            } else {
+                drawCircle(tint, radius, point, fade)
+            }
+        }
+    }
+}
+
+/** An outgoing surface remains visible underneath, with no accessible or clickable overlay. */
+internal fun Modifier.atlasLayer(transfer: AtlasTransfer?, paper: Boolean, active: Boolean): Modifier {
+    if (transfer == null) return this
+    if (!active) return zIndex(-1f).clearAndSetSemantics {}
+    return graphicsLayer {
+        val paperAlpha = window(transfer.progress.value, .12f, .88f)
+        alpha = if (paper) paperAlpha else 1f - paperAlpha
+    }
+}
+
+@Composable
+internal fun Modifier.atlasMark(address: AtlasAddress?, color: Color): Modifier {
+    val transfer = LocalAtlasTransfer.current ?: return this
+    if (address == null) return this
+    DisposableEffect(transfer, address) {
+        onDispose { transfer.forget(address) }
+    }
+    return onGloballyPositioned { transfer.register(address, it, color) }
+        .graphicsLayer {
+            val value = transfer.progress.value
+            alpha = if (transfer.carries(address)) window(value, .9f, 1f) else 1f
+        }
+}
+
+@Composable
+internal fun AtlasTransferOverlay(transfer: AtlasTransfer, toPaper: Boolean, onFinish: () -> Unit) {
+    LaunchedEffect(transfer, toPaper) {
+        val target = if (toPaper) 1f else 0f
+        val duration = (abs(target - transfer.progress.value) * InfosetMotion.LONG).roundToInt()
+        // The depth, light and paper windows each apply smoothstep. A linear playhead
+        // gives exactly the same positions in both directions, including a mid-flight reversal.
+        transfer.progress.animateTo(target, tween(duration, easing = LinearEasing))
+        onFinish()
+    }
+    AtlasTransferInk(transfer)
+}
+
+@Composable
+internal fun AtlasTransferInk(transfer: AtlasTransfer) {
+    val ink = Infoset.palette.ink
+    Canvas(
+        Modifier.fillMaxSize().onGloballyPositioned(transfer::attach).clearAndSetSemantics {},
+    ) {
+        transfer.draw(this, ink)
+    }
+}

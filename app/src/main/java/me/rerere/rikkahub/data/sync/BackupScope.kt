@@ -35,6 +35,10 @@ enum class InfoSetBackupApp(
             "memory_atom",
             "memory_galaxy",
             "memory_galaxy_membership",
+            "memory_galaxy_alias",
+            "memory_galaxy_lineage",
+            "memory_galaxy_change",
+            "memory_galaxy_proposal",
             "memory_recall_trace",
             "memory_recall_candidate",
         ),
@@ -142,7 +146,8 @@ data class InfoSetBackupManifest(
         if (!requested.isAllApps) return false
         if (selection.isAllApps) return true
         val preHabitatIds = InfoSetBackupApp.allIds.toSet() - InfoSetBackupApp.HABITAT.appId
-        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 && selection.appIds.toSet() == preHabitatIds
+        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 &&
+            selection.appIds.toSet() == preHabitatIds
     }
 
     init {

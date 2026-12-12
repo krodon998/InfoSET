@@ -11,7 +11,11 @@ data class MemorySyncPolicy(
     val categories: List<MemorySyncCategory> = emptyList(),
     val startHour: Int = 0,
     val endHour: Int = 7,
+    val directory: String? = null,
+    val bindingId: String? = null,
 ) {
+    fun root(library: String): String = directory ?: "InfoSET/忆脉/$library"
+
     fun permits(hour: Int) = enabled && when {
         startHour == endHour -> true
         startHour < endHour -> hour in startHour until endHour
@@ -22,6 +26,13 @@ data class MemorySyncPolicy(
         require(order.size == categories.size && order.toSet() == categories.toSet()) { "只能重排隐已勾选的类别" }
         return copy(categories = order)
     }
+}
+
+internal fun syncDirectory(input: String): String? {
+    val path = input.trim().trimEnd('/').ifEmpty { return null }
+    require(path.split('/').all { it.isNotBlank() && it == it.trim() && it != "." && it != ".." } &&
+        path.none { it.isISOControl() || it == '\\' }) { "请输入仓库内的相对目录" }
+    return path
 }
 
 fun Settings.updateMemorySync(id: String, edit: (MemorySyncPolicy) -> MemorySyncPolicy): Settings =

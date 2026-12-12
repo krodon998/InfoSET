@@ -1,8 +1,5 @@
 package me.rerere.rikkahub.di
 
-import org.koin.android.ext.koin.androidContext
-import me.rerere.rikkahub.data.opening.OpeningMapCatalog
-import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import com.google.firebase.Firebase
 import com.google.firebase.analytics.analytics
 import com.google.firebase.crashlytics.crashlytics
@@ -12,7 +9,10 @@ import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.opening.OpeningMapCatalog
+import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
@@ -27,11 +27,16 @@ import me.rerere.rikkahub.utils.SoundEffectPlayer
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.WebServerManager
 import me.rerere.tts.provider.TTSManager
+import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val appModule = module {
     single<Json> { JsonInstant }
-    single { androidContext().assets.open("converter/maps.json").bufferedReader().use { OpeningMapCatalog.read(it.readText()) } }
+    single {
+        androidContext().assets.open(
+            "converter/maps.json"
+        ).bufferedReader().use { OpeningMapCatalog.read(it.readText()) }
+    }
     single { OpeningSceneResolver(catalog = get(), ai = getOrNull(), weather = getOrNull()) }
 
     single {
@@ -39,11 +44,15 @@ val appModule = module {
     }
 
     single {
+        AppDiagnosticCenter()
+    }
+
+    single {
         PhoneUseManager()
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -115,6 +124,12 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            chatGptMigrator = get(),
+            filesManager = get(),
+            sourceHttpClient = get(),
+            backupManager = get(),
+            database = get(),
+            lazyChatService = lazy { get() },
             runtimeModels = get(),
             github = get(),
             daddyHome = get(),
@@ -122,8 +137,15 @@ val appModule = module {
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             memoryGalaxyRepository = get(),
+            memoryGalaxyService = get(),
+            universeAnalysisRunner = get(),
+            galaxyTransfers = get(),
+            atomMerges = get(),
+            atomSnapshots = get(),
+            mailboxDraftService = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
+            favoriteRepository = get(),
             habitatRoomRepository = get(),
             objectReferenceRepository = get(),
             crossAppOperationRepository = get(),
@@ -180,6 +202,7 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             runtimeModelExecutor = get(),
+            diagnosticCenter = get(),
             atomicMemoryRepository = get(),
         )
     }

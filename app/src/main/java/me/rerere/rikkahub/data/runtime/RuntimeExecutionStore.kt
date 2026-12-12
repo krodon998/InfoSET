@@ -72,6 +72,7 @@ data class RuntimeTaskExecution(
     val toolAutoRetryAllowed: Boolean = false,
     val activeToolKey: String? = null,
     val activeToolName: String? = null,
+    val profileChanges: List<TaskProfileChange> = emptyList(),
 )
 
 @Serializable
@@ -88,6 +89,7 @@ data class ModelAttemptFact(
     val decisionReason: String,
     val fallbackReason: String? = null,
     val failureReason: String? = null,
+    val failureDetail: String? = null,
     val usageRecordId: Long? = null,
     val startedAt: Long,
     val endedAt: Long? = null,

@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
@@ -122,6 +124,7 @@ class MemoryConsolidationScheduler(
     private val isAppVisible: () -> Boolean = { true },
     private val idleDelay: Duration = 2.minutes,
     private val maxPendingTurns: Int = 6,
+    private val diagnosticCenter: AppDiagnosticCenter? = null,
 ) {
     private val lock = Any()
 
@@ -268,7 +271,23 @@ class MemoryConsolidationScheduler(
             worker.consolidate(memoryId, ids, fullReview)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: RuntimeExecutionWaitingException) {
+            if (e.execution.waitingReason != "all_candidates_exhausted") {
+                diagnosticCenter?.report(e, title = "记忆整理失败")
+            }
+            val providerFailure = e.failureSummary
+            MemoryConsolidationRun(
+                memoryId = memoryId,
+                finishedAt = System.currentTimeMillis(),
+                fullReview = fullReview,
+                error = if (e.execution.waitingReason == "all_candidates_exhausted") {
+                    providerFailure?.let { "模型候选均失败 · $it" } ?: "模型候选均失败"
+                } else {
+                    e.message ?: e.toString()
+                },
+            )
         } catch (e: Exception) {
+            diagnosticCenter?.report(e, title = "记忆整理失败")
             MemoryConsolidationRun(
                 memoryId = memoryId,
                 finishedAt = System.currentTimeMillis(),

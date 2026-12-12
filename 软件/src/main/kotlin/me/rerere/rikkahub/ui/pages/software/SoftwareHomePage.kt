@@ -2,7 +2,10 @@ package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -15,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.db.dao.MomentNotificationSummary
 import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
@@ -99,10 +104,24 @@ fun SoftwareHomePage(
     }
     val files = LocalMomentFiles.current
     val taskId by vm.taskId.collectAsStateWithLifecycle()
+    val objectRefs by vm.objectRefs.collectAsStateWithLifecycle()
     val photo by vm.photo.collectAsStateWithLifecycle()
     val video by vm.video.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
-    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null || video != null) }
+    var composing by rememberSaveable {
+        mutableStateOf(draft.isNotEmpty() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty())
+    }
+    var composerCommitInFlight by remember { mutableStateOf(false) }
+    val composerBusy = vm.publishing || vm.draftBusy || vm.scheduleBusy
+    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
+    LaunchedEffect(composerBusy, hasComposerContent) {
+        if (composerBusy && hasComposerContent) {
+            composerCommitInFlight = true
+        } else if (!composerBusy && composerCommitInFlight) {
+            if (!hasComposerContent) composing = false
+            composerCommitInFlight = false
+        }
+    }
     val density = LocalDensity.current
     val showHorizon = !momentsOnly && !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -179,36 +198,49 @@ fun SoftwareHomePage(
                 onDraft = vm::edit,
                 publishing = vm.publishing || vm.importingVideo,
                 failed = vm.publishFailed,
-                onPublish = { vm.publish(authorLabel, files) },
-                hasPhoto = photo != null || video != null || taskId != null,
+                onPublish = {
+                    composerCommitInFlight = true
+                    vm.publish(authorLabel, files)
+                },
+                hasPhoto = photo != null || video != null || taskId != null || objectRefs.isNotEmpty(),
                 archive = {
-                    if (momentsOnly) MomentNotificationCenter(onOpenMoment = ::openFrom)
-                    MomentSharedStateEditor(authorLabel)
-                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
-                    MomentDraftBox(
-                        vm = vm,
-                        authorLabel = authorLabel,
-                        files = files,
-                        hasComposerContent = hasComposerContent,
-                        onContinue = { composing = true },
-                    )
-                    MomentScheduleBox(
-                        vm = vm,
-                        authorLabel = authorLabel,
-                        files = files,
-                        hasComposerContent = hasComposerContent,
-                        onContinue = { composing = true },
-                    )
-                    MomentArchive(vm)
+                    if (momentsOnly) MomentArchive(vm)
                 },
                 sharedState = { if (momentsOnly) MomentSharedStateSummary(authorLabel) },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
+                    MomentObjectReferencePicker(
+                        selected = objectRefs,
+                        enabled = !vm.publishing && !vm.importingVideo,
+                        toggle = vm::toggleObjectRef,
+                    )
                     if (files != null) {
                         MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
                         if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)
                     }
                 },
+                editorTools = {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MomentDraftBox(
+                            vm = vm,
+                            authorLabel = authorLabel,
+                            files = files,
+                            hasComposerContent = hasComposerContent,
+                            onContinue = { composing = true },
+                        )
+                        MomentScheduleBox(
+                            vm = vm,
+                            authorLabel = authorLabel,
+                            files = files,
+                            hasComposerContent = hasComposerContent,
+                            onContinue = { composing = true },
+                        )
+                    }
+                },
+                onClose = { composing = false },
             ),
             onOpenMoment = { m, _ -> openFrom(m.id) },
             onOpenChat = onOpenChat,

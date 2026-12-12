@@ -5,6 +5,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 import java.io.ByteArrayInputStream
@@ -65,6 +67,7 @@ data class MailboxArchiveImportReport(
     val imported: Int,
     val duplicates: Int,
     val ignored: Int,
+    val operationId: String,
 )
 
 class MonthlyLifeLettersImporter(
@@ -93,26 +96,23 @@ class MonthlyLifeLettersImporter(
 }
 
 /** Imports every supported future-mail source from one repository or directory ZIP. */
-class MailboxArchiveImporter(private val dao: MailboxLetterDAO) {
+internal class MailboxArchiveImporter(private val history: me.rerere.rikkahub.data.repository.HistoricalImportService) {
     suspend fun importZip(
-        input: InputStream,
+        input: InputStream, actor: String = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID,
         importedAt: Long = System.currentTimeMillis(),
     ): MailboxArchiveImportReport {
+        val parsed = parse(input, importedAt)
+        val result = history.apply(actor, emptyList(), parsed.first)
+        return MailboxArchiveImportReport(result.inserted, result.duplicates, parsed.second, result.operationId)
+    }
+
+    fun parse(input: InputStream, importedAt: Long = System.currentTimeMillis()): Pair<List<MailboxLetterEntity>, Int> {
         val archive = readArchiveBytes(input)
-        // Parse every source before writing so a malformed manifest cannot leave a partial import.
         val delayed = DelayedBoxArchiveParser.parse(ByteArrayInputStream(archive), importedAt)
         val monthly = MonthlyLifeLettersArchiveParser.parse(ByteArrayInputStream(archive), importedAt)
-        var imported = 0
-        var duplicates = 0
-        (delayed.letters + monthly.letters).forEach { letter ->
-            if (dao.insertIfAbsent(letter) == -1L) duplicates++ else imported++
-        }
-        val recognized = delayed.letters.size + monthly.letters.size + monthly.metadataEntries
-        return MailboxArchiveImportReport(
-            imported = imported,
-            duplicates = duplicates,
-            ignored = (maxOf(delayed.totalEntries, monthly.totalEntries) - recognized).coerceAtLeast(0),
-        )
+        val letters = delayed.letters + monthly.letters
+        val ignored = maxOf(delayed.totalEntries, monthly.totalEntries) - letters.size - monthly.metadataEntries
+        return letters to ignored.coerceAtLeast(0)
     }
 
     private fun readArchiveBytes(input: InputStream): ByteArray {
@@ -176,7 +176,14 @@ object MonthlyLifeLettersArchiveParser {
         }
 
         val manifestCandidates = textEntries.mapNotNull { entry ->
-            manifestRoot(entry.path)?.let { root -> root to entry }
+            if (entry.path.substringAfterLast('/') != "manifest.json") return@mapNotNull null
+            val declaredSource = runCatching {
+                val document = monthlyManifestJson.parseToJsonElement(entry.bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
+                ((document as? JsonObject)?.get("source") as? JsonPrimitive)?.content
+            }.getOrNull()
+            val legacyRoot = manifestRoot(entry.path)
+            if (legacyRoot == null && declaredSource != monthlyLifeLettersSource) return@mapNotNull null
+            entry.path.removeSuffix("manifest.json") to entry
         }
         if (manifestCandidates.isEmpty()) {
             return ParsedMonthlyLifeLettersArchive(
@@ -221,9 +228,7 @@ object MonthlyLifeLettersArchiveParser {
         require(manifest.source == monthlyLifeLettersSource) { "生活信 source 不匹配。" }
         require(manifest.kind == monthlyLifeLettersKind) { "生活信 kind 不匹配。" }
         require(manifest.timezone == monthlyLifeLettersTimezone) { "生活信时区必须为 Asia/Shanghai。" }
-        require(manifest.importRoot.replace('\\', '/').endsWith("$monthlyLifeLettersFolder/")) {
-            "生活信 import_root 不匹配。"
-        }
+        require(manifest.importRoot.isNotBlank()) { "生活信缺少原始目录信息。" }
         require(manifest.entries.size == 12) { "生活信 manifest 必须包含十二项。" }
         val paths = manifest.entries.map { safeRelativePath(it.path) }
         require(paths.distinct().size == paths.size) { "生活信 manifest 存在重复路径。" }

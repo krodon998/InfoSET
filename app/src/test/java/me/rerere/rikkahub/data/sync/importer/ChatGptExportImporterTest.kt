@@ -5,10 +5,13 @@ import me.rerere.ai.ui.ArchiveTimePrecision
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.cleanChatGptDisplayText
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.mergeArchiveConversation
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.projectArchive
+import me.rerere.rikkahub.ui.pages.chat.shouldReadImportedHistory
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -78,7 +81,7 @@ class ChatGptExportImporterTest {
         val projected = first.projectArchive(ArchiveBrowseKind.MESSAGE)
         assertEquals("2026-12-01", projected.first { it.messageId == allMessages.first { m -> m.archiveOrigin?.sourceNodeId == "n3" }.id.toString() }.displayTime)
         val unknownResult = projected.first { it.messageId == unknown.id.toString() }
-        assertEquals("time unknown", unknownResult.displayTime)
+        assertEquals("原文未标时间", unknownResult.displayTime)
         assertEquals("c-a", unknownResult.target.provenance.conversation)
         assertEquals("n4", unknownResult.target.provenance.sourceNodeId)
     }
@@ -146,6 +149,69 @@ class ChatGptExportImporterTest {
     }
 
     @Test
+    fun `reimport restores selected ChatGPT windows to narration timeline`() {
+        val assistant = Uuid.random()
+        val selected = ChatGptExportImporter.localConversationId("gpt-selected")
+        val other = ChatGptExportImporter.localConversationId("gpt-other")
+        val owner = assistant.toString()
+        val initial = Settings(
+            timelineHiddenWindows = mapOf(
+                owner to setOf(selected.toString(), other.toString()),
+                "another-owner" to setOf("keep"),
+            ),
+        )
+
+        val restored = restoreImportedChatGptWindowsToTimeline(initial, assistant, listOf(selected))
+
+        assertEquals(setOf(other.toString()), restored.timelineHiddenWindows[owner])
+        assertEquals(setOf("keep"), restored.timelineHiddenWindows["another-owner"])
+    }
+
+    @Test
+    fun `selective ChatGPT import parses only chosen windows`() = runBlocking {
+        val zip = archive(
+            conversations = """[
+              ${conversationA(includeNewBranch = false)},
+              ${conversationB()}
+            ]"""
+        )
+        val scan = ChatGptExportImporter.scanWindows(zip)
+        assertEquals(listOf("c-a", "c-b"), scan.windows.map { it.sourceConversationId })
+        assertEquals(listOf("Window A", "Window B"), scan.windows.map { it.title })
+        assertEquals(listOf(2, 1), scan.windows.map { it.messages })
+
+        val batch = ChatGptExportImporter.parse(
+            file = zip,
+            assistantId = Uuid.random(),
+            selectedConversationIds = setOf("c-b"),
+            attachmentResolver = ArchiveAttachmentResolver { _, _ -> null },
+        )
+        assertEquals(1, batch.conversations.size)
+        assertEquals("Window B", batch.conversations.single().title)
+        assertEquals(listOf("c-b"), batch.scan.sourceConversationIds)
+    }
+
+    @Test
+    fun `imported history mounts as soon as local timeline reaches its start`() {
+        assertTrue(shouldReadImportedHistory(pagedTimeline = true, reachedStart = true))
+        assertTrue(!shouldReadImportedHistory(pagedTimeline = true, reachedStart = false))
+        assertTrue(!shouldReadImportedHistory(pagedTimeline = false, reachedStart = true))
+    }
+
+    @Test
+    fun `short imported CJK prose drops renderer soft wraps but preserves paragraph breaks`() {
+        assertEquals("我不说，你先说！可恶。", cleanChatGptDisplayText("我不说，你先说！\n可恶。"))
+        assertEquals("第一段\n\n第二段", cleanChatGptDisplayText("第一段\n\n第二段"))
+        assertEquals("- 第一项\n- 第二项", cleanChatGptDisplayText("- 第一项\n- 第二项"))
+    }
+
+    @Test
+    fun `ChatGPT renderer tokens are cleaned only for display and keep real urls`() {
+        val raw = "前文 memcite 中段 citeturn0search0 站点 urlOpenAIhttps://openai.com/"
+        assertEquals("前文  中段  站点 [OpenAI](https://openai.com/)", cleanChatGptDisplayText(raw))
+    }
+
+    @Test
     fun `parser identity is deterministic and keeps raw text unchanged`() = runBlocking {
         val zip = archive("[${conversationB()}]")
         val assistant = Uuid.random()
@@ -156,6 +222,31 @@ class ChatGptExportImporterTest {
         assertEquals("between", message.toText())
         assertNotEquals(Uuid.random(), message.id)
         assertTrue(message.parts.all { it.partId != null })
+    }
+
+    @Test
+    fun `scans current split ChatGPT export files in numeric order and ignores sidecar json`() = runBlocking {
+        val zip = archive(
+            conversations = null,
+            files = linkedMapOf(
+                "personal/conversations/conversations-001.json" to "[${conversationB()}]".encodeToByteArray(),
+                "personal/conversations/conversations-000.json" to "[${conversationA(includeNewBranch = false)}]".encodeToByteArray(),
+                "personal/conversations/shared_conversations.json" to "not conversation data".encodeToByteArray(),
+                "personal/conversations/sectioned_conversations.json" to "also not conversation data".encodeToByteArray(),
+            ),
+        )
+
+        val scan = ChatGptExportImporter.scan(zip)
+        assertEquals(2, scan.conversations)
+        assertEquals(3, scan.messages)
+        assertEquals(listOf("c-a", "c-b"), scan.sourceConversationIds)
+
+        val batch = ChatGptExportImporter.parse(
+            zip,
+            Uuid.random(),
+            ArchiveAttachmentResolver { _, _ -> null },
+        )
+        assertEquals(listOf("Window A", "Window B"), batch.conversations.map { it.title })
     }
 
     @Test

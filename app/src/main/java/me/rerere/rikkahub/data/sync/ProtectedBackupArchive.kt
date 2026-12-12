@@ -34,10 +34,14 @@ internal object ProtectedBackupArchive {
         }
     }
 
-    inline fun <T> read(archive: File, directory: File, recoveryCode: () -> String, block: (ZipFile) -> T): T {
+    inline fun <T> read(archive: File, directory: File, recoveryCode: () -> String, block: (ZipFile) -> T): T =
+        read(archive, directory, recoveryCode, false, block)
+
+    inline fun <T> read(archive: File, directory: File, recoveryCode: () -> String, requireProtected: Boolean, block: (ZipFile) -> T): T {
         EncryptedZipFile(archive).use { outer ->
             val headers = outer.fileHeaders
             if (headers.none { it.fileName == ENTRY }) {
+                require(!requireProtected) { "请选择加密的单应用备份" }
                 return ZipFile(archive).use(block)
             }
             val header = headers.singleOrNull()

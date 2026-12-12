@@ -34,6 +34,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /** Shared archive format and restore lifecycle for local, WebDAV and S3 backups. */
+internal data class BackupContentFingerprint(
+    val appId: String,
+    val bytes: Long,
+    val sha256: String,
+)
+
 class BackupManager(
     private val context: Context,
     private val database: AppDatabase,
@@ -65,11 +71,12 @@ class BackupManager(
                 if (BackupCategory.APP_DATA in safeSelection.categories) {
                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                     createDatabaseSnapshot(snapshot)
-                    schemaVersion = database.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
-                        check(cursor.moveToFirst()) { "Unable to read database schema version" }
-                        cursor.getInt(0)
-                    }
-                    val export = if (safeSelection.isAllApps) snapshot else {
+                    val export = if (safeSelection.isAllApps) {
+                        File(staging, "full-export.db").also {
+                            schemaVersion = SelectiveDatabaseRestore.exportWholeDatabase(context, snapshot, it)
+                        }
+                    } else {
+                        schemaVersion = SelectiveDatabaseRestore.snapshotSchemaVersion(context, snapshot)
                         File(staging, "selected-export.db").also {
                             SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, it, safeSelection.appIds)
                         }
@@ -114,12 +121,71 @@ class BackupManager(
         } catch (e: Throwable) {
             archive.delete()
             // A decoder or SQLite exception can quote the failing row.
-            if (!safeSelection.isAllApps && e is Exception && e !is kotlinx.coroutines.CancellationException) {
-                throw IllegalStateException("Could not export selected app data")
+            if (BackupCategory.APP_DATA in safeSelection.categories &&
+                e is Exception && e !is kotlinx.coroutines.CancellationException) {
+                throw IllegalStateException(if (safeSelection.isAllApps)
+                    "Could not export app data" else "Could not export selected app data")
             }
             throw e
         } finally {
             staging.deleteRecursively()
+        }
+    }
+
+    internal suspend fun fingerprintCurrentApp(appId: String): BackupContentFingerprint =
+        withContext(Dispatchers.IO) {
+            val selection = BackupSelection(
+                categories = listOf(BackupCategory.APP_DATA),
+                appIds = listOf(appId),
+            ).validated()
+            val staging = Files.createTempDirectory(context.cacheDir.toPath(), "fingerprint-current-").toFile()
+            try {
+                val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
+                createDatabaseSnapshot(snapshot)
+                val selected = File(staging, "selected.db")
+                SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, selected, selection.appIds)
+                SelectiveDatabaseRestore.fingerprint(context, selected, appId)
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
+
+    internal suspend fun fingerprintSingleAppArchive(archive: File): BackupContentFingerprint =
+        withContext(Dispatchers.IO) {
+            val staging = Files.createTempDirectory(context.cacheDir.toPath(), "fingerprint-archive-").toFile()
+            try {
+                ProtectedBackupArchive.read(
+                    archive,
+                    staging,
+                    backupKeys::read,
+                    requireProtected = true,
+                ) { zip ->
+                    val manifestEntry = requireNotNull(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+                    val manifest = zip.getInputStream(manifestEntry).bufferedReader().use {
+                        json.decodeFromString<InfoSetBackupManifest>(it.readText())
+                    }
+                    val selection = manifest.selection.validated()
+                    require(selection.isSingleAppExport)
+                    val databaseEntry = requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+                    val extracted = File(staging, "selected.db")
+                    zip.getInputStream(databaseEntry).use { input ->
+                        FileOutputStream(extracted).use { output -> input.copyTo(output) }
+                    }
+                    SelectiveDatabaseRestore.fingerprint(context, extracted, selection.appIds.single())
+                }
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
+
+    internal suspend fun inspectSingleApp(archive: File): InfoSetBackupManifest = withContext(Dispatchers.IO) {
+        ProtectedBackupArchive.read(archive, context.cacheDir, backupKeys::read, requireProtected = true) { zip ->
+            val entry = requireNotNull(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+            require(entry.size in 1L..65536L)
+            val manifest = zip.getInputStream(entry).bufferedReader().use { json.decodeFromString<InfoSetBackupManifest>(it.readText()) }
+            require(manifest.selection.validated().isSingleAppExport)
+            requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+            manifest
         }
     }
 

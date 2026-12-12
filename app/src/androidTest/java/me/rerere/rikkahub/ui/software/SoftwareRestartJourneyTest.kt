@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.R
@@ -117,7 +118,8 @@ class SoftwareRestartJourneyTest {
                     backTo(directory)
                 }
                 backTo(timeline)
-                backTo(unlock)
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) { activity.state == Lifecycle.State.DESTROYED }
             }
         } finally {
             runBlocking { posts.deletePost(id, INFOSET_USER_ACTOR_ID) }

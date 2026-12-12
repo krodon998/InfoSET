@@ -37,7 +37,7 @@ import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
-import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.repository.HistoricalImportService
 import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
@@ -67,9 +67,9 @@ fun MailboxSettingsPage(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val preference = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
 
-    val dao = koinInject<MailboxLetterDAO>()
+    val history = koinInject<HistoricalImportService>()
     val scheduler = koinInject<RecoverySchedulerRepository>()
-    val importer = remember(dao) { MailboxArchiveImporter(dao) }
+    val importer = remember(history) { MailboxArchiveImporter(history) }
     val scope = rememberCoroutineScope()
     var isImporting by remember { mutableStateOf(false) }
     var importDialogTitle by remember { mutableStateOf<String?>(null) }

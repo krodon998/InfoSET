@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -26,7 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
+import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.model.MemoryAccessMode
 import me.rerere.rikkahub.data.model.MemoryRecallFeedback
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -81,58 +80,94 @@ fun MemoryRecallInspectorPage(memoryId: String) {
             }
 
             inspection?.let { selected ->
-                CardGroup(title = { Text(stringResource(R.string.memory_recall_injected)) }) {
-                    item(
-                        overlineContent = {
-                            Text("${memoryAccessModeLabel(selected.trace.mode)} · ${selected.trace.destination} · ${selected.trace.injectedTokens}/${selected.trace.tokenBudget} tokens")
-                        },
-                        headlineContent = {
-                            Text(
-                                selected.trace.injectedContent.ifBlank {
-                                    stringResource(R.string.memory_recall_nothing_injected)
-                                }
-                            )
-                        },
-                    )
-                    if (selected.trace.mode != MemoryAccessMode.PASSIVE_SURFACE.name) {
-                        item(
-                            headlineContent = { Text(stringResource(R.string.memory_recall_feedback)) },
-                            supportingContent = { Text(selected.trace.feedback ?: stringResource(R.string.memory_recall_no_feedback)) },
-                            trailingContent = {
-                                Column {
-                                    TextButton(onClick = { vm.feedback(MemoryRecallFeedback.HELPFUL) }) {
-                                        Text(stringResource(R.string.memory_recall_helpful))
-                                    }
-                                    TextButton(onClick = { vm.feedback(MemoryRecallFeedback.NOT_HELPFUL) }) {
-                                        Text(stringResource(R.string.memory_recall_not_helpful))
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-                selected.candidates.forEach { candidate -> CandidateCard(candidate) }
+                RecallInspectionResult(selected = selected, onFeedback = vm::feedback)
             }
-
-            if (recent.isNotEmpty()) {
-                CardGroup(title = { Text(stringResource(R.string.memory_recall_recent)) }) {
-                    recent.forEach { trace ->
-                        item(
-                            onClick = { vm.inspect(trace) },
-                            overlineContent = { Text("${memoryAccessModeLabel(trace.mode)} · ${trace.destination} · ${trace.injectedTokens} tokens") },
-                            headlineContent = { Text(trace.query, maxLines = 2) },
-                            supportingContent = { Text(trace.feedback ?: stringResource(R.string.memory_recall_no_feedback)) },
-                        )
-                    }
-                }
-            }
+            RecallRecentTraces(recent = recent, onInspect = vm::inspect)
         }
     }
 }
 
 @Composable
-private fun CandidateCard(candidate: MemoryRecallCandidateEntity) {
-    CardGroup(title = { Text("#${candidate.rank} · ${candidate.totalScore.score()}") }) {
+internal fun RecallInspectionResult(
+    selected: RecallInspection,
+    onFeedback: (MemoryRecallFeedback) -> Unit,
+) {
+    CardGroup(title = { Text(stringResource(R.string.memory_recall_injected)) }) {
+        item(
+            overlineContent = {
+                Text(
+                    memoryAccessModeLabel(selected.mode.name) + " · " + selected.destination + " · " +
+                        selected.injectedTokens + "/" + selected.tokenBudget + " tokens"
+                )
+            },
+            headlineContent = {
+                Text(
+                    selected.injectedContent.ifBlank {
+                        stringResource(R.string.memory_recall_nothing_injected)
+                    }
+                )
+            },
+            supportingContent = if (selected.mode == MemoryAccessMode.SIMULATION) {
+                { Text(stringResource(R.string.memory_recall_simulation_notice)) }
+            } else {
+                null
+            },
+        )
+        if (selected.canFeedback) {
+            item(
+                headlineContent = { Text(stringResource(R.string.memory_recall_feedback)) },
+                supportingContent = {
+                    Text(selected.feedback ?: stringResource(R.string.memory_recall_no_feedback))
+                },
+                trailingContent = {
+                    Column {
+                        TextButton(onClick = { onFeedback(MemoryRecallFeedback.HELPFUL) }) {
+                            Text(stringResource(R.string.memory_recall_helpful))
+                        }
+                        TextButton(onClick = { onFeedback(MemoryRecallFeedback.NOT_HELPFUL) }) {
+                            Text(stringResource(R.string.memory_recall_not_helpful))
+                        }
+                    }
+                },
+            )
+        }
+    }
+    selected.candidates.forEach { candidate -> CandidateCard(candidate) }
+}
+
+@Composable
+internal fun RecallRecentTraces(
+    recent: List<MemoryRecallTraceEntity>,
+    onInspect: (MemoryRecallTraceEntity) -> Unit,
+) {
+    if (recent.isEmpty()) return
+    CardGroup(title = { Text(stringResource(R.string.memory_recall_recent)) }) {
+        recent.forEach { trace ->
+            item(
+                onClick = { onInspect(trace) },
+                overlineContent = {
+                    Text(
+                        memoryAccessModeLabel(trace.mode) + " · " + trace.destination + " · " +
+                            trace.injectedTokens + " tokens"
+                    )
+                },
+                headlineContent = { Text(trace.query, maxLines = 2) },
+                supportingContent = {
+                    Column {
+                        if (trace.destination == "RECALL_INSPECTOR") {
+                            Text(stringResource(R.string.memory_recall_legacy_inspector_notice))
+                        }
+                        Text(trace.feedback ?: stringResource(R.string.memory_recall_no_feedback))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CandidateCard(candidate: RecallInspectionCandidate) {
+    CardGroup(title = { Text("#" + candidate.rank + " · " + candidate.totalScore.score()) }) {
         item(
             overlineContent = {
                 Text(
@@ -148,10 +183,12 @@ private fun CandidateCard(candidate: MemoryRecallCandidateEntity) {
                 Text(
                     listOfNotNull(
                         candidate.sourceSummary,
-                        "lexical ${candidate.lexicalScore.score()}",
-                        "activation ${candidate.activationScore.score()}",
-                        "importance ${candidate.importanceScore.score()}",
-                        "${candidate.tokenCost} tokens",
+                        "lexical " + candidate.lexicalScore.score(),
+                        "activation " + candidate.activationScore.score(),
+                        "importance " + candidate.importanceScore.score(),
+                        "relation " + candidate.relationScore.score(),
+                        candidate.stateAtSelection?.name,
+                        candidate.tokenCost.toString() + " tokens",
                     ).joinToString(" · ")
                 )
             },
@@ -161,10 +198,10 @@ private fun CandidateCard(candidate: MemoryRecallCandidateEntity) {
 
 private fun Double.score() = String.format(Locale.ROOT, "%.3f", this)
 
-
 @Composable
 private fun memoryAccessModeLabel(mode: String): String = when (mode) {
     MemoryAccessMode.PASSIVE_SURFACE.name -> stringResource(R.string.memory_access_passive_surface)
     MemoryAccessMode.ACTIVE_RECALL.name -> stringResource(R.string.memory_access_active_recall)
+    MemoryAccessMode.SIMULATION.name -> stringResource(R.string.memory_access_simulation)
     else -> stringResource(R.string.memory_access_legacy_recall)
 }

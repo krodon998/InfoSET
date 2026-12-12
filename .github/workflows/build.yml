@@ -1,4 +1,5 @@
 name: Build InfoSET
+run-name: "InfoSET · #${{ github.run_number }} · PR #${{ github.event.pull_request.number || '-' }} · ${{ github.event.pull_request.title || github.ref_name }}"
 
 on:
   push:
@@ -11,7 +12,7 @@ on:
       - ".gitignore"
       - "scripts/setup-release-signing.ps1"
   pull_request:
-    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity]
+    branches: [main, set/software-integration, feature/software-acceptance-v1, visual/software-continuity, fix/aire-settings-hierarchy]
   workflow_dispatch:
     inputs:
       tests_only:
@@ -62,7 +63,298 @@ jobs:
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
           echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
+      - name: Verify P2/P3/P4/P5/P6 JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyLockPolicyBoundaryTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyResolverTest \
+            --tests me.rerere.rikkahub.data.memory.universe.GalaxyChangeCodecTest \
+            --tests me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2CodecTest \
+            --tests me.rerere.rikkahub.service.MemoryGalaxySyncV2Test \
+            --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest \
+            --tests me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngineTest \
+            --tests me.rerere.rikkahub.data.ai.AtomicMemoryRecallObservationTest \
+            --tests me.rerere.rikkahub.data.repository.AtomicMemoryDormancyTest \
+            --tests me.rerere.rikkahub.data.datastore.MemoryUniversePolicySerializationTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.AffinityGraphTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ClusterDetectorTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzerTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.ProposalPlannerTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisBoundaryTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.GalaxyNamerTest \
+            --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorTest \
+            --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorP6Test
+
+      - name: Verify P7/P8 renderer JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.ui.pages.software.MemoryStarMapHierarchyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.SceneBuilderTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.ProjectionParityTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.HitIndexTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseCameraTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.LabelLayoutTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderBudgetTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseRendererStateTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseRendererAllocationTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderDegradationReachabilityTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.GalaxyLayoutCacheTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.GalaxyMorphologyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.CouplingTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.OverviewSceneP8Test \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.CameraFlightTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSearchTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.AmbientRotationPolicyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.P8EmptyStateTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.P8LabelAcceptanceTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticsTest
+
+      - name: Verify P12 phenomena JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.EventDirectorTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaRendererTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModelTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaAnimationSpecTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicyTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndexTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishSessionTrackerTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.NebulaLayerTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.NebulaHitIndexTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.LatestNebulaStateTest \
+            --tests me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunnerNebulaTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.RenderBudgetTest
+      - name: Verify P11 governance JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.memory.universe.ChangeNarratorTest \
+            --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseSearchTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
+            --tests me.rerere.rikkahub.data.ai.tools.GalaxyToolOutputContractTest
+
+      - name: Verify P13 source closeout JVM acceptance
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.model.ConversationDisplayTitleTest \
+            --tests me.rerere.rikkahub.data.datastore.SettingsFieldsTest \
+            --tests me.rerere.rikkahub.data.datastore.MemoryUniversePolicySerializationTest
+
+      - name: Verify P13 default-enable and release architecture
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          settings = Path("app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt").read_text(encoding="utf-8")
+          entry = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/MemoryUniverseEntry.kt").read_text(encoding="utf-8")
+          health = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/SkyRenderHealth.kt").read_text(encoding="utf-8")
+          release = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+          upgrade = Path("scripts/verify-release-upgrade.sh").read_text(encoding="utf-8")
+          upgrade_prepare = Path("scripts/prepare-release-upgrade-baseline.sh").read_text(encoding="utf-8")
+          vivo_helper = Path("scripts/run-p13-vivo.sh").read_text(encoding="utf-8")
+          gradle = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          benchmark_activity = Path("app/src/main/java/me/rerere/rikkahub/benchmark/MemoryUniverseBenchmarkActivity.kt").read_text(encoding="utf-8")
+          macrobenchmark = Path("app/baselineprofile/src/main/java/me/rerere/baselineprofile/MemoryUniverseBenchmark.kt").read_text(encoding="utf-8")
+          history = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/chat/HistoryReaderPage.kt").read_text(encoding="utf-8")
+          converter_journey = Path("app/src/androidTest/java/me/rerere/rikkahub/ui/software/ConverterJourneyTest.kt").read_text(encoding="utf-8")
+
+          if "val memoryUniverseV2: Boolean = true" not in settings:
+              raise SystemExit("P13 V2 default is not enabled")
+          if "val memoryUniverseSafeView: Boolean = false" not in settings:
+              raise SystemExit("P13 safe-view setting changed unexpectedly")
+          for token in ("if (useV2)", "MemoryUniverseScreen(", "} else {", "MemoryStarMap("):
+              if token not in entry:
+                  raise SystemExit("P13 legacy/V2 entry contract missing: " + token)
+          for token in ("shouldStartMemoryArchive(", "safeViewEnabled", "consecutiveUnfinished >= 2", "SAFE_FALLBACK_MESSAGE"):
+              if token not in health:
+                  raise SystemExit("P13 safe-view contract missing: " + token)
+
+          if "conversationDisplayTitle(window.title, assistantName)" not in history:
+              raise SystemExit("P13-A1 all-window surface is not using the shared display-title helper")
+          if "renameTitle = target.title" not in history:
+              raise SystemExit("P13-A1 rename flow would seed a display fallback as persisted title")
+          if '6个星系、1颗原子星' in converter_journey:
+              raise SystemExit("P13 memory-library journey still requires the legacy renderer description")
+          if "awaitNode(canvas)" not in converter_journey:
+              raise SystemExit("P13 memory-library journey does not accept the default V2 canvas")
+
+          for token in ("upgrade_from:", "-rc.", "Verify APK signatures", "scripts/verify-release-upgrade.sh",
+                        "InfoSET-arm64-release-candidate", "Publish GitHub release"):
+              if token not in release:
+                  raise SystemExit("P13 release workflow contract missing: " + token)
+          for token in ("package=com.infoset.app", "firstInstallTime", "versionCode", "versionName", "adb install -r"):
+              if token not in upgrade:
+                  raise SystemExit("P13 in-place upgrade verifier contract missing: " + token)
+
+          for token in ("published-arm64-v8a.apk", "source-rebuilt-x86_64.apk", "gh release download"):
+              if token not in upgrade_prepare:
+                  raise SystemExit("P13 upgrade baseline preparation missing: " + token)
+          if 'applicationIdSuffix = ".debug"' not in gradle:
+              raise SystemExit("P13 vivo benchmark package is not isolated from production")
+          for token in ("EXTRA_P13_CPU_METRICS", "P13CpuPerf", "SceneBuilder.build", "UniverseAnalyzer.analyze"):
+              if token not in benchmark_activity:
+                  raise SystemExit("P13 CPU benchmark activity contract missing: " + token)
+          for token in ("p13CpuMetrics100Atoms", "p13CpuMetrics1000Atoms", "p13CpuMetrics5000Atoms"):
+              if token not in macrobenchmark:
+                  raise SystemExit("P13 CPU macrobenchmark entry missing: " + token)
+          for token in ("all-benchmarks", "idle-start", "power-saver-on", "com.infoset.app.debug"):
+              if token not in vivo_helper:
+                  raise SystemExit("P13 vivo helper contract missing: " + token)
+
+          print("P13 default-enable/release architecture: clean")
+          PY
+          bash -n scripts/prepare-release-upgrade-baseline.sh scripts/verify-release-upgrade.sh scripts/run-p13-vivo.sh
+
+      - name: Verify P5 analyzer architecture boundaries
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("app/src/main/java/me/rerere/rikkahub")
+          runner = root / "data/memory/universe/analyzer/UniverseAnalysisRunner.kt"
+          worker = root / "data/memory/universe/analyzer/UniverseAnalysisWorker.kt"
+          consolidator = root / "data/ai/MemoryConsolidator.kt"
+
+          runner_text = runner.read_text(encoding="utf-8")
+          if "acceptProposal" in runner_text or "MemoryGalaxyService" in runner_text:
+              raise SystemExit("UniverseAnalysisRunner gained structural mutation capability")
+
+          worker_text = worker.read_text(encoding="utf-8")
+          forbidden_worker = ("MemoryGalaxyService", "acceptProposal", ".merge(", ".split(", ".archive(", ".create(", ".assign(")
+          found_worker = [token for token in forbidden_worker if token in worker_text]
+          if found_worker:
+              raise SystemExit("UniverseAnalysisWorker gained structural write capability: " + ", ".join(found_worker))
+
+          if "memory_universe_proposals" in consolidator.read_text(encoding="utf-8"):
+              raise SystemExit("MemoryConsolidator tool set contains memory_universe_proposals")
+
+          pure_files = [
+              "AnalysisModels.kt",
+              "AnalyzerParams.kt",
+              "AffinityGraph.kt",
+              "ClusterDetector.kt",
+              "ProposalPlanner.kt",
+              "UniverseAnalyzer.kt",
+          ]
+          visual_tokens = ("androidx.compose", "android.graphics", "Canvas", "Renderer")
+          for name in pure_files:
+              text = (root / "data/memory/universe/analyzer" / name).read_text(encoding="utf-8")
+              hits = [token for token in visual_tokens if token in text]
+              if hits:
+                  raise SystemExit(f"pure analyzer depends on visual layer: {name}: {hits}")
+
+          production = list((root).rglob("*.kt"))
+          for path in production:
+              text = path.read_text(encoding="utf-8")
+              for match in re.finditer(r"acceptProposal\s*\(", text):
+                  context = text[max(0, match.start() - 700):match.end() + 700]
+                  if "UniverseActor.Auto" in context:
+                      raise SystemExit(f"Auto acceptProposal production path: {path}")
+
+          print("P5 analyzer architecture boundary grep: clean")
+          PY
+
+      - name: Verify P6 event architecture boundaries
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("app/src/main/java/me/rerere/rikkahub")
+          recall = root / "data/repository/AtomicMemoryRepository.kt"
+          projector = root / "data/memory/universe/events/EventProjector.kt"
+          runner = root / "data/memory/universe/events/EventRunner.kt"
+
+          recall_text = recall.read_text(encoding="utf-8")
+          hot_hits = [token for token in ("EventRunner", "EventProjector") if token in recall_text]
+          if hot_hits:
+              raise SystemExit("Recall hot path references event layer: " + ", ".join(hot_hits))
+
+          projector_text = projector.read_text(encoding="utf-8")
+          forbidden_projector = (
+              "androidx.room",
+              "androidx.compose",
+              "RoomDatabase",
+              "MemoryGalaxyService",
+              "AtomicMemoryRepository",
+              "EventDirector",
+              "Renderer",
+              "WorkManager",
+          )
+          projector_hits = [token for token in forbidden_projector if token in projector_text]
+          if projector_hits:
+              raise SystemExit("EventProjector lost pure Kotlin boundary: " + ", ".join(projector_hits))
+
+          runner_text = runner.read_text(encoding="utf-8")
+          forbidden_runner = (
+              "acceptProposal(",
+              ".assign(",
+              ".merge(",
+              ".split(",
+              ".archive(",
+              ".create(",
+              ".upsert(",
+              ".deleteAtom(",
+              ".replaceRevision(",
+              ".recordAccess(",
+              ".recordAndReadAccess(",
+              ".activeRecall(",
+              ".passiveSurface(",
+          )
+          runner_hits = [token for token in forbidden_runner if token in runner_text]
+          if runner_hits:
+              raise SystemExit("EventRunner gained lower-layer business writes: " + ", ".join(runner_hits))
+
+          if "eventsEnabled" in runner_text:
+              raise SystemExit("eventsEnabled incorrectly disables event persistence")
+          if "RECALL_INSPECTOR" not in projector_text:
+              raise SystemExit("EventProjector lost defensive Recall Inspector filter")
+
+          dao = (root / "data/db/dao/MemoryAtomDAO.kt").read_text(encoding="utf-8")
+          if "destination != 'RECALL_INSPECTOR'" not in dao:
+              raise SystemExit("Recall event SQL no longer excludes RECALL_INSPECTOR")
+
+          production_roots = [
+              Path("app/src/main"),
+              Path("软件/src/main"),
+              Path("OS/src/main"),
+              Path("游戏/src/main"),
+          ]
+          event_directors = []
+          for source_root in production_roots:
+              if not source_root.exists():
+                  continue
+              for file in source_root.rglob("*.kt"):
+                  if "object EventDirector" in file.read_text(encoding="utf-8"):
+                      event_directors.append(file.as_posix())
+          allowed_director = "软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/events/EventDirector.kt"
+          unexpected = [path for path in event_directors if path != allowed_director]
+          if unexpected:
+              raise SystemExit("EventDirector leaked outside P12 UI layer: " + ", ".join(unexpected))
+
+          print("P6 event architecture boundary grep: clean")
+          PY
+
       - name: Test InfoSET shell and mailbox
+        id: shell_tests
+        continue-on-error: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
@@ -124,7 +416,13 @@ jobs:
             --tests me.rerere.rikkahub.data.ai.account.ProviderAccountManagerTest \
             --tests me.rerere.rikkahub.ui.pages.home.DaddyAuditLabelsTest \
             --tests me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigureConvertToTest \
-            --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest
+            --tests me.rerere.rikkahub.ui.components.message.tools.MailboxToolUITest \
+            --tests me.rerere.rikkahub.data.repository.TaskLifecycleTest \
+            --tests me.rerere.rikkahub.data.repository.TaskListsTest \
+            --tests me.rerere.rikkahub.data.ai.tools.TaskProfileReceiptTest \
+            --tests me.rerere.rikkahub.data.ai.tools.ToolDirectoryToolTest \
+            --tests me.rerere.rikkahub.data.repository.MailboxSourceIdentityTest \
+            --tests me.rerere.rikkahub.data.repository.MailboxDraftSourceParserTest
           ./gradlew :ai:testDebugUnitTest \
             --tests '*Context*Test' \
             --tests '*Provider*Test' \
@@ -143,6 +441,298 @@ jobs:
           ./gradlew :oauth:testDebugUnitTest \
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
           ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+
+      - name: Verify P1 Kotlin formatting
+        id: spotless
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        run: |
+          git fetch origin "${{ github.head_ref }}" --depth=32
+          git fetch origin 9cda2479009562a6d90276e7d6557ab9479dbf4e --depth=1
+          git cat-file -e 9cda2479009562a6d90276e7d6557ab9479dbf4e^{commit}
+          git update-ref refs/remotes/origin/master 9cda2479009562a6d90276e7d6557ab9479dbf4e
+          if ! ./gradlew spotlessCheck; then
+            ./gradlew spotlessApply
+            out=app/build/outputs/p2-spotless
+            mkdir -p "$out/formatted"
+            : > "$out/files.txt"
+            git -c core.quotePath=false diff --name-only -z -- '*.kt' > "$out/files.z"
+            while IFS= read -r -d '' file; do
+              test -n "$file" || continue
+              printf '%s\n' "$file" >> "$out/files.txt"
+              mkdir -p "$out/formatted/$(dirname "$file")"
+              cp -- "$file" "$out/formatted/$file"
+            done < "$out/files.z"
+            git --no-pager diff --no-color -- '*.kt' > "$out/spotless.patch"
+            cat "$out/files.txt"
+            exit 1
+          fi
+
+      - name: Upload P2 Spotless formatting result
+        if: always() && steps.spotless.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2-spotless-formatted
+          path: app/build/outputs/p2-spotless/
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Verify P2 galaxy DAO single-writer boundary
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          methods = (
+              "insertGalaxy",
+              "insertGalaxyIfAbsent",
+              "upsertGalaxy",
+              "insertMembership",
+              "upsertMembership",
+              "deleteMembership",
+              "deleteMembershipsForAtom",
+              "replaceAtomMemberships",
+              "deleteGalaxy",
+          )
+          call = re.compile(r"\.(?:" + "|".join(methods) + r")\s*\(")
+          roots = [Path("app/src/main"), Path("软件/src/main"), Path("OS/src/main"), Path("游戏/src/main")]
+          allowed = {
+              "app/src/main/java/me/rerere/rikkahub/data/memory/universe/MemoryGalaxyService.kt",
+              # Synthetic benchmark/test support only; it has no user-memory input path.
+              "app/src/main/java/me/rerere/rikkahub/data/memory/MemoryUniverseFixtures.kt",
+          }
+          violations = []
+          for root in roots:
+              if not root.exists():
+                  continue
+              for path in root.rglob("*.kt"):
+                  rel = path.as_posix()
+                  if rel in allowed:
+                      continue
+                  for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                      if call.search(line):
+                          violations.append(f"{rel}:{number}:{line.strip()}")
+          if violations:
+              raise SystemExit(
+                  "P2 direct MemoryGalaxyDAO business writes remain:\n" + "\n".join(violations)
+              )
+          print("P2 DAO single-writer grep: clean")
+          PY
+
+      - name: Verify P10 archive architecture boundary
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          archive_screen = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/ArchiveScreen.kt").read_text()
+          archive_actions = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/memory/universe/ArchiveActions.kt").read_text()
+          archive_filters = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/memory/universe/ArchiveFilters.kt").read_text()
+          universe_screen = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/MemoryUniverseScreen.kt").read_text()
+          legacy = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/MemoryStarMap.kt").read_text()
+
+          forbidden_writes = (
+              "memoryGalaxyDao(",
+              "memoryUniverseDao(",
+              "memoryAtomDao(",
+              ".insertMembership(",
+              ".upsertMembership(",
+              ".deleteMembership(",
+          )
+          for token in forbidden_writes:
+              if token in archive_screen or token in archive_actions:
+                  raise SystemExit("P10 direct DAO write boundary violated: " + token)
+
+          forbidden_recall = (
+              "activeRecall(",
+              "passiveSurface(",
+              "simulate(",
+              "RecallInspector",
+          )
+          for token in forbidden_recall:
+              if token in archive_filters or token in archive_screen:
+                  raise SystemExit("P10 archive search invoked Recall path: " + token)
+
+          if "reviewKeep(" in archive_screen or "reviewKeep(" in archive_actions:
+              raise SystemExit("P11 REVIEW decision UI leaked into P10")
+          if "internal fun MemoryArchiveView(" not in legacy:
+              raise SystemExit("legacy MemoryArchiveView was removed")
+          if "MemoryArchiveView(" in universe_screen:
+              raise SystemExit("V2 MemoryUniverseScreen still calls legacy MemoryArchiveView")
+          for tag in ("memory.archive.list", "memory.archive.atom/"):
+              if tag not in archive_screen:
+                  raise SystemExit("P10 legacy test tag missing: " + tag)
+
+          print("P10 archive architecture boundary: clean")
+          PY
+
+      - name: Verify P12 phenomena architecture boundary
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe")
+          director = (root / "events/EventDirector.kt").read_text(encoding="utf-8")
+          renderer = (root / "events/PhenomenaRenderer.kt").read_text(encoding="utf-8")
+          nebula = (root / "NebulaLayer.kt").read_text(encoding="utf-8")
+          screen = (root / "MemoryUniverseScreen.kt").read_text(encoding="utf-8")
+          visual_host = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/SoftwareVisualHost.kt").read_text(encoding="utf-8")
+
+          forbidden_renderer = ("Dao", "DAO", "Repository", "Service", "Flow", "Room")
+          found = [token for token in forbidden_renderer if token in renderer]
+          if found:
+              raise SystemExit("P12 renderer gained data-layer capability: " + ", ".join(found))
+          found_nebula = [token for token in ("Room", "DataStore", "@Entity", "Dao", "DAO") if token in nebula]
+          if found_nebula:
+              raise SystemExit("P12 nebula became persistent: " + ", ".join(found_nebula))
+          for forbidden in ("BLACK_HOLE", "SUPERNOVA", "GAMMA_RAY", "NEUTRON_STAR", "DEEP_ARCHIVE"):
+              if forbidden in director or forbidden in renderer or forbidden in nebula:
+                  raise SystemExit("forbidden P12 phenomenon leaked in: " + forbidden)
+          if "CameraFlight" in director or "camera." in director:
+              raise SystemExit("EventDirector is attempting camera pursuit")
+          if "UniverseAnalysisRunner" in screen:
+              raise SystemExit("opening MemoryUniverseScreen must not rerun analyzer")
+          if "ShaderKind.Nebula" not in visual_host:
+              raise SystemExit("Nebula AGSL shader is not registered")
+          if "PhenomenaFramePolicy.allowed" not in screen:
+              raise SystemExit("event frame loop is not guarded by P12 frame policy")
+          if "blockedStructuralGalaxyIds" not in director:
+              raise SystemExit("REVIEW / ARCHIVED structural animation defense missing")
+          print("P12 phenomena architecture boundary: clean")
+          PY
+      - name: Verify P11 governance architecture boundary
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manage = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/manage/GalaxyManageSheet.kt").read_text(encoding="utf-8")
+          review = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/ReviewGalaxyScreen.kt").read_text(encoding="utf-8")
+          governance = Path("软件/src/main/kotlin/me/rerere/rikkahub/ui/pages/software/universe/GovernanceOverlayHost.kt").read_text(encoding="utf-8")
+          settings = Path("app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/GalaxyOrganizationSettings.kt").read_text(encoding="utf-8")
+          history_tool = Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/MemoryUniverseHistoryTool.kt").read_text(encoding="utf-8")
+          chat_factory = Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt").read_text(encoding="utf-8")
+          consolidator = Path("app/src/main/java/me/rerere/rikkahub/data/ai/MemoryConsolidator.kt").read_text(encoding="utf-8")
+          transfer = Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/GalaxyTransferTool.kt").read_text(encoding="utf-8")
+
+          forbidden_ui_writes = (
+              "memoryGalaxyDao(",
+              "memoryUniverseDao(",
+              ".insertGalaxy(",
+              ".updateGalaxy",
+              ".deleteGalaxy(",
+              ".insertMembership(",
+              ".deleteMembership(",
+          )
+          for token in forbidden_ui_writes:
+              if token in manage or token in review or token in governance:
+                  raise SystemExit("P11 UI bypasses MemoryGalaxyService: " + token)
+
+          if "删除 Galaxy" in manage or "Delete Galaxy" in manage:
+              raise SystemExit("P11 Galaxy UI exposes physical delete")
+          if '"delete"' not in Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/MemoryGalaxyTools.kt").read_text(encoding="utf-8"):
+              raise SystemExit("legacy delete compatibility action disappeared")
+          if "service.archive(" not in Path("app/src/main/java/me/rerere/rikkahub/data/ai/tools/MemoryGalaxyTools.kt").read_text(encoding="utf-8"):
+              raise SystemExit("legacy delete no longer maps through archive service")
+
+          required_modes = ("关闭", "只提议")
+          for label in required_modes:
+              if label not in settings:
+                  raise SystemExit("P11 Settings mode missing: " + label)
+          for forbidden in ("自动执行", "自动整理 Galaxy", "自动合并", "自动拆分"):
+              if forbidden in settings:
+                  raise SystemExit("P11 Settings exposed forbidden auto mode: " + forbidden)
+
+          if 'name = MEMORY_UNIVERSE_HISTORY_TOOL' not in history_tool:
+              raise SystemExit("memory_universe_history tool missing")
+          if "memoryUniverseHistoryTool(" not in chat_factory:
+              raise SystemExit("memory_universe_history not registered in ChatToolFactory")
+          if "memoryUniverseHistoryTool(" in consolidator or "memory_universe_history" in consolidator:
+              raise SystemExit("memory_universe_history leaked into MemoryConsolidator")
+          if 'in setOf("merge", "split")' not in transfer:
+              raise SystemExit("merge/split Tool approval boundary missing")
+
+          if "reviewKeep(" not in review and "onKeep" not in review:
+              raise SystemExit("P11 REVIEW keep UI missing")
+          for operation in ("service.undo(", "service.acceptProposal(", "service.rejectProposal(", "service.resolveSyncConflict("):
+              if operation not in governance:
+                  raise SystemExit("P11 governance UI is not using shared service: " + operation)
+
+          print("P11 governance architecture boundary: clean")
+          PY
+
+      - name: Verify P1 lint regression only
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:lintGithubDebug || true
+          report=app/build/reports/lint-results-githubDebug.xml
+          test -f "$report"
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          base = "9cda2479009562a6d90276e7d6557ab9479dbf4e"
+          diff = subprocess.check_output(
+              ["git", "diff", "--unified=0", base, "--", "*.kt"],
+              text=True,
+          )
+
+          changed = {}
+          current = None
+          for line in diff.splitlines():
+              if line.startswith("+++ b/"):
+                  current = line[6:]
+                  changed.setdefault(current, [])
+              elif current and line.startswith("@@"):
+                  match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+                  if match:
+                      start = int(match.group(1))
+                      count = int(match.group(2) or "1")
+                      end = start + max(count, 1) - 1
+                      changed[current].append((start, end))
+
+          root = ET.parse("app/build/reports/lint-results-githubDebug.xml").getroot()
+          new_errors = []
+          workspace = Path.cwd().resolve()
+
+          for issue in root.findall("issue"):
+              if issue.get("severity") != "Error":
+                  continue
+              for location in issue.findall("location"):
+                  raw = location.get("file") or ""
+                  path = Path(raw)
+                  try:
+                      rel = path.resolve().relative_to(workspace).as_posix()
+                  except Exception:
+                      rel = raw.replace("\\", "/")
+                      marker = "/InfoSET/"
+                      if marker in rel:
+                          rel = rel.split(marker, 1)[1]
+                  line = int(location.get("line") or "0")
+                  ranges = changed.get(rel, [])
+                  if any(start <= line <= end for start, end in ranges):
+                      new_errors.append(
+                          (issue.get("id"), rel, line, issue.get("message"))
+                      )
+                      break
+
+          if new_errors:
+              print("P1 introduced lint errors on changed lines:")
+              for issue_id, path, line, message in new_errors:
+                  print(f"{path}:{line}: [{issue_id}] {message}")
+              raise SystemExit(1)
+
+          print("lintGithubDebug completed; no P1-introduced errors on changed Kotlin lines.")
+          PY
 
       - name: Stage device test APKs
         run: |
@@ -182,17 +772,23 @@ jobs:
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
         with:
-          name: room-schema-v52
-          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[12].json
+          name: room-schema-v53
+          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[123].json
           if-no-files-found: error
           retention-days: 3
 
       - name: Verify Room schema
         run: |
           schemas=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
-          git ls-files --error-unmatch "$schemas/51.json" "$schemas/52.json"
+          git ls-files --error-unmatch "$schemas/51.json" "$schemas/52.json" "$schemas/53.json"
           test -z "$(git status --porcelain -- "$schemas")"
 
+
+      - name: Preserve unrelated shell/test failure after P2 gates
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' && steps.shell_tests.outcome == 'failure' }}
+        run: |
+          echo "The broad shell/test suite failed outside the P2 acceptance gates above."
+          exit 1
 
       - name: Build APK
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tests_only != true)
@@ -255,7 +851,6 @@ jobs:
 
   memory-instrumentation:
     name: memory instrumentation
-    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -286,6 +881,16 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prebuild macrobenchmark APKs before emulator
+        run: |
+          chmod +x gradlew
+          ./gradlew \
+            :app:assembleGithubBenchmarkRelease \
+            :app:baselineprofile:assembleBenchmarkRelease \
+            --no-daemon \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs=-Xmx3072m
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -297,9 +902,48 @@ jobs:
         id: prepare_device_tests
         run: ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --no-daemon
 
-      - name: Run memory migration and restore tests
+      - name: Prepare memory instrumentation emulator script
         if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
-        timeout-minutes: 15
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/run-memory-instrumentation.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -u
+          cd "$GITHUB_WORKSPACE"
+          preview=app/build/outputs/software-preview
+          connected=app/build/outputs/androidTest-results/connected
+          reports=app/build/reports/androidTests/connected
+          mkdir -p "$preview/memory-suite-xml" "$preview/memory-suite-report" \
+                   "$preview/runtime-routing-xml" "$preview/runtime-routing-report"
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 1800000
+
+          rm -rf "$connected" "$reports"
+          adb logcat -c
+          timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+          if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/memory-suite-xml"/; fi
+          if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/memory-suite-report"/; fi
+          timeout 15s adb logcat -d -s TestRunner:I > "$preview/suite-steps.txt" || true
+          mkdir -p "$preview/p12-screenshot-evidence"
+          adb pull /sdcard/Download/InfoSET-native-preview/. "$preview/p12-screenshot-evidence/" >/dev/null 2>&1 || true
+
+          rm -rf "$connected" "$reports"
+          adb logcat -c
+          timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest || touch "$RUNNER_TEMP/runtime-routing-failed"
+          if [[ -d "$connected" ]]; then cp -a "$connected"/. "$preview/runtime-routing-xml"/; fi
+          if [[ -d "$reports" ]]; then cp -a "$reports"/. "$preview/runtime-routing-report"/; fi
+          timeout 15s adb logcat -d -v time > "$preview/runtime-routing-logcat.txt" || true
+          grep -F "RUNTIME_ROUTING_EVIDENCE" "$preview/runtime-routing-logcat.txt" > "$preview/runtime-routing-evidence.txt" || true
+
+          test ! -e "$RUNNER_TEMP/memory-suite-failed"
+          test ! -e "$RUNNER_TEMP/runtime-routing-failed"
+          BASH
+          chmod +x "$RUNNER_TEMP/run-memory-instrumentation.sh"
+
+      - name: Run memory migration, restore and runtime routing tests
+        if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
+        timeout-minutes: 20
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -312,14 +956,7 @@ jobs:
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none -feature -Vulkan
-          script: |
-            mkdir -p app/build/outputs/software-preview
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
-            adb shell settings put system screen_off_timeout 1800000
-            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryDataInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
-            timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
-            test ! -e "$RUNNER_TEMP/memory-suite-failed"
+          script: bash "$RUNNER_TEMP/run-memory-instrumentation.sh"
 
       - name: Verify memory instrumentation result
         if: always()
@@ -328,7 +965,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
-          reports = list(Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"))
+          reports = list(Path("app/build/outputs/software-preview/memory-suite-xml").rglob("TEST-*.xml"))
           if not reports:
               raise SystemExit("memory instrumentation produced no XML report")
 
@@ -336,7 +973,14 @@ jobs:
           vault_cases = {case.get("name", "").split("[")[0] for case in cases
                          if case.get("classname", "").endswith(".MessageFtsManagerTest")}
           if not {"writesKeepPublicSiblingSearchable", "firstSearchAfterLegacyReopenDiscardsPoisonedSnippets",
-                  "manualRebuildUsesCanonicalPublicText"} <= vault_cases:
+                  "manualRebuildUsesCanonicalPublicText",
+                  "bulkToolImportsThousandHistoricalMessagesAndKeepsEarlierBatchesInOrder",
+                  "segmentEditsShareLedgerAndRestoreSourceLinksAcrossRestart",
+                  "activeRecallHonorsGrantsAndPersistsOnlyActuallySelectedAtoms",
+                  "chatMergeRestoresAtomProvenanceRelationsAndManualMemberships",
+                  "chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart",
+                  "moveSelectedArchiveNodesPreservesSearchAndReplayAcrossRestart",
+                  "chatArchiveToolEnforcesGrantsAndReportsThousandRowsOnReplay"} <= vault_cases:
               raise SystemExit("vault search regression cases were not executed")
 
           export_cases = {case.get("name", "").split("[")[0] for case in cases
@@ -359,9 +1003,274 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 91, "failures": 0, "errors": 0, "skipped": 0}:
+          if not any(c.get("name") == "historicalImportKeepsClocksAndRollsBackOnlyUnchangedNewObjects" for c in cases):
+              raise SystemExit("historical import rollback case was not executed")
+          p2_cases = {case.get("name", "").split("[")[0] for case in cases
+                      if case.get("classname", "").endswith(".MemoryGalaxyServiceTest")}
+          required_p2 = {
+              "d7_crudWritesOneChangeAndAdvancesRevision",
+              "d12_cascadeFailureRollsBackEarlierUndoSteps",
+              "d14_d19_seedIdentitySurvivesRenameArchiveRestoreMergeAndSplit",
+              "d20_syncV1CreatesReviewAndNeverPromotesItToActive",
+              "t1_uiAndAireToolMutateTheSameGalaxy",
+              "t3_t4_t5_legacyToolContractArchivesRetiresRedirectsAndHonorsUserLock",
+          }
+          if not required_p2 <= p2_cases:
+              raise SystemExit("P2 galaxy acceptance cases were not executed: " + str(sorted(required_p2 - p2_cases)))
+          required_p3 = {
+              "p3_syncConflictIsIdempotentBlocksAutoAndProtectsSeedIdentity",
+              "p3_resolveSyncConflictSupportsKeepRemoteAndMembershipUnion",
+              "p3_d18_reviewSeedAndMembershipRoundTripPreservesOrganizationFacts",
+              "p3_d18_changeImportIsAppendOnlyAndConvergesLineageAliasesAndActor",
+              "p3_d18_differentGalaxyEditsConvergeWithoutConflict",
+              "p3_d18_deterministicBirthCreatesOneIdentityAcrossIndependentDatabases",
+          }
+          if not required_p3 <= p2_cases:
+              raise SystemExit("P3 galaxy acceptance cases were not executed: " + str(sorted(required_p3 - p2_cases)))
+          required_p11_service = {
+              "p11_undoPreviewCoversDirectCascadeAndUnavailable",
+              "p11_aireUndoUserChangeCreatesNeedsUserProposalWithoutMutation",
+              "p11_governanceReadModelSeparatesSyncConflictsFromProposalInbox",
+              "t6_uiUserAcceptAndAireToolAcceptCompeteForOneProposal",
+              "p11_seedRenameKeepsIdentityAliasSearchAndToolResolution",
+              "p11_restoreDefaultSeedsRestoresOnlyArchivedSeed",
+              "p11_historyToolReadsFactsAndAireUndoUserChangeNeedsUser",
+          }
+          if not required_p11_service <= p2_cases:
+              raise SystemExit("P11 service acceptance cases were not executed: " + str(sorted(required_p11_service - p2_cases)))
+
+          p11_governance_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11GovernanceComposeTest")
+          }
+          required_p11_governance = {
+              "u7_undoPreviewDirectExecutesOnlyAfterConfirmation",
+              "u7_undoPreviewCascadeListsDependentChanges",
+              "u7_undoPreviewUnavailableOffersManualRestoreSeam",
+              "whyHereOffersInspectorEntry",
+              "proposalInboxShowsUserDecisionActions",
+              "syncConflictKeepsTechnicalInfoFoldedAndUsesDedicatedChoices",
+          }
+          if not required_p11_governance <= p11_governance_cases:
+              raise SystemExit("P11 governance Compose cases were not executed: " + str(sorted(required_p11_governance - p11_governance_cases)))
+
+          p11_manage_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11ManageComposeTest")
+          }
+          required_p11_manage = {
+              "u6_manageJourneyUsesServiceForRenameLockArchiveRestoreMergeAndSpinOff",
+              "galaxyCardHasGovernanceEntriesAndNoDeleteAction",
+          }
+          if not required_p11_manage <= p11_manage_cases:
+              raise SystemExit("P11 U6 cases were not executed: " + str(sorted(required_p11_manage - p11_manage_cases)))
+
+          p11_review_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11ReviewComposeTest")
+          }
+          required_p11_review = {
+              "u15_reviewKeepPromotesToActiveAndRecordsChange",
+              "u15_reviewMergeRetiresSourceMovesMembersAndRecordsChange",
+              "u15_reviewArchiveMovesToArchiveAndRecordsChange",
+          }
+          if not required_p11_review <= p11_review_cases:
+              raise SystemExit("P11 U15 cases were not executed: " + str(sorted(required_p11_review - p11_review_cases)))
+
+          p11_settings_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP11SettingsComposeTest")
+          }
+          if "settingsOnlyOffersOffAndSuggestAndCalibrationReadPreservesMode" not in p11_settings_cases:
+              raise SystemExit("P11 Settings acceptance case was not executed")
+          p10_archive_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP10ArchiveComposeTest")
+          }
+          if "archiveV2KeepsLegacyTagsShowsMultiMembershipAndRestoresArchivedGalaxy" not in p10_archive_cases:
+              raise SystemExit("P10 archive Compose acceptance case was not executed")
+
+          p10_large_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP10LargeDataTest")
+          }
+          if "u9_5000AtomsArchiveSearchFilterSelectionStayResponsive" not in p10_large_cases:
+              raise SystemExit("P10 U9 large-data case was not executed")
+
+          p10_action_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".ArchiveActionsTest")
+          }
+          required_p10_actions = {
+              "assign200CreatesOneGalaxyChangeAndOneUndoRestoresMemberships",
+              "pin200AndDeleteBatchEachRestoreWithOneUndo",
+              "primaryUnassignAndCreateFromSelectionUseBatchGalaxyServices",
+              "u3_reviewGroupDisappearsWhenServiceChangesReviewStatus",
+              "markdownSelectionIsRejectedBeforeAtomBatchMutation",
+          }
+          if not required_p10_actions <= p10_action_cases:
+              raise SystemExit(
+                  "P10 archive action acceptance cases were not executed: " +
+                  str(sorted(required_p10_actions - p10_action_cases))
+              )
+
+          p4_cases = {case.get("name", "").split("[")[0] for case in cases
+                      if case.get("classname", "").endswith(".MemoryRecallP4Test")}
+          required_p4 = {
+              "r4_dormancyBoundariesPinnedTombstoneAndStrongWakeKeepSelectionState",
+              "r5_tenSimulationsHaveZeroPersistenceAndMatchRealRankingWithScopeAndFilters",
+              "r6_relationObservationMatchesEngineCandidateAndPersistedRow",
+              "simulationPersistenceGuardRejectsEveryTransactionalRecallEntryPoint",
+          }
+          if not required_p4 <= p4_cases:
+              raise SystemExit("P4 recall acceptance cases were not executed: " + str(sorted(required_p4 - p4_cases)))
+          p4_ui_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".MemoryRecallInspectorComposeTest")}
+          required_p4_ui = {
+              "simulationShowsNoStatisticsNoticeAndHidesFeedback",
+              "legacyInspectorTraceIsMarkedAndRemainsInspectable",
+          }
+          if not required_p4_ui <= p4_ui_cases:
+              raise SystemExit("P4 inspector Compose cases were not executed: " + str(sorted(required_p4_ui - p4_ui_cases)))
+          p5_cases = {case.get("name", "").split("[")[0] for case in cases
+                      if case.get("classname", "").endswith(".MemoryUniverseP5Test")}
+          required_p5 = {
+              "p5_acceptsBirthCaptureAndFollowAtomIdWithoutRewritingAtoms",
+              "p5_d20_reviewMembershipIsIgnoredByAnalyzerInput",
+              "p5_d21_autoCannotAcceptAndConsolidationToolSetHasNoProposalTool",
+              "p5_t6_userAndAireRaceSameProposalOnlyOneStructuralChangeSucceeds",
+              "p5_runnerProposalLifecycleExpiresAndStalesPendingPayloads",
+              "p5_r3_analyzerAndProposalAcceptanceNeverChangeGoldenRecallOrBehaviorRows",
+              "p5_r8_markdownRewriteProposesFollowAndAcceptancePreservesFactsAndRecall",
+              "p5_r9_historicalInspectorTracesContributeZeroCoRecall",
+              "p5_f5_recordsAnalyzerTimingForSynthetic5000AtomFixture",
+          }
+          if not required_p5 <= p5_cases:
+              raise SystemExit("P5 universe acceptance cases were not executed: " + str(sorted(required_p5 - p5_cases)))
+          p8_ui_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".MemoryUniverseP8ComposeTest")}
+          required_p8_ui = {
+              "u11_reducedMotionStartsZeroAmbientFrameCallbacks",
+              "u12_semanticsOnlyCanEnterGalaxyThenOpenAtom",
+          }
+          if not required_p8_ui <= p8_ui_cases:
+              raise SystemExit("P8 Compose acceptance cases were not executed: " + str(sorted(required_p8_ui - p8_ui_cases)))
+          p9_u4_cases = {case.get("name", "").split("[")[0] for case in cases
+                         if case.get("classname", "").endswith(".MemoryUniverseP9DetailTest")}
+          required_p9_u4 = {
+              "u4_longDetailKeepsTopAndBottomReachableAtTwoHundredPercentFontScale",
+          }
+          if not required_p9_u4 <= p9_u4_cases:
+              raise SystemExit("P9 U4 detail acceptance cases were not executed: " + str(sorted(required_p9_u4 - p9_u4_cases)))
+          p9_u5_ui_cases = {case.get("name", "").split("[")[0] for case in cases
+                            if case.get("classname", "").endswith(".MemoryUniverseP9EditComposeTest")}
+          required_p9_u5_ui = {
+              "u5_editScreenShowsCurrentAndDraftWhenOptimisticSaveConflicts",
+          }
+          if not required_p9_u5_ui <= p9_u5_ui_cases:
+              raise SystemExit("P9 U5 Compose acceptance cases were not executed: " + str(sorted(required_p9_u5_ui - p9_u5_ui_cases)))
+          p9_edit_service_cases = {case.get("name", "").split("[")[0] for case in cases
+                                   if case.get("classname", "").endswith(".MemoryAtomEditServiceTest")}
+          required_p9_edit_service = {
+              "u5_normalEditUsesSharedRoomFactAndWritesSnapshotAndUiAudit",
+              "u5_staleEditReturnsBothVersionsAndNeverOverwritesExternalChange",
+              "deleteUsesExpectedRevisionAndProducesRealTombstoneEvidence",
+          }
+          if not required_p9_edit_service <= p9_edit_service_cases:
+              raise SystemExit("P9 edit service acceptance cases were not executed: " + str(sorted(required_p9_edit_service - p9_edit_service_cases)))
+          p12_compose_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP12ComposeTest")
+          }
+          required_p12_compose = {
+              "u11_reducedMotionHasZeroEventClockAndRecentListStillOpensDetail",
+              "eventsDisabledStillKeepsRecentListReachable",
+              "pendingBirthNebulaOffersExistingProposalInboxEntry",
+          }
+          if not required_p12_compose <= p12_compose_cases:
+              raise SystemExit("P12 Compose acceptance cases were not executed: " + str(sorted(required_p12_compose - p12_compose_cases)))
+          p12_visual_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".MemoryUniverseP12VisualTest")
+          }
+          if "p12EveryPhenomenonHasStaticAndFinalScreenshotEvidence" not in p12_visual_cases:
+              raise SystemExit("P12 visual screenshot acceptance case was not executed")
+          f5_log = Path("app/build/outputs/software-preview/suite-steps.txt")
+          if not f5_log.exists() or "F5_ANALYZER_MS=" not in f5_log.read_text(encoding="utf-8", errors="replace"):
+              raise SystemExit("P5 F5 analyzer timing evidence was not recorded")
+          if totals["tests"] < 132 or any(totals[key] != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
+
+      - name: Verify P12 screenshot evidence
+        if: always()
+        run: |
+          evidence=app/build/outputs/software-preview/p12-screenshot-evidence
+          for kind in ignite starburst galaxy_born capture comet flare lens galaxy_merge galaxy_split galaxy_unmerge galaxy_unsplit atom_split atom_merge anniversary; do
+            test -s "$evidence/InfoSET-Memory-P12-$kind-static.png"
+            test -s "$evidence/InfoSET-Memory-P12-$kind-final.png"
+          done
+          for kind in ignite comet galaxy_merge atom_split; do
+            test -s "$evidence/InfoSET-Memory-P12-$kind-start.png"
+            test -s "$evidence/InfoSET-Memory-P12-$kind-mid.png"
+          done
+          test -s "$evidence/InfoSET-Memory-P12-reduced-motion.png"
+          test -s "$evidence/InfoSET-Memory-P12-low-gpu.png"
+          test -s "$evidence/InfoSET-Memory-P12-nebula-fallback.png"
+      - name: Verify runtime routing acceptance result
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = list(Path("app/build/outputs/software-preview/runtime-routing-xml").rglob("TEST-*.xml"))
+          if not reports:
+              raise SystemExit("runtime routing acceptance produced no XML report")
+
+          cases = [case for report in reports for case in ElementTree.parse(report).iter("testcase")]
+          class_cases = {
+              case.get("name", "").split("[")[0]
+              for case in cases
+              if case.get("classname", "").endswith(".ModelRoutingEngineAcceptanceTest")
+          }
+          expected_cases = {
+              "allTwelveOperationsRouteThroughActualEngineAndPersistEvidence",
+              "capabilityModalityProviderAvailabilityAndFailureFallbackUseLiveFacts",
+              "requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded",
+              "toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork",
+          }
+          if class_cases != expected_cases:
+              raise SystemExit(f"runtime routing acceptance cases mismatch: {sorted(class_cases)}")
+
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in reports:
+              root = ElementTree.parse(report).getroot()
+              for key in totals:
+                  totals[key] += int(root.attrib.get(key, 0))
+
+          print("runtime routing acceptance:", ", ".join(f"{key}={value}" for key, value in totals.items()))
+          if totals != {"tests": 4, "failures": 0, "errors": 0, "skipped": 0}:
+              raise SystemExit("runtime routing acceptance did not execute the complete green suite")
+          PY
+
+          evidence=app/build/outputs/software-preview/runtime-routing-evidence.txt
+          test -s "$evidence"
+          for operation in CHAT MEMORY MEMORY_EXTRACT MEMORY_ORGANIZE MEMORY_EMBED TOOL_REASONING BACKGROUND TRANSLATION COMPRESSION OCR TITLE SUGGESTION; do
+            grep -F "RUNTIME_ROUTING_EVIDENCE operation=$operation " "$evidence" >/dev/null
+          done
+          grep -F "provider_disabled" "$evidence" >/dev/null
+          grep -F "capability_mismatch" "$evidence" >/dev/null
+          grep -F "already_failed_this_step" "$evidence" >/dev/null
 
       - name: Upload instrumentation reports
         if: always()
@@ -376,6 +1285,116 @@ jobs:
           retention-days: 7
 
 
+  p7-macrobenchmark:
+    name: P7 macrobenchmark / API 35 emulator
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare version metadata
+        run: |
+          echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
+          echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run P7/P8/P10/P12 memory macrobenchmark
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 4096
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          script: |
+            chmod +x gradlew
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky100Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#newSky5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p8ScaleEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p8OverviewStateEvidenceScreenshots" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            adb logcat -c
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p10Archive5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            mkdir -p p8-screenshot-evidence
+            adb logcat -d -s P10ArchivePerf:I > p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt
+            adb logcat -c
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventStatic1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventStatic5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventAnimation1000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            ./gradlew :app:baselineprofile:connectedBenchmarkReleaseAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=me.rerere.baselineprofile.MemoryUniverseBenchmark#p12EventAnimation5000Atoms" -Pandroid.testInstrumentationRunnerArguments.p7CiV2Only=true
+            adb logcat -d -s P12EventPerf:I > p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt
+            adb pull /sdcard/Download/InfoSET-native-preview/. p8-screenshot-evidence/
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-100-atoms.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-1000-atoms.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-5000-atoms.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-12-galaxy-300-drifting.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-current-focus-near-field.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-dormant-far.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-ring-galaxy.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-tidal-bridge.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-review-only-drifting.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-font-200.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-reduced-motion.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-night-host.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P8-day-host.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-event-heavy-static-1000.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-event-heavy-animation-1000.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-nebula-agsl.png"
+            test -s "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "environment=API35_x86_64_pixel_6_swiftshader atoms=5000" "p8-screenshot-evidence/InfoSET-Memory-P10-performance.txt"
+            grep -F "atoms=1000 events=20 nebula=4 mode=static" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "atoms=5000 events=20 nebula=4 mode=static" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "atoms=1000 events=20 nebula=4 mode=one_animation" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+            grep -F "atoms=5000 events=20 nebula=4 mode=one_animation" "p8-screenshot-evidence/InfoSET-Memory-P12-performance.txt"
+
+      - name: Upload P7/P8/P10/P12 macrobenchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p7-macrobenchmark-api35
+          path: |
+            app/baselineprofile/build/outputs/androidTest-results/connected/
+            app/baselineprofile/build/reports/androidTests/connected/
+            p8-screenshot-evidence/
+          if-no-files-found: warn
+          retention-days: 7
   set-journey:
     name: SET API 35 / ${{ matrix.journey }}
     env:
@@ -386,7 +1405,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, github-mcp]
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang, moment-chat, moment-photo, moment-reply, surface-restart, chat-history, archive-search, history-management, context-recall, branch-set, branch-os, assistant-edit, model-picker, assistant-delete, vivo-long, memory-library, memory-p7-parity, memory-p8-overview, memory-p9-detail, memory-p10-archive, memory-p11-governance, github-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -399,7 +1418,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library'
+        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' || matrix.journey == 'memory-p9-detail' || matrix.journey == 'memory-p10-archive' || matrix.journey == 'memory-p11-governance'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &

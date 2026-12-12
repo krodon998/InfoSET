@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -10,9 +11,8 @@ import androidx.compose.material3.Tab
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Brain02
-import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Settings03
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
-import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.SurfaceSettingsButton
 import androidx.compose.foundation.layout.Column
@@ -50,8 +49,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -65,27 +66,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.ai.provider.ModelType
-import me.rerere.ai.provider.ModelAbility
-import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.RecallPolicy
+import me.rerere.rikkahub.data.datastore.editRecallPolicy
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.events.EventRunner
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxy
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
-import me.rerere.rikkahub.ui.components.ai.ModelField
-import me.rerere.rikkahub.ui.components.ai.ModelListSheet
-import me.rerere.rikkahub.ui.components.ai.ReasoningButton
-import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ItemAction
@@ -94,7 +96,9 @@ import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
-import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
+import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseEntry
+import me.rerere.rikkahub.ui.pages.software.universe.GovernanceEntry
+import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -105,12 +109,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-// 总览先把原文档案、工作记忆和请求上下文分开；文件页继续负责直接编辑工作记忆。
 private enum class MemoryTab(
     override val icon: ImageVector,
     @param:StringRes private val labelRes: Int,
 ) : PagerTab {
-    OVERVIEW(HugeIcons.Database02, R.string.memory_universe_overview),
     FILES(HugeIcons.Brain02, R.string.assistant_page_manage_memory_title),
     SETTINGS(HugeIcons.Settings03, R.string.settings);
 
@@ -133,7 +135,7 @@ fun AssistantMemoryPage(
     )
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val providers by vm.providers.collectAsStateWithLifecycle()
+    var showInfo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val memories by vm.memories.collectAsStateWithLifecycle()
     val memoryAtoms by vm.memoryAtoms.collectAsStateWithLifecycle()
     val visibleMemoryAtoms = memoryAtoms.filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
@@ -141,11 +143,93 @@ fun AssistantMemoryPage(
     val navController = LocalNavController.current
     val context = LocalContext.current
     val conversationRepository = koinInject<ConversationRepository>()
+    val memoryGalaxyRepository = koinInject<MemoryGalaxyRepository>()
+    val memoryGalaxyService = koinInject<MemoryGalaxyService>()
+    val eventRunner = koinInject<EventRunner>()
+    val database = koinInject<AppDatabase>()
+    val memoryGalaxies by remember(memoryGalaxyRepository, vm.memoryId) {
+        memoryGalaxyRepository.observeAll(vm.memoryId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    LaunchedEffect(memoryGalaxyService, vm.memoryId) {
+        memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
+    }
+    val primaryGalaxies = remember(memoryGalaxies) { primaryMemoryGalaxies(memoryGalaxies) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val managementTabs = listOf(MemoryTab.FILES, MemoryTab.SETTINGS)
-    val pagerState = rememberPagerState(initialPage = managementTabs.indexOf(MemoryTab.SETTINGS)) { managementTabs.size }
     val scope = rememberCoroutineScope()
     val returnToMap = navController::popBackStack
+    var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
+    var pendingProposalCount by remember(vm.memoryId) { mutableIntStateOf(0) }
+    var syncConflictCount by remember(vm.memoryId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(database, vm.memoryId) {
+        suspend fun refreshProposalCounts() {
+            val pending = database.memoryUniverseDao().proposalsByStatus(vm.memoryId, "PENDING")
+            syncConflictCount = pending.count { it.kind == "SYNC_CONFLICT" }
+            pendingProposalCount = pending.size - syncConflictCount
+        }
+        refreshProposalCounts()
+        database.invalidationTracker
+            .createFlow("memory_galaxy_proposal")
+            .collectLatest { refreshProposalCounts() }
+    }
+
+    if (management && galaxySettingsDestination != null) {
+        val destination = requireNotNull(galaxySettingsDestination)
+        Box(Modifier.fillMaxSize()) {
+            MemoryUniverseEntry(
+                useV2 = true,
+                memoryId = vm.memoryId,
+                atoms = visibleMemoryAtoms,
+                modifier = Modifier.fillMaxSize(),
+                initialArchive = destination == GalaxySettingsDestination.REVIEW,
+                initialGovernanceEntry =
+                    when (destination) {
+                        GalaxySettingsDestination.HISTORY -> GovernanceEntry()
+                        GalaxySettingsDestination.PROPOSALS -> GovernanceEntry(openProposals = true)
+                        GalaxySettingsDestination.SYNC -> GovernanceEntry(openSyncConflicts = true)
+                        GalaxySettingsDestination.REVIEW -> null
+                    },
+                onOpenMarkdownSource = { sourceMemoryId, path ->
+                    navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
+                },
+                onOpenChatSource = { conversationId, messageId ->
+                    scope.launch {
+                        val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
+                        if (sourceId != null && conversationRepository.getConversationById(sourceId) != null) {
+                            navController.openChatSurface(Screen.Chat(id = conversationId, messageId = messageId))
+                        }
+                    }
+                },
+                onUpdateAtom = vm::updateMemoryAtom,
+                onDeleteAtom = vm::deleteMemoryAtom,
+                overviewChrome = {
+                    RoundBack(
+                        onBack = { galaxySettingsDestination = null },
+                        label = "返回设置",
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
+                    )
+                },
+            )
+        }
+        return
+    }
+
+    if (showInfo) AlertDialog(
+        onDismissRequest = { showInfo = false },
+        title = { Text("关于忆脉") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("原文与星系", style = MaterialTheme.typography.titleSmall)
+                Text("提取模型给原文打标并生成原子。整理模型把相关原子写成段落、建立星系并添加归属。星图展示这些归属。")
+                Text("召回检查器", style = MaterialTheme.typography.titleSmall)
+                Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
+                Text(stringResource(R.string.memory_universe_context_desc))
+                Text(stringResource(R.string.memory_universe_unknown_time_desc))
+                Text("Aire 可以在叙说中维护记忆和星系，并在授权范围内调整同步设置。")
+            }
+        },
+        confirmButton = { TextButton(onClick = { showInfo = false }) { Text("关闭") } },
+    )
 
     Scaffold(
         topBar = {
@@ -159,10 +243,8 @@ fun AssistantMemoryPage(
                     }
                 },
                 actions = {
-                    if (managementTabs[pagerState.currentPage] == MemoryTab.FILES) {
-                        IconButton(onClick = { navController.navigate(Screen.MemoryFile(vm.memoryId, null)) }) {
-                            Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.add))
-                        }
+                    IconButton(onClick = { showInfo = true }) {
+                        Icon(HugeIcons.InformationCircle, "关于忆脉")
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -180,12 +262,14 @@ fun AssistantMemoryPage(
         ) {
             if (!management) {
                 Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
-                    MemoryStarMap(
+                    MemoryUniverseEntry(
+                        useV2 = settings.memoryUniverseV2,
                         memoryId = vm.memoryId,
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),
-                        onOpenMarkdownSource = { path ->
-                            navController.navigate(Screen.MemoryFile(vm.memoryId, path))
+                        onOpenMarkdownSource = { sourceMemoryId, path ->
+                            Log.i("MemorySource", "navigate memoryId=$sourceMemoryId path=$path vmMemoryId=${vm.memoryId}")
+                            navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                         },
                         onOpenChatSource = { conversationId, messageId ->
                             scope.launch {
@@ -207,9 +291,7 @@ fun AssistantMemoryPage(
                         },
                         onUpdateAtom = vm::updateMemoryAtom,
                         onDeleteAtom = vm::deleteMemoryAtom,
-                    )
-                    SoftwareVisualHost {
-                        ObservationSurface {
+                        overviewChrome = {
                             Row(
                                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -222,56 +304,50 @@ fun AssistantMemoryPage(
                                     modifier = Modifier.testTag("memory.galaxy.settings"),
                                 )
                             }
-                        }
-                    }
+                        },
+                    )
                 }
             } else {
-                PrimaryTabRow(selectedTabIndex = managementTabs[pagerState.currentPage].ordinal) {
-                    MemoryTab.entries.forEach { tab ->
-                        Tab(
-                            selected = managementTabs[pagerState.currentPage] == tab,
-                            onClick = {
-                                if (tab == MemoryTab.OVERVIEW) returnToMap()
-                                else scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(tab)) }
-                            },
-                            text = { Text(tab.label) },
-                        )
-                    }
-                }
-                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
-                    if (managementTabs[page] == MemoryTab.FILES) {
-                        MemoryFilesTab(
-                            memories = memories,
-                            consolidation = consolidation.takeIf { assistant.enableMemory },
-                            onOrganizeMemory = { vm.organizeMemory() },
-                            onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
-                            onDeleteMemory = { vm.deleteMemory(it) },
-                            onOpenSettings = {
-                                scope.launch { pagerState.animateScrollToPage(managementTabs.indexOf(MemoryTab.SETTINGS)) }
-                            },
-                        )
-
-                    } else {
-                        MemorySettingsTab(
-                            assistant = assistant,
+                MemorySettingsTab(
+                    assistant = assistant,
+                    settings = settings,
+                    onRecallEdit = { edit -> vm.updateSettings { it.editRecallPolicy(assistant.id, edit) } },
+                    onUpdateAssistant = { vm.update(it) },
+                    onUpdateSettings = { vm.updateSettings { _ -> it } },
+                    management = {
+                        SoftwareVisualHost {
+                            MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
+                        }
+                        SoftwareVisualHost {
+                            MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms)
+                        }
+                        consolidation.takeIf { assistant.enableMemory }?.let { status ->
+                            MemoryConsolidationSection(
+                                status = status,
+                                onOrganize = vm::organizeMemory,
+                            )
+                        }
+                        CardGroup {
+                            item(
+                                onClick = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
+                                headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
+                                supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+                                trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
+                            )
+                        }
+                        GalaxyOrganizationSettingsCard(
+                            memoryId = vm.memoryId,
                             settings = settings,
-                            providers = providers,
-                            onUpdateAssistant = { vm.update(it) },
-                            onUpdateSettings = { vm.updateSettings { _ -> it } },
-                            management = {
-                                SoftwareVisualHost { MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) } }
-                                SoftwareVisualHost { MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms) }
-                                MemoryManagementItems(
-                                    assistant, visibleMemoryAtoms.size, memories.size, consolidation.takeIf { assistant.enableMemory },
-                                    onOpenArchive = { navController.navigate(Screen.History) },
-                                    onOpenFiles = { scope.launch { pagerState.scrollToPage(managementTabs.indexOf(MemoryTab.FILES)) } },
-                                    onOpenRecall = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
-                                    onOrganizeMemory = vm::organizeMemory,
-                                )
-                            },
+                            reviewCount = memoryGalaxies.count { it.status == "REVIEW" },
+                            pendingProposalCount = pendingProposalCount,
+                            syncConflictCount = syncConflictCount,
+                            service = memoryGalaxyService,
+                            eventRunner = eventRunner,
+                            onUpdateSettings = vm::updateSettings,
+                            onOpen = { galaxySettingsDestination = it },
                         )
-                    }
-                }
+                    },
+                )
             }
         }
     }
@@ -280,7 +356,6 @@ fun AssistantMemoryPage(
 @Composable
 private fun MemoryManagementItems(
     assistant: Assistant,
-    atomCount: Int,
     memoryCount: Int,
     consolidation: MemoryConsolidationStatus?,
     onOpenArchive: () -> Unit,
@@ -298,14 +373,6 @@ private fun MemoryManagementItems(
             trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
         )
         item(
-            onClick = onOpenRecall,
-            headlineContent = { Text(stringResource(R.string.memory_universe_working)) },
-            supportingContent = { Text(stringResource(R.string.memory_universe_working_desc)) },
-            trailingContent = {
-                Text(stringResource(R.string.memory_universe_entry_count, atomCount))
-            },
-        )
-        item(
             onClick = onOpenFiles,
             headlineContent = { Text(stringResource(R.string.memory_universe_documents)) },
             supportingContent = { Text(stringResource(R.string.memory_universe_documents_desc)) },
@@ -317,11 +384,6 @@ private fun MemoryManagementItems(
             supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
             trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
         )
-        item(
-            headlineContent = { Text(stringResource(R.string.memory_universe_context)) },
-            supportingContent = { Text(stringResource(R.string.memory_universe_context_desc)) },
-            trailingContent = { Text(stringResource(R.string.memory_universe_follows_chat)) },
-        )
     }
 
     if (consolidation != null) {
@@ -331,41 +393,18 @@ private fun MemoryManagementItems(
         )
     }
 
-    CardGroup(
-        title = { Text(stringResource(R.string.memory_universe_rules_title)) },
-    ) {
-        item(
-            headlineContent = { Text(stringResource(R.string.memory_universe_unknown_time)) },
-            supportingContent = { Text(stringResource(R.string.memory_universe_unknown_time_desc)) },
-        )
-        item(
-            headlineContent = { Text(stringResource(R.string.memory_universe_worker)) },
-            supportingContent = { Text(stringResource(R.string.memory_universe_worker_desc)) },
-        )
-    }
+
 }
 
 @Composable
 private fun MemorySettingsTab(
     assistant: Assistant,
     settings: Settings,
-    providers: List<ProviderSetting>,
+    onRecallEdit: ((RecallPolicy) -> RecallPolicy) -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateSettings: (Settings) -> Unit,
     management: @Composable () -> Unit,
 ) {
-    val chatModel = settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
-    val memoryToolsAvailable = assistant.enableMemory &&
-        chatModel?.abilities?.contains(ModelAbility.TOOL) == true
-    val memoryModel = rememberModelListState(
-        modelId = settings.memoryModelId,
-        providers = providers,
-        type = ModelType.CHAT,
-    )
-    ModelListSheet(state = memoryModel) { model ->
-        onUpdateSettings(settings.copy(memoryModelId = model.id))
-    }
-
     var showTimeReminderIntervalDialog by remember(assistant.id) { mutableStateOf(false) }
     var timeReminderIntervalInput by remember(assistant.id) { mutableStateOf("") }
 
@@ -414,83 +453,6 @@ private fun MemorySettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         management()
-        CardGroup {
-            formItem(
-                headlineContent = { Text(stringResource(R.string.setting_model_page_memory_model)) },
-                supportingContent = { Text(stringResource(R.string.setting_model_page_memory_model_desc)) },
-            ) {
-                ModelField(
-                    model = memoryModel.currentModel,
-                    onClick = { memoryModel.open() },
-                    placeholder = stringResource(R.string.setting_model_page_memory_model_follow_fast),
-                    onClear = {
-                        onUpdateSettings(settings.copy(memoryModelId = null))
-                    },
-                )
-            }
-            if (memoryModel.currentModel != null) {
-                item(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
-                    trailingContent = {
-                        ReasoningButton(
-                            reasoningLevel = settings.memoryModelReasoningLevel,
-                            onUpdateReasoningLevel = {
-                                onUpdateSettings(settings.copy(memoryModelReasoningLevel = it))
-                            },
-                        )
-                    },
-                )
-            }
-            item(
-                headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
-                supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
-            )
-        }
-
-        CardGroup(title = { Text("记忆处理链") }) {
-            item(
-                headlineContent = { Text("原文 → 原子记忆") },
-                supportingContent = {
-                    Text("记忆整理模型只从用户原话提取稳定事实，打上时间、人物、主题、来源消息与关系标记。")
-                },
-                trailingContent = {
-                    CardGroupValue(
-                        memoryModel.currentModel?.let { it.displayName.ifBlank { it.modelId } }
-                            ?: "跟随快速模型"
-                    )
-                },
-            )
-            item(
-                headlineContent = { Text("原子记忆 → 叙说上下文") },
-                supportingContent = {
-                    Text("原子就是正式记忆事实层；Context Composer 每轮按相关性与预算组成提示词，需要原话时再召回 Archive。")
-                },
-                trailingContent = { CardGroupValue("本地编排") },
-            )
-            item(
-                headlineContent = { Text("原子记忆 → 记忆之宇") },
-                supportingContent = {
-                    Text("原子写入后立即成为可定位的星星；后台模型可归入已有星系，Aire 可在叙说里创建星系、改名与调整归属。")
-                },
-                trailingContent = { CardGroupValue("即时投影") },
-            )
-            item(
-                headlineContent = { Text("叙说内记忆工具") },
-                supportingContent = {
-                    Text("开启记忆并使用支持工具的聊天模型后，Aire 可直接读、写、更新、遗忘、召回原文，也可管理星系与星星归属。")
-                },
-                trailingContent = {
-                    CardGroupValue(
-                        when {
-                            memoryToolsAvailable -> "已开放"
-                            assistant.enableMemory -> "模型缺少工具能力"
-                            else -> "未开启"
-                        }
-                    )
-                },
-            )
-        }
-
         CardGroup {
             switchItem(
                 checked = assistant.enableMemory,
@@ -614,9 +576,83 @@ private fun MemorySettingsTab(
                     }
                 },
             )
+            switchItem(
+                checked = assistant.recallPolicy.current.includeAtoms,
+                onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeAtoms = enabled)) } },
+                headlineContent = { Text("召回原子记忆") },
+            )
+            switchItem(
+                checked = assistant.recallPolicy.current.includeArchive,
+                onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeArchive = enabled)) } },
+                headlineContent = { Text("召回聊天原文") },
+                supportingContent = { Text("允许自动浮现和主动搜索引用原始聊天记录") },
+            )
+            item(
+                headlineContent = { Text("召回条数") },
+                trailingContent = {
+                    TextButton(onClick = { onRecallEdit { policy ->
+                        val options = listOf(null, 1, 3, 6, 9, 12)
+                        val next = options[(options.indexOf(policy.current.topK) + 1) % options.size]
+                        policy.change(policy.revision, policy.current.copy(topK = next))
+                    } }) { Text(assistant.recallPolicy.current.topK?.toString() ?: "自动") }
+                },
+            )
             formItem(
-                headlineContent = { Text("被动浮现预算") },
-                supportingContent = { Text("只控制每轮自动浮现的少量原子记忆；主动召回按工具结果进入统一总预算") },
+                headlineContent = { Text("事件时间对排序的影响") },
+                trailingContent = { CardGroupValue("%.0f%%".format(assistant.recallPolicy.current.weights.chronology * 100)) },
+            ) {
+                Slider(value = assistant.recallPolicy.current.weights.chronology.toFloat(),
+                    onValueChange = { value -> onRecallEdit { policy ->
+                        val updated = policy.current.weights.copy(chronology = (value * 10).roundToInt() / 10.0)
+                        policy.change(policy.revision, policy.current.copy(weights = updated))
+                    } }, steps = 9)
+            }
+            if (assistant.recallPolicy.current.weights.chronology > 0.0) {
+                formItem(
+                    headlineContent = { Text("更早的往事　/　近期的事") },
+                    trailingContent = { CardGroupValue("近期 %.0f%%".format(assistant.recallPolicy.current.weights.preferRecent * 100)) },
+                ) {
+                    Slider(value = assistant.recallPolicy.current.weights.preferRecent.toFloat(),
+                        onValueChange = { value -> onRecallEdit { policy ->
+                            val updated = policy.current.weights.copy(preferRecent = (value * 10).roundToInt() / 10.0)
+                            policy.change(policy.revision, policy.current.copy(weights = updated))
+                        } }, steps = 9)
+                }
+            }
+            formItem(
+                headlineContent = { Text("原子记忆最低匹配分") },
+                trailingContent = { CardGroupValue("%.2f".format(assistant.recallPolicy.current.threshold)) },
+            ) {
+                Slider(
+                    value = assistant.recallPolicy.current.threshold.toFloat(),
+                    onValueChange = { value -> onRecallEdit { policy ->
+                        policy.change(policy.revision, policy.current.copy(threshold = (value * 20).roundToInt() / 20.0))
+                    } },
+                    steps = 19,
+                )
+            }
+            item(
+                headlineContent = { Text("召回默认预算") },
+                supportingContent = { Text("实际使用量受下方的预算上限约束") },
+                trailingContent = {
+                    TextButton(onClick = { onRecallEdit { policy ->
+                        val options = listOf(null, 500, 1000, 1500, 2000, 4000, 8000)
+                        val next = options[(options.indexOf(policy.current.tokenBudget) + 1) % options.size]
+                        policy.change(policy.revision, policy.current.copy(tokenBudget = next))
+                    } }) { Text(assistant.recallPolicy.current.tokenBudget?.toString() ?: "自动") }
+                },
+            )
+            if (assistant.recallPolicy.previous != null) {
+                item(
+                    headlineContent = { Text("撤销上次召回设置") },
+                    onClick = { onRecallEdit { live ->
+                        if (live.revision == assistant.recallPolicy.revision) live.undo(live.revision) else live
+                    } },
+                )
+            }
+            formItem(
+                headlineContent = { Text("召回预算上限") },
+                supportingContent = { Text("限制每轮自动浮现和主动召回可使用的记忆词元数") },
                 trailingContent = { CardGroupValue("${assistant.contextRecallTokenBudget / 1_000.0}K") },
             ) {
                 Slider(
@@ -689,7 +725,8 @@ private fun MemorySettingsTab(
 @Composable
 private fun MemoryFilesTab(
     memories: List<MemoryFile>,
-    // 为 null 时不显示整理入口
+    atoms: List<MemoryAtom>,
+    galaxies: List<MemoryGalaxy>,
     consolidation: MemoryConsolidationStatus?,
     onOrganizeMemory: () -> Unit,
     onOpenMemory: (path: String) -> Unit,
@@ -698,9 +735,15 @@ private fun MemoryFilesTab(
 ) {
     var pendingDeleteMemory by remember { mutableStateOf<MemoryFile?>(null) }
     val memoryGroups = remember(memories) { memories.groupByDirectory() }
+    val primaryByAtom = remember(galaxies) { memoryPrimaryGalaxyByAtom(galaxies) }
+    val visibleAtoms = remember(atoms) {
+        atoms.filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
+    }
+    val unassigned = remember(visibleAtoms, primaryByAtom) {
+        visibleAtoms.filter { it.id !in primaryByAtom }
+    }
 
-    // 空列表不滚动，占位才能在剩余空间里居中
-    if (memoryGroups.isEmpty()) {
+    if (visibleAtoms.isEmpty() && memoryGroups.isEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -715,14 +758,8 @@ private fun MemoryFilesTab(
             }
             Box(modifier = Modifier.weight(1f)) {
                 ExtensionEmptyState(
-                    message = stringResource(R.string.assistant_page_memory_empty),
-                    description = stringResource(
-                        if (consolidation != null) {
-                            R.string.assistant_page_memory_empty_hint
-                        } else {
-                            R.string.assistant_page_memory_empty_disabled_hint
-                        }
-                    ),
+                    message = "暂无原子记忆",
+                    description = "聊天整理后的原子记忆会直接出现在六个星系里；Markdown 只保留为兼容文档与来源投影。",
                     buttonText = stringResource(R.string.settings).takeIf { consolidation == null },
                     onAction = onOpenSettings,
                     icon = HugeIcons.Brain02,
@@ -746,11 +783,75 @@ private fun MemoryFilesTab(
             )
         }
 
-        memoryGroups.fastForEach { (directory, files) ->
+        galaxies.fastForEach { galaxy ->
+            val members = visibleAtoms.filter { primaryByAtom[it.id] == galaxy.id }
             CardGroup(
-                title = { Text(memorySectionTitle(directory)) },
+                title = { Text("${galaxy.name} · ${members.size} 颗") },
             ) {
-                files.fastForEach { memory ->
+                if (members.isEmpty()) {
+                    item(
+                        headlineContent = { Text("暂无归属") },
+                        supportingContent = { Text("忆脉整理或手动归类后，原子记忆会出现在这里。") },
+                    )
+                } else {
+                    members.fastForEach { atom ->
+                        val secondary = galaxies
+                            .filter { it.id != galaxy.id && atom.id in it.atomIds }
+                            .joinToString(" · ") { it.name }
+                        item(
+                            headlineContent = {
+                                Text(
+                                    atom.topic?.takeIf(String::isNotBlank)
+                                        ?: atom.statement.lineSequence().first().take(36),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            supportingContent = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(atom.statement, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    if (secondary.isNotBlank()) {
+                                        Text(
+                                            "同时归属 · $secondary",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (unassigned.isNotEmpty()) {
+            CardGroup(
+                title = { Text("游离星 · ${unassigned.size} 颗") },
+            ) {
+                unassigned.fastForEach { atom ->
+                    item(
+                        headlineContent = {
+                            Text(
+                                atom.topic?.takeIf(String::isNotBlank)
+                                    ?: atom.statement.lineSequence().first().take(36),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        supportingContent = {
+                            Text(atom.statement, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        },
+                    )
+                }
+            }
+        }
+
+        if (memoryGroups.isNotEmpty()) {
+            CardGroup(
+                title = { Text("兼容文档 / 来源投影") },
+            ) {
+                memoryGroups.flatMap { it.second }.fastForEach { memory ->
                     item(
                         onClick = { onOpenMemory(memory.path) },
                         trailingContent = {
@@ -774,21 +875,14 @@ private fun MemoryFilesTab(
                         },
                         supportingContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(memory.path, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (memory.description.isNotEmpty()) {
                                     Text(
                                         text = memory.description,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Text(
-                                    text = stringResource(
-                                        R.string.assistant_page_memory_updated_at,
-                                        relativeTimeOf(memory.updatedAt),
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                )
                             }
                         },
                     )

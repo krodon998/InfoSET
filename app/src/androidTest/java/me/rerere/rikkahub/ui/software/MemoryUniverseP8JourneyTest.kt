@@ -1,0 +1,193 @@
+package me.rerere.rikkahub.ui.software
+
+import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+
+@RunWith(AndroidJUnit4::class)
+class MemoryUniverseP8JourneyTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    @Test
+    fun u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val assistant = Assistant(name = "P8 journey fixture", useGlobalMemory = false)
+        val owner = assistant.id.toString()
+
+        var targetGalaxyId = ""
+        var currentFocusGalaxyId = ""
+        var targetAtomId = ""
+
+        try {
+            runBlocking {
+                store.update {
+                    it.copy(
+                        assistants = it.assistants + assistant,
+                        assistantId = assistant.id,
+                        memoryUniverseV2 = true,
+                    )
+                }
+                galaxies.ensurePrimaryGalaxies(owner)
+                val active = galaxies.observe(owner).first()
+                val target = active.first { it.seedKey == "about_yin" }
+                val currentFocus = active.first { it.seedKey == "current_focus" }
+                targetGalaxyId = target.id
+                currentFocusGalaxyId = currentFocus.id
+
+                val targetAtom =
+                    atoms.create(
+                        memoryId = owner,
+                        statement = "P8 semantics target memory",
+                        occurredAt = 1_900_000_000_000L,
+                        topic = "P8 测试记忆",
+                        importance = .9,
+                        pinned = true,
+                    )
+                val focusAtom =
+                    atoms.create(
+                        memoryId = owner,
+                        statement = "P8 current focus near-field evidence",
+                        occurredAt = 1_900_000_100_000L,
+                        topic = "P8 当前关注",
+                        importance = .8,
+                    )
+                targetAtomId = targetAtom.id
+                @Suppress("DEPRECATION")
+                galaxies.addAtomToGalaxy(targetAtom.id, target.id, owner)
+                @Suppress("DEPRECATION")
+                galaxies.addAtomToGalaxy(focusAtom.id, currentFocus.id, owner)
+            }
+
+            SkyRenderHealth(context).clearForRetry()
+            val intent =
+                Intent(context, RouteActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                val openSoftware = hasText("打开 Infoset 软件")
+                val memoryAxis = hasTestTag("software.axis.memory")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(openSoftware).fetchSemanticsNodes().isNotEmpty() ||
+                        compose.onAllNodes(memoryAxis).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (compose.onAllNodes(openSoftware).fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(openSoftware).performClick()
+                }
+                awaitNode(memoryAxis)
+                compose.onNode(memoryAxis).performClick()
+
+                awaitNode(hasTestTag("memory.galaxy.canvas"))
+                val targetGalaxy =
+                    hasTestTag("memory.universe.semantic.galaxy/" + targetGalaxyId)
+                val focusGalaxy =
+                    hasTestTag("memory.universe.semantic.galaxy/" + currentFocusGalaxyId)
+                awaitNode(targetGalaxy)
+                awaitNode(focusGalaxy)
+                Thread.sleep(250)
+                compose.waitForIdle()
+
+                shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                screenshot("Memory-P8-overview")
+                compose.onNode(focusGalaxy).performSemanticsAction(SemanticsActions.OnClick)
+                settleCameraFlight()
+                awaitNode(hasTestTag("memory.galaxy.focused.info"))
+                screenshot("Memory-P8-current-focus")
+                compose.onNodeWithContentDescription("返回全部星系").performClick()
+                settleCameraFlight()
+                awaitNode(targetGalaxy)
+
+                compose
+                    .onNode(targetGalaxy)
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settleCameraFlight()
+                val targetAtom =
+                    hasTestTag("memory.universe.semantic.atom/" + targetAtomId)
+                awaitNode(targetAtom)
+                screenshot("Memory-P8-focused")
+
+                compose
+                    .onNode(targetAtom)
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                awaitNode(hasTestTag("memory.atom.details/" + targetAtomId))
+                screenshot("Memory-P8-atom-detail")
+
+                compose.onNodeWithContentDescription("返回星图").performClick()
+                awaitNode(targetAtom)
+                compose.onNodeWithContentDescription("返回全部星系").performClick()
+                settleCameraFlight()
+                awaitNode(targetGalaxy)
+                screenshot("Memory-P8-returned-overview")
+
+                assertTrue(
+                    compose.onAllNodes(targetGalaxy).fetchSemanticsNodes().isNotEmpty()
+                )
+            }
+        } finally {
+            runBlocking {
+                atoms.deleteAll(owner)
+                galaxies.deleteAll(owner)
+                store.update { previous }
+            }
+        }
+    }
+
+    private fun settleCameraFlight() {
+        compose.mainClock.advanceTimeBy(1_200L)
+        compose.waitForIdle()
+    }
+
+    private fun awaitNode(matcher: SemanticsMatcher) {
+        compose.waitUntil(25_000) {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun screenshot(name: String) {
+        compose.awaitUniverseFrame()
+        shell(
+            "screencap -p /sdcard/Download/InfoSET-native-preview/InfoSET-" +
+                name +
+                ".png"
+        )
+    }
+
+    private fun shell(command: String): String {
+        val fd =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .uiAutomation
+                .executeShellCommand(command)
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)
+            .bufferedReader()
+            .use { it.readText().trim() }
+    }
+}

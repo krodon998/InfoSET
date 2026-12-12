@@ -64,6 +64,7 @@ data class Assistant(
     // Conversation mode style; copied into ConversationConfig when a conversation becomes persistent.
     val styleProfileOverride: StyleProfileOverride? = null,
     val autonomousActivityOverride: AutonomousActivityPolicy? = null,
+    val recallPolicy: RecallPolicy = RecallPolicy(),
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000

@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.vaultActorTools
@@ -91,6 +92,52 @@ class VaultActorSessionTest {
         }
     }
 
+    @Test fun executedOpaqueRefRecallIsSanitizedFromPersistedToolState() {
+        val privateRef = java.util.UUID.randomUUID().toString()
+        val raw = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "vault-recall",
+                    toolName = "infoset_vault_recall",
+                    input = buildJsonObject { put("ref", privateRef) }.toString(),
+                    output = listOf(UIMessagePart.Text("已阅读")),
+                )
+            ),
+        )
+        val protected = raw.protectVaultToolProtocol()
+        val tool = protected.parts.single() as UIMessagePart.Tool
+        assertEquals("{}", tool.input)
+        assertEquals("已阅读", (tool.output.single() as UIMessagePart.Text).text)
+        assertFalse(tool.toString().contains(privateRef))
+    }
+
+    @Test fun directoryWrappedVaultRecallIsAlsoSanitized() {
+        val privateRef = java.util.UUID.randomUUID().toString()
+        val raw = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "directory-vault-recall",
+                    toolName = "infoset_tool_directory",
+                    input = buildJsonObject {
+                        put("action", "execute")
+                        put("tool_name", "infoset_vault_recall")
+                        put("arguments", buildJsonObject { put("ref", privateRef) })
+                    }.toString(),
+                    output = listOf(UIMessagePart.Text("已阅读")),
+                )
+            ),
+        )
+        val protected = raw.protectVaultToolProtocol()
+        val tool = protected.parts.single() as UIMessagePart.Tool
+        assertEquals("infoset_vault_recall", Json.parseToJsonElement(tool.input).jsonObject.getValue("tool_name").jsonPrimitive.content)
+        assertEquals("已阅读", (tool.output.single() as UIMessagePart.Text).text)
+        assertFalse(tool.toString().contains(privateRef))
+        assertEquals(protected, protected.protectVaultToolProtocol())
+        assertEquals("已阅读", (protected.forOrdinaryExport().parts.single() as UIMessagePart.Text).text)
+    }
+
     @Test fun privateModelCanReadAndUseOnlySeparatelyAuthorizedRecord() = runBlocking {
         var stored: String? = null
         grant { stored = it }
@@ -119,7 +166,10 @@ class VaultActorSessionTest {
         assertEquals(draft, stored)
     }
     private val organizeCap = DaddyCapability.PRIVATE_VAULT_ORGANIZE
-    private suspend fun metadataSession(apply: (String, JsonObject) -> Unit) {
+    private suspend fun metadataSession(
+        apply: (String, JsonObject) -> Unit,
+        onRollback: (String) -> Unit = {},
+    ) {
         home.grant(organizeCap)
         home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
         val grant = object : VaultMetadataGrant {
@@ -129,6 +179,7 @@ class VaultActorSessionTest {
                 put("version", "fixture-v1"); put("category", "journal"); put("title", JsonNull)
             }
             override suspend fun revise(version: String, patch: JsonObject) = apply(version, patch)
+            override suspend fun rollback(version: String) = onRollback(version)
         }
         VaultOrganizer.current.value = VaultOrganization(VaultActorLease(binding, Long.MAX_VALUE, organizeCap,
             checkNotNull(activeVaultGrants(home, organizeCap))), grant)
@@ -136,22 +187,52 @@ class VaultActorSessionTest {
 
     @Test fun organizingTouchesOnlyMetadataAndReturnsFixedStatus() = runBlocking {
         var calls = 0
-        metadataSession { version, patch ->
-            assertEquals("fixture-v1", version)
-            assertEquals(setOf("category"), patch.keys)
-            assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
-            calls++
-        }
+        var rollbacks = 0
+        metadataSession(
+            apply = { version, patch ->
+                assertEquals("fixture-v1", version)
+                assertEquals(setOf("category"), patch.keys)
+                assertEquals("fixture-category", patch.getValue("category").jsonPrimitive.content)
+                calls++
+            },
+            onRollback = { version ->
+                assertEquals("fixture-v1", version)
+                rollbacks++
+            },
+        )
         val tool = vaultActorTools(home, brain { """{"category":"fixture-category"}""" }, { error("ordinary context") }, {}).single { it.name == "infoset_vault_organize" }
         val input = buildJsonObject { put("change", "category") }
         assertEquals("已整理", (tool.execute(input).single() as UIMessagePart.Text).text)
+        assertEquals(
+            "已整理",
+            (tool.execute(buildJsonObject { put("change", "rollback") }).single() as UIMessagePart.Text).text,
+        )
+        assertEquals(1, rollbacks)
         assertEquals("私密操作暂不可用", (tool.execute(JsonObject(input + ("title" to JsonPrimitive("fixture")))).single() as UIMessagePart.Text).text)
         assertEquals(1, calls)
+        val cache = ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir
+        val relations = VaultSourceRelations(java.io.File(cache, "vault-fixture-${Uuid.random()}"))
+        val source = "${Uuid.random()}#${Uuid.random()}"
+        val links = me.rerere.rikkahub.data.ai.tools.vaultSourcesTool(home, brain { "MATCH" }, relations,
+            { "find the journal" }, { it == source })
+        fun action(name: String, id: String? = null) = buildJsonObject {
+            put("action", name)
+            if (id != null) put("source", id)
+        }
+        assertEquals("已匹配获准的记录", links.receiptInChat(action("match")))
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        assertEquals("私密操作暂不可用", links.receiptInChat(action("link", "unknown")))
+        assertEquals("已关联来源", links.receiptInChat(action("link", source)))
+        assertEquals("已关联来源", links.receiptInChat(action("check", source)))
+        assertEquals("已解除关联", links.receiptInChat(action("unlink", source)))
+        assertEquals("未关联来源", links.receiptInChat(action("sources")))
+        home.revoke(organizeCap)
+        assertEquals("私密操作暂不可用", links.receiptInChat(action("match")))
     }
 
     @Test fun organizationNeedsSeparateBodyGrantAndChecksRevocationBeforeCommit() = runBlocking {
         var calls = 0
-        metadataSession { _, _ -> calls++ }
+        metadataSession(apply = { _, _ -> calls++ })
         val brain = brain { home.revoke(organizeCap); """{"title":"fixture"}""" }
         assertEquals("私密操作暂不可用", VaultOrganizer.organize(home, brain, VaultMetadataChange.TITLE, true))
         assertEquals("私密操作暂不可用", VaultOrganizer.organize(home, brain, VaultMetadataChange.TITLE, false))

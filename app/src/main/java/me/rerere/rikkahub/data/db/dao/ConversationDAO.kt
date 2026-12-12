@@ -88,6 +88,9 @@ interface ConversationDAO {
     @Query("SELECT * FROM conversationentity WHERE id = :id")
     fun getConversationFlowById(id: String): Flow<ConversationEntity?>
 
+    @Query("SELECT id FROM conversationentity WHERE assistant_id = :owner ORDER BY id")
+    suspend fun idsForOwner(owner: String): List<String>
+
     @Query("SELECT id FROM conversationentity")
     suspend fun getAllIds(): List<String>
 
@@ -129,6 +132,9 @@ interface ConversationDAO {
 
     @Query("""SELECT config FROM conversationentity WHERE id = :id AND instr(config, '"branchJoin":') > 0""")
     suspend fun joinedConfig(id: String): String?
+
+    @Query("SELECT config FROM conversationentity WHERE id = :id AND assistant_id = :actor")
+    suspend fun configForActor(id: String, actor: String): String?
 
     @Query("UPDATE conversationentity SET config = :config WHERE id = :id")
     suspend fun setBranchConfig(id: String, config: String)

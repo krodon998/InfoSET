@@ -260,7 +260,14 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 }
                 BackHandler(enabled = searching) { closeSearch() }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IText(tab.label, Infoset.type.heading, Modifier.weight(1f))
+                    IText(tab.label, Infoset.type.heading)
+                    IText(
+                        "Cosmos",
+                        Infoset.type.script.copy(fontSize = Infoset.type.script.fontSize * .82f),
+                        Modifier.padding(start = 10.dp),
+                        color = Infoset.palette.accent,
+                    )
+                    Spacer(Modifier.weight(1f))
                     androidx.compose.material3.IconButton(
                         onClick = { if (searching) closeSearch() else searching = true },
                         modifier = Modifier.testTag("software.armillary.searchToggle").semantics {
@@ -484,20 +491,97 @@ private fun ArmillaryInstrument(
         val faintLine = palette.lineFaint
         val accentColor = palette.accent
         Canvas(Modifier.fillMaxSize()) {
-            drawLine(faintLine, Offset(center.x, 0f), Offset(center.x, size.height))
+            val fieldCenter = Offset(center.x, androidx.compose.ui.unit.lerp(cy, 5.dp, progress).toPx())
+            val fieldGlow = minOf(size.width, size.height) * .42f
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(
+                        accentColor.copy(alpha = .085f),
+                        palette.steel.copy(alpha = .025f),
+                        Color.Transparent,
+                    ),
+                    center = fieldCenter,
+                    radius = fieldGlow,
+                ),
+                fieldGlow,
+                fieldCenter,
+            )
+            drawLine(faintLine.copy(alpha = .72f), Offset(center.x, 0f), Offset(center.x, size.height), .7.dp.toPx())
+            drawLine(
+                faintLine.copy(alpha = .38f),
+                Offset(0f, fieldCenter.y),
+                Offset(size.width, fieldCenter.y),
+                .55.dp.toPx(),
+            )
             for (i in compactRadii.indices) {
                 val rx = radius(i).toPx()
                 val ry = radiusY(i).toPx()
                 val y = centerY(i).toPx()
-                drawOval(ink, Offset(center.x - rx, y - ry), Size(rx * 2, ry * 2), style = Stroke(.8.dp.toPx()))
+                val topLeft = Offset(center.x - rx, y - ry)
+                val ovalSize = Size(rx * 2, ry * 2)
+                val ringTint = when (i) {
+                    0 -> palette.accent
+                    1 -> palette.steel
+                    2 -> palette.accent
+                    else -> palette.gold
+                }
+                drawOval(
+                    palette.lineFaint.copy(alpha = .78f),
+                    topLeft,
+                    ovalSize,
+                    style = Stroke(.75.dp.toPx()),
+                )
+                drawArc(
+                    ringTint.copy(alpha = .18f),
+                    180f,
+                    180f,
+                    false,
+                    topLeft,
+                    ovalSize,
+                    style = Stroke(1.45.dp.toPx()),
+                )
+                drawArc(
+                    ringTint.copy(alpha = .62f),
+                    0f,
+                    180f,
+                    false,
+                    topLeft,
+                    ovalSize,
+                    style = Stroke(1.05.dp.toPx()),
+                )
+                drawArc(
+                    Color.White.copy(alpha = if (palette.night) .22f else .34f),
+                    24f + i * 17f,
+                    42f,
+                    false,
+                    topLeft,
+                    ovalSize,
+                    style = Stroke(.65.dp.toPx()),
+                )
                 repeat(48) { k ->
                     val a = k * 6.283185f / 48
-                    val tick = if (k % 4 == 0) 2.dp.toPx() else 1.dp.toPx()
+                    val major = k % 6 == 0
+                    val tick = if (major) 3.dp.toPx() else 1.15.dp.toPx()
                     val at = Offset(center.x + rx * cos(a), y + ry * sin(a))
-                    drawLine(ink.copy(alpha = ink.alpha * .55f), at, at + Offset(cos(a) * tick, sin(a) * tick))
+                    val normal = Offset(cos(a), sin(a))
+                    drawLine(
+                        (if (major) ringTint else ink).copy(alpha = if (major) .52f else ink.alpha * .38f),
+                        at - normal * tick * .35f,
+                        at + normal * tick,
+                        if (major) .75.dp.toPx() else .55.dp.toPx(),
+                    )
                 }
             }
-            drawCircle(accentColor, 2.8.dp.toPx(), Offset(center.x, androidx.compose.ui.unit.lerp(cy, 5.dp, progress).toPx()))
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(Color.White, accentColor, palette.ink),
+                    center = fieldCenter - Offset(1.4.dp.toPx(), 1.6.dp.toPx()),
+                    radius = 6.2.dp.toPx(),
+                ),
+                4.2.dp.toPx(),
+                fieldCenter,
+            )
+            drawCircle(accentColor.copy(alpha = .52f), 8.dp.toPx(), fieldCenter, style = Stroke(.7.dp.toPx()))
         }
         for ((ring, members) in groups) {
             val right = ring % 2 == 0
@@ -525,16 +609,76 @@ private fun ArmillaryInstrument(
                 val body = when (ring) { 2 -> palette.steel; 3 -> palette.gold; else -> palette.accent }
                 Canvas(Modifier.fillMaxSize()) {
                     val a = angle()
+                    val depth = (.5f + .5f * sin(a)).coerceIn(0f, 1f)
                     val at = Offset((cx + radius(ring) * cos(a)).toPx(), (centerY(ring) + radiusY(ring) * sin(a)).toPx())
                     val compactEnd = if (cos(bearing) > 0f) x else x + labelWidth
                     val endX = androidx.compose.ui.unit.lerp(compactEnd, if (right) x else x + labelWidth, progress)
                     val end = Offset(endX.toPx(), y.toPx())
                     val elbow = Offset(at.x + (end.x - at.x) * .68f, end.y)
-                    drawLine(palette.line, at, elbow)
-                    drawLine(palette.line, elbow, end)
-                    val r = (4.5f + (index + ring) % 3).dp.toPx()
-                    drawCircle(Brush.radialGradient(listOf(Color.White, body, palette.ink),
-                        at - Offset(r * .3f, r * .3f), r * 1.55f), r, at)
+                    val leader = palette.line.copy(alpha = .44f + depth * .34f)
+                    drawLine(leader, at, elbow, .7.dp.toPx())
+                    drawLine(leader, elbow, end, .7.dp.toPx())
+
+                    val baseRadius = 5.1f + ((index + ring) % 3) * .85f
+                    val r = (baseRadius * (.86f + depth * .22f)).dp.toPx()
+                    val halo = r * (2.5f + .45f * depth)
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(body.copy(alpha = .24f + depth * .08f), body.copy(alpha = 0f)),
+                            center = at,
+                            radius = halo,
+                        ),
+                        halo,
+                        at,
+                    )
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(
+                                Color.White.copy(alpha = .96f),
+                                body.copy(alpha = .98f),
+                                palette.ink.copy(alpha = .96f),
+                            ),
+                            center = at - Offset(r * .34f, r * .38f),
+                            radius = r * 1.68f,
+                        ),
+                        r,
+                        at,
+                    )
+                    drawArc(
+                        palette.paper.copy(alpha = .34f),
+                        202f,
+                        104f,
+                        false,
+                        Offset(at.x - r * .82f, at.y - r * .34f),
+                        Size(r * 1.64f, r * .68f),
+                        style = Stroke(.62.dp.toPx()),
+                    )
+                    drawCircle(body.copy(alpha = .68f), r + .85.dp.toPx(), at, style = Stroke(.7.dp.toPx()))
+
+                    when (node.name) {
+                        "记忆之宇", "叙说" -> {
+                            drawOval(
+                                palette.line2.copy(alpha = .72f),
+                                Offset(at.x - r * 1.72f, at.y - r * .55f),
+                                Size(r * 3.44f, r * 1.10f),
+                                style = Stroke(.65.dp.toPx()),
+                            )
+                        }
+                        "栖所" -> {
+                            repeat(4) { tickIndex ->
+                                val ta = tickIndex * 1.5707964f
+                                val start = at + Offset(cos(ta), sin(ta)) * (r * 1.18f)
+                                val finish = at + Offset(cos(ta), sin(ta)) * (r * 1.46f)
+                                drawLine(palette.gold.copy(alpha = .82f), start, finish, .72.dp.toPx())
+                            }
+                        }
+                        "星核" -> drawCircle(
+                            palette.accent.copy(alpha = .46f),
+                            r * 1.55f,
+                            at,
+                            style = Stroke(.8.dp.toPx()),
+                        )
+                    }
                 }
                 Box(Modifier.offset {
                     val a = angle()

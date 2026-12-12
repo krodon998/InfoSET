@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
@@ -22,6 +23,7 @@ class LocalTools(
     private val filesManager: FilesManager,
     private val mailboxLetterDAO: MailboxLetterDAO,
     private val recoverySchedulerRepository: RecoverySchedulerRepository? = null,
+    private val daddyHomeRepository: DaddyHomeRepository? = null,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -39,13 +41,18 @@ class LocalTools(
 
     val calendarCreateTool by lazy { buildCalendarCreateTool(context) }
 
+    val calendarReadTool by lazy { buildCalendarReadTool(context) }
+
+    val calendarUpdateTool by lazy { buildCalendarUpdateTool(context) }
+
+    val calendarDeleteTool by lazy { buildCalendarDeleteTool(context) }
+
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
-    val mailboxWriteTool by lazy {
-        buildMailboxWriteTool(mailboxLetterDAO) {
+    private fun mailboxWriteTool(sender: String?) =
+        buildMailboxWriteTool(mailboxLetterDAO, senderId = sender, home = daddyHomeRepository) {
             recoverySchedulerRepository?.reconcile(RecoveryReconcileReason.APP_START)
         }
-    }
 
     val phoneUseTool by lazy {
         buildPhoneUseTool(
@@ -88,15 +95,20 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.Calendar)) {
             tools.add(calendarQueryTool)
+            tools.add(calendarReadTool)
             tools.add(calendarCreateTool)
+            tools.add(calendarUpdateTool)
+            tools.add(calendarDeleteTool)
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)
         }
         if (options.contains(LocalToolOption.Mailbox)) {
-            tools.add(mailboxWriteTool)
+            tools.add(mailboxWriteTool(mailboxRecipientId))
             mailboxRecipientId?.takeIf { it.isNotBlank() }?.let {
-                tools.add(buildMailboxOpenTool(mailboxLetterDAO, it))
+                tools.add(buildMailboxOpenTool(mailboxLetterDAO, it, home = daddyHomeRepository))
+                tools.add(buildMailboxQueryTool(mailboxLetterDAO, it, home = daddyHomeRepository))
+                tools.add(mailboxExportTool(it, mailboxLetterDAO, filesManager, home = daddyHomeRepository))
             }
         }
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供

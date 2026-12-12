@@ -29,6 +29,14 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.db.entity.MAILBOX_DRAFT_SOURCE
+import me.rerere.rikkahub.data.db.entity.MailboxEnvelopeMetadata
+import me.rerere.rikkahub.data.db.entity.MailboxLetterLifecycle
+import me.rerere.rikkahub.data.db.entity.MailboxSourceDescriptor
+import me.rerere.rikkahub.data.db.entity.mailboxEnvelope
+import me.rerere.rikkahub.data.db.entity.mailboxLifecycle
+import me.rerere.rikkahub.data.db.entity.mailboxSentAt
+import me.rerere.rikkahub.data.db.entity.mailboxSourceRef
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
@@ -41,12 +49,17 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
 import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.MessageReaction
+import me.rerere.rikkahub.data.repository.decodeMessageNodePayload
+import me.rerere.rikkahub.data.repository.encodeMessageNodePayload
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
@@ -63,6 +76,7 @@ import me.rerere.rikkahub.web.dto.toDto
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -213,6 +227,51 @@ class BackupManagerTest {
         assertEquals(ArchiveTimePrecision.EXACT, origin.sourceTimePrecision)
     }
 
+    @Test(timeout = 120_000)
+    fun d17_memoryGalaxyChangeAndUndoSurviveWholeHouseBackupRestore() = runBlocking {
+        val library = "test:backup-memory-universe"
+        val service = MemoryGalaxyService(liveDatabase)
+        service.create(
+            library = library,
+            actor = UniverseActor.User,
+            name = "Before backup",
+            id = "backup-galaxy",
+        )
+        val rename =
+            service.rename(
+                library = library,
+                actor = UniverseActor.User,
+                galaxyId = "backup-galaxy",
+                name = "After rename",
+                expectedRevision = 1,
+            )
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        service.rename(
+            library = library,
+            actor = UniverseActor.User,
+            galaxyId = "backup-galaxy",
+            name = "Changed after backup",
+            expectedRevision = 2,
+        )
+        assertEquals("Changed after backup", liveDatabase.memoryGalaxyDao().getGalaxy("backup-galaxy")?.name)
+
+        manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        assertEquals("After rename", liveDatabase.memoryGalaxyDao().getGalaxy("backup-galaxy")?.name)
+        assertEquals(rename.changeId, liveDatabase.memoryUniverseDao().change(rename.changeId)?.id)
+        val restoredService = MemoryGalaxyService(liveDatabase)
+        restoredService.undo(
+            library = library,
+            actor = UniverseActor.User,
+            changeId = rename.changeId,
+        )
+        assertEquals("Before backup", liveDatabase.memoryGalaxyDao().getGalaxy("backup-galaxy")?.name)
+        assertTrue(liveDatabase.memoryUniverseDao().change(rename.changeId)?.undoneByChangeId != null)
+    }
+
     @Test fun openingSettingsRoundTripThroughSettingsOnlyArchive() = runBlocking {
         val store = GlobalContext.get().get<SettingsStore>()
         val original = store.awaitLoaded()
@@ -290,6 +349,109 @@ class BackupManagerTest {
         }
     }
 
+    @Test(timeout = 120_000)
+    fun mailboxDraftAndSentLifecycleSurviveSelectiveRestore() = runBlocking {
+        val draftMeta = MailboxEnvelopeMetadata(
+            lifecycle = MailboxLetterLifecycle.DRAFT,
+            authorId = "assistant:aire",
+            recipientId = "user:self",
+            updatedAt = 2_000,
+            sourceDescriptor = MailboxSourceDescriptor(
+                sourceType = "github",
+                externalId = "fixture-draft",
+                contentHash = "hash-fixture-draft",
+                sourcePath = "old/place/fixture.md",
+            ),
+        )
+        val sentMeta = draftMeta.copy(
+            lifecycle = MailboxLetterLifecycle.SENT,
+            updatedAt = 3_000,
+            sentAt = 3_000,
+        )
+        liveDatabase.mailboxLetterDao().insert(
+            MailboxLetterEntity(
+                id = "backup-draft",
+                title = "待寄出",
+                summary = null,
+                salutation = null,
+                body = "draft backup body",
+                signature = null,
+                unlockAt = 0,
+                writtenAt = 1_000,
+                openedAt = null,
+                source = MAILBOX_DRAFT_SOURCE,
+                sourceRef = mailboxSourceRef(draftMeta),
+            )
+        )
+        liveDatabase.mailboxLetterDao().insert(
+            MailboxLetterEntity(
+                id = "backup-sent",
+                title = "已寄出",
+                summary = null,
+                salutation = null,
+                body = "sent backup body",
+                signature = null,
+                unlockAt = 8_000,
+                writtenAt = 1_000,
+                openedAt = null,
+                source = "assistant_sent",
+                sourceRef = mailboxSourceRef(sentMeta),
+            )
+        )
+        val selection = BackupSelection(
+            categories = listOf(BackupCategory.APP_DATA),
+            appIds = listOf(InfoSetBackupApp.MAILBOX.appId),
+        )
+        val archive = manager.createBackup(selection)
+        liveDatabase.openHelper.writableDatabase.execSQL(
+            "DELETE FROM mailbox_letters WHERE id IN ('backup-draft','backup-sent')"
+        )
+
+        manager.stageRestore(archive, selection)
+        liveDatabase.close()
+        assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+        liveDatabase = AppDatabaseFactory.create(context)
+
+        val restoredDraft = liveDatabase.mailboxLetterDao().getLetter("backup-draft")!!
+        val restoredSent = liveDatabase.mailboxLetterDao().getLetter("backup-sent")!!
+        assertEquals(MailboxLetterLifecycle.DRAFT, restoredDraft.mailboxLifecycle())
+        assertEquals("draft backup body", restoredDraft.body)
+        assertEquals("old/place/fixture.md", restoredDraft.mailboxEnvelope()!!.sourceDescriptor!!.sourcePath)
+        assertEquals(MailboxLetterLifecycle.SENT, restoredSent.mailboxLifecycle())
+        assertEquals(3_000L, restoredSent.mailboxSentAt())
+        assertEquals(8_000L, restoredSent.unlockAt)
+        assertEquals("sent backup body", restoredSent.body)
+    }
+
+    @Test(timeout = 120_000) fun logicalSingleAppFingerprintIgnoresSQLiteHeaderAndDetectsRowChanges() = runBlocking {
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("fingerprint-letter", "first"))
+        val appId = InfoSetBackupApp.MAILBOX.appId
+        val archive = manager.createBackup(BackupSelection(listOf(BackupCategory.APP_DATA), listOf(appId)))
+        try {
+            val first = File(directory, "fingerprint-first.db")
+            val second = File(directory, "fingerprint-second.db")
+            readBackup(archive) { zip ->
+                zip.getInputStream(requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))).use { input ->
+                    first.outputStream().use { input.copyTo(it) }
+                }
+            }
+            first.copyTo(second)
+            withRoom(second) { room ->
+                room.openHelper.writableDatabase.execSQL("PRAGMA application_id=1234")
+            }
+            assertFalse(first.readBytes().contentEquals(second.readBytes()))
+            val baseline = SelectiveDatabaseRestore.fingerprint(context, first, appId)
+            assertEquals(baseline, SelectiveDatabaseRestore.fingerprint(context, second, appId))
+            withRoom(second) { room ->
+                room.openHelper.writableDatabase.execSQL(
+                    "UPDATE mailbox_letters SET body = ? WHERE id = ?", arrayOf("second", "fingerprint-letter"))
+            }
+            assertNotEquals(baseline, SelectiveDatabaseRestore.fingerprint(context, second, appId))
+        } finally {
+            archive.delete()
+        }
+    }
+
     @Test(timeout = 120_000) fun singleAppExportContainsOnlyCanonicalAppRows() = runBlocking {
         liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-export", "mailbox-secret"))
         liveDatabase.dynamicPostDao().insertPost(
@@ -342,6 +504,34 @@ class BackupManagerTest {
             )
         )
 
+        val snapshots = DomainSnapshots(File(directory, "domain-receipts"), manager)
+        val actor = kotlin.uuid.Uuid.random()
+        val receipt = snapshots.create(actor, InfoSetBackupApp.MAILBOX.appId)
+        assertEquals(receipt, snapshots.inspect(actor, receipt.id))
+        val unchanged = snapshots.compareCurrent(actor, receipt.id)
+        assertEquals(InfoSetBackupApp.MAILBOX.appId, unchanged.appId)
+        assertFalse(unchanged.changed)
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("mailbox-compare-change", "changed-after-snapshot"))
+        val changed = snapshots.compareCurrent(actor, receipt.id)
+        assertTrue(changed.changed)
+        assertEquals(listOf(receipt), snapshots.list(actor))
+        assertTrue(runCatching { snapshots.inspect(kotlin.uuid.Uuid.random(), receipt.id) }.isFailure)
+        val exported = snapshots.exportFile(actor, receipt.id)
+        val target = kotlin.uuid.Uuid.random()
+        assertEquals(receipt.sha256, snapshots.receive(target, exported, null).sha256)
+        assertTrue(snapshots.list(target).isEmpty())
+        assertTrue(runCatching { snapshots.receive(target, exported, "stale-hash") }.isFailure)
+        val received = snapshots.receive(target, exported, receipt.sha256)
+        assertEquals(received, snapshots.receive(target, exported, receipt.sha256))
+        assertEquals(listOf(received), snapshots.list(target))
+        assertTrue(runCatching { snapshots.moveToArchive(target, received.id, "stale", false) }.isFailure)
+        snapshots.moveToArchive(target, received.id, received.sha256, false)
+        assertTrue(snapshots.list(target).isEmpty())
+        assertEquals(listOf(received), snapshots.archived(target))
+        snapshots.moveToArchive(target, received.id, received.sha256, true)
+        assertEquals(received, snapshots.inspect(target, received.id))
+        File(File(File(directory, "domain-receipts"), actor.toString()), "${receipt.id}/backup").appendBytes(byteArrayOf(1))
+        assertTrue(runCatching { snapshots.inspect(actor, receipt.id) }.isFailure)
         val archive = manager.createBackup(
             BackupSelection(
                 categories = listOf(BackupCategory.APP_DATA),
@@ -360,7 +550,14 @@ class BackupManagerTest {
                 snapshot.outputStream().use(input::copyTo)
             }
             withRoom(snapshot) { room ->
-                assertEquals(1, rowCount(room, "mailbox_letters"))
+                val mailboxIds = room.openHelper.readableDatabase.query(
+                    "SELECT id FROM mailbox_letters ORDER BY id"
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(0))
+                    }
+                }
+                assertEquals(listOf("mailbox-compare-change", "mailbox-export"), mailboxIds)
                 assertEquals(0, rowCount(room, "dynamic_post"))
                 assertEquals(0, rowCount(room, "navigation_origin"))
                 assertEquals(0, rowCount(room, "message_fts"))
@@ -386,7 +583,10 @@ class BackupManagerTest {
             UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
         ), translation = secret)
         val legacy = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
-        val node = MessageNode(messages = listOf(mixed, legacy), selectIndex = 1)
+        val reaction = MessageReaction(
+            messageId = mixed.id, actorId = "fixture", actorLabel = "Fixture", emoji = "👍",
+        )
+        val node = MessageNode(messages = listOf(mixed, legacy), selectIndex = 1, reactions = listOf(reaction))
         val conversation = Conversation(assistantId = Uuid.random(), title = "Fixture", messageNodes = listOf(node))
         val markdown = writeMarkdownExport(context, conversation, node.messages, ExportOptions(includeReasoning = true))
         assertTrue(markdown.readText().contains(publicWord))
@@ -397,7 +597,7 @@ class BackupManagerTest {
         assertFalse(dto.contains(secret))
         assertFalse(dto.contains(mailSecret))
 
-        val messages = JsonInstant.encodeToString(node.messages)
+        val messages = encodeMessageNodePayload(node.messages, node.reactions)
         val conversationId = conversation.id.toString()
         liveDatabase.conversationDao().insert(ConversationEntity(
             id = conversationId, assistantId = conversation.assistantId.toString(), title = "Fixture",
@@ -423,13 +623,56 @@ class BackupManagerTest {
                 val restored = exported.messageNodeDao().getNodesOfConversation(conversationId).single()
                 assertEquals(node.id.toString(), restored.id)
                 assertEquals(1, restored.selectIndex)
-                val exportedMessages = JsonInstant.decodeFromString<List<UIMessage>>(restored.messages)
-                assertEquals(node.messages.map { it.id }, exportedMessages.map { it.id })
+                val exportedPayload = decodeMessageNodePayload(restored.messages)
+                assertEquals(node.messages.map { it.id }, exportedPayload.messages.map { it.id })
+                assertEquals(node.reactions, exportedPayload.reactions)
                 assertTrue(restored.messages.contains(publicWord))
                 assertTrue(exported.conversationDao().getConversationById(conversationId)!!.nodes.contains(publicWord))
             }
         }
         assertEquals(messages, liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).single().messages)
+    }
+
+    @Test(timeout = 120_000) fun fullBackupSealsLegacyVaultAndDropsDerivedIndexWithoutChangingLiveRows() = runBlocking {
+        val secret = "vaultfullbackupsyntheticquartz"
+        val publicWord = "publicfullbackupfixture"
+        val message = UIMessage.assistant(publicWord).copy(parts = listOf(
+            UIMessagePart.Text(publicWord),
+            UIMessagePart.Tool("private", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
+        ))
+        val node = MessageNode(messages = listOf(message))
+        val conversationId = Uuid.random().toString()
+        liveDatabase.conversationDao().insert(ConversationEntity(
+            id = conversationId, assistantId = Uuid.random().toString(), title = "Fixture",
+            nodes = JsonInstant.encodeToString(listOf(node)), createAt = 1, updateAt = 1,
+            chatSuggestions = "[]", isPinned = false,
+        ))
+        val raw = encodeMessageNodePayload(node.messages, node.reactions)
+        liveDatabase.messageNodeDao().insert(MessageNodeEntity(node.id.toString(), conversationId, 0, raw, 0))
+        liveDatabase.openHelper.writableDatabase.execSQL(
+            "INSERT INTO message_fts(text, node_id, message_id, conversation_id) VALUES (?, 'n', 'm', ?)",
+            arrayOf(secret, conversationId),
+        )
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("full-backup-letter", "canonical letter"))
+        val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
+        try {
+            readBackup(archive) { zip ->
+                val snapshot = File(directory, "full-export-test.db")
+                val bytes = zip.getInputStream(requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))).use { it.readBytes() }
+                assertFalse(bytes.toString(Charsets.ISO_8859_1).contains(secret))
+                snapshot.writeBytes(bytes)
+                withRoom(snapshot) { restored ->
+                    val row = restored.messageNodeDao().getNodesOfConversation(conversationId).single()
+                    assertTrue(row.messages.contains(publicWord))
+                    assertEquals(message.id, decodeMessageNodePayload(row.messages).messages.single().id)
+                    assertEquals(1, rowCount(restored, "mailbox_letters"))
+                    assertEquals(0, rowCount(restored, "message_fts"))
+                }
+            }
+            assertEquals(raw, liveDatabase.messageNodeDao().getNodesOfConversation(conversationId).single().messages)
+        } finally {
+            archive.delete()
+        }
     }
 
     @Test(timeout = 120_000) fun unreadableExportHasSafeErrorAndLeavesNoPartialZip() = runBlocking {

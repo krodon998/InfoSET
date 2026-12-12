@@ -4,6 +4,10 @@ import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.shouldShowOpening
+import me.rerere.rikkahub.data.datastore.InfoSetMode
+import me.rerere.rikkahub.data.datastore.defaultOpeningDestination
+import me.rerere.rikkahub.data.datastore.effectiveModes
+import me.rerere.rikkahub.data.datastore.infoSetMode
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -60,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,6 +75,7 @@ import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -96,8 +102,10 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.service.MediaCreationForegroundService
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
+import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -382,6 +390,8 @@ class RouteActivity : ComponentActivity() {
         val tts = rememberCustomTtsState()
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
+        val diagnosticCenter = koinInject<AppDiagnosticCenter>()
+        val diagnostics by diagnosticCenter.errors.collectAsStateWithLifecycle()
         val navigationOriginRepository = koinInject<NavigationOriginRepository>()
         LaunchedEffect(tts) {
             eventBus.events.collect { event ->
@@ -403,6 +413,7 @@ class RouteActivity : ComponentActivity() {
             Screen.Chat(id = primaryChatId)
         }
 
+        val enabledModes = settings.infoOsSettings.effectiveModes()
         val shellStack = rememberNavBackStack(Screen.LockScreen)
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
@@ -455,6 +466,15 @@ class RouteActivity : ComponentActivity() {
             axis = SetAxis.CHAT
         }
         fun returnFromAxisRoot(): Boolean {
+            if (axis == SetAxis.HOME &&
+                axisOrigin == null &&
+                backStack.lastOrNull() == Screen.SoftwareHome
+            ) {
+                // Software root back exits the activity. It must never expose the OS lock screen
+                // beneath the software shell as an accidental mode switch.
+                this@RouteActivity.finish()
+                return true
+            }
             val atRoot = if (axis == SetAxis.HOME) axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
                 else backStack.size == 2
             if (atRoot) returnFromAxis()
@@ -572,11 +592,13 @@ class RouteActivity : ComponentActivity() {
                                     mutableStateOf(showOpeningOnLaunch)
                                 }
                                 var openingEntry by rememberSaveable { mutableStateOf(0) }
-                                val directMode = settings.infoOsSettings.opening.directMode ?: OpeningDestination.SOFTWARE
-                                var directWorld by rememberSaveable(openingFrequency, directMode) {
+                                val directMode = settings.infoOsSettings.opening.directMode
+                                    ?.takeIf { it.infoSetMode() in enabledModes }
+                                    ?: enabledModes.defaultOpeningDestination()
+                                var directWorld by rememberSaveable(openingFrequency, directMode, enabledModes) {
                                     mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.WORLD)
                                 }
-                                var requestSoftware by rememberSaveable(openingFrequency) {
+                                var requestSoftware by rememberSaveable(openingFrequency, directMode, enabledModes) {
                                     mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.SOFTWARE)
                                 }
                                 LaunchedEffect(opening, openingFrequency, today) {
@@ -643,14 +665,19 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         }
                                         key(openingEntry) {
-                                            ConverterOpening(config, startInWorld = directWorld, onChoose = { software ->
+                                            ConverterOpening(
+                                                config = config,
+                                                startInWorld = directWorld,
+                                                enabledModes = enabledModes,
+                                                onChoose = { software ->
                                                 if (opening || directWorld) {
                                                     directWorld = false
                                                     holdHorizon = software
                                                     requestSoftware = software
                                                     opening = false
                                                 }
-                                            })
+                                            },
+                                            )
                                         }
                                     }
                                 }
@@ -815,17 +842,21 @@ class RouteActivity : ComponentActivity() {
                                 val conversations = koinInject<ConversationRepository>()
                                 LaunchedEffect(settings.assistantId) {
                                     val owner = settings.assistantId
-                                    val saved = readStringPreference("infoset.primaryConversationId.$owner")
-                                    val candidates = listOfNotNull(saved, initialChatScreen.id).distinct()
-                                    val existing = candidates.firstOrNull { candidate ->
-                                        val id = runCatching { Uuid.parse(candidate) }.getOrNull()
-                                        id != null && conversations.belongsToAssistant(id, owner)
+                                    // V1 曾把“最近窗口”直接写成 primary，历史导入窗因此可能被误当成可写宿主。
+                                    // V2 只信任自己写过的绑定；第一次升级统一切到每个助手的专用稳定宿主。
+                                    val canonical = softwarePrimaryConversationId(owner)
+                                    val trusted = readStringPreference("infoset.primaryConversationIdV2.$owner")
+                                        ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                                    val primary = when {
+                                        trusted == canonical -> canonical
+                                        trusted != null && conversations.belongsToAssistant(trusted, owner) -> trusted
+                                        else -> canonical
                                     }
-                                    val id = existing ?: conversations.getConversationsOfAssistantPage(owner, 0, 1)
-                                        .items.firstOrNull()?.id?.toString() ?: Uuid.random().toString()
+                                    val id = primary.toString()
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
+                                        writeStringPreference("infoset.primaryConversationIdV2.$owner", id)
                                         writeStringPreference("infoset.primaryConversationId.$owner", id)
-                                        backStack[backStack.lastIndex] = Screen.Chat(id)
+                                        backStack[backStack.lastIndex] = Screen.Chat(id, unifiedTimeline = true)
                                     }
                                 }
                             }
@@ -889,7 +920,9 @@ class RouteActivity : ComponentActivity() {
                                         branchOffset = key.branchOffset,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
-                                        pagedTimeline = Screen.SoftwareHome in backStack,
+                                        pagedTimeline = Screen.SoftwareHome in backStack &&
+                                            (key.unifiedTimeline ||
+                                                Uuid.parse(key.id) == softwarePrimaryConversationId(settings.assistantId)),
                                         nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
@@ -899,6 +932,27 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
 
+                            entry<Screen.WindowPreview> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId)
+                            }
+                            entry<Screen.ChatWindowPicker> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.ChatWindowPickerPage(
+                                    assistantId = key.assistantId,
+                                    currentConversationId = key.currentConversationId,
+                                    onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                    onSelect = { id ->
+                                        if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
+                                        if (backStack.lastOrNull() is Screen.Chat) {
+                                            backStack[backStack.lastIndex] = Screen.Chat(id)
+                                        } else {
+                                            backStack.add(Screen.Chat(id))
+                                        }
+                                    },
+                                )
+                            }
+                            entry<Screen.HistoryReader> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.HistoryReaderPage(key)
+                            }
                             entry<Screen.ChatSettings> { key ->
                                 ChatSettingsPage(assistantId = key.assistantId)
                             }
@@ -955,9 +1009,10 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.MemoryFile> { key ->
-                                if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
-                                    MemoryFilePage(memoryId = key.memoryId, path = key.path)
-                                } else Text("记忆来源暂不可用")
+                                // The route already freezes the source library identity. Owner/library changes
+                                // reset the MEMORY stack above, so a transient settings recomposition must not
+                                // turn an otherwise valid source document into an unavailable blank page.
+                                MemoryFilePage(memoryId = key.memoryId, path = key.path)
                             }
 
                             entry<Screen.MemoryRecallInspector> { key ->
@@ -1346,6 +1401,14 @@ class RouteActivity : ComponentActivity() {
                         state = toastState,
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
+                    ErrorCardsDisplay(
+                        errors = diagnostics,
+                        onDismissError = diagnosticCenter::dismiss,
+                        onClearAllErrors = diagnosticCenter::clearAll,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(100f),
+                    )
                 }
             }
         }
@@ -1405,10 +1468,24 @@ sealed interface Screen : NavKey {
         // still-disposing A key. Ordinary chat destinations keep their historical value equality.
         @kotlinx.serialization.Transient
         val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
+        val unifiedTimeline: Boolean = false,
     ) : Screen
 
     @Serializable
     data class ChatSettings(val assistantId: String) : Screen
+
+    @Serializable
+    data class WindowPreview(val assistantId: String) : Screen
+
+    @Serializable
+    data class ChatWindowPicker(
+        val assistantId: String,
+        val currentConversationId: String,
+    ) : Screen
+
+    @Serializable
+    data class HistoryReader(val conversationId: String, val title: String,
+        val nodeId: String? = null, val messageId: String? = null, val partId: String? = null) : Screen
 
     @Serializable
     data class ShareHandler(val text: String, val streamUri: String? = null) : Screen

@@ -74,6 +74,9 @@ import me.rerere.rikkahub.data.datastore.FolderGrid
 import me.rerere.rikkahub.data.datastore.HomeGrid
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.InfoOsDesktopFolder
+import me.rerere.rikkahub.data.datastore.InfoSetMode
+import me.rerere.rikkahub.data.datastore.effectiveModes
+import me.rerere.rikkahub.data.datastore.withModeEnabled
 import me.rerere.rikkahub.data.datastore.InfoOsWallpaper
 import me.rerere.rikkahub.data.datastore.NewAppPlacement
 import me.rerere.rikkahub.data.datastore.RequirePasscode
@@ -683,9 +686,13 @@ fun InfoOsSettingsPage(
                 }
 
                 InfoOsSettingSection.OPENING_SCENE -> item {
-                    OpeningSceneSettings(prefs = info.opening, update = { transform ->
-                        updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
-                    })
+                    OpeningSceneSettings(
+                        prefs = info.opening,
+                        enabledModes = info.effectiveModes(),
+                        update = { transform ->
+                            updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
+                        },
+                    )
                 }
 
                 InfoOsSettingSection.FONT -> item {
@@ -701,6 +708,31 @@ fun InfoOsSettingsPage(
 
                 InfoOsSettingSection.HOME_DOCK -> item {
                     CardGroup {
+                        formItem(
+                            headlineContent = { OsSettingText("模式切换") },
+                            supportingContent = { OsSettingText("选择可进入的 InfoSET 模式；至少保留一个") },
+                        ) {}
+                        switchItem(
+                            checked = InfoSetMode.OS in info.effectiveModes(),
+                            onCheckedChange = { checked ->
+                                updateInfo { it.withModeEnabled(InfoSetMode.OS, checked) }
+                            },
+                            headlineContent = { OsSettingText("伪操作系统") },
+                        )
+                        switchItem(
+                            checked = InfoSetMode.SOFTWARE in info.effectiveModes(),
+                            onCheckedChange = { checked ->
+                                updateInfo { it.withModeEnabled(InfoSetMode.SOFTWARE, checked) }
+                            },
+                            headlineContent = { OsSettingText("软件") },
+                        )
+                        switchItem(
+                            checked = InfoSetMode.GAME in info.effectiveModes(),
+                            onCheckedChange = { checked ->
+                                updateInfo { it.withModeEnabled(InfoSetMode.GAME, checked) }
+                            },
+                            headlineContent = { OsSettingText("游戏") },
+                        )
                         item(
                             onClick = { showGridDialog = true },
                             headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_desktop_layout)) },

@@ -17,13 +17,17 @@ import me.rerere.rikkahub.data.db.migrations.Migration_35_36
 import me.rerere.rikkahub.data.db.migrations.Migration_36_37
 import me.rerere.rikkahub.data.db.migrations.Migration_38_39
 import me.rerere.rikkahub.data.db.migrations.Migration_51_52
+import me.rerere.rikkahub.data.db.migrations.Migration_52_53
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
 import java.io.File
 
 /** Shared schema, migrations and extensions for the app and staged backup validation. */
 internal object AppDatabaseFactory {
-    fun create(context: Context, name: String = SQLiteConfiguration.DATABASE_NAME): AppDatabase =
-        Room.databaseBuilder(context, AppDatabase::class.java, name)
+    fun create(context: Context, name: String = SQLiteConfiguration.DATABASE_NAME): AppDatabase {
+        if (name == SQLiteConfiguration.DATABASE_NAME) {
+            PreMigrationBackup.protectIfNeeded(context)
+        }
+        return Room.databaseBuilder(context, AppDatabase::class.java, name)
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .addMigrations(
                 Migration_6_7,
@@ -39,6 +43,7 @@ internal object AppDatabaseFactory {
                 Migration_36_37,
                 Migration_38_39,
                 Migration_51_52,
+                Migration_52_53,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
@@ -50,4 +55,5 @@ internal object AppDatabaseFactory {
             })
             .openHelperFactory(SQLiteConfiguration.openHelperFactory(context))
             .build()
+    }
 }

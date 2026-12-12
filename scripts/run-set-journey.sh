@@ -9,18 +9,24 @@ case "$1" in
   settings-two) class=SoftwareVisualSettingsTest; method=settingsTwo ;;
   settings-three) class=SoftwareVisualSettingsTest; method=settingsThree ;;
   axis) class=ConverterJourneyTest; method=setAxisRetainsChatDraftAndHidesForKeyboardAndDetail ;;
-  converter) class=ConverterJourneyTest; method=converterHandsOffToBothShellsAndReturnsThroughTheLock ;;
+  converter) class=ConverterJourneyTest; method=converterModeAvailabilityAndRootBackFollowExplicitModePolicy ;;
   video) class=ManagedMomentVideoTest; method=providerImportRequiresPlayableVideoTrackAndLeavesNoFailedRow ;;
   video-ui) class=ManagedMomentVideoUiTest; method=pickerCancelPublishAndOpenPlayer ;;
   moment-chat) class=SoftwareMomentJourneyTest; method=chatToolResultOpensOriginalPostAndReturnsToItsMessage ;;
   moment-photo) class=SoftwareMomentJourneyTest; method=choosePhotoPublishOpenAndHandleRemovedSource ;;
   moment-reply) class=SoftwareMomentJourneyTest; method=replyReturnsToSameTimelineItemWithUpdatedCount ;;
   context-recall) class=ChatTimelineJourneyTest; method=switchProviderRecallArchiveAndOpenOriginal ;;
+  history-management) class=ChatTimelineJourneyTest; method=readPagedWindowAndDeleteSelectedWindows ;;
   archive-search) class=ChatTimelineJourneyTest; method=archiveSearchOpensOlderUnselectedMessage ;;
   assistant-edit) class=ChatTimelineJourneyTest; method=longPressAssistantBubbleAndCorrectWithoutModel ;;
   branch-set) class=ChatTimelineJourneyTest; method=softwareForkRoundTrip ;;
   branch-os) class=ChatTimelineJourneyTest; method=osForkRoundTrip ;;
   memory-library) class=ConverterJourneyTest; method=memoryAxisSwitchesOwnersAndDropsOpenFileOnGlobalToggle ;;
+  memory-p7-parity) class=MemoryUniverseP7VisualTest; method=oldAndNewEngineKeepTheSameScreenshotStructure ;;
+  memory-p8-overview) class=MemoryUniverseP8JourneyTest; method=u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree ;;
+  memory-p9-detail) class=MemoryUniverseP9JourneyTest; method=p9VisualEvidenceAndConflictFlow ;;
+  memory-p10-archive) class=MemoryUniverseP10JourneyTest; method=u3_archiveSearchFiltersMultiMembershipRestoreAndLocate ;;
+  memory-p11-governance) class=MemoryUniverseP11ManageComposeTest; method=u6_manageJourneyUsesServiceForRenameLockArchiveRestoreMergeAndSpinOff ;;
   assistant-delete) class=SoftwareVisualSettingsTest; method=removingTheActiveAssistantKeepsTheVisibleListAnchor ;;
   vivo-long) class=ChatTimelineJourneyTest; method=longModeReopensAndReachesTheProviderFromALongConversation ;;
   chat-history) class=ChatTimelineJourneyTest; method=readTwoOlderPagesAndOpenAnArchivedQuote ;;
@@ -31,7 +37,7 @@ esac
 mkdir -p journey-results
 df -h . > journey-results/disk.txt
 free -m > journey-results/memory.txt
-adb logcat -v threadtime -s ConverterJourney:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
+adb logcat -v threadtime -s ConverterJourney:I MemorySource:I P7Parity:I ChatHistory:I ChatService:I ChatRequestFactory:I MailJourney:I SurfaceRestart:I MomentJourney:I VideoJourney:I CrashHandler:E TestRunner:I AndroidRuntime:E WindowManager:W ActivityManager:I lmkd:I libc:F DEBUG:F > journey-results/device.log &
 log_pid=$!
 # Copy completed native frames while ADB is live; a later disconnect should not erase earlier evidence.
 snapshot_pid=""
@@ -76,6 +82,9 @@ if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
 fi
 fqcn="me.rerere.rikkahub.ui.software.$class"
 extra_args=()
+if [[ "$1" == memory-p11-governance ]]; then
+    extra_args=(-e p14Manage true)
+fi
 if [[ "$1" == wanxiang ]]; then
     adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
     adb shell settings put global enable_back_animation 1
@@ -128,10 +137,23 @@ if not passed:
     sys.exit(f"Android runner status {status}, case events {events}; see instrumentation.txt")
 CHECK
 
+# Run separately so the original one-case journey and its XML stay independently verifiable.
+case "$1" in
+  memory-p7-parity) python3 scripts/check-p14-frames.py Phenomena ;;
+  memory-p8-overview) python3 scripts/check-p14-frames.py Continuity ;;
+  memory-p9-detail) python3 scripts/check-p14-frames.py Sky ;;
+  memory-p10-archive) python3 scripts/check-p14-frames.py Archive ;;
+  memory-p11-governance) python3 scripts/check-p14-frames.py Governance ;;
+esac
+
 case "$1" in
   mailbox) pictures=(Mail-sent Mail-inbox) ;;
   moment-photo) pictures=(Moment-photo Moment-missing) ;;
   moment-reply) pictures=(Home) ;;
+  memory-p7-parity) pictures=(Memory-P7-old Memory-P7-new) ;;
+  memory-p8-overview) pictures=(Memory-P8-overview Memory-P8-current-focus Memory-P8-focused Memory-P8-atom-detail Memory-P8-returned-overview) ;;
+  memory-p9-detail) pictures=(Memory-P9-high-core-bulge Memory-P9-new-high-core-pinned Memory-P9-dormant Memory-P9-white-dwarf Memory-P9-accretion-disk Memory-P9-binary Memory-P9-multi-membership-companion Memory-P9-markdown-atom Memory-P9-long-detail Memory-P9-edit-screen Memory-P9-optimistic-conflict Memory-P9-galaxy-card-read-only) ;;
+  memory-p10-archive) pictures=(Memory-P10-archive-multi-membership Memory-P10-review-read-only Memory-P10-search Memory-P10-detail Memory-P10-locate) ;;
   *) pictures=() ;;
 esac
 for picture in "${pictures[@]}"; do

@@ -11,6 +11,12 @@ private const val TIMELINE_PAGE_SIZE = 64
 
 @Dao
 interface MessageNodeDAO {
+    @androidx.room.RawQuery(observedEntities = [MessageNodeEntity::class, me.rerere.rikkahub.data.db.entity.ConversationEntity::class])
+    fun observeActivityClocks(query: androidx.sqlite.db.SupportSQLiteQuery): kotlinx.coroutines.flow.Flow<List<me.rerere.rikkahub.data.archive.ChatMessageTime>>
+
+    @androidx.room.RawQuery
+    suspend fun linkedClocks(query: androidx.sqlite.db.SupportSQLiteQuery): List<LinkedMessageTime>
+
     @Query("SELECT * FROM message_node WHERE conversation_id = :conversationId AND id = :nodeId")
     fun observeBranchTopic(conversationId: String, nodeId: String): kotlinx.coroutines.flow.Flow<MessageNodeEntity?>
 
@@ -48,6 +54,26 @@ interface MessageNodeDAO {
         ORDER BY n.node_index DESC, n.id DESC LIMIT $TIMELINE_PAGE_SIZE
     """)
     suspend fun getOlderTimelineNodes(conversationId: String, beforeNodeId: String): List<MessageNodeEntity>
+
+    @Query("SELECT id FROM message_node WHERE id IN (:ids) AND conversation_id != :windowId")
+    suspend fun nodesOutsideWindow(ids: List<String>, windowId: String): List<String>
+
+    @Query("""SELECT * FROM message_node WHERE conversation_id = :id ORDER BY node_index, id""")
+    fun readerPages(id: String): androidx.paging.PagingSource<Int, MessageNodeEntity>
+
+    @Query("""SELECT COUNT(*) FROM message_node n JOIN message_node anchor
+        ON anchor.id = :node AND anchor.conversation_id = :window AND n.conversation_id = anchor.conversation_id
+        WHERE n.node_index < anchor.node_index OR (n.node_index = anchor.node_index AND n.id < anchor.id)""")
+    suspend fun readerOffset(window: String, node: String): Int
+
+    @androidx.room.RawQuery(observedEntities = [MessageNodeEntity::class, me.rerere.rikkahub.data.db.entity.ConversationEntity::class])
+    fun importedReaderPages(query: androidx.sqlite.db.SupportSQLiteQuery): androidx.paging.PagingSource<Int, MessageNodeEntity>
+
+    @androidx.room.RawQuery
+    suspend fun importedReaderRows(query: androidx.sqlite.db.SupportSQLiteQuery): List<MessageNodeEntity>
+
+    @androidx.room.RawQuery
+    suspend fun importedReaderCount(query: androidx.sqlite.db.SupportSQLiteQuery): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(nodes: List<MessageNodeEntity>)

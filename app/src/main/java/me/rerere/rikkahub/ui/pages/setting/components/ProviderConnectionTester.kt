@@ -42,6 +42,7 @@ import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.theme.extendColors
@@ -56,6 +57,7 @@ fun ProviderConnectionTestDialog(
     onDismissRequest: () -> Unit,
 ) {
     val providerManager = koinInject<ProviderManager>()
+    val diagnosticCenter = koinInject<AppDiagnosticCenter>()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -142,8 +144,12 @@ fun ProviderConnectionTestDialog(
                                 val text = result.message.parts
                                     .filterIsInstance<UIMessagePart.Text>()
                                     .joinToString("") { it.text }
+                                check(text.isNotBlank()) { "Provider non-streaming test returned an empty response" }
                                 nonStreamingState = UiState.Success(text)
-                            }.onFailure { nonStreamingState = UiState.Error(it) }
+                            }.onFailure {
+                                nonStreamingState = UiState.Error(it)
+                                diagnosticCenter.report(it, title = "Provider 非流式测试失败")
+                            }
                         }
                         launch {
                             runCatching {
@@ -166,8 +172,12 @@ fun ProviderConnectionTestDialog(
                                         streamingText += chunk.text
                                     }
                                 }
+                                check(streamingText.isNotBlank()) { "Provider streaming test returned an empty response" }
                                 streamingState = UiState.Success("")
-                            }.onFailure { streamingState = UiState.Error(it) }
+                            }.onFailure {
+                                streamingState = UiState.Error(it)
+                                diagnosticCenter.report(it, title = "Provider 流式测试失败")
+                            }
                         }
                         launch {
                             runCatching {
@@ -205,13 +215,17 @@ fun ProviderConnectionTestDialog(
                                     val text = message.parts
                                         .filterIsInstance<UIMessagePart.Text>()
                                         .joinToString("") { it.text }
+                                    check(text.isNotBlank()) { "Provider tool test returned an empty response" }
                                     context.getString(
                                         R.string.setting_provider_page_test_tool_not_called,
                                         text
                                     )
                                 }
                                 toolsState = UiState.Success(resultText)
-                            }.onFailure { toolsState = UiState.Error(it) }
+                            }.onFailure {
+                                toolsState = UiState.Error(it)
+                                diagnosticCenter.report(it, title = "Provider Tool 测试失败")
+                            }
                         }
                     }
                 }

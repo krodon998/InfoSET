@@ -9,10 +9,12 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 
 class SettingVM(
     private val settingsStore: SettingsStore,
-    private val mcpManager: McpManager
+    private val mcpManager: McpManager,
+    private val diagnosticCenter: AppDiagnosticCenter,
 ) :
     ViewModel() {
     // 设置在应用启动时就读进了内存，初始值直接取当前值；
@@ -30,7 +32,8 @@ class SettingVM(
 
     fun updateSettings(fn: (Settings) -> Settings) {
         viewModelScope.launch {
-            settingsStore.update(fn)
+            runCatching { settingsStore.update(fn) }
+                .onFailure { diagnosticCenter.report(it, title = "设置保存失败") }
         }
     }
 }

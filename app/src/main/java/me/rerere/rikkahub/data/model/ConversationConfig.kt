@@ -18,6 +18,12 @@ import kotlin.uuid.Uuid
  * 模式注入和 Lorebook 同样随会话固定，沿用 [Conversation.modeInjectionIds] 与 [Conversation.lorebookIds]。
  */
 @Serializable
+enum class ConversationContextMode {
+    FLOWING,
+    UNLIMITED,
+}
+
+@Serializable
 data class ConversationConfig(
     val chatModelId: Uuid? = null,
     val reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
@@ -26,6 +32,8 @@ data class ConversationConfig(
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
     val enabledSkills: Set<String> = emptySet(),
+    // 单个窗口可覆盖上下文策略：默认沿用忆脉流动上下文；UNLIMITED 只放开当前窗口。
+    val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
     // Context Composer / 统一时间线的预留状态；均与可见聊天原文独立
     val currentSharedState: String = "",
     val timelineId: String? = null,
@@ -102,6 +110,7 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 activeSegmentId = config.activeSegmentId,
                 modelContextCursors = config.modelContextCursors,
                 projectContext = config.projectContext,
+                contextMode = config.contextMode,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,

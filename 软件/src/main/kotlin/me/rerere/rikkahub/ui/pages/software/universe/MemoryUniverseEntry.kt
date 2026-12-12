@@ -1,0 +1,47 @@
+package me.rerere.rikkahub.ui.pages.software.universe
+
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
+
+@Composable
+fun MemoryUniverseEntry(
+    useV2: Boolean,
+    memoryId: String,
+    atoms: List<MemoryAtom>,
+    modifier: Modifier = Modifier,
+    initialArchive: Boolean = false,
+    initialGovernanceEntry: GovernanceEntry? = null,
+    onOpenMarkdownSource: (memoryId: String, path: String) -> Unit = { _, _ -> },
+    onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
+    onUpdateAtom: (MemoryAtom) -> Unit = {},
+    onDeleteAtom: (MemoryAtom) -> Unit = {},
+    overviewChrome: @Composable BoxScope.() -> Unit = {},
+) {
+    if (useV2) {
+        MemoryUniverseScreen(
+            memoryId = memoryId,
+            modifier = modifier,
+            initialArchive = initialArchive,
+            initialGovernanceEntry = initialGovernanceEntry,
+            onOpenMarkdownSource = onOpenMarkdownSource,
+            onOpenChatSource = onOpenChatSource,
+            onUpdateAtom = onUpdateAtom,
+            onDeleteAtom = onDeleteAtom,
+            overviewChrome = overviewChrome,
+        )
+    } else {
+        MemoryStarMap(
+            memoryId = memoryId,
+            atoms = atoms,
+            modifier = modifier,
+            onOpenMarkdownSource = onOpenMarkdownSource,
+            onOpenChatSource = onOpenChatSource,
+            onUpdateAtom = onUpdateAtom,
+            onDeleteAtom = onDeleteAtom,
+            overviewChrome = overviewChrome,
+        )
+    }
+}

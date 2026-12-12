@@ -1,5 +1,101 @@
 # Memory Universe
 
+> **Current implementation baseline: Room v53 / Memory Universe 2.0.**
+> The authoritative detailed design is under [memory-universe-2.0/](./memory-universe-2.0/).
+> Sections below the current-state summary retain earlier design history and are marked as historical
+> context where appropriate; they are not a replacement for the v53 implementation facts.
+
+## Current state · Room v53 / Memory Universe 2.0
+
+### Authority and memory layers
+
+- **Conversation Archive remains the original authority.** Original/imported conversations, branch
+  structure, attachments, source order and provenance are never replaced by derived memory.
+- **Atomic Memory is the canonical derived working-memory layer.** Atoms stay source-linked and may
+  be edited or organized without rewriting the archive.
+- **Passive surfacing and active recall remain separate paths.** Passive surfacing injects a tiny,
+  budgeted set automatically; active recall is an explicit lookup that can expand to source text.
+- **Recall Inspector is a pure simulation surface.** Test/simulation runs do not create recall
+  traces or candidates, do not alter recall counters, and do not emit astronomical events.
+
+### Galaxy v53
+
+Room v53 stores Galaxy organization as first-class facts rather than renderer state.
+
+- Seed Galaxy identity is anchored by a stable **`seedKey`**. A Seed may be renamed or archived;
+  it is not physically deleted. Historical non-Seed Galaxy records that need human organization
+  enter **REVIEW**.
+- An Atom may belong to multiple Galaxies. Membership is explicit, and at most one active
+  membership is the Atom's **ANCHOR**.
+- Core placement is driven by **`coreScore`**. Age does not automatically make the oldest memory
+  the core. Time contributes to radial/spiral phase rather than replacing core importance.
+- Merge, split/spin-off, archive/restore, lock, aliases, redirects and lineage are persisted with
+  revisions and provenance. Stable Conversation and Atom identities are not rewritten for visual
+  convenience.
+
+### Analyzer and Proposal boundary
+
+The Analyzer reads current facts and produces observations, Nebulae and structural **Proposals**.
+It does not directly execute Galaxy structure mutations.
+
+The long-term organization mode has exactly two values:
+
+- `OFF`
+- `SUGGEST` — the default
+
+Unknown serialized future values fall back to `SUGGEST`. There is no AUTO structural-execution
+mode. Proposal accept/reject remains an explicit User/Aire action through `MemoryGalaxyService`;
+background consolidation may only add eligible membership to ACTIVE Galaxies and does not merge,
+split, archive, create, or accept a Proposal.
+
+P13 calibration conclusion: **真实 14 天样本尚不足，本次没有凭测试夹具擅自调默认值。**
+`UniverseAnalyzerParams` therefore stays at the P5 defaults. Synthetic deterministic fixtures are
+kept only as test evidence.
+
+### Event layer, scene renderer and Archive 2.0
+
+The astronomical presentation is a projection over persisted memory facts.
+
+- The **Event layer** projects inspectable events from memory/Galaxy changes; it does not own recall
+  or organization truth.
+- The **Scene renderer** builds the overview/focused-Galaxy visual scene, applies render budgets and
+  degradation, and keeps semantics/reachability independent from visual complexity.
+- **Archive 2.0** remains the non-spatial, searchable path for atoms, memberships, REVIEW and
+  archived Galaxy content. It is also the fallback surface when the visual scene is unhealthy.
+- Reduced Motion suppresses event/ambient animation while preserving information and navigation.
+
+### Governance, undo and conflict handling
+
+Galaxy management, REVIEW decisions, Proposal decisions, undo and sync-conflict resolution all pass
+through shared service boundaries. Changes carry actor/provenance and before/after facts. Undo may
+require cascade or user confirmation; it does not silently bypass later changes. Sync conflict
+choices remain explicit and inspectable.
+
+### GitHub Sync v2
+
+GitHub Sync v2 serializes Galaxy facts, memberships, aliases and versioned conflict information.
+Sync does not redefine recall semantics, does not turn projections into authority, and does not
+auto-accept structural Proposals. Conflict resolution remains a service-mediated governance action.
+
+### Safety, legacy renderer and feature flag
+
+P13 changes the new Settings default to:
+
+```text
+memoryUniverseV2 = true
+memoryUniverseSafeView = false
+```
+
+Users can still turn V2 off. `MemoryUniverseEntry` then routes to the retained legacy
+`MemoryStarMap`; the legacy renderer is not deleted. `SkyRenderHealth`, Archive safe view and
+the explicit safe-view setting remain available. Switching legacy/V2 changes presentation only and
+does not mutate Galaxy/Atom structure facts.
+
+The P13 device/release acceptance record lives in
+[`benchmarks/p13-device.md`](../../benchmarks/p13-device.md).
+
+## Historical design record
+
 Memory Universe is InfoSET's inspectable continuity system. It keeps original conversation data,
 runtime context, editable memories, and background organization separate so that none of them can
 silently become a replacement for the others.

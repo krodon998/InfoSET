@@ -146,6 +146,24 @@ fun QuietAction(
     val t = Infoset.type
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
+    val interactionModifier = if (onLongClick == null) {
+        Modifier.clickable(
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    } else {
+        Modifier.combinedClickable(
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            role = Role.Button,
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
+    }
     Row(
         modifier
             .heightIn(min = 44.dp)
@@ -153,7 +171,7 @@ fun QuietAction(
             .pressSink(source)
             .focusRing(focused)
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+            .then(interactionModifier)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -234,7 +252,13 @@ fun Annotation(
 
 /** Section heading: 宋体 title + mono caption, with a metal rule above. */
 @Composable
-fun SectionHead(title: String, caption: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+fun SectionHead(
+    title: String,
+    caption: String,
+    modifier: Modifier = Modifier,
+    script: String? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
     val p = Infoset.palette
     val t = Infoset.type
     Column(modifier.fillMaxWidth()) {
@@ -244,7 +268,19 @@ fun SectionHead(title: String, caption: String, modifier: Modifier = Modifier, t
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                IText(title, t.section, Modifier.semantics { heading() })
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    IText(title, t.section, Modifier.semantics { heading() })
+                    script?.let {
+                        IText(
+                            it,
+                            t.script.copy(fontSize = t.script.fontSize * .78f),
+                            color = p.accent,
+                        )
+                    }
+                }
                 Mono(caption, micro = true)
             }
             trailing()

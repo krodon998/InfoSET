@@ -1,11 +1,20 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -20,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -256,14 +267,14 @@ internal fun MomentSharedStateSummary(
     val settings = LocalSettings.current
     val assistantId = settings.assistantId.toString()
     val assistantLabel = settings.assistants.firstOrNull { it.id == settings.assistantId }?.name?.ifBlank { "Aire" } ?: "Aire"
-    var partnerHistoryOpen by rememberSaveable { mutableStateOf(false) }
     val userRows by remember(repo) {
-        repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = 20)
+        repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = 100)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val assistantRows by remember(repo, assistantId) {
-        repo.observeHistory(assistantId, limit = 20)
+        repo.observeHistory(assistantId, limit = 100)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var open by rememberSaveable { mutableStateOf(false) }
 
     fun active(rows: List<SharedStateEventEntity>, kind: String, partnerView: Boolean): SharedStateEventEntity? =
         rows.firstOrNull {
@@ -290,46 +301,280 @@ internal fun MomentSharedStateSummary(
         now = System.currentTimeMillis()
     }
 
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
+            .testTag("moment.sharedState")
+            .clickable { open = true }
             .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        SharedStateSummaryActor(
-            label = userLabel.ifBlank { "我" },
-            mood = userMood,
-            moment = userMoment,
-            modifier = Modifier.weight(1f),
-        )
-        SharedStateSummaryActor(
-            label = assistantLabel,
-            mood = aireMood,
-            moment = aireMoment,
-            modifier = Modifier.weight(1f),
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SharedStateSummaryActor(
+                label = "你",
+                subLabel = assistantLabel,
+                mood = aireMood,
+                moment = aireMoment,
+                modifier = Modifier.weight(1f),
+            )
+            androidx.compose.foundation.layout.Box(
+                Modifier.width(1.dp).height(58.dp).background(Infoset.palette.line),
+            )
+            SharedStateSummaryActor(
+                label = "我",
+                subLabel = userLabel.ifBlank { "我" },
+                mood = userMood,
+                moment = userMoment,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().height(1.dp).background(Infoset.palette.line),
         )
     }
-    QuietAction("$assistantLabel 的状态历史", { partnerHistoryOpen = true }, color = Infoset.palette.ink2)
-    if (partnerHistoryOpen) {
-        SharedStateHistoryDialog(
+
+    if (open) {
+        SharedStateOverviewDialog(
             repo = repo,
-            actorId = assistantId,
-            title = "$assistantLabel 的状态历史",
-            partnerView = true,
-            onDismiss = { partnerHistoryOpen = false },
+            authorLabel = userLabel.ifBlank { "我" },
+            assistantLabel = assistantLabel,
+            userRows = userRows,
+            assistantRows = assistantRows.filter { it.visibleToPartner },
+            activeMood = userMood,
+            activeMoment = userMoment,
+            onDismiss = { open = false },
         )
     }
 }
 
 @Composable
+private fun SharedStateOverviewDialog(
+    repo: SharedStateRepository,
+    authorLabel: String,
+    assistantLabel: String,
+    userRows: List<SharedStateEventEntity>,
+    assistantRows: List<SharedStateEventEntity>,
+    activeMood: SharedStateEventEntity?,
+    activeMoment: SharedStateEventEntity?,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var mood by rememberSaveable(activeMood?.id) { mutableStateOf(activeMood?.value.orEmpty()) }
+    var moment by rememberSaveable(activeMoment?.id) { mutableStateOf(activeMoment?.value.orEmpty()) }
+    var durationMs by rememberSaveable { mutableLongStateOf(DefaultSharedStateDuration) }
+    var initialDurationMs by rememberSaveable { mutableLongStateOf(DefaultSharedStateDuration) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var customDurationOpen by rememberSaveable { mutableStateOf(false) }
+    var customDurationValue by rememberSaveable { mutableStateOf("1") }
+    var customDurationHours by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        runCatching { repo.snapshot(INFOSET_USER_ACTOR_ID).defaultDurationMs }
+            .getOrNull()
+            ?.let {
+                durationMs = it
+                initialDurationMs = it
+            }
+    }
+
+    fun save() {
+        if (saving) return
+        saving = true
+        failed = false
+        scope.launch {
+            try {
+                val nextMood = mood.trim()
+                val nextMoment = moment.trim()
+                if (activeMood != null && nextMood.isEmpty()) {
+                    repo.end(INFOSET_USER_ACTOR_ID, SharedStateKinds.MOOD)
+                }
+                if (activeMoment != null && nextMoment.isEmpty()) {
+                    repo.end(INFOSET_USER_ACTOR_ID, SharedStateKinds.MOMENT)
+                }
+                var moodChange = nextMood.takeIf { it.isNotEmpty() && it != activeMood?.value }
+                var momentChange = nextMoment.takeIf { it.isNotEmpty() && it != activeMoment?.value }
+                if (durationMs != initialDurationMs && moodChange == null && momentChange == null) {
+                    if (activeMood != null && nextMood.isNotEmpty()) moodChange = nextMood
+                    else if (activeMoment != null && nextMoment.isNotEmpty()) momentChange = nextMoment
+                }
+                if (moodChange != null || momentChange != null) {
+                    repo.update(
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        actorLabel = authorLabel,
+                        mood = moodChange,
+                        moment = momentChange,
+                        durationMs = durationMs,
+                        source = "USER_UI",
+                    )
+                }
+                onDismiss()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    AlertDialog(
+        containerColor = Infoset.palette.paper,
+        onDismissRequest = { if (!saving) onDismiss() },
+        text = {
+            Column(
+                Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IText("我的状态", Infoset.type.section.copy(fontSize = Infoset.type.section.fontSize * .78f))
+                CompactStateField(
+                    value = mood,
+                    onValueChange = { mood = it },
+                    placeholder = "Mood · 心情",
+                    enabled = !saving,
+                )
+                CompactStateField(
+                    value = moment,
+                    onValueChange = { moment = it },
+                    placeholder = "Moment · 正在做 / 想什么",
+                    enabled = !saving,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    QuietAction(
+                        if (durationMs == 30L * 60_000L) "· 30 分钟 ·" else "30 分钟",
+                        { durationMs = 30L * 60_000L },
+                        enabled = !saving,
+                    )
+                    QuietAction(
+                        if (durationMs == 60L * 60_000L) "· 1 小时 ·" else "1 小时",
+                        { durationMs = 60L * 60_000L },
+                        enabled = !saving,
+                    )
+                    QuietAction("自填时间", {
+                        if (durationMs % (60L * 60_000L) == 0L) {
+                            customDurationHours = true
+                            customDurationValue = (durationMs / (60L * 60_000L)).coerceAtLeast(1L).toString()
+                        } else {
+                            customDurationHours = false
+                            customDurationValue = (durationMs / 60_000L).coerceAtLeast(1L).toString()
+                        }
+                        customDurationOpen = true
+                    }, enabled = !saving)
+                }
+                if (failed) IText("状态没有保存，请重试。", Infoset.type.bodySmall)
+
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxWidth().height(1.dp).background(Infoset.palette.line),
+                )
+                IText("我们的状态历史", Infoset.type.section.copy(fontSize = Infoset.type.section.fontSize * .78f))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Mono("你 · $assistantLabel", micro = true)
+                        if (assistantRows.isEmpty()) {
+                            IText("暂无历史", Infoset.type.bodySmall)
+                        } else {
+                            assistantRows.take(12).forEach { SharedStateHistoryRow(it) }
+                        }
+                    }
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.width(1.dp).height(220.dp).background(Infoset.palette.line),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Mono("我 · $authorLabel", micro = true)
+                        if (userRows.isEmpty()) {
+                            IText("暂无历史", Infoset.type.bodySmall)
+                        } else {
+                            userRows.take(12).forEach { SharedStateHistoryRow(it) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { QuietAction("保存", ::save, enabled = !saving) },
+        dismissButton = { QuietAction("关闭", onDismiss, enabled = !saving) },
+    )
+
+    if (customDurationOpen) {
+        val amount = customDurationValue.toLongOrNull()
+        val multiplier = if (customDurationHours) 60L * 60_000L else 60_000L
+        val valid = amount != null && amount > 0L && amount <= Long.MAX_VALUE / multiplier
+        AlertDialog(
+            containerColor = Infoset.palette.paper,
+            onDismissRequest = { customDurationOpen = false },
+            title = { IText("自填时间", Infoset.type.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactStateField(
+                        value = customDurationValue,
+                        onValueChange = { customDurationValue = it.filter(Char::isDigit).take(8) },
+                        placeholder = "时长",
+                        enabled = true,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        QuietAction(if (!customDurationHours) "· 分钟 ·" else "分钟", { customDurationHours = false })
+                        QuietAction(if (customDurationHours) "· 小时 ·" else "小时", { customDurationHours = true })
+                    }
+                }
+            },
+            confirmButton = {
+                QuietAction("确定", {
+                    durationMs = requireNotNull(amount) * multiplier
+                    customDurationOpen = false
+                }, enabled = valid)
+            },
+            dismissButton = { QuietAction("取消", { customDurationOpen = false }) },
+        )
+    }
+}
+
+@Composable
+private fun CompactStateField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+) {
+    val p = Infoset.palette
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = Infoset.type.body.copy(color = if (enabled) p.ink else p.ink3),
+        cursorBrush = SolidColor(p.accent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .border(.75.dp, p.line2, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        decorationBox = { field ->
+            androidx.compose.foundation.layout.Box {
+                if (value.isEmpty()) IText(placeholder, Infoset.type.bodySmall, color = p.ink3)
+                field()
+            }
+        },
+    )
+}
+
+@Composable
 private fun SharedStateSummaryActor(
     label: String,
+    subLabel: String? = null,
     mood: SharedStateEventEntity?,
     moment: SharedStateEventEntity?,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Mono(label.uppercase(), micro = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IText(label, Infoset.type.title)
+            subLabel?.let { Mono(it, micro = true) }
+        }
         IText(
             mood?.let { listOfNotNull(it.emoji, it.value).joinToString(" ") } ?: "Mood · 暂无",
             Infoset.type.bodySmall,

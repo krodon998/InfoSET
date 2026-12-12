@@ -232,12 +232,45 @@ internal fun FilesPicker(
                 val showMcp = settings.mcpServers.isNotEmpty()
                 // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
                 val showCompress = assistant.contextMessageLimit <= 0
-                val itemCount = 2 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
+                val itemCount = 3 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
                 var itemIndex = 0
                 if (LocalSoftwareSurface.current) PickerSectionTitle("快捷配置")
                 Column(
                     verticalArrangement = Arrangement.spacedBy(if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap),
                 ) {
+                    ChatPickerSettingRow(
+                        onClick = {
+                            onDismiss()
+                            navController.navigate(
+                                Screen.ChatWindowPicker(
+                                    assistantId = assistant.id.toString(),
+                                    currentConversationId = conversation.id.toString(),
+                                )
+                            )
+                        },
+                        shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
+                        leadingContent = {
+                            Icon(HugeIcons.Files02, contentDescription = null)
+                        },
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    conversation.title.ifBlank { "主时间线总窗口" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                            }
+                        },
+                    ) {
+                        Text("选择窗口")
+                    }
+
                     SearchPickerListItem(
                         enableSearch = assistant.enableWebSearch,
                         settings = settings,

@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag
+        description: Release tag (use -rc.N for an unpublished test APK)
         required: true
         default: v0.1.0
+      upgrade_from:
+        description: Published release tag for in-place upgrade verification
+        required: false
+        type: string
       notes:
         description: Release notes
         required: false
@@ -51,9 +55,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare version metadata
+        env:
+          VERSION_TAG: ${{ inputs.tag }}
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
         run: |
+          if [[ "$VERSION_TAG" == *-rc.* && -z "$UPGRADE_FROM" ]]; then
+            echo "Release candidates require an upgrade baseline" >&2
+            exit 1
+          fi
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
-          echo "INFOSET_VERSION_NAME=${{ inputs.tag }}" | sed 's/INFOSET_VERSION_NAME=v/INFOSET_VERSION_NAME=/' >> "$GITHUB_ENV"
+          [[ "$VERSION_TAG" =~ ^v[0-9]+([.][0-9]+){2}([-][0-9A-Za-z.]+(-rc[.][0-9]+)?)?$ ]]
+          echo "INFOSET_VERSION_NAME=${VERSION_TAG#v}" >> "$GITHUB_ENV"
 
       - name: Restore release keystore
         env:
@@ -75,7 +87,62 @@ jobs:
               verify --verbose --print-certs "$apk"
           done
 
+      - name: Prepare previous signed APKs and emulator
+        if: inputs.upgrade_from != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: |
+          chmod +x scripts/prepare-release-upgrade-baseline.sh
+          scripts/prepare-release-upgrade-baseline.sh
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install previous release and upgrade in place
+        if: inputs.upgrade_from != ''
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/verify-release-upgrade.sh
+
+      - name: Write release verification record
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          arm64=app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+          cert=$("$build_tools/apksigner" verify --print-certs "$arm64" | sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' | head -1)
+          sha=$(sha256sum "$arm64" | awk '{print $1}')
+          cat > release-verification.txt <<EOF
+          source_head=$GITHUB_SHA
+          version_name=$INFOSET_VERSION_NAME
+          version_code=$INFOSET_VERSION_CODE
+          arm64_sha256=$sha
+          signing_certificate_sha256=$cert
+          upgrade_from=${UPGRADE_FROM:-none}
+          emulator_upgrade_baseline=${UPGRADE_EMULATOR_BASELINE_KIND:-none}
+          EOF
+
+      - name: Save verified release candidate
+        if: contains(inputs.tag, '-rc.')
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: |
+            app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+            release-verification.txt
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Publish GitHub release
+        if: "!contains(inputs.tag, '-rc.')"
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -85,8 +152,12 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
+          asset="InfoSET-${INFOSET_VERSION_NAME}-arm64-v8a.apk"
+          record="InfoSET-${INFOSET_VERSION_NAME}-verification.txt"
+          cp app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk "$asset"
+          cp release-verification.txt "$record"
           gh release create "$RELEASE_TAG" "${flags[@]}" \
-            app/build/outputs/apk/github/release/*.apk \
+            "$asset" "$record" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "InfoSET ${RELEASE_TAG#v}" \

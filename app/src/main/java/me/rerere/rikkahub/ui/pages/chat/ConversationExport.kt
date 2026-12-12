@@ -148,6 +148,7 @@ fun ChatExportSheet(
     onDismissRequest: () -> Unit,
     conversation: Conversation,
     selectedMessages: List<UIMessage>,
+    onHide: (List<UIMessage>) -> Unit,
     onDelete: (List<UIMessage>) -> Unit,
 ) {
     val context = LocalContext.current
@@ -326,13 +327,9 @@ fun ChatExportSheet(
                     onClick = { confirmDelete = true },
                     enabled = exporting == null && selectedMessages.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
                 ) {
                     Icon(HugeIcons.Delete01, contentDescription = null)
-                    Text("永久删除所选消息", modifier = Modifier.padding(start = 8.dp))
+                    Text("删除所选消息", modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
@@ -340,15 +337,23 @@ fun ChatExportSheet(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("永久删除 ${selectedMessages.size} 条消息？") },
-            text = { Text("正文、附件和引用快照会按单条永久删除的规则一并清除。") },
+            title = { Text("处理 ${selectedMessages.size} 条消息") },
+            text = { Text("隐藏后仍可在归档中查看，模型也会保留这些历史。永久删除会清除正文、附件和引用快照。") },
             confirmButton = {
-                TextButton(onClick = {
-                    val messages = selectedMessages.toList()
-                    confirmDelete = false
-                    onDelete(messages)
-                    onDismissRequest()
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        val messages = selectedMessages.toList()
+                        confirmDelete = false
+                        onHide(messages)
+                        onDismissRequest()
+                    }) { Text("隐藏") }
+                    TextButton(onClick = {
+                        val messages = selectedMessages.toList()
+                        confirmDelete = false
+                        onDelete(messages)
+                        onDismissRequest()
+                    }) { Text("永久删除", color = MaterialTheme.colorScheme.error) }
+                }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )

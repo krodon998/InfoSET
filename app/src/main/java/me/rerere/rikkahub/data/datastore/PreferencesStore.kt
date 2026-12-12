@@ -190,7 +190,15 @@ class SettingsStore internal constructor(
         val HABITAT_SETTING = stringPreferencesKey("habitat_setting")
         val INFO_OS_SETTINGS = stringPreferencesKey("info_os_settings")
         val STYLE_PROFILE = stringPreferencesKey("style_profile")
+        val GRAPH_EDGE_STYLES = stringPreferencesKey("graph_edge_styles")
+        val TIMELINE_HIDDEN_WINDOWS = stringPreferencesKey("timeline_hidden_windows")
         val MEMORY_SYNC = stringPreferencesKey("memory_sync")
+        val MEMORY_UNIVERSE_POLICIES = stringPreferencesKey("memory_universe_policies")
+        val MEMORY_UNIVERSE_ANALYZER_OBSERVATIONS = stringPreferencesKey("memory_universe_analyzer_observations")
+        val MEMORY_UNIVERSE_EVENT_WATERMARKS = stringPreferencesKey("memory_universe_event_watermarks")
+        val MEMORY_UNIVERSE_CALIBRATION_SUMMARY_READ_AT = stringPreferencesKey("memory_universe_calibration_summary_read_at")
+        val MEMORY_UNIVERSE_V2 = booleanPreferencesKey("memory_universe_v2")
+        val MEMORY_UNIVERSE_SAFE_VIEW = booleanPreferencesKey("memory_universe_safe_view")
         val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")
 
         // 统计

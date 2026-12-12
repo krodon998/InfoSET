@@ -8,10 +8,12 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
 
 data class PublishedMomentRow(
     @Embedded val post: DynamicPostEntity,
@@ -50,6 +52,11 @@ data class MomentNotificationRow(
 
 @Dao
 interface DynamicPostDAO {
+    @Query("""DELETE FROM dynamic_post WHERE id = :id
+        AND NOT EXISTS (SELECT 1 FROM dynamic_post_interaction WHERE post_id = :id)
+        AND NOT EXISTS (SELECT 1 FROM dynamic_post_object WHERE post_id = :id)""")
+    suspend fun removeUnreferencedImport(id: String): Int
+
     @Transaction
     @Query("""
         SELECT p.*, (
@@ -89,6 +96,9 @@ interface DynamicPostDAO {
     @Insert
     suspend fun insertPost(post: DynamicPostEntity)
 
+    @Update
+    suspend fun updatePost(post: DynamicPostEntity): Int
+
     @Insert
     suspend fun insertObjects(objects: List<DynamicPostObjectEntity>)
 
@@ -97,6 +107,20 @@ interface DynamicPostDAO {
 
     @Query("SELECT * FROM dynamic_post WHERE id = :id LIMIT 1")
     suspend fun getPost(id: String): DynamicPostEntity?
+
+    @Query("""SELECT * FROM dynamic_post
+        WHERE author_id = :authorId
+          AND (:status IS NULL OR status = :status)
+          AND (:query IS NULL OR LOWER(COALESCE(body, '')) LIKE '%' || LOWER(:query) || '%')
+          AND (:includeDeleted = 1 OR deleted_at IS NULL)
+        ORDER BY updated_at DESC, id DESC LIMIT :limit""")
+    suspend fun listOwned(
+        authorId: String,
+        status: String?,
+        query: String?,
+        includeDeleted: Boolean,
+        limit: Int,
+    ): List<DynamicPostEntity>
 
     @Query(
         "SELECT * FROM dynamic_post WHERE status = 'SCHEDULED' AND scheduled_at IS NOT NULL " +
@@ -197,11 +221,20 @@ interface DynamicPostDAO {
     @Query("SELECT * FROM dynamic_post_object WHERE post_id = :postId ORDER BY position, created_at, id")
     fun observeObjects(postId: String): Flow<List<DynamicPostObjectEntity>>
 
+    @Query("SELECT * FROM dynamic_post_object WHERE post_id = :postId ORDER BY position, created_at, id")
+    suspend fun getObjects(postId: String): List<DynamicPostObjectEntity>
+
     @Query(
         "SELECT * FROM dynamic_post_interaction WHERE post_id = :postId " +
             "ORDER BY created_at, id"
     )
     fun observeInteractions(postId: String): Flow<List<DynamicPostInteractionEntity>>
+
+    @Query(
+        "SELECT * FROM dynamic_post_interaction WHERE post_id = :postId " +
+            "ORDER BY created_at, id"
+    )
+    suspend fun getInteractions(postId: String): List<DynamicPostInteractionEntity>
 
     @Query("SELECT * FROM dynamic_post_interaction WHERE id = :id LIMIT 1")
     suspend fun getInteraction(id: String): DynamicPostInteractionEntity?
@@ -379,6 +412,58 @@ interface DynamicPostDAO {
         }
         deleteActorInteraction(postId, actorId, type)
         if (!remove && interaction != null) insertInteraction(interaction)
+    }
+
+    @Transaction
+    suspend fun snapshotPost(postId: String): DynamicPostSnapshotState? {
+        val post = getPost(postId) ?: return null
+        return DynamicPostSnapshotState(
+            post = post,
+            objects = getObjects(postId),
+            interactions = getInteractions(postId),
+        )
+    }
+
+    @Transaction
+    suspend fun restoreSnapshots(
+        expected: List<DynamicPostSnapshotState>,
+        before: List<DynamicPostSnapshotState>,
+    ) {
+        require(expected.isNotEmpty() && expected.size == before.size)
+        require(expected.map { it.post.id } == before.map { it.post.id })
+        for (state in expected) {
+            check(snapshotPost(state.post.id) == state) {
+                "Now post changed after rollback receipt: " + state.post.id
+            }
+        }
+        for (state in before) {
+            deleteAllInteractions(state.post.id)
+            deleteObjects(state.post.id)
+            check(updatePost(state.post) == 1) { "Now post disappeared: " + state.post.id }
+            if (state.objects.isNotEmpty()) insertObjects(state.objects)
+            for (interaction in state.interactions) insertInteraction(interaction)
+        }
+    }
+
+    @Transaction
+    suspend fun archiveBatch(postIds: List<String>, authorId: String, now: Long): Int {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        for (id in postIds) check(archive(id, authorId, now, now) == 1) { "Post cannot be archived: " + id }
+        return postIds.size
+    }
+
+    @Transaction
+    suspend fun restoreArchiveBatch(postIds: List<String>, authorId: String, now: Long): Int {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        for (id in postIds) check(restoreArchive(id, authorId, now) == 1) { "Post cannot be restored: " + id }
+        return postIds.size
+    }
+
+    @Transaction
+    suspend fun deletePostBatch(postIds: List<String>, authorId: String, now: Long): Int {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        for (id in postIds) check(deletePostContent(id, authorId, now)) { "Post cannot be deleted: " + id }
+        return postIds.size
     }
 
     @Transaction

@@ -8,7 +8,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.VAULT_UNAVAILABLE
-import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.core.transientVaultSearchOutput
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
 import me.rerere.ai.core.ToolUnavailableException
@@ -37,6 +38,8 @@ private const val EMPTY_TOOL_OUTPUT = "(no output)"
 
 private class StreamChunkHandlingException(override val cause: Throwable) : RuntimeException(cause)
 private class ProviderRequestException(override val cause: Throwable) : RuntimeException(cause)
+private class EmptyProviderResponseException(provider: String, model: String) :
+    RuntimeException("Provider $provider / model $model returned no visible answer content or tool call")
 
 internal class AgentLoop(
     private val request: AgentRequest,
@@ -47,6 +50,9 @@ internal class AgentLoop(
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
+    // Search refs live only in this AgentLoop and are injected after context compilation.
+    // Never place them in the durable message, Inspector, preview, or runtime checkpoint.
+    private val transientVaultResults = mutableMapOf<String, List<UIMessagePart>>()
 
     init {
         val messages = request.messages.map { it.protectVaultToolProtocol() }
@@ -109,6 +115,13 @@ internal class AgentLoop(
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
             val params = if (step.toolSelectionApplied) step.params else step.params.copy(tools = request.tools)
+            val providerMessages = if (transientVaultResults.isEmpty()) step.messages else step.messages.map { item ->
+                if (item.id != current?.id) item else item.copy(parts = item.parts.map { part ->
+                    if (part is UIMessagePart.Tool && part.isExecuted) {
+                        transientVaultResults[part.toolCallId]?.let { part.copy(output = it) } ?: part
+                    } else part
+                })
+            }
             val provider = step.provider ?: request.provider
             val providerSetting = step.providerSetting ?: request.providerSetting
             val base = seed.copy(
@@ -122,7 +135,7 @@ internal class AgentLoop(
             val generated = try {
                 if (request.stream) {
                     stream(
-                        step.messages,
+                        providerMessages,
                         params,
                         base,
                         provider,
@@ -131,7 +144,7 @@ internal class AgentLoop(
                     )
                 } else {
                     generate(
-                        step.messages,
+                        providerMessages,
                         params,
                         base,
                         provider,
@@ -146,7 +159,19 @@ internal class AgentLoop(
                 if (hooks.onStepRequestFailed(e.cause)) continue
                 throw e.cause
             }
+            if (!generated.hasVisibleProviderOutputFrom(base.parts.size)) {
+                // HTTP/stream completion without any answer is still a failed model attempt. Roll back
+                // the preview and let Runtime try the next authorized candidate at the same boundary.
+                events.emit(AgentEvent.MessageUpdated(base.copy(parts = seed.parts)))
+                val empty = EmptyProviderResponseException(
+                    provider = providerSetting.name,
+                    model = params.model.displayName.ifBlank { params.model.modelId },
+                )
+                if (hooks.onStepRequestFailed(empty)) continue
+                throw empty
+            }
             hooks.onStepRequestSucceeded()
+            transientVaultResults.clear()
             update(
                 hooks.finishStep(
                     generated.protectVaultToolProtocol(),
@@ -275,9 +300,9 @@ internal class AgentLoop(
         for (tool in tools) {
             val definition = findTool(tool.toolName)
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
-            val toolKey = definition?.runtimeKey ?: tool.toolName
-            val autoRetryAllowed = definition?.safeToRetryAfterUnavailable == true &&
-                runCatching { definition.needsApproval(tool.inputAsJson()) }.getOrDefault(true).not()
+            val policy = definition?.executionPolicyFor(tool.inputAsJson())
+            val toolKey = policy?.runtimeKey ?: tool.toolName
+            val autoRetryAllowed = policy?.autoRetryAllowed == true
             if (runs) {
                 hooks.onToolExecutionStarted(tool.toolName, toolKey, autoRetryAllowed)
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
@@ -295,6 +320,9 @@ internal class AgentLoop(
                     }
                 }
                 throw e
+            }
+            if (runs) tool.transientVaultSearchOutput(output)?.let {
+                transientVaultResults[tool.toolCallId] = it
             }
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
@@ -315,7 +343,7 @@ internal class AgentLoop(
     }
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> {
-        if (isPrivateVaultTool(tool.toolName) && (tool.input == "null" ||
+        if (tool.isProtectedVaultInvocation() && (tool.input == "null" ||
                 tool.approvalState is ToolApprovalState.Denied || tool.approvalState is ToolApprovalState.Answered)) {
             return listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
         }
@@ -338,16 +366,18 @@ internal class AgentLoop(
     } catch (e: CancellationException) {
         throw e
     } catch (e: ToolUnavailableException) {
+        if (tool.isProtectedVaultInvocation()) {
+            throw ToolUnavailableException(tool.toolName, VAULT_UNAVAILABLE, autoRetryAllowed = false)
+        }
         val definition = findTool(tool.toolName)
-        val requiresFreshApproval = definition?.needsApproval?.invoke(tool.inputAsJson()) == true ||
-            definition?.safeToRetryAfterUnavailable != true
+        val policy = definition?.executionPolicyFor(tool.inputAsJson())
         throw ToolUnavailableException(
-            toolKey = e.toolKey.ifBlank { tool.toolName },
+            toolKey = e.toolKey.ifBlank { policy?.runtimeKey ?: tool.toolName },
             safeReason = e.safeReason,
-            autoRetryAllowed = !requiresFreshApproval,
+            autoRetryAllowed = policy?.autoRetryAllowed == true,
         )
     } catch (e: Throwable) {
-        if (isPrivateVaultTool(tool.toolName)) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        if (tool.isProtectedVaultInvocation()) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
         else errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
     }
 
@@ -429,3 +459,23 @@ private fun UIMessage.withModelCallEvidence(
 }
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+
+
+private fun UIMessage.hasVisibleProviderOutputFrom(startIndex: Int): Boolean =
+    parts.drop(startIndex).any { part ->
+        when (part) {
+            is UIMessagePart.Text -> part.text.isNotBlank()
+            is UIMessagePart.Image -> part.url.isNotBlank()
+            is UIMessagePart.Video -> part.url.isNotBlank()
+            is UIMessagePart.Audio -> part.url.isNotBlank()
+            is UIMessagePart.Document -> part.url.isNotBlank()
+            is UIMessagePart.Reasoning -> false
+            is UIMessagePart.Notice -> false
+            is UIMessagePart.Tool,
+            is UIMessagePart.ServerTool,
+            is UIMessagePart.ToolCall,
+            is UIMessagePart.ToolResult,
+            UIMessagePart.Search,
+            -> true
+        }
+    }
