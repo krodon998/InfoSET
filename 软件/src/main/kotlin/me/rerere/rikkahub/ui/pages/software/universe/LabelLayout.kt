@@ -35,6 +35,9 @@ data class PositionedLabel(
     val anchorY: Float,
 )
 
+// Clear the central 14 dp name exclusion zone before trying diagonal placements.
+internal const val ATLAS_LABEL_GAP_DP = 18f
+
 object LabelLayout {
     fun layout(
         candidates: List<LabelCandidate>,
@@ -49,6 +52,7 @@ object LabelLayout {
             .forEach { candidate ->
                 val halfWidth = candidate.width / 2f
                 val halfHeight = candidate.height / 2f
+                val outer = if (maxLeaderDistance.isFinite()) maxLeaderDistance else candidate.width + gap
                 val offsets =
                     arrayOf(
                         (halfWidth + gap) to -(halfHeight + gap),
@@ -59,6 +63,10 @@ object LabelLayout {
                         0f to (candidate.height + gap),
                         (candidate.width + gap) to 0f,
                         -(candidate.width + gap) to 0f,
+                        0f to -outer,
+                        0f to outer,
+                        -outer to 0f,
+                        outer to 0f,
                     )
                 var result: PositionedLabel? = null
                 offsets.forEach offsetLoop@{ (offsetX, offsetY) ->

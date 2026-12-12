@@ -1,17 +1,17 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,16 +21,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.ZoneId
-import kotlin.math.roundToInt
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveGalaxyGroup
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ReviewGalaxyScreen(
@@ -46,7 +45,8 @@ internal fun ReviewGalaxyScreen(
     val p = Infoset.palette
     val t = Infoset.type
     var mergeTarget by remember(group.galaxy.id) { mutableStateOf<UniverseGalaxy?>(null) }
-    Box(modifier.fillMaxSize().background(p.base).testTag("memory.review.screen")) {
+    BackHandler(enabled = LocalAtlasTransfer.current == null, onBack = onBack)
+    Box(modifier.fillMaxSize().cataloguePaper(p).testTag("memory.review.screen")) {
         LazyColumn(
             Modifier.fillMaxSize().padding(top = 58.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -56,12 +56,12 @@ internal fun ReviewGalaxyScreen(
                     IText(group.galaxy.name, t.title, color = p.ink)
                     IText("来源 · ${originLabel(group.galaxy.origin)}", t.bodySmall, color = p.ink2)
                     IText("建立于 ${date(group.galaxy.createdAt)} · ${group.memberCount} 颗", t.bodySmall, color = p.ink2)
-                    Mono("状态 · 待整理", color = p.gold, micro = true)
+                    IText("状态 · 待整理", t.mono, color = p.accent)
                     actionError?.takeIf(String::isNotBlank)?.let { IText(it, t.bodySmall, color = p.signal) }
                 }
             }
             item {
-                ReviewCard("重叠情况") {
+                ReviewSection("重叠情况") {
                     group.nearestActiveGalaxyName?.let { name ->
                         IText("最接近 · $name · ${(group.nearestActiveOverlap * 100.0).roundToInt()}%", t.bodySmall, color = p.ink)
                     } ?: IText("当前没有可比较的使用中 Galaxy。", t.bodySmall, color = p.ink2)
@@ -71,7 +71,7 @@ internal fun ReviewGalaxyScreen(
                 }
             }
             item {
-                ReviewCard("成员") {
+                ReviewSection("成员") {
                     group.rows.forEach { row ->
                         val title = row.atom.topic?.takeIf(String::isNotBlank) ?: row.atom.statement.lineSequence().firstOrNull().orEmpty().ifBlank { "记忆" }
                         IText("· $title", t.bodySmall, color = p.ink)
@@ -79,27 +79,27 @@ internal fun ReviewGalaxyScreen(
                 }
             }
             item {
-                ReviewCard("整理") {
+                ReviewSection("整理") {
                     IText("只有隐可以处理待整理 Galaxy。", t.bodySmall, color = p.ink2)
-                    QuietAction("保留", { onKeep(group.galaxy) }, modifier = Modifier.testTag("memory.review.keep"))
+                    QuietAction("保留", { onKeep(group.galaxy) }, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.keep"))
                     if (activeTargets.isNotEmpty()) {
                         IText("合并到…", t.bodySmall, color = p.ink2)
                         activeTargets.forEach { target ->
                             QuietAction(
                                 (if (mergeTarget?.id == target.id) "● " else "○ ") + target.name,
                                 { mergeTarget = target },
-                                modifier = Modifier.testTag("memory.review.merge.target/${target.id}"),
+                                modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.merge.target/${target.id}"),
                             )
                         }
                         mergeTarget?.let { target ->
                             QuietAction(
                                 "确认合并到 ${target.name}",
                                 { onMerge(group.galaxy, target) },
-                                modifier = Modifier.testTag("memory.review.merge.confirm"),
+                                modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.merge.confirm"),
                             )
                         }
                     }
-                    QuietAction("归档", { onArchive(group.galaxy) }, modifier = Modifier.testTag("memory.review.archive"))
+                    QuietAction("归档", { onArchive(group.galaxy) }, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.archive"))
                 }
             }
         }
@@ -112,14 +112,15 @@ internal fun ReviewGalaxyScreen(
 }
 
 @Composable
-private fun ReviewCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun ReviewSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     val p = Infoset.palette
     val t = Infoset.type
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(p.paper, RoundedCornerShape(18.dp)).padding(14.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        IText(title, t.label, color = p.ink)
+        HorizontalDivider(thickness = .75.dp, color = p.line)
+        IText(title, t.label, color = p.accent)
         content()
     }
 }

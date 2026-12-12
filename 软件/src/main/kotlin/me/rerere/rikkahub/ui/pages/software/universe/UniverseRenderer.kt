@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -27,6 +28,8 @@ import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
 import me.rerere.rikkahub.ui.pages.software.visual.ShaderFactory
 import kotlin.collections.AbstractList
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -72,6 +75,8 @@ fun Modifier.universeRenderer(
     extinguishVisuals: () -> List<ExtinguishVisual> = { emptyList() },
     shaders: ShaderFactory? = null,
     night: Boolean = false,
+    frameTopPx: Int = 0,
+    frameBottomPx: Int = 0,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex)
@@ -86,6 +91,19 @@ fun Modifier.universeRenderer(
             }
         val armPaths = Array(scene.galaxyIds.size * 2) { Path() }
         val railPaths = Array(scene.galaxyIds.size) { Path() }
+        val frontRail = Path()
+        val planes = Array(scene.galaxyIds.size) { index ->
+            val tint = galaxyColor(scene.galaxyColorBuckets[index].toInt(), palette)
+            Brush.radialGradient(
+                0f to lerp(tint, palette.ink, .42f),
+                .09f to tint.copy(alpha = .64f),
+                .28f to tint.copy(alpha = .29f),
+                .60f to tint.copy(alpha = .10f),
+                1f to tint.copy(alpha = 0f),
+                center = Offset.Zero,
+                radius = 1f,
+            )
+        }
         val armRadius = FloatArray(ARM_STEPS + 1)
         val armCos = Array(2) { FloatArray(ARM_STEPS + 1) }
         val armSin = Array(2) { FloatArray(ARM_STEPS + 1) }
@@ -110,8 +128,14 @@ fun Modifier.universeRenderer(
                 radius = min(size.width, size.height) * 0.46f,
             )
         val cellSizePx = 48.dp.toPx()
-        val thinStroke = 0.58.dp.toPx()
-        val relationStroke = 0.82.dp.toPx()
+        val thinStroke = .75.dp.toPx()
+        val relationStroke = .75.dp.toPx()
+        val field = observationFrame(
+            size, 12.dp.toPx(), frameTopPx + 6.dp.toPx(), size.height - frameBottomPx - 6.dp.toPx(),
+        )
+        val hairline = Stroke(thinStroke)
+        val rim = Stroke(1.25.dp.toPx())
+        val penumbra = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round)
         val pointScratch = ProjectionScratch()
         val worldScratch = WorldScratch()
         val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
@@ -141,8 +165,9 @@ fun Modifier.universeRenderer(
             drawUniverseBackground(
                 palette = palette,
                 backgroundBrush = backgroundBrush,
-                thinStroke = thinStroke,
-                overview = scene.mode == UniverseSceneMode.OVERVIEW,
+                field = field,
+                hairline = hairline,
+                showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selectedAtomId() == null,
             )
             with(NebulaLayer) {
                 draw(
@@ -162,6 +187,12 @@ fun Modifier.universeRenderer(
                 projection = projection,
                 palette = palette,
                 sprites = sprites,
+                planes = planes,
+                frontRail = frontRail,
+                hairline = hairline,
+                rim = rim,
+                penumbra = penumbra,
+                lowGpu = lowGpu,
                 armPaths = armPaths,
                 railPaths = railPaths,
                 armRadius = armRadius,
@@ -258,47 +289,48 @@ fun Modifier.universeRenderer(
         }
     }
 
+/** A measured aperture. The centre notch follows the optical centre, not the toolbar. */
+private fun observationFrame(size: Size, inset: Float, top: Float, bottom: Float): Path {
+    val path = Path()
+    if (bottom - top < inset * 3f || size.width < inset * 4f) return path
+    for (side in -1..1 step 2) {
+        val x = if (side < 0) inset else size.width - inset
+        for (edge in -1..1 step 2) {
+            val y = if (edge < 0) top else bottom
+            path.moveTo(x - side * inset, y)
+            path.lineTo(x, y)
+            path.lineTo(x, y - edge * inset)
+        }
+        val horizon = size.height / 2f
+        if (horizon > top + inset * 2 && horizon < bottom - inset * 2) {
+            for (tick in -2..2) {
+                val y = horizon + tick * inset * .5f
+                path.moveTo(x, y)
+                path.lineTo(x - side * inset * (if (tick == 0) .72f else .22f), y)
+            }
+        }
+    }
+    return path
+}
+
 private fun DrawScope.drawUniverseBackground(
     palette: UniverseRenderPalette,
     backgroundBrush: Brush,
-    thinStroke: Float,
-    overview: Boolean,
+    field: Path,
+    hairline: Stroke,
+    showCentre: Boolean,
 ) {
     drawRect(palette.base)
-    val center = Offset(size.width / 2f, size.height / 2f)
-    val fieldRadius = min(size.width, size.height) * 0.46f
-    drawCircle(backgroundBrush, radius = fieldRadius, center = center)
-    if (!overview) return
-    drawCircle(
-        color = palette.lineFaint.copy(alpha = 0.42f),
-        radius = fieldRadius * 0.34f,
-        center = center,
-        style = Stroke(thinStroke),
-    )
-    drawCircle(
-        color = palette.lineFaint.copy(alpha = 0.34f),
-        radius = fieldRadius * 0.60f,
-        center = center,
-        style = Stroke(thinStroke),
-    )
-    drawCircle(
-        color = palette.lineFaint.copy(alpha = 0.26f),
-        radius = fieldRadius * 0.86f,
-        center = center,
-        style = Stroke(thinStroke),
-    )
-    drawLine(
-        palette.lineFaint.copy(alpha = 0.38f),
-        Offset(center.x, 0f),
-        Offset(center.x, size.height),
-        thinStroke,
-    )
-    drawLine(
-        palette.lineFaint.copy(alpha = 0.28f),
-        Offset(0f, center.y),
-        Offset(size.width, center.y),
-        thinStroke,
-    )
+    drawCircle(backgroundBrush, radius = size.minDimension * .46f)
+    drawPath(field, palette.steel.copy(alpha = .72f), style = hairline)
+    if (!showCentre) return
+    val tint = palette.ink.copy(alpha = .4f)
+    for (sign in -1..1 step 2) {
+        val inner = 5.dp.toPx() * sign
+        val outer = 10.dp.toPx() * sign
+        drawLine(tint, center + Offset(inner, 0f), center + Offset(outer, 0f), hairline.width)
+        drawLine(tint, center + Offset(0f, inner), center + Offset(0f, outer), hairline.width)
+    }
 }
 
 private fun DrawScope.drawGalaxies(
@@ -306,6 +338,12 @@ private fun DrawScope.drawGalaxies(
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
     sprites: StarSprites,
+    planes: Array<Brush>,
+    frontRail: Path,
+    hairline: Stroke,
+    rim: Stroke,
+    penumbra: Stroke,
+    lowGpu: Boolean,
     armPaths: Array<Path>,
     railPaths: Array<Path>,
     armRadius: FloatArray,
@@ -331,42 +369,56 @@ private fun DrawScope.drawGalaxies(
                 flags and GalaxySceneFlags.DORMANT != 0 ->
                     lerp(baseTint, Color(0xFF8B7180), .46f)
                 flags and GalaxySceneFlags.NEAR_FIELD != 0 ->
-                    lerp(baseTint, Color(0xFFE0CFA9), .12f)
+                    lerp(baseTint, palette.ink, .16f)
                 flags and GalaxySceneFlags.FAR_FIELD != 0 ->
-                    lerp(baseTint, Color(0xFF6B8AB8), .28f)
+                    lerp(baseTint, palette.steel, .42f)
                 else -> baseTint
             }
         val layerAlpha =
             when {
-                flags and GalaxySceneFlags.FAR_FIELD != 0 -> .54f
-                flags and GalaxySceneFlags.DORMANT != 0 -> .64f
+                flags and GalaxySceneFlags.FAR_FIELD != 0 -> .40f
+                flags and GalaxySceneFlags.DORMANT != 0 -> .55f
                 flags and GalaxySceneFlags.NEAR_FIELD != 0 -> 1f
                 else -> .86f
             }
         val extent = scene.galaxyExtent[galaxyIndex]
         val nucleus = Offset(projection.galaxyX[galaxyIndex], projection.galaxyY[galaxyIndex])
-        val glow =
-            (
-                size.minDimension *
-                    extent *
-                    zoom *
-                    if (scene.mode == UniverseSceneMode.OVERVIEW) 0.38f else 0.50f
-                ).coerceAtLeast(1f)
-        val spriteSize = (glow * 2f).roundToInt().coerceAtLeast(2)
-        drawImage(
-            image = sprites.get(scene.galaxyColorBuckets[galaxyIndex].toInt(), 2),
-            dstOffset = IntOffset((nucleus.x - glow).roundToInt(), (nucleus.y - glow).roundToInt()),
-            dstSize = IntSize(spriteSize, spriteSize),
-            alpha =
-            (if (scene.mode == UniverseSceneMode.OVERVIEW) 0.55f else 0.72f) *
-                layerAlpha,
-        )
+        val focused = scene.mode == UniverseSceneMode.FOCUSED
+        val populated = scene.galaxyMemberCounts[galaxyIndex] != 0
+        val extentPx = size.minDimension * .43f * extent * zoom * projection.galaxyDepthScale[galaxyIndex]
+        val glow = (extentPx * .32f).coerceIn(4.dp.toPx(), size.minDimension.coerceAtLeast(24.dp.toPx()) * .17f)
+        if (populated && !lowGpu) {
+            // Project the normal of the same inclined plane used by the arms. A face-on disc
+            // rounds out, an edge-on disc keeps a narrow luminous seam through the bulge.
+            localToWorld(scene.galaxyIds[galaxyIndex], 0f, 0f, 0f, 0f, 1f, 0f, worldScratch)
+            val nx = worldScratch.x * cos(yaw) + worldScratch.z * sin(yaw)
+            val z = -worldScratch.x * sin(yaw) + worldScratch.z * cos(yaw)
+            val ny = worldScratch.y * cos(pitch) - z * sin(pitch)
+            val nz = worldScratch.y * sin(pitch) + z * cos(pitch)
+            val angle = atan2(-nx, ny) * (180f / PI.toFloat())
+            val major = (extentPx * .94f).coerceIn(1f, size.minDimension.coerceAtLeast(1f))
+            val minor = major * abs(nz).coerceIn(.13f, 1f)
+            withTransform({
+                translate(nucleus.x, nucleus.y)
+                rotate(angle, Offset.Zero)
+                scale(major, minor, Offset.Zero)
+            }) {
+                drawCircle(planes[galaxyIndex], 1f, Offset.Zero, alpha = layerAlpha * if (focused) .66f else .56f)
+            }
+            val spriteSize = (glow * 2f).roundToInt().coerceAtLeast(2)
+            drawImage(
+                image = sprites.get(scene.galaxyColorBuckets[galaxyIndex].toInt(), 2),
+                dstOffset = IntOffset((nucleus.x - glow).roundToInt(), (nucleus.y - glow).roundToInt()),
+                dstSize = IntSize(spriteSize, spriteSize),
+                alpha = (if (focused) .48f else .40f) * layerAlpha,
+            )
+        }
 
         val drawSpiral =
             scene.mode == UniverseSceneMode.FOCUSED ||
                 morphology == GalaxyMorphologyCode.SPIRAL ||
                 morphology == GalaxyMorphologyCode.DWARF
-        if (drawSpiral) {
+        if (drawSpiral && populated) {
             for (arm in 0..1) {
                 val path = armPaths[galaxyIndex * 2 + arm]
                 path.reset()
@@ -404,27 +456,19 @@ private fun DrawScope.drawGalaxies(
                 }
                 val armAlpha =
                     when {
-                        scene.mode == UniverseSceneMode.FOCUSED -> .25f
+                        scene.mode == UniverseSceneMode.FOCUSED -> .27f
                         flags and GalaxySceneFlags.DORMANT != 0 -> .055f
                         morphology == GalaxyMorphologyCode.DWARF -> .10f
                         else -> .15f
                     } * layerAlpha
-                drawPath(
-                    path = path,
-                    color = tint.copy(alpha = armAlpha),
-                    style =
-                    Stroke(
-                        if (scene.mode == UniverseSceneMode.OVERVIEW) {
-                            thinStroke
-                        } else {
-                            thinStroke * 1.45f
-                        },
-                    ),
-                )
+                if (focused && !lowGpu) {
+                    drawPath(path, tint.copy(alpha = .057f * layerAlpha), style = penumbra)
+                }
+                drawPath(path, tint.copy(alpha = armAlpha), style = hairline)
             }
         }
 
-        if (scene.mode == UniverseSceneMode.OVERVIEW && !drawSpiral) {
+        if (scene.mode == UniverseSceneMode.OVERVIEW && (!drawSpiral || !populated)) {
             val shape = railPaths[galaxyIndex]
             shape.reset()
             for (step in 0..ARM_STEPS) {
@@ -500,6 +544,8 @@ private fun DrawScope.drawGalaxies(
         if (scene.mode == UniverseSceneMode.FOCUSED) {
             val rail = railPaths[galaxyIndex]
             rail.reset()
+            frontRail.reset()
+            var near = false
             for (step in 0..ARM_STEPS) {
                 val angle = step.toFloat() / ARM_STEPS * PI.toFloat() * 2f
                 localToWorld(
@@ -529,17 +575,20 @@ private fun DrawScope.drawGalaxies(
                 } else {
                     rail.lineTo(pointScratch.x, pointScratch.y)
                 }
+                val inFront = pointScratch.depth > projection.galaxyDepth[galaxyIndex] + extent * .18f
+                if (inFront) {
+                    if (near) frontRail.lineTo(pointScratch.x, pointScratch.y) else frontRail.moveTo(pointScratch.x, pointScratch.y)
+                }
+                near = inFront
             }
-            drawPath(
-                rail,
-                palette.gold.copy(alpha = 0.22f),
-                style = Stroke(thinStroke * 1.2f),
-            )
+            rail.close()
+            if (!lowGpu && populated) drawPath(rail, tint.copy(alpha = .033f))
+            drawPath(rail, tint.copy(alpha = .18f), style = hairline)
+            if (!lowGpu && populated) drawPath(frontRail, tint.copy(alpha = .085f), style = penumbra)
+            drawPath(frontRail, tint.copy(alpha = .47f), style = rim)
         }
 
-        val core =
-            (glow * if (scene.mode == UniverseSceneMode.OVERVIEW) 0.085f else 0.060f)
-                .coerceAtLeast(2.dp.toPx())
+        val core = (glow * .115f).coerceIn(2.dp.toPx(), 6.dp.toPx())
         val coreAlpha =
             (
                 if (flags and GalaxySceneFlags.CURRENT_FOCUS != 0) {
@@ -554,8 +603,11 @@ private fun DrawScope.drawGalaxies(
             color = tint.copy(alpha = coreAlpha),
             radius = core * 1.45f,
             center = nucleus,
-            style = Stroke(thinStroke * 1.2f),
+            style = hairline,
         )
+        if (populated) {
+            drawCircle(lerp(tint, palette.ink, .72f), core * .60f, nucleus, alpha = coreAlpha)
+        }
     }
 }
 
@@ -629,7 +681,7 @@ private fun DrawScope.drawDust(
         if (acceptedDust >= maxDust) return@forEach
         if (projection.dustVisible[index].toInt() == 0) return@forEach
         val galaxy = scene.dustGalaxyIndex[index]
-        if (galaxy !in scene.galaxyColorBuckets.indices) return@forEach
+        if (galaxy !in scene.galaxyColorBuckets.indices || scene.galaxyMemberCounts[galaxy] == 0) return@forEach
         val color = scene.galaxyColorBuckets[galaxy].toInt().coerceIn(0, GALAXY_COLOR_BUCKETS - 1)
         val sizeBucket = scene.dustSizeBuckets[index].toInt().coerceIn(0, SIZE_BUCKETS - 1)
         buckets[color * SIZE_BUCKETS + sizeBucket].add(projection.dustX[index], projection.dustY[index])
@@ -643,7 +695,7 @@ private fun DrawScope.drawDust(
             points = bucket,
             pointMode = PointMode.Points,
             color = galaxyColor(colorBucket, palette).copy(
-                alpha = if (scene.mode == UniverseSceneMode.OVERVIEW) 0.22f else 0.38f
+                alpha = if (scene.mode == UniverseSceneMode.OVERVIEW) 0.25f else 0.43f
             ),
             strokeWidth = when (sizeBucket) {
                 2 -> 2.24.dp.toPx()
@@ -1031,12 +1083,16 @@ private fun DrawScope.drawStars(
         )
         if (!selected) drawnHalos += 1
         if (selected) {
-            drawCircle(
-                color = palette.gold.copy(alpha = 0.78f),
-                radius = radius + 5.dp.toPx(),
-                center = Offset(projection.starX[starIndex], projection.starY[starIndex]),
-                style = Stroke(1.dp.toPx()),
-            )
+            val point = Offset(projection.starX[starIndex], projection.starY[starIndex])
+            val arm = 4.dp.toPx()
+            val gap = radius + 6.dp.toPx()
+            for (x in -1..1 step 2) {
+                for (y in -1..1 step 2) {
+                    val corner = point + Offset(x * gap, y * gap)
+                    drawLine(palette.gold, corner, corner - Offset(x * arm, 0f), 1.25.dp.toPx())
+                    drawLine(palette.gold, corner, corner - Offset(0f, y * arm), 1.25.dp.toPx())
+                }
+            }
         }
     }
 }

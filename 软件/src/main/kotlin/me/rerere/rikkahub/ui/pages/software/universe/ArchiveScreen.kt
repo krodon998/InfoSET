@@ -5,9 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,8 +20,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -25,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,13 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.ZoneId
-import kotlin.math.roundToInt
+import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveAtomRow
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveFilter
@@ -50,6 +63,10 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.focusRing
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ArchiveScreen(
@@ -72,6 +89,7 @@ internal fun ArchiveScreen(
     onReviewArchive: (UniverseGalaxy) -> Unit = {},
     actionError: String?,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -105,8 +123,21 @@ internal fun ArchiveScreen(
     }
 
     val selectionMode = state.selectedAtomIds.isNotEmpty()
+    val focus = LocalFocusManager.current
+    val density = LocalDensity.current
+    var barHeight by remember { mutableIntStateOf(0) }
+    val bottom = with(density) { if (selectionMode) barHeight.toDp() + 18.dp else 26.dp }
+    val openRow: (ArchiveAtomRow) -> Unit = { row ->
+        if (selectionMode) {
+            onToggleSelection(row)
+        } else {
+            focus.clearFocus()
+            onSelectAtom(row)
+        }
+    }
     val selectedRows =
         remember(state.selectedAtomIds, state.visibleAtomIds, state.searchRows, state.preparedGroups) {
+            if (!selectionMode) return@remember emptyList<ArchiveAtomRow>()
             (
                 state.searchRows +
                     state.preparedGroups.active.flatMap { it.rows } +
@@ -126,227 +157,185 @@ internal fun ArchiveScreen(
                 it.id == state.currentGalaxyGroupContext
             }
 
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().cataloguePaper(p)) {
         LazyColumn(
-        modifier =
-            modifier
-                .background(p.base)
-                .testTag("memory.archive.list"),
-        contentPadding =
-            PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 58.dp,
-                bottom = if (selectionMode) 126.dp else 30.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        item("archive-title") {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-            ) {
-                IText("记忆档案", t.section, color = p.ink)
-                Mono(
-                    "${state.visibleAtomIds.size} ATOMS",
-                    color = p.ink2,
-                    micro = true,
+            state = listState,
+            modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottom),
+        ) {
+            item("archive-title") { CatalogueMasthead(state.visibleAtomIds.size) }
+            item("archive-search") {
+                AtlasSearchField(
+                    state.searchQuery, onSearchQueryChange, "搜索记忆",
+                    Modifier.testTag("memory.archive.search"),
                 )
             }
-        }
-
-        item("archive-search") {
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = onSearchQueryChange,
-                singleLine = true,
-                label = { Text("搜索记忆") },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("memory.archive.search"),
-            )
-        }
-
-        item("archive-filters") {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                ArchiveFilter.entries.forEach { filter ->
-                    ArchiveFilterPill(
-                        filter = filter,
-                        selected = state.currentFilter == filter,
-                        onClick = { onFilterChange(filter) },
-                    )
-                }
-            }
-        }
-
-        actionError?.takeIf(String::isNotBlank)?.let { message ->
-            item("archive-error") {
-                IText(
-                    message,
-                    t.bodySmall,
-                    color = p.signal,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .testTag("memory.archive.error"),
-                )
-            }
-        }
-
-        if (state.searchQuery.isNotBlank()) {
-            item("archive-search-header") {
-                ArchiveSectionHeader(
-                    title = "搜索结果",
-                    meta = "${state.searchRows.size} 条",
-                )
-            }
-            items(
-                items = state.searchRows,
-                key = { "search-${it.atom.id}" },
-            ) { row ->
-                ArchiveAtomRowView(
-                    row = row,
-                    selected = row.atom.id in state.selectedAtomIds,
-                    selectionMode = selectionMode,
-                    onClick = {
-                        if (selectionMode) {
-                            onToggleSelection(row)
-                        } else {
-                            onSelectAtom(row)
-                        }
-                    },
-                    onLongClick = { onToggleSelection(row) },
-                )
-            }
-        } else {
-            state.preparedGroups.active.forEach { group ->
-                item("active-header-${group.galaxy.id}") {
-                    ActiveGalaxyHeader(group)
-                }
-                items(
-                    items = group.rows,
-                    key = { "atom-${group.galaxy.id}-${it.atom.id}" },
-                ) { row ->
-                    ArchiveAtomRowView(
-                        row = row,
-                        selected = row.atom.id in state.selectedAtomIds,
-                        selectionMode = selectionMode,
-                        onClick = {
-                            if (selectionMode) {
-                                onToggleSelection(row)
-                            } else {
-                                onSelectAtom(row)
-                            }
-                        },
-                        onLongClick = { onToggleSelection(row) },
-                    )
-                }
-            }
-
-            if (state.preparedGroups.review.isNotEmpty()) {
-                item("review-section") {
-                    ArchiveSectionHeader(
-                        title = "历史 / 待整理 Galaxy",
-                        meta = "${state.preparedGroups.review.size} 个",
-                    )
-                }
-                items(
-                    items = state.preparedGroups.review,
-                    key = { "review-${it.galaxy.id}" },
-                ) { group ->
-                    ReviewGalaxyRow(
-                        group = group,
-                        onClick = { reviewDetail = group },
-                    )
-                }
-            }
-
-            if (state.preparedGroups.drifting.isNotEmpty()) {
-                item("drifting-section") {
-                    ArchiveSectionHeader(
-                        title = "漂流星",
-                        meta = "${state.preparedGroups.drifting.size} 颗",
-                    )
-                }
-                items(
-                    items = state.preparedGroups.drifting,
-                    key = { "drifting-${it.atom.id}" },
-                ) { row ->
-                    ArchiveAtomRowView(
-                        row = row,
-                        selected = row.atom.id in state.selectedAtomIds,
-                        selectionMode = selectionMode,
-                        onClick = {
-                            if (selectionMode) {
-                                onToggleSelection(row)
-                            } else {
-                                onSelectAtom(row)
-                            }
-                        },
-                        onLongClick = { onToggleSelection(row) },
-                    )
-                }
-            }
-
-            if (state.preparedGroups.archived.isNotEmpty()) {
-                item("archived-section") {
-                    val expanded =
-                        archivedExpanded ||
-                            state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                archivedExpanded = !archivedExpanded
-                            }
-                            .testTag("memory.archive.archived.toggle")
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IText(
-                            "已归档 Galaxy",
-                            t.title,
-                            Modifier.weight(1f),
-                            color = p.ink,
-                        )
-                        Mono(
-                            "${state.preparedGroups.archived.size} · ${if (expanded) "收起" else "展开"}",
-                            color = p.ink2,
-                            micro = true,
-                        )
-                    }
-                    HorizontalDivider(color = p.lineFaint)
-                }
-
-                if (
-                    archivedExpanded ||
-                    state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
+            item("archive-filters") {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    ArchiveFilter.entries.forEach { filter ->
+                        CatalogueFilter(filter, state.currentFilter == filter) { onFilterChange(filter) }
+                    }
+                }
+            }
+
+            val groups = state.preparedGroups
+            val empty = when {
+                state.searchQuery.isNotBlank() && state.searchRows.isEmpty() -> "没有匹配的记忆"
+                state.searchQuery.isNotBlank() -> null
+                groups.active.isNotEmpty() || groups.review.isNotEmpty() ||
+                    groups.archived.isNotEmpty() || groups.drifting.isNotEmpty() -> null
+                state.currentFilter == ArchiveFilter.ALL -> "这里还没有记忆"
+                else -> "这个分类里还没有记忆"
+            }
+            if (empty != null && actionError.isNullOrBlank()) {
+                item("archive-empty") { IText(empty, t.body, Modifier.padding(vertical = 24.dp), color = p.ink2) }
+            }
+
+            actionError?.takeIf(String::isNotBlank)?.let { message ->
+                item("archive-error") {
+                    IText(
+                        message,
+                        t.bodySmall,
+                        color = p.signal,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .testTag("memory.archive.error"),
+                    )
+                }
+            }
+
+            if (state.searchQuery.isNotBlank()) {
+                item("archive-search-header") {
+                    ArchiveSectionHeader(
+                        title = "搜索结果",
+                        meta = "${state.searchRows.size} 条",
+                    )
+                }
+                items(
+                    items = state.searchRows,
+                    key = { "search-${it.atom.id}" },
+                ) { row ->
+                    ArchiveAtomRowView(
+                        row = row,
+                        selected = row.atom.id in state.selectedAtomIds,
+                        selectionMode = selectionMode,
+                        onClick = { openRow(row) },
+                        onLongClick = { onToggleSelection(row) },
+                    )
+                }
+            } else {
+                state.preparedGroups.active.forEach { group ->
+                    item("active-header-${group.galaxy.id}") {
+                        ActiveGalaxyHeader(group)
+                    }
                     items(
-                        items = state.preparedGroups.archived,
-                        key = { "archived-${it.galaxy.id}" },
-                    ) { group ->
-                        ArchivedGalaxyRow(
-                            group = group,
-                            onRestore = {
-                                onRestoreArchivedGalaxy(group.galaxy)
-                            },
+                        items = group.rows,
+                        key = { "atom-${group.galaxy.id}-${it.atom.id}" },
+                    ) { row ->
+                        ArchiveAtomRowView(
+                            row = row,
+                            selected = row.atom.id in state.selectedAtomIds,
+                            selectionMode = selectionMode,
+                            onClick = { openRow(row) },
+                            onLongClick = { onToggleSelection(row) },
                         )
+                    }
+                }
+
+                if (state.preparedGroups.review.isNotEmpty()) {
+                    item("review-section") {
+                        ArchiveSectionHeader(
+                            title = "历史 / 待整理 Galaxy",
+                            meta = "${state.preparedGroups.review.size} 个",
+                        )
+                    }
+                    items(
+                        items = state.preparedGroups.review,
+                        key = { "review-${it.galaxy.id}" },
+                    ) { group ->
+                        ReviewGalaxyRow(
+                            group = group,
+                            onClick = { reviewDetail = group },
+                        )
+                    }
+                }
+
+                if (state.preparedGroups.drifting.isNotEmpty()) {
+                    item("drifting-section") {
+                        ArchiveSectionHeader(
+                            title = "漂流星",
+                            meta = "${state.preparedGroups.drifting.size} 颗",
+                        )
+                    }
+                    items(
+                        items = state.preparedGroups.drifting,
+                        key = { "drifting-${it.atom.id}" },
+                    ) { row ->
+                        ArchiveAtomRowView(
+                            row = row,
+                            selected = row.atom.id in state.selectedAtomIds,
+                            selectionMode = selectionMode,
+                            onClick = { openRow(row) },
+                            onLongClick = { onToggleSelection(row) },
+                        )
+                    }
+                }
+
+                if (state.preparedGroups.archived.isNotEmpty()) {
+                    item("archived-section") {
+                        val expanded =
+                            archivedExpanded ||
+                                state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    archivedExpanded = !archivedExpanded
+                                }
+                                .testTag("memory.archive.archived.toggle")
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IText(
+                                "已归档 Galaxy",
+                                t.title,
+                                Modifier.weight(1f),
+                                color = p.ink,
+                            )
+                            Mono(
+                                "${state.preparedGroups.archived.size} · ${if (expanded) "收起" else "展开"}",
+                                color = p.ink2,
+                                micro = true,
+                            )
+                        }
+                        HorizontalDivider(color = p.lineFaint)
+                    }
+
+                    if (
+                        archivedExpanded ||
+                        state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
+                    ) {
+                        items(
+                            items = state.preparedGroups.archived,
+                            key = { "archived-${it.galaxy.id}" },
+                        ) { group ->
+                            ArchivedGalaxyRow(
+                                group = group,
+                                onRestore = {
+                                    onRestoreArchivedGalaxy(group.galaxy)
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
-    }
 
         ArchiveSelectionBar(
             selectedCount = state.selectedAtomIds.size,
@@ -360,7 +349,7 @@ internal fun ArchiveScreen(
             onDelete = { deleteConfirmOpen = true },
             onSelectAll = onSelectAllVisible,
             onExit = onClearSelection,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeight = it.height },
         )
     }
 
@@ -432,36 +421,6 @@ internal fun ArchiveScreen(
     }
 }
 
-@Composable
-private fun ArchiveFilterPill(
-    filter: ArchiveFilter,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (selected) {
-                    p.accent.copy(alpha = .14f)
-                } else {
-                    p.paper.copy(alpha = .76f)
-                }
-            )
-            .clickable(onClick = onClick)
-            .testTag("memory.archive.filter/${filter.name.lowercase()}")
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-    ) {
-        IText(
-            archiveFilterLabel(filter),
-            t.label,
-            color = if (selected) p.accent else p.ink2,
-        )
-    }
-}
-
 internal fun archiveFilterLabel(filter: ArchiveFilter): String =
     when (filter) {
         ArchiveFilter.ALL -> "全部"
@@ -477,76 +436,46 @@ internal fun archiveFilterLabel(filter: ArchiveFilter): String =
 
 @Composable
 private fun ActiveGalaxyHeader(group: ArchiveGalaxyGroup) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 3.dp)
-            .testTag("memory.archive.galaxy/${group.galaxy.id}"),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IText(
-                group.galaxy.name,
-                t.title,
-                Modifier.weight(1f),
-                color = p.ink,
-            )
-            if (group.galaxy.lockLevel != "OPEN") {
-                Mono(
-                    "锁定",
-                    color = p.ink2,
-                    micro = true,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-            }
-            Mono(
-                "${group.memberCount} 颗",
-                color = p.ink2,
-                micro = true,
-            )
-        }
-        HorizontalDivider(
-            Modifier.padding(top = 8.dp),
-            color = p.lineFaint,
-        )
-    }
+    val meta = if (group.galaxy.lockLevel != "OPEN") "锁定 · " else ""
+    ArchiveSectionHeader(
+        group.galaxy.name,
+        "$meta${group.memberCount} 颗",
+        Modifier.testTag("memory.archive.galaxy/${group.galaxy.id}"),
+        galaxyId = group.galaxy.id,
+    )
 }
 
 @Composable
 private fun ArchiveSectionHeader(
     title: String,
     meta: String,
+    modifier: Modifier = Modifier,
+    galaxyId: String? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp, bottom = 3.dp),
-    ) {
+    val large = Infoset.env.fontScale > 1.3f
+    Column(modifier.fillMaxWidth().padding(top = 10.dp)) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IText(
-                title,
-                t.title,
-                Modifier.weight(1f),
-                color = p.ink,
+            CatalogueMark(
+                p.accent, chapter = true,
+                address = galaxyId?.let { AtlasAddress(null, it, false) },
             )
-            Mono(meta, color = p.ink2, micro = true)
+            Column(Modifier.weight(1f)) {
+                IText(title, t.title.copy(fontSize = 16.sp), color = p.ink)
+                if (large) IText(meta, t.mono, color = p.ink2)
+            }
+            if (!large) IText(meta, t.mono, color = p.ink2)
         }
-        HorizontalDivider(
-            Modifier.padding(top = 8.dp),
-            color = p.lineFaint,
-        )
+        HorizontalDivider(thickness = .75.dp, color = p.line)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveAtomRowView(
     row: ArchiveAtomRow,
@@ -558,106 +487,60 @@ private fun ArchiveAtomRowView(
     val p = Infoset.palette
     val t = Infoset.type
     val date = archiveDate(row.atom.occurredAt ?: row.atom.createdAt)
+    val mark = row.membershipDots.firstOrNull { it.galaxyId == row.groupGalaxyId }?.let(::archiveDotColor) ?: p.accent
+    val address = AtlasAddress(row.atom.id, row.groupGalaxyId, row.anchorInGroup)
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val status = buildList {
+        if (selectionMode) add(if (selected) "已选" else "未选")
+        if (row.groupGalaxyId != null) add(if (row.anchorInGroup) "主归属" else "次归属")
+    }.joinToString("，")
     Row(
-        Modifier
-            .fillMaxWidth()
-            .background(
-                if (selected) {
-                    p.accent.copy(alpha = .09f)
-                } else {
-                    Color.Transparent
-                },
-                RoundedCornerShape(12.dp),
-            )
+        Modifier.fillMaxWidth()
+            .background(if (selected) p.accent.copy(alpha = .09f) else Color.Transparent)
+            .focusRing(focused)
             .combinedClickable(
+                interactionSource = source,
+                indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
+            .semantics { if (status.isNotEmpty()) stateDescription = status }
             .testTag("memory.archive.atom/${row.atom.id}")
-            .padding(horizontal = if (selectionMode) 4.dp else 0.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        GroupMembershipDot(
-            color =
-            row.membershipDots
-                .firstOrNull { it.galaxyId == row.groupGalaxyId }
-                ?.let(::archiveDotColor)
-                ?: p.accent,
-            anchor = row.anchorInGroup,
-        )
-        Column(
-            Modifier
-                .weight(1f)
-                .padding(start = 11.dp, end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
+        CatalogueMark(mark, address = address, selected = selected)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val title = atomDetailTitle(row.atom)
+            val separateTitle = title != row.atom.statement.trim()
+            if (separateTitle) IText(title, t.title, color = p.ink, maxLines = 2)
             IText(
-                atomDetailTitle(row.atom),
-                t.title,
-                color = if (row.atom.pinned) p.gold else p.ink,
-                maxLines = 1,
-            )
-            IText(
-                row.atom.statement,
-                t.bodySmall,
-                color = p.ink2,
+                row.atom.statement, t.body.copy(lineHeight = 22.sp),
+                color = if (separateTitle) p.ink2 else p.ink,
                 maxLines = 2,
             )
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                row.membershipDots.forEach { dot ->
-                    MembershipColorDot(dot)
-                }
-                if (row.reviewOnly) {
-                    ArchiveBadge("在待整理 Galaxy 中")
-                }
-                if (row.atom.state == MemoryAtomState.DORMANT) {
-                    ArchiveBadge("沉睡")
-                }
-                if (row.isNew) {
-                    ArchiveBadge("新")
-                }
-                if (row.atom.sourceKind.equals("MARKDOWN", ignoreCase = true)) {
-                    ArchiveBadge("Markdown")
-                }
+                IText(date, t.mono, color = p.ink2)
+                if (row.atom.pinned) ArchiveBadge("置顶")
+                if (row.isNew) ArchiveBadge("新")
+                if (row.reviewOnly) ArchiveBadge("在待整理 Galaxy 中")
+                if (row.atom.state == MemoryAtomState.DORMANT) ArchiveBadge("沉睡")
+                if (row.atom.sourceKind.equals("MARKDOWN", ignoreCase = true)) ArchiveBadge("Markdown")
+                row.membershipDots.forEach { dot -> MembershipColorDot(dot) }
             }
         }
-        Mono(
-            date,
-            color = p.ink2,
-            micro = true,
-        )
     }
-    HorizontalDivider(color = p.lineFaint.copy(alpha = .72f))
-}
-
-@Composable
-private fun GroupMembershipDot(
-    color: Color,
-    anchor: Boolean,
-) {
-    Canvas(Modifier.size(10.dp)) {
-        if (anchor) {
-            drawCircle(
-                color = color,
-                radius = size.minDimension * .34f,
-            )
-        } else {
-            drawCircle(
-                color = color,
-                radius = size.minDimension * .34f,
-                style = Stroke(width = 1.25.dp.toPx()),
-            )
-        }
-    }
+    HorizontalDivider(Modifier.padding(start = 28.dp), thickness = .75.dp, color = p.lineFaint)
 }
 
 @Composable
 private fun MembershipColorDot(dot: ArchiveMembershipDot) {
-    Canvas(Modifier.size(7.dp)) {
+    Canvas(Modifier.padding(top = 3.dp).size(8.dp)) {
         val color = archiveDotColor(dot)
         if (dot.anchor) {
             drawCircle(color = color)
@@ -672,16 +555,7 @@ private fun MembershipColorDot(dot: ArchiveMembershipDot) {
 
 @Composable
 private fun ArchiveBadge(label: String) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(p.paper)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        IText(label, t.micro, color = p.ink2, maxLines = 1)
-    }
+    IText(label, Infoset.type.mono, color = Infoset.palette.ink2)
 }
 
 @Composable
@@ -694,12 +568,19 @@ private fun ReviewGalaxyRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(p.paper)
+            .drawBehind {
+                val x = 10.dp.toPx()
+                val unit = 4.dp.toPx()
+                var y = unit
+                while (y < size.height - unit) {
+                    drawLine(p.line2, Offset(x, y), Offset(x, y + unit), .75.dp.toPx())
+                    y += 2f * unit
+                }
+            }
             .clickable(onClick = onClick)
             .testTag("memory.archive.review/${group.galaxy.id}")
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(start = 28.dp, top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         IText(group.galaxy.name, t.title, color = p.ink)
         IText(
@@ -729,8 +610,7 @@ private fun ArchivedGalaxyRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(p.paper)
+            .background(p.lineFaint)
             .testTag("memory.archive.archived/${group.galaxy.id}")
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -739,15 +619,8 @@ private fun ArchivedGalaxyRow(
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                IText(group.galaxy.name, t.title, color = p.ink)
-                if (group.galaxy.seedKey != null) {
-                    ArchiveBadge("默认 Galaxy")
-                }
-            }
+            IText(group.galaxy.name, t.title, color = p.ink)
+            if (group.galaxy.seedKey != null) ArchiveBadge("默认 Galaxy")
             IText(
                 "${group.memberCount} 颗 · 归档于 ${archiveDate(group.galaxy.archivedAt)}",
                 t.bodySmall,
@@ -758,7 +631,7 @@ private fun ArchivedGalaxyRow(
             "恢复",
             onRestore,
             modifier =
-                Modifier.testTag(
+                Modifier.heightIn(min = 48.dp).testTag(
                     "memory.archive.archived.restore/${group.galaxy.id}"
                 ),
         )
@@ -836,7 +709,6 @@ private fun ReviewGalaxyDetail(
         },
     )
 }
-
 
 private enum class ArchiveGalaxyPickerMode {
     ASSIGN,
