@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -172,6 +173,7 @@ fun UniverseSemanticsLayer(
     scene: Scene? = null,
     camera: UniverseCamera? = null,
     restoreAtom: String? = null,
+    highlightedAtomId: String? = null,
     onRestored: () -> Unit = {},
 ) {
     // These are semantic and keyboard targets. The existing canvas still owns gestures and
@@ -214,6 +216,7 @@ fun UniverseSemanticsLayer(
                         .semantics {
                             role = Role.Button
                             contentDescription = item.description
+                            if (!galaxy && item.id == highlightedAtomId) selected = true
                             onClick(label = item.description) {
                                 onActivate(item)
                                 true

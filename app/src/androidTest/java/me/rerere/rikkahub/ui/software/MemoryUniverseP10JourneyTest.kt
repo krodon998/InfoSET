@@ -3,8 +3,10 @@ package me.rerere.rikkahub.ui.software
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -275,11 +277,9 @@ class MemoryUniverseP10JourneyTest {
                 awaitNode(hasTestTag("memory.atom.details/" + multiId))
                 screenshot("Memory-P10-detail")
 
-                compose.onNode(hasText("◎ 在星图中定位")).performClick()
-                settleLocate()
+                captureLocatedStar(multiId)
                 awaitNode(hasTestTag("memory.galaxy.canvas"))
                 awaitNode(hasTestTag("memory.atom.details/" + multiId))
-                screenshot("Memory-P10-locate")
 
                 assertTrue(
                     compose
@@ -297,8 +297,29 @@ class MemoryUniverseP10JourneyTest {
         }
     }
 
-    private fun settleLocate() {
-        compose.mainClock.advanceTimeBy(4_000L)
+    private fun captureLocatedStar(atomId: String) {
+        // The same detail sheet reopens after the highlight. Stop on the renderer’s selection
+        // while the camera is at its destination, even when reduced motion skips the flight.
+        val target = hasTestTag("memory.universe.semantic.atom/" + atomId) and isSelected()
+        val clock = compose.mainClock
+        val previous = clock.autoAdvance
+        clock.autoAdvance = false
+        try {
+            compose.onNode(hasText("◎ 在星图中定位")).performClick()
+            compose.waitUntil(25_000) {
+                clock.advanceTimeBy(64L)
+                compose.onAllNodes(target).fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithTag("memory.atom.details/" + atomId).assertDoesNotExist()
+            val star = compose.onNode(target).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val sky = compose.onNodeWithTag("memory.galaxy.canvas").fetchSemanticsNode().boundsInRoot
+            assertTrue("Located star is off centre: $star in $sky", (star.center - sky.center).getDistance() <= 2f)
+            screenshot("Memory-P10-locate")
+        } finally {
+            clock.autoAdvance = previous
+        }
+        // Preserve the journey's final assertion that the selected atom opens again.
+        clock.advanceTimeBy(4_000L)
         compose.waitForIdle()
     }
 

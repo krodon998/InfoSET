@@ -1027,6 +1027,7 @@ fun MemoryUniverseScreen(
                         if (sky && selected == null && !searchOpen) {
                             UniverseSemanticsLayer(
                                 restoreAtom = restoreStar,
+                                highlightedAtomId = searchHighlightId,
                                 onRestored = { restoreStar = null },
                                 scene = currentScene,
                                 camera = camera,
