@@ -1,12 +1,18 @@
 package me.rerere.rikkahub.ui.pages.mailbox
 
 import android.app.DatePickerDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
@@ -17,7 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
@@ -38,6 +48,7 @@ private data class SearchableLetter(
     val sent: Boolean,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MailboxSearchDialog(
     dao: MailboxLetterDAO,
@@ -113,20 +124,43 @@ internal fun MailboxSearchDialog(
         onDismissRequest = onDismiss,
         title = { IText("搜索信箱", Infoset.type.title) },
         text = {
-            Column {
-                IText("只搜索已经有权读取的信；未拆封收信不会进入这里。", Infoset.type.bodySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                IText("搜索已拆和已寄出的信", Infoset.type.bodySmall)
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     label = { IText("关键词", Infoset.type.bodySmall) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row {
-                    QuietAction(if (side == MailSearchSide.All) "· 全部 ·" else "全部", { side = MailSearchSide.All })
-                    QuietAction(if (side == MailSearchSide.Received) "· 收信 ·" else "收信", { side = MailSearchSide.Received })
-                    QuietAction(if (side == MailSearchSide.Sent) "· 寄信 ·" else "寄信", { side = MailSearchSide.Sent })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (choice in MailSearchSide.entries) {
+                        val active = side == choice
+                        val label = when (choice) {
+                            MailSearchSide.All -> "全部"
+                            MailSearchSide.Received -> "收信"
+                            MailSearchSide.Sent -> "寄信"
+                        }
+                        QuietAction(
+                            label,
+                            { side = choice },
+                            modifier = Modifier.semantics { selected = active }
+                                .then(
+                                    if (active) {
+                                        Modifier.background(
+                                            Infoset.palette.lineFaint,
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            color = if (active) Infoset.palette.accent else Infoset.palette.ink2,
+                        )
+                    }
                 }
-                Row {
+                FlowRow {
                     QuietAction(
                         date?.let { "日期 · $it" } ?: "日期 · 全部",
                         {
@@ -145,22 +179,38 @@ internal fun MailboxSearchDialog(
                 when {
                     rows == null -> IText("正在建立可读索引…", Infoset.type.bodySmall)
                     filtered.isEmpty() -> IText("没有匹配的信。", Infoset.type.bodySmall)
-                    else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    else -> LazyColumn(
+                        Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         items(filtered, key = { (if (it.sent) "sent:" else "received:") + it.letter.id }) { row ->
                             val letter = row.letter
-                            QuietAction(
-                                (if (row.sent) "寄信" else "收信") + " · " +
-                                    mailSearchDate.format(Instant.ofEpochMilli(letter.writtenAt).atZone(zone)),
-                                {
-                                    if (row.sent) selectedSent = letter
-                                    else onOpenReceived(letter.id)
-                                },
-                            )
-                            IText(
-                                letter.body.replace('\n', ' ').take(100),
-                                Infoset.type.bodySmall,
-                                maxLines = 2,
-                            )
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(Infoset.palette.sheet)
+                                    .clickable(role = Role.Button, onClickLabel = "查看信件") {
+                                        if (row.sent) selectedSent = letter else onOpenReceived(letter.id)
+                                    }.heightIn(min = 48.dp).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                IText(
+                                    (if (row.sent) "寄信" else "收信") + " · " +
+                                        mailSearchDate.format(Instant.ofEpochMilli(letter.writtenAt).atZone(zone)),
+                                    Infoset.type.label,
+                                )
+                                letter.title.takeIf { it.isNotBlank() }?.let {
+                                    IText(
+                                        it,
+                                        Infoset.type.title,
+                                        maxLines = 1
+                                    )
+                                }
+                                IText(
+                                    letter.body.replace('\n', ' ').take(100),
+                                    Infoset.type.bodySmall,
+                                    maxLines = 2,
+                                )
+                            }
                         }
                     }
                 }

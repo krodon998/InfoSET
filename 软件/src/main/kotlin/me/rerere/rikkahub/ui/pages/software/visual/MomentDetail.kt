@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,11 +25,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +43,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -109,70 +112,87 @@ fun MomentDetailScreen(
     val panel = with(continuity) {
         if (postId != null && (loading || moment != null)) {
             Modifier.continuous(panelKey(postId, source), bounds = true, cornerDp = 0f)
-        } else Modifier
+        } else {
+            Modifier
+        }
     }
     Box(Modifier.fillMaxSize().then(panel).drawBehind {
         val value = progress.value
         drawRect(p.base.copy(alpha = .9f * window(value, 0f, .4f) + .1f * window(value, .86f, 1f)))
     }.paperGrain(.04f, p.night)) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(statusInset))
             Row(
-                Modifier.fillMaxWidth().widthIn(max = 680.dp).then(ink).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.widthIn(max = 680.dp).fillMaxWidth().then(ink).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 BackPill(backLabel, onBack)
-                IText("Moment", t.script.copy(fontSize = t.script.fontSize * .8f))
-                IText("此刻 · 动态", t.title, Modifier.semantics { heading() })
+                IText("动态", t.title, Modifier.weight(1f).semantics { heading() })
             }
             if (moment == null) {
                 IText(if (loading) "正在读取动态…" else unavailableMessage ?: "这条动态已无法查看。", t.body, Modifier.padding(22.dp))
                 return@Column
             }
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("software.discussion"),
+                modifier = Modifier.weight(1f).widthIn(max = 680.dp).fillMaxWidth().testTag("software.discussion"),
                 state = list,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
             ) {
                 item(key = "post") {
                     with(continuity) {
                         Column(
-                            Modifier.fillMaxWidth().widthIn(max = 680.dp),
+                            Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Row(ink, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                ink,
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 IdentityDot(moment.aire)
-                                IText(moment.author, t.title)
-                                Mono(moment.publishedAt?.let { stampFmt.format(Date(it)) } ?: "", micro = true)
-                                if (moment.demo) { Spacer(Modifier.weight(1f)); DemoTag() }
+                                Column(Modifier.weight(1f)) {
+                                    IText(moment.author, t.title, maxLines = 2)
+                                    moment.publishedAt?.let { Mono(stampFmt.format(Date(it)), color = p.ink2) }
+                                }
+                                if (moment.demo) DemoTag()
+                                ownerActions()
                             }
-                            moment.photos.forEach { photo ->
+                            moment.photos.forEachIndexed { index, photo ->
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(4f / 3f)
-                                        .continuous(photoKey(moment.id, photo.id, source), bounds = false, cornerDp = 6f)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .border(.75.dp, p.line2.copy(alpha = .5f), RoundedCornerShape(6.dp))
+                                        .continuous(
+                                            photoKey(moment.id, photo.id, source),
+                                            bounds = false,
+                                            cornerDp = 14f
+                                        )
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(.75.dp, p.lineFaint, RoundedCornerShape(14.dp))
                                 ) {
                                     painter.Paint(photo, Modifier.fillMaxSize())
-                                    PhotoCaption(photo, Modifier.align(Alignment.BottomStart).then(ink))
+                                    if (moment.photos.size > 1) {
+                                        Mono(
+                                            "${index + 1} / ${moment.photos.size}",
+                                            Modifier.align(Alignment.BottomEnd).then(ink).padding(10.dp)
+                                                .background(p.abyss.copy(alpha = .72f), RoundedCornerShape(50))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            color = androidx.compose.ui.graphics.Color.White,
+                                        )
+                                    }
                                 }
                             }
-                            Column(Modifier.fillMaxWidth().then(ink), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().then(ink),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
                                 videoAttachments()
-                                IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.bodyDetail)
-                                Box { ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction) }
-                                ownerActions()
+                                moment.body?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodyDetail) }
+                                ActionRow(moment, comments.count { !it.deleted }, onLike, onFavorite, onReaction)
                                 if (interactionFailed) IText("互动未保存，请重试。", t.bodySmall)
                                 Ornament(Modifier.fillMaxWidth().height(1.dp)) {
                                     metalRule(Offset(0f, 0f), Offset(size.width, 0f), p)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IText("评论", t.section.copy(fontSize = t.section.fontSize * .8f), Modifier.semantics { heading() })
-                                    Spacer(Modifier.width(10.dp))
-                                    Mono("THREAD · ${comments.size}", micro = true)
                                 }
                                 if (comments.isEmpty()) IText("还没有评论。", t.bodySmall)
                             }
@@ -184,7 +204,12 @@ fun MomentDetailScreen(
                         c,
                         arrived = c.id == arrivedId,
                         onReply = { onReply(c) },
-                        onDelete = if (!c.aire && !c.deleted && onDeleteComment != null) ({ onDeleteComment(c) }) else null,
+                        onDelete = if (!c.aire && !c.deleted &&
+                            onDeleteComment != null) {
+                            ({ onDeleteComment(c) })
+                        } else {
+                            null
+                        },
                         modifier = Modifier.animateItem().then(ink),
                     )
                 }
@@ -194,18 +219,15 @@ fun MomentDetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoCaption(photo: PhotoUi, modifier: Modifier) {
-    val p = Infoset.palette
-    Row(
-        modifier.padding(10.dp).background(p.abyss.copy(alpha = .55f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        Mono("PH · ${photo.id}" + if (photo.specimen != null) " · SPECIMEN" else "", micro = true, color = androidx.compose.ui.graphics.Color.White.copy(alpha = .85f))
-    }
-}
-
-@Composable
-private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, onFavorite: (() -> Unit)?, onReaction: ((String) -> Unit)?) {
+private fun ActionRow(
+    moment: MomentUi,
+    comments: Int,
+    onLike: (() -> Unit)?,
+    onFavorite: (() -> Unit)?,
+    onReaction: ((String) -> Unit)?
+) {
     val p = Infoset.palette
     var choosing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val choices = listOf(
@@ -217,42 +239,82 @@ private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, on
         Triple("CELEBRATE", "🎉", "庆祝"),
     )
     val current = choices.firstOrNull { it.first == moment.reaction }
-    if (choosing && onReaction != null) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { choosing = false }) {
-            Column(Modifier.background(p.base, RoundedCornerShape(12.dp)).padding(16.dp)) {
-                IText("选择回应", Infoset.type.title)
-                IText("每个人对一条动态只保留一个当前回应。", Infoset.type.bodySmall)
-                for ((value, emoji, label) in choices) {
-                    QuietAction(
-                        emoji + " " + label + if (moment.reaction == value) " · 当前" else "",
-                        { choosing = false; onReaction(value) },
-                        color = if (moment.reaction == value) p.accent else p.ink2,
-                    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box {
+            QuietAction(
+                label = buildString {
+                    if (current != null) {
+                        append(current.second).append(" ").append(current.third)
+                    } else {
+                        append("喜欢")
+                    }
+                    append(" ").append(moment.likes)
+                },
+                onClick = { onLike?.invoke() },
+                enabled = onLike != null,
+                onLongClick = onReaction?.let { { choosing = true } },
+                color = if (moment.liked) p.accent else p.ink2,
+                leading = { if (current == null) GlyphIcon(Glyph.Heart, p.ink2, size = 16.dp) },
+            )
+            if (onReaction != null) {
+                // The menu opens at the held button and remains scrollable on short screens.
+                DropdownMenu(
+                    expanded = choosing,
+                    onDismissRequest = { choosing = false },
+                    shape = RoundedCornerShape(22.dp),
+                    containerColor = p.sheet,
+                    modifier = Modifier.width(244.dp),
+                ) {
+                    FlowRow(
+                        Modifier.padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        maxItemsInEachRow = 2,
+                    ) {
+                        for ((value, emoji, label) in choices) {
+                            val selected = moment.reaction == value
+                            QuietAction(
+                                "$emoji $label",
+                                {
+                                    choosing = false
+                                    onReaction(value)
+                                },
+                                modifier = Modifier.widthIn(min = 104.dp)
+                                    .then(
+                                        if (selected) {
+                                            Modifier.background(
+                                                p.lineFaint,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                color = if (selected) p.accent else p.ink,
+                            )
+                        }
+                    }
+                    if (moment.reaction != null) {
+                        QuietAction(
+                            "取消当前回应",
+                            {
+                                choosing = false
+                                onReaction(moment.reaction)
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            color = p.ink2,
+                        )
+                    }
                 }
-                if (moment.reaction != null) {
-                    QuietAction("取消当前回应", {
-                        choosing = false
-                        onReaction(moment.reaction)
-                    }, color = p.ink3)
-                }
-                QuietAction("关闭", { choosing = false })
             }
         }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        QuietAction(
-            label = buildString {
-                if (current != null) append(current.second).append(" ").append(current.third)
-                else append("喜欢")
-                append(" ").append(moment.likes)
-            },
-            onClick = { onLike?.invoke() },
-            enabled = onLike != null,
-            onLongClick = onReaction?.let { { choosing = true } },
-            color = if (moment.liked) p.accent else p.ink2,
-            leading = { GlyphIcon(Glyph.Heart, if (moment.liked) p.accent else p.ink2, size = 14.dp, filled = moment.liked) },
-        )
-        Row(Modifier.heightIn(min = 44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp).semantics { heading() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             GlyphIcon(Glyph.Reply, p.ink2, size = 14.dp)
             IText("评论 $comments", Infoset.type.action.copy(color = p.ink2))
         }
@@ -261,7 +323,14 @@ private fun ActionRow(moment: MomentUi, comments: Int, onLike: (() -> Unit)?, on
             onClick = { onFavorite?.invoke() },
             enabled = onFavorite != null,
             color = p.ink2,
-            leading = { GlyphIcon(Glyph.Star, if (moment.favorite) p.gold else p.ink2, size = 14.dp, filled = moment.favorite) },
+            leading = {
+                GlyphIcon(
+                    Glyph.Star,
+                    if (moment.favorite) p.gold else p.ink2,
+                    size = 14.dp,
+                    filled = moment.favorite
+                )
+            },
         )
     }
 }
@@ -306,9 +375,12 @@ private fun CommentRow(
                     drawLine(p.line, Offset(rail, ny), Offset(nx, ny), .75.dp.toPx())
                 }
                 if (glow.value > 0f) {
-                    drawRoundRect(p.accent.copy(alpha = .09f * glow.value), Offset(nx + 8.dp.toPx(), 2.dp.toPx()),
+                    drawRoundRect(
+                        p.accent.copy(alpha = .09f * glow.value),
+                        Offset(nx + 8.dp.toPx(), 2.dp.toPx()),
                         androidx.compose.ui.geometry.Size(size.width - nx - 8.dp.toPx(), size.height - 4.dp.toPx()),
-                        androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()))
+                        androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
+                    )
                     halo(Offset(nx, ny), 16.dp.toPx(), color, glow.value)
                 }
                 drawCircle(p.base, 3.4.dp.toPx(), Offset(nx, ny))
@@ -318,28 +390,38 @@ private fun CommentRow(
             .padding(start = 7.dp + indent + 14.dp, top = 8.dp, bottom = 6.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IText(c.parentAuthor?.let { c.author + " 回复 " + it } ?: c.author, t.title.copy(color = if (c.aire) p.ink else p.accent))
-                Mono(stampFmt.format(Date(c.createdAt)), micro = true)
-            }
-            IText(if (c.deleted) "这条评论已删除" else c.text.orEmpty(), if (c.deleted) t.bodySmall.copy(color = p.ink3) else t.body)
+            IText(
+                c.parentAuthor?.let { c.author + " 回复 " + it } ?: c.author,
+                t.title.copy(color = if (c.aire) p.ink else p.accent)
+            )
+            Mono(stampFmt.format(Date(c.createdAt)), color = p.ink2)
+            IText(
+                if (c.deleted) "这条评论已删除" else c.text.orEmpty(),
+                if (c.deleted) t.bodySmall.copy(color = p.ink3) else t.body
+            )
         }
         if (!c.deleted) {
             Column(horizontalAlignment = Alignment.End) {
                 QuietAction("回复", onReply)
-                if (onDelete != null) QuietAction("删除", onDelete, color = p.ink3)
+                if (onDelete != null) QuietAction("删除", onDelete, color = p.ink2)
             }
         }
     }
 }
 
 @Composable
-private fun DetailComposer(s: DetailComposerState, bottomInset: Dp, editorModifier: Modifier, modifier: Modifier = Modifier) {
+private fun DetailComposer(
+    s: DetailComposerState,
+    bottomInset: Dp,
+    editorModifier: Modifier,
+    modifier: Modifier = Modifier
+) {
     val p = Infoset.palette
     val t = Infoset.type
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     Column(
         modifier
+            .widthIn(max = 680.dp)
             .fillMaxWidth()
             .thickSheet(shape, p, elevation = 16.dp)
             .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp + bottomInset),
@@ -348,7 +430,11 @@ private fun DetailComposer(s: DetailComposerState, bottomInset: Dp, editorModifi
         if (s.targetLabel != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlyphIcon(Glyph.Reply, p.accent, size = 13.dp)
-                IText(if (s.targetAvailable) "回复 " + s.targetLabel else "原评论已无法回复", t.label.copy(color = p.accent), Modifier.weight(1f))
+                IText(
+                    if (s.targetAvailable) "回复 " + s.targetLabel else "原评论已无法回复",
+                    t.label.copy(color = p.accent),
+                    Modifier.weight(1f)
+                )
                 QuietAction("取消回复", s.onCancelTarget, enabled = !s.busy, color = p.ink2)
             }
         }
@@ -356,18 +442,9 @@ private fun DetailComposer(s: DetailComposerState, bottomInset: Dp, editorModifi
             Box(
                 Modifier
                     .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .hairlineGlass(RoundedCornerShape(22.dp), p, elevation = 0.dp)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .hairlineGlass(RoundedCornerShape(24.dp), p, elevation = 0.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (s.text.isEmpty()) {
-                    IText(
-                        s.disabledNote ?: if (s.targetLabel == null) "写评论" else "写回复",
-                        t.body.copy(color = p.ink3),
-                        Modifier.clearAndSetSemantics { },
-                    )
-                }
                 BasicTextField(
                     value = s.text,
                     onValueChange = s.onText,
@@ -375,12 +452,28 @@ private fun DetailComposer(s: DetailComposerState, bottomInset: Dp, editorModifi
                     textStyle = t.body,
                     cursorBrush = SolidColor(p.accent),
                     maxLines = 5,
+                    decorationBox = { field ->
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (s.text.isEmpty()) {
+                                IText(
+                                    s.disabledNote ?: if (s.targetLabel == null) "写评论" else "写回复",
+                                    t.body.copy(color = p.ink2),
+                                    Modifier.clearAndSetSemantics { },
+                                )
+                            }
+                            field()
+                        }
+                    },
                     modifier = editorModifier.fillMaxWidth().testTag("software.comment.editor").semantics {
                         contentDescription = if (s.targetLabel == null) "写评论" else "写回复"
                     },
                 )
             }
-            PrimaryCapsule(if (s.busy) "发送中…" else "发送", s.onSend, enabled = s.enabled && s.targetAvailable && !s.busy && s.text.isNotBlank())
+            PrimaryCapsule(if (s.busy) "发送中…" else "发送", s.onSend, enabled =
+                s.enabled && s.targetAvailable && !s.busy && s.text.isNotBlank())
         }
         if (s.error) IText("发送失败，文字已保留。", t.label.copy(color = p.signal))
     }

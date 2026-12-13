@@ -76,7 +76,10 @@ fun MomentDetailPage(
         lines.associate { line ->
             var d = 0
             var parent = line.parent
-            while (parent != null && d < 6) { d++; parent = byId[parent.id]?.parent }
+            while (parent != null && d < 6) {
+                d++
+                parent = byId[parent.id]?.parent
+            }
             line.row.id to d
         }
     }
@@ -122,7 +125,7 @@ fun MomentDetailPage(
                 containerColor = Infoset.palette.paper,
                 onDismissRequest = { if (!vm.changing) deleteTarget = null },
                 title = { IText("删除这条评论？", Infoset.type.title) },
-                text = { IText("正文会变成删除占位，原 commentId 和回复关系会保留。", Infoset.type.body) },
+                text = { IText("评论内容将被删除，下面的回复会保留。", Infoset.type.body) },
                 confirmButton = {
                     QuietAction("删除", {
                         vm.deleteComment(target.id)
@@ -187,7 +190,13 @@ fun MomentDetailPage(
             },
             ownerActions = {
                 if (open != null && open.post.authorId == INFOSET_USER_ACTOR_ID) {
-                    MomentOwnerActions(!vm.changing, open.post.body, open.objects.isNotEmpty(), vm::editPublishedBody, vm::removePublished)
+                    MomentOwnerActions(
+                        !vm.changing,
+                        open.post.body,
+                        open.objects.isNotEmpty(),
+                        vm::editPublishedBody,
+                        vm::removePublished
+                    )
                 }
             },
             interactionFailed = vm.interactionFailed,

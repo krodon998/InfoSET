@@ -1,0 +1,241 @@
+package me.rerere.rikkahub.ui.components.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.switchDestination
+import kotlin.math.abs
+
+@Composable
+internal fun Modifier.setPressFeedback(interactionSource: MutableInteractionSource): Modifier =
+    indication(
+        interactionSource,
+        GlassPress(
+            systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu,
+            MaterialTheme.colorScheme.primary
+        ),
+    )
+
+/** One controlled value. Dragging previews the destination and only commits on release. */
+@Composable
+internal fun SetGlassSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val night = colors.surface.luminance() < .4f
+    val still = systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val change by rememberUpdatedState(onCheckedChange)
+    val interactive = enabled && onCheckedChange != null
+    var drag by remember(checked, sign, interactive) { mutableFloatStateOf(Float.NaN) }
+    val dragging = drag.isFinite()
+    val target = if (checked) 1f else 0f
+    val progress by animateFloatAsState(
+        if (dragging) drag else target,
+        if (still || dragging) snap() else spring(.76f, 680f),
+        label = "Switch lens",
+    )
+    val touch by animateFloatAsState(
+        if (interactive && (pressed || dragging)) 1f else 0f,
+        if (still) snap() else spring(.72f, 760f),
+        label = "Switch touch",
+    )
+    val gestures = if (onCheckedChange == null) {
+        Modifier
+    } else {
+        Modifier
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = source,
+                indication = null,
+                onValueChange = onCheckedChange,
+            )
+            .then(if (!enabled) {
+                Modifier
+            } else {
+                Modifier.pointerInput(checked, sign) {
+                    val velocity = VelocityTracker()
+                    val span = 20.dp.toPx()
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            velocity.resetTracking()
+                            drag = target
+                        },
+                        onHorizontalDrag = { pointer, delta ->
+                            velocity.addPosition(pointer.uptimeMillis, pointer.position)
+                            drag = (drag + sign * delta / span).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            val next = switchDestination(drag, velocity.calculateVelocity().x * sign / density, checked)
+                            drag = Float.NaN
+                            if (next != checked) change?.invoke(next)
+                        },
+                        onDragCancel = { drag = Float.NaN },
+                    )
+                }
+            })
+    }
+    Canvas(modifier.size(52.dp, 48.dp).then(gestures)) {
+        val value = progress.coerceIn(0f, 1f)
+        val at = if (sign < 0f) 1f - value else value
+        val pressedDepth = touch.coerceIn(0f, 1f)
+        val liquid = if (still) 0f else maxOf(pressedDepth, 1f - abs(2f * value - 1f))
+        val opacity = if (enabled) 1f else .38f
+        val height = minOf(32.dp.toPx(), size.height, size.width)
+        val radius = height / 2f
+        val bounds = Size(size.width, height)
+        val top = Offset(0f, center.y - radius)
+        val track = lerp(lerp(colors.surface, colors.onSurface, if (night) .28f else .24f), colors.primary, value)
+        drawRoundRect(track, top, bounds, CornerRadius(radius), alpha = opacity)
+        drawRoundRect(
+            Brush.verticalGradient(
+                listOf(Color.Black.copy(alpha = .16f), Color.White.copy(alpha = .18f)),
+                startY = top.y,
+                endY = top.y + height
+            ),
+            top,
+            bounds,
+            CornerRadius(radius),
+            alpha = opacity,
+            style = Stroke(.85.dp.toPx()),
+        )
+        val thumb = radius - 2.5.dp.toPx() + liquid * 2.dp.toPx()
+        if (thumb <= 0f) return@Canvas
+        val x = radius + (size.width - height) * at
+        val extra = 2.5.dp.toPx() * liquid
+        val start = Offset(x - thumb - extra, center.y - thumb)
+        val extent = Size((thumb + extra) * 2f, thumb * 2f)
+        val shape = CornerRadius(thumb)
+        drawRoundRect(Color.Black, start + Offset(0f, 1.4.dp.toPx()), extent, shape, alpha = .18f * opacity)
+        drawRoundRect(
+            Brush.linearGradient(
+                listOf(Color.White, Color.White.copy(alpha = 1f - .65f * liquid), Color(0xfff1f6ff)),
+                start,
+                start + Offset(extent.width, extent.height),
+            ),
+            start,
+            extent,
+            shape,
+            alpha = opacity,
+        )
+        drawRoundRect(Color.White, start, extent, shape, alpha = opacity, style = Stroke(1.dp.toPx()))
+        if (focused) {
+            drawRoundRect(
+                colors.primary,
+                top - Offset(3.dp.toPx(), 3.dp.toPx()),
+                Size(bounds.width + 6.dp.toPx(), height + 6.dp.toPx()),
+                CornerRadius(radius + 3.dp.toPx()),
+                style = Stroke(1.5.dp.toPx())
+            )
+        }
+    }
+}
+
+/** Keep Material's step snapping, keyboard and accessibility actions. Only the optical thumb stretches. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun SetGlassSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val moving by source.collectIsDraggedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val primary = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.surface
+    val still = systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val lens by animateFloatAsState(
+        if (down || moving) 1f else 0f,
+        if (still) snap() else spring(.74f, 660f),
+        label = "Slider lens",
+    )
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+        interactionSource = source,
+        thumb = {
+            Canvas(Modifier.size(28.dp, 36.dp)) {
+                val amount = lens.coerceIn(0f, 1f)
+                val pull = if (still) 0f else amount
+                val r = (11f + 2f * pull).dp.toPx()
+                val span = r + pull * 6.dp.toPx()
+                val start = center - Offset(span, r)
+                val bounds = Size(span * 2f, r * 2f)
+                val shape = CornerRadius(r)
+                drawRoundRect(Color.Black.copy(alpha = .12f), start + Offset(0f, 1.5.dp.toPx()), bounds, shape)
+                drawRoundRect(lerp(surface, primary, .08f + .24f * amount), start, bounds, shape)
+                drawRoundRect(
+                    Brush.linearGradient(listOf(
+                        Color.White.copy(alpha = .68f),
+                        primary.copy(alpha = .12f),
+                        Color.White.copy(alpha = .41f)
+                    ), start, center + Offset(span, r)),
+                    start,
+                    bounds,
+                    shape,
+                )
+                drawRoundRect(
+                    primary.copy(alpha = if (focused) 1f else .6f),
+                    start,
+                    bounds,
+                    shape,
+                    style = Stroke(if (focused) 2.dp.toPx() else 1.dp.toPx())
+                )
+                drawCircle(primary, 3.dp.toPx(), center)
+            }
+        },
+    )
+}

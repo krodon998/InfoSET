@@ -20,7 +20,6 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -60,6 +59,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -172,7 +172,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             },
                             trailingContent = { CardGroupValue(displaySetting.messageBreakMaxSegments.toString()) },
                         ) {
-                            Slider(
+                            SetGlassSlider(
                                 value = displaySetting.messageBreakMaxSegments.toFloat(),
                                 onValueChange = {
                                     updateDisplaySetting(displaySetting.copy(messageBreakMaxSegments = it.roundToInt()))
@@ -187,7 +187,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_display_page_bubble_opacity_title)) },
                         trailingContent = { CardGroupValue("${(displaySetting.bubbleOpacity * 100).roundToInt()}%") },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = displaySetting.bubbleOpacity,
                             onValueChange = {
                                 updateDisplaySetting(displaySetting.copy(bubbleOpacity = it))

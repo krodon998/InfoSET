@@ -2,14 +2,16 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,7 +33,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -59,8 +67,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,7 +128,14 @@ fun MailboxScreen(
     val p = Infoset.palette
     val t = Infoset.type
     val paper = archivePaper(p)
-    Box(Modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night).printVignette(p.abyss.copy(alpha = if (p.night) .4f else .06f))) {
+    val inboxList = rememberLazyListState()
+    val upcomingList = rememberLazyListState()
+    val archiveList = rememberLazyListState()
+    Box(
+        Modifier.fillMaxSize().background(
+            paper.ground
+        ).paperGrain(.06f, p.night).printVignette(p.abyss.copy(alpha = if (p.night) .4f else .06f))
+    ) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(statusInset))
             Row(
@@ -129,7 +146,7 @@ fun MailboxScreen(
                 if (onMenu != null) MailIconButton(Glyph.Menu, "信箱菜单", onMenu) else RoundBack(onBack)
                 Column(Modifier.weight(1f)) {
                     val pageTitle = when {
-                        sending -> "已寄信件"
+                        sending -> "发件箱"
                         tab == MailboxTab.Upcoming -> "未到的信件"
                         tab == MailboxTab.Archive -> "已拆信件"
                         else -> strings.title
@@ -145,43 +162,84 @@ fun MailboxScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Ornament(Modifier.size(7.dp)) { drawCircle(p.gold) }
-                    IText(it, t.bodySmall.copy(color = p.gold))
+                    IText(it, t.bodySmall.copy(color = p.ink))
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (sending && sentPane != null) sentPane() else Column(Modifier.fillMaxSize()) {
-                    val list = rememberLazyListState()
-                    val entries = when (tab) {
-                        MailboxTab.Ready -> ready + archive
-                        MailboxTab.Upcoming -> upcoming
-                        MailboxTab.Archive -> archive
-                    }
-                    val readyIds = remember(ready) { ready.mapTo(hashSetOf()) { it.id } }
-                    if (entries.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Ornament(Modifier.width(120.dp).height(78.dp)) {
-                                    envelope(Rect(0f, 8.dp.toPx(), size.width, size.height), EnvelopeLook(tone = SealTone.Sealed, printed = true), p, paper)
-                                }
-                                IText(
-                                    when (tab) { MailboxTab.Ready -> strings.emptyReady; MailboxTab.Upcoming -> strings.emptyUpcoming; MailboxTab.Archive -> strings.emptyArchive },
-                                    t.body.copy(color = p.ink2, textAlign = TextAlign.Center),
-                                    Modifier.padding(horizontal = 40.dp),
-                                )
+                if (sending && sentPane != null) {
+                    sentPane()
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        val list = when (tab) {
+                            MailboxTab.Ready -> inboxList
+                            MailboxTab.Upcoming -> upcomingList
+                            MailboxTab.Archive -> archiveList
+                        }
+                        val entries = remember(tab, ready, upcoming, archive) {
+                            when (tab) {
+                                MailboxTab.Ready -> ready + archive
+                                MailboxTab.Upcoming -> upcoming
+                                MailboxTab.Archive -> archive
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            Modifier.fillMaxSize(),
-                            state = list,
-                            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = if (onWrite == null) 16.dp else 72.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
-                        ) {
-                            itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
-                                when {
-                                    tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, first = i == 0, last = i == entries.lastIndex)
-                                    e.id in readyIds -> EnvelopeCard(e, i, SealTone.Ready, strings.readyToOpen, onClick = { onOpen(e.id) })
-                                    else -> EnvelopeCard(e, i, SealTone.Broken, "拆于 " + dateFmt.format(Date(e.at)), onClick = { onOpen(e.id) })
+                        val readyIds = remember(ready) { ready.mapTo(hashSetOf()) { it.id } }
+                        if (entries.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Ornament(Modifier.width(120.dp).height(78.dp)) {
+                                        envelope(
+                                            Rect(0f, 8.dp.toPx(), size.width, size.height),
+                                            EnvelopeLook(tone = SealTone.Sealed, printed = true),
+                                            p,
+                                            paper
+                                        )
+                                    }
+                                    IText(
+                                        when (tab) {
+                                            MailboxTab.Ready -> strings.emptyReady
+                                            MailboxTab.Upcoming -> strings.emptyUpcoming
+                                            MailboxTab.Archive -> strings.emptyArchive
+                                        },
+                                        t.body.copy(color = p.ink2, textAlign = TextAlign.Center),
+                                        Modifier.padding(horizontal = 40.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                state = list,
+                                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = if (onWrite ==
+                                    null) {
+                                    16.dp
+                                } else {
+                                    72.dp
+                                }),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
+                                    when {
+                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, first = i == 0, last =
+                                            i == entries.lastIndex)
+                                        e.id in readyIds -> EnvelopeCard(
+                                            e,
+                                            i,
+                                            SealTone.Ready,
+                                            strings.readyToOpen,
+                                            onClick = { onOpen(e.id) }
+                                        )
+                                        else -> EnvelopeCard(
+                                            e,
+                                            i,
+                                            SealTone.Broken,
+                                            "拆于 " + dateFmt.format(Date(e.at)),
+                                            onClick = { onOpen(e.id) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -190,33 +248,83 @@ fun MailboxScreen(
                 if (onWrite != null) {
                     val shape = RoundedCornerShape(24.dp)
                     Row(
-                        Modifier.align(Alignment.BottomEnd).padding(12.dp).hairlineGlass(shape, p, elevation = 3.dp)
+                        Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                            .background(p.sheet.copy(alpha = .95f), shape)
+                            .hairlineGlass(shape, p, elevation = 5.dp)
                             .clip(shape).clickable(role = Role.Button, onClick = onWrite)
                             .heightIn(min = 48.dp).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        GlyphIcon(Glyph.Pen, p.ink, size = 18.dp)
-                        IText("写信", t.label)
+                        GlyphIcon(Glyph.Pen, p.accent, size = 18.dp)
+                        IText("写信", t.action)
                     }
                 }
             }
             if (sentPane != null) {
-                Box(Modifier.fillMaxWidth().height(.75.dp).background(p.line))
-                Row(Modifier.fillMaxWidth().selectableGroup()) {
-                    for (isSent in listOf(false, true)) {
-                        val selected = sending == isSent
-                        val color = if (selected) p.accent else p.ink2
-                        Column(Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = { onSelectSent(isSent) })
-                            .heightIn(min = 54.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center) {
-                            GlyphIcon(if (isSent) Glyph.Pen else Glyph.Envelope, color, size = 20.dp)
-                            IText(if (isSent) "寄信" else "收信", t.label, color = color)
-                        }
-                    }
-                }
+                MailChoices(
+                    first = "收信",
+                    second = "寄信",
+                    secondSelected = sending,
+                    onSelect = onSelectSent,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp)
+                        .fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
+                    glyphs = Glyph.Envelope to Glyph.Pen,
+                )
             }
             Spacer(Modifier.height(bottomInset))
+        }
+    }
+}
+
+/** A single moving lens ties the active route to its label. The hit areas never move. */
+@Composable
+internal fun MailChoices(
+    first: String,
+    second: String,
+    secondSelected: Boolean,
+    onSelect: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    glyphs: Pair<Glyph, Glyph>? = null,
+) {
+    val p = Infoset.palette
+    val reduced = Infoset.env.reducedMotion
+    val direction = LocalLayoutDirection.current
+    val position by animateFloatAsState(
+        if (secondSelected) 1f else 0f,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = .86f, stiffness = 620f),
+        label = "Mail route",
+    )
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier.background(p.ink.copy(alpha = if (p.night) .075f else .045f), shape).padding(4.dp),
+    ) {
+        Box(
+            Modifier.matchParentSize().padding(vertical = 1.dp),
+        ) {
+            Box(
+                Modifier.fillMaxWidth(.5f).fillMaxHeight().graphicsLayer {
+                    val progress = position.coerceIn(0f, 1f)
+                    translationX = (if (direction == LayoutDirection.Ltr) 1f else -1f) * size.width * progress
+                    scaleX = 1f + .16f * progress * (1f - progress)
+                }.background(p.sheet, shape).hairlineGlass(shape, p, elevation = 3.dp)
+            )
+        }
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            for (right in listOf(false, true)) {
+                val selected = secondSelected == right
+                val color = if (selected) p.accent else p.ink2
+                Row(
+                    Modifier.weight(1f).clip(shape)
+                        .selectable(selected, role = Role.Tab, onClick = { onSelect(right) })
+                        .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    glyphs?.let { GlyphIcon(if (right) it.second else it.first, color, size = 18.dp) }
+                    IText(if (right) second else first, Infoset.type.action, color = color)
+                }
+            }
         }
     }
 }
@@ -239,7 +347,6 @@ internal fun EnvelopeCard(
     index: Int,
     tone: SealTone,
     foot: String,
-    routingLabel: String = "TO · 隐",
     onClick: () -> Unit,
 ) {
     val p = Infoset.palette
@@ -247,32 +354,66 @@ internal fun EnvelopeCard(
     val paper = archivePaper(p)
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val tilt = if (index % 2 == 0) -.8f else .7f
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .widthIn(max = 560.dp)
-            .padding(top = if (tone == SealTone.Broken) 18.dp else 0.dp)
-            .aspectRatio(1.72f)
-            .pressSink(source)
-            .focusRing(focused, RoundedCornerShape(8.dp))
-            .graphicsLayer { rotationZ = tilt }
-            .clickable(source, indication = null, role = Role.Button, onClickLabel = "打开这封信", onClick = onClick),
+    val pressed by source.collectIsPressedAsState()
+    val reduced = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val tilt = if (index % 2 == 0) -1.3f else 1.1f
+    val lift by animateFloatAsState(
+        if (pressed && !reduced) 1f else 0f,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = .78f, stiffness = 730f),
+        label = "Lift envelope",
+    )
+    val shape = RoundedCornerShape(20.dp)
+    val ready = tone == SealTone.Ready
+    Row(
+        Modifier.widthIn(max = 560.dp).fillMaxWidth()
+            .focusRing(focused, shape).clip(shape)
+            .clickable(source, indication = null, role = Role.Button, onClickLabel = "打开这封信", onClick = onClick)
+            .background(if (pressed) p.lineFaint else paper.sheet)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Ornament(Modifier.fillMaxSize()) {
+        // Keep text off the flap. Its open tip and shadow stay inside this reserved drawing area.
+        Ornament(
+            Modifier.fillMaxWidth(if (ready) .36f else .29f).aspectRatio(1.32f)
+                .graphicsLayer {
+                    rotationZ = tilt * (1f - lift)
+                    rotationX = -6f * lift
+                    translationY = -3.dp.toPx() * lift
+                    scaleX = 1f + .06f * lift
+                    scaleY = scaleX
+                }
+        ) {
+            val offset = if (tone == SealTone.Broken) .18f else .1f
             envelope(
-                Rect(0f, 0f, size.width, size.height),
-                EnvelopeLook(flap = if (tone == SealTone.Broken) 1f else 0f, paperOut = if (tone == SealTone.Broken) .14f else 0f, tone = tone),
-                p, paper, openFlapDepth = .22f,
+                Rect(0f, size.height * offset, size.width, size.height * (offset + .76f)),
+                EnvelopeLook(
+                    flap = if (tone == SealTone.Broken) 1f else 0f,
+                    paperOut = if (tone == SealTone.Broken) .14f + .22f * lift else 0f,
+                    tone = tone,
+                ),
+                p,
+                paper,
+                openFlapDepth = .22f,
             )
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            IText(e.title.orEmpty(), t.title.copy(fontFamily = Infoset.fonts.serif, fontSize = t.title.fontSize * 1.12f, color = paper.ink), maxLines = 2)
-            e.summary?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodySmall.copy(color = paper.ink.copy(alpha = .62f)), maxLines = 1) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Mono(routingLabel, Modifier.weight(1f), micro = true)
-                IText(foot, t.mono.copy(color = if (tone == SealTone.Ready) p.gold else p.ink3))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            e.title?.takeIf { it.isNotBlank() }?.let {
+                IText(
+                    it,
+                    t.title.copy(
+                        fontFamily = Infoset.fonts.serif,
+                        fontSize = t.title.fontSize * 1.12f,
+                        color = paper.ink
+                    ),
+                    maxLines = 2
+                )
             }
+            e.summary?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodySmall, maxLines = 2) }
+            if (ready) {
+                IText(dateFmt.format(Date(e.at)), t.mono, color = p.ink2)
+            }
+            IText(foot, t.label, color = if (ready) p.accent else p.ink2)
         }
     }
 }
@@ -287,22 +428,36 @@ private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, first: Boo
     Row(
         Modifier.fillMaxWidth().heightIn(min = 120.dp).drawBehind {
             val x = 14.dp.toPx()
-            drawLine(p.line, Offset(x, if (first) 30.dp.toPx() else 0f), Offset(x, if (last) 30.dp.toPx() else size.height), .75.dp.toPx())
+            drawLine(
+                p.line,
+                Offset(x, if (first) 30.dp.toPx() else 0f),
+                Offset(x, if (last) 30.dp.toPx() else size.height),
+                .75.dp.toPx()
+            )
             drawCircle(p.base, 4.dp.toPx(), Offset(x, 30.dp.toPx()))
-            drawCircle(p.abyss, 4.dp.toPx(), Offset(x, 30.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            drawCircle(
+                p.abyss,
+                4.dp.toPx(),
+                Offset(x, 30.dp.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+            )
         }.semantics(mergeDescendants = true) { },
     ) {
         Spacer(Modifier.width(30.dp))
-        Column(Modifier.width(92.dp).padding(top = 14.dp)) {
-            IText(days.toString(), t.display.copy(fontSize = t.display.fontSize * .9f))
-            IText(s.daysUntil(days), t.label)
-            Mono(dateFmt.format(Date(e.at)), micro = true)
+        Column(Modifier.weight(1f).padding(top = 14.dp, end = 10.dp)) {
+            IText(s.daysUntil(days), t.countdown)
+            IText(dateFmt.format(Date(e.at)), t.mono, color = p.ink2)
+            IText(s.locked, t.bodySmall)
         }
         Box(Modifier.weight(1f).aspectRatio(1.72f).padding(top = 4.dp)) {
             Ornament(Modifier.fillMaxSize()) {
-                envelope(Rect(0f, 0f, size.width, size.height), EnvelopeLook(tone = SealTone.Sealed, printed = true), p, paper)
+                envelope(
+                    Rect(0f, 0f, size.width, size.height),
+                    EnvelopeLook(tone = SealTone.Sealed, printed = true),
+                    p,
+                    paper
+                )
             }
-            IText(s.locked, t.bodySmall.copy(color = paper.ink.copy(alpha = .4f)), Modifier.align(Alignment.BottomStart).padding(14.dp))
         }
     }
 }
@@ -344,17 +499,25 @@ fun LetterScreen(
     val t = Infoset.type
     val env = Infoset.env
     val paper = archivePaper(p)
-    var phase by remember(letter?.id) { mutableStateOf(if (letter?.openedAt != null) LetterPhase.Open else LetterPhase.Sealed) }
+    var phase by remember(letter?.id) {
+        mutableStateOf(if (letter?.openedAt !=
+            null) {
+            LetterPhase.Open
+        } else {
+            LetterPhase.Sealed
+        })
+    }
     val charge = remember(letter?.id) { Animatable(0f) }
     val seq = remember(letter?.id) { Animatable(if (phase == LetterPhase.Open) 1f else 0f) }
-    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(letter?.id, letter?.openedAt) {
         if (letter?.openedAt == null) return@LaunchedEffect
         if (phase == LetterPhase.Sealed && !env.reducedMotion) {
             phase = LetterPhase.Unsealing
             seq.animateTo(1f, tween(2300, easing = LinearEasing))
-        } else seq.snapTo(1f)
+        } else {
+            seq.snapTo(1f)
+        }
         phase = LetterPhase.Open
     }
     fun unseal() {
@@ -365,14 +528,29 @@ fun LetterScreen(
     Box(Modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(statusInset))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 RoundBack(onBack, "返回信箱")
-                IText("信", t.title, Modifier.semantics { heading() })
-                Mono(if (phase == LetterPhase.Open) "◈ 已拆封" else "◈ 封存中", micro = true, color = p.gold)
+                IText(
+                    when {
+                        !loaded || letter == null -> "信件"
+                        phase == LetterPhase.Open -> "已拆信件"
+                        phase == LetterPhase.Unsealing -> "正在拆封"
+                        else -> "待拆的信"
+                    },
+                    t.title,
+                    Modifier.semantics { heading() },
+                )
             }
             when {
                 !loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Mono("正在取信…") }
-                letter == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { IText(unavailable, t.body.copy(color = p.ink2)) }
+                letter == null -> Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) { IText(unavailable, t.body.copy(color = p.ink2)) }
                 phase == LetterPhase.Open && seq.value >= 1f -> LetterPaper(letter, list, bottomInset, develop = 1f)
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     val boxH = maxHeight
@@ -382,7 +560,11 @@ fun LetterScreen(
                     val out = window(s, 700f, 1600f)
                     val unfold = window(s, 1500f, 2300f)
                     val envW = minOf(maxWidth * .82f, 420.dp)
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom =
+                            bottomInset + 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Spacer(Modifier.height(boxH * .22f))
                         Box(
                             Modifier
@@ -394,39 +576,63 @@ fun LetterScreen(
                                     rotationX = -8f * flap * (1f - unfold)
                                     cameraDistance = 14f * density
                                 }
-                                .pointerInput(phase) {
+                                .pointerInput(letter.id, phase, env.reducedMotion) {
                                     if (phase != LetterPhase.Sealed) return@pointerInput
                                     detectTapGestures(onPress = {
-                                        var job: Job? = null
-                                        job = scope.launch {
-                                            charge.animateTo(1f, tween(((1f - charge.value) * 900).toInt().coerceAtLeast(1), easing = LinearEasing))
-                                            unseal()
-                                        }
-                                        tryAwaitRelease()
-                                        if (phase == LetterPhase.Sealed) {
-                                            job.cancel()
-                                            scope.launch { charge.animateTo(0f, tween((charge.value * 380).toInt().coerceAtLeast(1))) }
+                                        // Accessibility animation scale must never shorten a deliberate hold.
+                                        coroutineScope {
+                                            val hold = launch {
+                                                delay(900)
+                                                unseal()
+                                            }
+                                            val ring = launch {
+                                                charge.snapTo(0f)
+                                                if (!env.reducedMotion) {
+                                                    charge.animateTo(
+                                                        1f,
+                                                        tween(900, easing = LinearEasing)
+                                                    )
+                                                }
+                                            }
+                                            try {
+                                                tryAwaitRelease()
+                                            } finally {
+                                                hold.cancel()
+                                                ring.cancel()
+                                                charge.snapTo(0f)
+                                            }
                                         }
                                     })
                                 }
                                 .semantics {
                                     role = Role.Button
                                     contentDescription = "封蜡。长按拆开这封信"
-                                    onClick(label = "拆封") { unseal(); true }
+                                    onClick(label = "拆封") {
+                                        unseal()
+                                        true
+                                    }
                                 },
                         ) {
                             Ornament(Modifier.fillMaxSize()) {
-                                envelope(Rect(0f, 0f, size.width, size.height), EnvelopeLook(flap = flap, paperOut = out, crack = crack, charge = charge.value, tone = SealTone.Ready), p, paper)
-                            }
-                            if (phase == LetterPhase.Sealed) {
-                                IText(letter.title, t.title.copy(fontFamily = Infoset.fonts.serif, color = paper.ink), Modifier.align(Alignment.BottomStart).padding(18.dp), maxLines = 2)
+                                envelope(
+                                    Rect(0f, 0f, size.width, size.height),
+                                    EnvelopeLook(
+                                        flap = flap,
+                                        paperOut = out,
+                                        crack = crack,
+                                        charge = charge.value,
+                                        tone = SealTone.Ready
+                                    ),
+                                    p,
+                                    paper
+                                )
                             }
                         }
                         Spacer(Modifier.height(36.dp))
                         if (phase == LetterPhase.Sealed) {
-                            Mono("长按封蜡 · 亲手拆开", micro = true)
+                            IText("长按封蜡拆开", t.label)
                             Spacer(Modifier.height(10.dp))
-                            QuietAction("拆封", { unseal() }, color = p.gold)
+                            PrimaryCapsule("拆封", { unseal() })
                         }
                     }
                     if (unfold > 0f) {
@@ -449,42 +655,79 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
     val p = Infoset.palette
     val t = Infoset.type
     val paper = archivePaper(p)
-    val paragraphs = remember(letter.body) { letter.body.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
+    val paragraphs =
+        remember(letter.body) { letter.body.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
     LazyColumn(
         Modifier.fillMaxSize(),
         state = list,
+        horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 32.dp + bottomInset),
     ) {
         item(key = "sheet") {
             Column(
                 Modifier
-                    .fillMaxWidth()
                     .widthIn(max = 680.dp)
+                    .fillMaxWidth()
                     .thickSheet(RoundedCornerShape(4.dp), p.copy(sheet = paper.sheet), elevation = 10.dp)
                     .paperGrain(.07f, p.night)
                     .drawBehind {
                         // faint fold creases: the paper was folded in three
-                        for (k in 1..2) drawLine(paper.fibre, Offset(0f, size.height * k / 3f), Offset(size.width, size.height * k / 3f), 1.dp.toPx())
-                        drawLine(p.gold.copy(alpha = .5f), Offset(24.dp.toPx(), 0f), Offset(24.dp.toPx(), size.height), .75.dp.toPx())
+                        for (k in 1..2) {
+                            drawLine(paper.fibre, Offset(0f, size.height * k / 3f), Offset(
+                                size.width,
+                                size.height * k / 3f
+                            ), 1.dp.toPx())
+                        }
+                        drawLine(
+                            p.gold.copy(alpha = .5f),
+                            Offset(24.dp.toPx(), 0f),
+                            Offset(24.dp.toPx(), size.height),
+                            .75.dp.toPx()
+                        )
                     }
                     .padding(start = 40.dp, end = 26.dp, top = 30.dp, bottom = 34.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Mono("LETTER · " + dateFmt.format(Date(letter.writtenAt)), micro = true)
-                IText(letter.title, t.section.copy(fontSize = t.section.fontSize * 1.1f, color = paper.ink), Modifier.semantics { heading() })
-                letter.salutation?.takeIf { it.isNotBlank() }?.let { IText(it, t.body.copy(color = paper.ink.copy(alpha = .72f)), Modifier.developed(develop, 0)) }
+                Mono(dateFmt.format(Date(letter.writtenAt)), color = p.ink2)
+                IText(
+                    letter.title,
+                    t.section.copy(fontSize = t.section.fontSize * 1.1f, color = paper.ink),
+                    Modifier.semantics { heading() }
+                )
+                letter.salutation?.takeIf { it.isNotBlank() }?.let {
+                    IText(
+                        it,
+                        t.body.copy(color = paper.ink.copy(alpha = .72f)),
+                        Modifier.developed(develop, 0)
+                    )
+                }
                 paragraphs.forEachIndexed { i, para ->
                     IText(para, t.bodyLong.copy(color = paper.ink), Modifier.developed(develop, i + 1))
                 }
                 letter.signature?.takeIf { it.isNotBlank() }?.let {
-                    IText(it, t.body.copy(color = paper.ink.copy(alpha = .72f), textAlign = TextAlign.End), Modifier.fillMaxWidth().developed(develop, paragraphs.size + 1))
+                    IText(it, t.body.copy(
+                        color = paper.ink.copy(alpha = .72f),
+                        textAlign = TextAlign.End
+                    ), Modifier.fillMaxWidth().developed(
+                        develop,
+                        paragraphs.size + 1
+                    ))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Ornament(Modifier.size(26.dp)) {
-                        waxSeal(Offset(size.width / 2, size.height / 2), size.minDimension * .4f, EnvelopeLook(tone = SealTone.Broken), p)
+                        waxSeal(
+                            Offset(size.width / 2, size.height / 2),
+                            size.minDimension * .4f,
+                            EnvelopeLook(tone = SealTone.Broken),
+                            p
+                        )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Mono(dateFmt.format(Date(letter.writtenAt)) + (letter.openedAt?.let { " · 拆于 " + dateFmt.format(Date(it)) } ?: ""), micro = true)
+                    letter.openedAt?.let { Mono("拆于 " + dateFmt.format(Date(it)), color = p.ink2) }
                 }
             }
         }
@@ -493,11 +736,12 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
 
 /** Paragraph i develops 260 ms after the previous one while the sheet unfolds. */
 private fun Modifier.developed(develop: Float, i: Int): Modifier =
-    if (develop >= 1f) this else graphicsLayer {
-        val k = window(develop, (.15f + i * .12f).coerceAtMost(.8f), (.55f + i * .12f).coerceAtMost(1f))
-        alpha = k
-        translationY = (1f - k) * 6.dp.toPx()
-    }.clearAndSetSemantics { }.then(if (develop >= 1f) Modifier else Modifier)
-
-@Suppress("unused")
-private val unusedColor = Color.Transparent
+    if (develop >= 1f) {
+        this
+    } else {
+        graphicsLayer {
+            val k = window(develop, (.15f + i * .12f).coerceAtMost(.8f), (.55f + i * .12f).coerceAtMost(1f))
+            alpha = k
+            translationY = (1f - k) * 6.dp.toPx()
+        }.clearAndSetSemantics { }
+    }

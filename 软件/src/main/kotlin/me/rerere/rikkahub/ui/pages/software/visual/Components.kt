@@ -2,11 +2,12 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -79,18 +79,10 @@ fun IdentityDot(aire: Boolean, modifier: Modifier = Modifier, size: Dp = 6.dp) {
     }
 }
 
-/** Pressed feedback that starts on touch-down: a small sink, no ripple flood. */
+/** Glass reacts to the original control's input, without changing its layout or hit area. */
 @Composable
-fun Modifier.pressSink(source: MutableInteractionSource): Modifier {
-    val pressed by source.collectIsPressedAsState()
-    val reduce = Infoset.env.reducedMotion
-    return graphicsLayer {
-        val s = if (pressed && !reduce) .975f else 1f
-        scaleX = s
-        scaleY = s
-        alpha = if (pressed) .86f else 1f
-    }
-}
+fun Modifier.pressSink(source: MutableInteractionSource): Modifier =
+    indication(source, GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, Infoset.palette.accent))
 
 /** A named return keeps the origin visible beside the circular mailbox control. */
 @Composable
@@ -111,19 +103,25 @@ fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier =
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        Box(Modifier.size(44.dp).focusRing(focused, shape).hairlineGlass(shape, p, elevation = 3.dp),
-            contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(44.dp).focusRing(focused, shape).hairlineGlass(shape, p, elevation = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
             GlyphIcon(Glyph.Back, p.ink, size = 16.dp)
         }
-        if (destination != null) IText(destination, Infoset.type.label.copy(color = p.ink2), Modifier.clearAndSetSemantics { })
+        if (destination !=
+            null) {
+            IText(destination, Infoset.type.label.copy(color = p.ink2), Modifier.clearAndSetSemantics { })
+        }
     }
 }
 
 @Composable
 fun SurfaceSettingsButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(48.dp).clip(RoundedCornerShape(50))
-            .clickable(role = Role.Button, onClick = onClick)
+        modifier.size(48.dp).pressSink(source).clip(RoundedCornerShape(50))
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
@@ -166,8 +164,8 @@ fun QuietAction(
     }
     Row(
         modifier
-            .heightIn(min = 44.dp)
-            .widthIn(min = 44.dp)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .pressSink(source)
             .focusRing(focused)
             .clip(RoundedCornerShape(12.dp))
@@ -177,7 +175,13 @@ fun QuietAction(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         leading?.invoke()
-        IText(label, t.action, color = if (!enabled) p.ink3 else if (color != Color.Unspecified) color else p.accent)
+        IText(label, t.action, color = if (!enabled) {
+            p.ink3
+        } else if (color != Color.Unspecified) {
+            color
+        } else {
+            p.accent
+        })
     }
 }
 
@@ -191,20 +195,28 @@ fun PrimaryCapsule(label: String, onClick: () -> Unit, modifier: Modifier = Modi
     val shape = RoundedCornerShape(50)
     Box(
         modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .pressSink(source)
             .focusRing(focused, shape)
             .clip(shape)
             .then(
-                if (enabled) Modifier.background(
-                    Brush.verticalGradient(listOf(Color(0xFF3557E8), p.accent, Color(0xFF1B33B4)))
-                ) else Modifier.background(p.ink4)
+                if (enabled) {
+                    Modifier.background(
+                        Brush.verticalGradient(listOf(Color(0xFF395EE6), Color(0xFF284CCF), Color(0xFF1C37A6)))
+                    ).border(
+                        .8.dp,
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = .54f), Color.White.copy(alpha = .09f))),
+                        shape
+                    )
+                } else {
+                    Modifier.background(p.ink4)
+                }
             )
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        IText(label, t.title, color = Color.White)
+        IText(label, t.title, color = if (enabled) Color.White else p.ink2)
     }
 }
 
@@ -231,16 +243,32 @@ fun Annotation(
             .focusRing(focused)
             .clip(RoundedCornerShape(10.dp))
             .then(
-                if (onClick != null) Modifier.clickable(source, indication = null, role = Role.Button, onClick = onClick)
-                else Modifier
+                if (onClick !=
+                    null) {
+                    Modifier.clickable(source, indication = null, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                }
             )
             .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        if (number != null) IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent != Color.Unspecified) accent else p.accent)
+        if (number !=
+            null) {
+            IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent !=
+                Color.Unspecified) {
+                accent
+            } else {
+                p.accent
+            })
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Mono(category, micro = true)
-            IText(title, t.body.copy(fontSize = t.body.fontSize * .98f, lineHeight = t.body.lineHeight * .82f), maxLines = 2)
+            IText(
+                title,
+                t.body.copy(fontSize = t.body.fontSize * .98f, lineHeight = t.body.lineHeight * .82f),
+                maxLines = 2
+            )
             sub?.let { IText(it, t.mono.copy(letterSpacing = t.mono.letterSpacing * .6f), maxLines = 2) }
         }
         trailing?.let {
@@ -281,7 +309,7 @@ fun SectionHead(
                         )
                     }
                 }
-                Mono(caption, micro = true)
+                if (caption.isNotBlank()) Mono(caption, micro = true)
             }
             trailing()
         }

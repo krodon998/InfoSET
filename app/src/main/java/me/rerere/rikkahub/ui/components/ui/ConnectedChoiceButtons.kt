@@ -2,41 +2,69 @@ package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import kotlin.math.abs
+import kotlin.math.round
 
-// 连接式单选按钮组，选中项更宽；选项不多（两到四个）时用来代替下拉框
+// 单选用同一枚滑动透镜。点击目标保持等宽，文字和图标不随动效挤压。
 @Composable
 fun <T> ConnectedChoiceButtons(
     options: List<T>,
@@ -48,17 +76,81 @@ fun <T> ConnectedChoiceButtons(
     minHeight: Dp = 48.dp,
     content: @Composable (option: T, selected: Boolean) -> Unit,
 ) {
-    ConnectedButtons(
-        options = options,
-        isSelected = { it == selected },
-        onClick = { option, isSelected -> if (!isSelected) onSelect(option) },
-        role = Role.RadioButton,
-        growSelected = true,
-        modifier = modifier.selectableGroup(),
-        containerColor = containerColor,
-        minHeight = minHeight,
-        content = content,
-    )
+    if (options.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    val palette = if (colors.surface.luminance() < .4f) NightPalette else DayPalette
+    val track = RoundedCornerShape(24.dp)
+    val lens = RoundedCornerShape(20.dp)
+    val still = systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu
+    BoxWithConstraints(
+        modifier.fillMaxWidth().selectableGroup().clip(track)
+            .background(containerColor)
+            .background(colors.onSurface.copy(alpha = .045f))
+    ) {
+        val stack = maxWidth < 60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f) * options.size
+        val target = options.indexOf(selected)
+        val position = animateFloatAsState(
+            target.coerceAtLeast(0).toFloat(),
+            animationSpec = if (still) snap() else tween(190),
+            label = "selection",
+        )
+        val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+        if (!stack && target >= 0) {
+            // The moving layer is deliberately independent of the options' layout and hit targets.
+            Box(Modifier.matchParentSize()) {
+                Box(
+                    Modifier.fillMaxHeight().fillMaxWidth(1f / options.size)
+                        .graphicsLayer {
+                            val at = position.value
+                            translationX = size.width * at * direction
+                            val travel = abs(at - round(at))
+                            scaleX = 1f + .16f * travel
+                            scaleY = 1f - .06f * travel
+                        }
+                        .padding(3.dp)
+                        .hairlineGlass(lens, palette, tint = if (palette.night) .30f else .80f, elevation = 3.dp)
+                        .background(colors.primary.copy(alpha = if (palette.night) .20f else .08f), lens)
+                )
+            }
+        }
+        val cell: @Composable (T, Modifier) -> Unit = { option, bounds ->
+            val active = option == selected
+            val press = remember { MutableInteractionSource() }
+            Row(
+                modifier = bounds
+                    .heightIn(min = minHeight.coerceAtLeast(48.dp))
+                    .setPressFeedback(press)
+                    .clip(lens)
+                    .then(if (stack && active) Modifier.background(colors.primaryContainer) else Modifier)
+                    .selectable(
+                        selected = active,
+                        role = Role.RadioButton,
+                        interactionSource = press,
+                        indication = null,
+                        onClick = { if (!active) onSelect(option) },
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                val ink = when {
+                    stack && active -> colors.onPrimaryContainer
+                    active -> colors.primary
+                    else -> colors.onSurface
+                }
+                CompositionLocalProvider(LocalContentColor provides ink) {
+                    ProvideTextStyle(MaterialTheme.typography.labelLarge) { content(option, active) }
+                }
+            }
+        }
+        if (stack) {
+            Column { options.forEach { cell(it, Modifier.fillMaxWidth()) } }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                options.forEach { cell(it, Modifier.weight(1f)) }
+            }
+        }
+    }
 }
 
 // 连接式多选按钮组，每个按钮各自开关
@@ -78,7 +170,6 @@ fun <T> ConnectedMultiChoiceButtons(
         onClick = { option, isSelected -> onToggle(option, !isSelected) },
         role = Role.Checkbox,
         // 多选时可能同时选中好几个，都变宽没有意义
-        growSelected = false,
         modifier = modifier,
         containerColor = containerColor,
         minHeight = minHeight,
@@ -92,7 +183,6 @@ private fun <T> ConnectedButtons(
     isSelected: (T) -> Boolean,
     onClick: (option: T, isSelected: Boolean) -> Unit,
     role: Role,
-    growSelected: Boolean,
     modifier: Modifier,
     containerColor: Color,
     minHeight: Dp,
@@ -104,15 +194,11 @@ private fun <T> ConnectedButtons(
     ) {
         options.fastForEachIndexed { index, option ->
             val selected = isSelected(option)
-            val weight by animateFloatAsState(
-                targetValue = if (selected && growSelected) 1.3f else 1f,
-                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-            )
             ToggleButton(
                 checked = selected,
                 onCheckedChange = { onClick(option, selected) },
                 modifier = Modifier
-                    .weight(weight)
+                    .weight(1f)
                     .heightIn(min = minHeight)
                     .semantics { this.role = role },
                 shapes = when (index) {

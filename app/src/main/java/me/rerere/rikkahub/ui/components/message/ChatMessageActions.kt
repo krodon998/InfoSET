@@ -8,11 +8,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,13 +39,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ai.core.MessageRole
@@ -311,8 +312,6 @@ internal fun UIMessage.textForBubbleTarget(
 /** Compact context menu used by the QQ-style timeline. */
 @Composable
 internal fun ChatMessageContextMenu(
-    message: UIMessage,
-    target: MessageBubbleTarget,
     isFavorite: Boolean,
     onCopy: () -> Unit,
     onToggleFavorite: (() -> Unit)?,
@@ -336,7 +335,8 @@ internal fun ChatMessageContextMenu(
     ) {
         Column(
             modifier = modifier
-                .clickable {
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) {
                     onDismissRequest()
                     onClick()
                 }
@@ -344,7 +344,12 @@ internal fun ChatMessageContextMenu(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(22.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
             Text(text = label, style = MaterialTheme.typography.labelMedium)
         }
     }
@@ -355,79 +360,81 @@ internal fun ChatMessageContextMenu(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) {
                     onDismissRequest()
                     onClick()
                 }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-            Text(text = label, color = color, style = MaterialTheme.typography.bodyLarge)
+            Text(text = label, color = color, style = MaterialTheme.typography.titleMedium)
         }
     }
 
     val paper = LocalSoftwareSurface.current
-    Dialog(
+    // Render at the selected bubble itself. Material places and scrolls the menu within the
+    // available viewport, and grows it from the nearest edge of that exact segment.
+    DropdownMenu(
+        expanded = true,
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.width(264.dp),
+        shape = RoundedCornerShape(22.dp),
+        border = if (paper) BorderStroke(.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = if (paper) 0.dp else 8.dp,
+        shadowElevation = 9.dp,
     ) {
-        Surface(
-            modifier = Modifier.width(300.dp),
-            border = if (paper) BorderStroke(.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = if (paper) 0.dp else 8.dp,
-        ) {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                ) {
+        Column(modifier = Modifier.padding(horizontal = 6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+            ) {
+                QuickAction(
+                    HugeIcons.Copy01,
+                    stringResource(R.string.copy),
+                    Modifier.weight(1f),
+                    onCopy,
+                )
+                if (!readOnly && onToggleFavorite != null) {
                     QuickAction(
-                        HugeIcons.Copy01,
-                        stringResource(R.string.copy),
+                        HugeIcons.FavouriteCircle,
+                        if (isFavorite) "取消收藏" else "收藏",
                         Modifier.weight(1f),
-                        onCopy,
-                    )
-                    if (!readOnly && onToggleFavorite != null) {
-                        QuickAction(
-                            HugeIcons.FavouriteCircle,
-                            if (isFavorite) "取消收藏" else "收藏",
-                            Modifier.weight(1f),
-                            onToggleFavorite,
-                        )
-                    }
-                    if (!readOnly) {
-                        QuickAction(
-                            HugeIcons.Refresh03,
-                            stringResource(R.string.regenerate),
-                            Modifier.weight(1f),
-                            onRegenerate,
-                        )
-                    }
-                }
-                if (paper) {
-                    HorizontalDivider(
-                        Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
+                        onToggleFavorite,
                     )
                 }
-                ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
                 if (!readOnly) {
-                    ListAction(HugeIcons.Smile, "回应", onClick = onReact)
-                    if (onMultiSelect != null) {
-                        ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
-                    }
-                    if (onTranslate != null) {
-                        ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
-                    }
-                    ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
-                    ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
-                    ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
+                    QuickAction(
+                        HugeIcons.Refresh03,
+                        stringResource(R.string.regenerate),
+                        Modifier.weight(1f),
+                        onRegenerate,
+                    )
                 }
+            }
+            if (paper) {
+                HorizontalDivider(
+                    Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
+            ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
+            if (!readOnly) {
+                ListAction(HugeIcons.Smile, "回应", onClick = onReact)
+                if (onMultiSelect != null) {
+                    ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
+                }
+                if (onTranslate != null) {
+                    ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
+                }
+                ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
+                ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
+                ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
             }
         }
     }

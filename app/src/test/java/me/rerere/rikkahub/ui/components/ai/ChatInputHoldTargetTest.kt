@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ChatInputHoldTargetTest {
-    private val buttonSize = 38f
+    private val buttonSize = 48f
     private val gap = 10f
 
     @Test
@@ -28,10 +28,10 @@ class ChatInputHoldTargetTest {
 
     @Test
     fun `popup visual top uses the same local origin as hit testing`() {
-        assertEquals(-48f, holdPopupTop(buttonSize, gap), 0f)
+        assertEquals(-58f, holdPopupTop(buttonSize, gap), 0f)
 
-        val choicesHeight = 42f * 7
-        assertEquals(-304f, holdPopupTop(choicesHeight, gap), 0f)
+        val choicesHeight = 48f * 7
+        assertEquals(-346f, holdPopupTop(choicesHeight, gap), 0f)
     }
 
     @Test
@@ -57,7 +57,7 @@ class ChatInputHoldTargetTest {
     @Test
     fun `reasoning release maps top and bottom rows`() {
         val choices = 7
-        val rowHeight = 42f
+        val rowHeight = 48f
         val popupTop = holdPopupTop(rowHeight * choices, gap)
 
         assertEquals(
@@ -74,5 +74,20 @@ class ChatInputHoldTargetTest {
     fun `reasoning release outside choices does nothing`() {
         assertNull(resolveReasoningHoldIndex(140f, -31f, 116f, 42f, 7, gap))
         assertNull(resolveReasoningHoldIndex(58f, -5f, 116f, 42f, 7, gap))
+    }
+
+    @Test
+    fun `enter only sends a committed nonempty draft when enabled`() {
+        assertEquals(false, shouldSendOnKeyboardAction(sendOnEnter = true, empty = false, composing = true))
+        assertEquals(true, shouldSendOnKeyboardAction(sendOnEnter = true, empty = false, composing = false))
+        assertEquals(false, shouldSendOnKeyboardAction(sendOnEnter = false, empty = false, composing = false))
+        assertEquals(false, shouldSendOnKeyboardAction(sendOnEnter = true, empty = true, composing = false))
+    }
+
+    @Test
+    fun `the glass edge stays inside the same hit region during a hold`() {
+        assertEquals(SendHoldTarget.SEND, resolveSendHoldTarget(46f, 43f, buttonSize, gap, true))
+        assertEquals(SendHoldTarget.QUEUE, resolveSendHoldTarget(46f, -54f, buttonSize, gap, true))
+        assertEquals(SendHoldTarget.NONE, resolveSendHoldTarget(49f, 43f, buttonSize, gap, true))
     }
 }

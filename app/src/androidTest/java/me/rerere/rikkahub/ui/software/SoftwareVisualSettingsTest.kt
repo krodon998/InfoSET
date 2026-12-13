@@ -328,11 +328,20 @@ class SoftwareVisualSettingsTest {
             val root = hasTestTag("settings.root")
             val field = hasSetTextAction() and hasAnyAncestor(root)
             val list = hasScrollToIndexAction() and hasAnyAncestor(root)
+            fun openSearch() {
+                click(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
+                waitFor(field)
+                compose.onNode(field).assertIsDisplayed()
+            }
             waitFor(root)
             if (shard == 0) {
+                compose.onNode(list).performScrollToKey("infoOsDisplaySettings")
+                openSearch()
                 compose.onNode(field).performTextReplacement("zz-no-such-setting-zz")
                 waitFor(hasText(context.getString(R.string.setting_search_no_results)))
                 captureJourneyWindow("settings-no-results.png")
+                click(hasContentDescription(context.getString(R.string.setting_search_clear)))
+                waitFor(hasText(context.getString(R.string.setting_search_no_results)), visible = false)
                 compose.onNode(field).performTextReplacement("字体大小")
                 click(hasTestTag("settings.result.interface.font_size"))
                 waitFor(root, visible = false)
@@ -350,8 +359,10 @@ class SoftwareVisualSettingsTest {
                         .filter { it.titleRes == entry.titleRes && it.breadcrumbRes == entry.breadcrumbRes }
                         .all { it.destination == entry.destination }
                 } ?: title
+                openSearch()
                 compose.onNode(field).performTextReplacement(query)
                 compose.onNode(list).performScrollToKey("settingSearch:" + entry.id)
+                compose.onNode(field).assertIsDisplayed()
                 val breadcrumb = entry.breadcrumbRes.joinToString(" › ") { context.getString(it) }
                 val titleNode = hasText(title)
                 val pathNode = hasText(breadcrumb)

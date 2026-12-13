@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +40,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
@@ -83,7 +88,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -192,12 +199,48 @@ fun ChatMessage(
         lineHeight = LocalTextStyle.current.lineHeight * settings.fontSizeRatio,
         fontFamily = chatFontFamily
     )
-    var actionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
-    var previewTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
+    var actionTarget by remember(message.id, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments) {
+        mutableStateOf<MessageBubbleTarget?>(null)
+    }
+    var previewTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
-    var reactionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
+    var reactionTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val actionMenu: @Composable () -> Unit = {
+        actionTarget?.let { target ->
+            ChatMessageContextMenu(
+                isFavorite = isFavorite,
+                onCopy = {
+                    context.writeClipboardText(
+                        message.textForBubbleTarget(
+                            target = target,
+                            mode = settings.assistantMessageBreakMode,
+                            maxSegments = settings.messageBreakMaxSegments,
+                        )
+                    )
+                },
+                onToggleFavorite = onToggleFavorite,
+                onRegenerate = onRegenerate,
+                onReply = { onReply(target.partIndex, target.segmentIndex) },
+                onReact = { reactionTarget = target },
+                onMultiSelect = onShare,
+                onTranslate = onTranslate?.let { { showTranslateDialog = true } },
+                onEdit = {
+                    if (!loading && onCorrectText != null &&
+                        target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
+                        directEditTarget = target
+                    } else {
+                        onEdit()
+                    }
+                },
+                onDelete = onDelete,
+                onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
+                readOnly = readOnly,
+                onDismissRequest = { actionTarget = null },
+            )
+        }
+    }
     ChatMessageLayout(
         message = message,
         assistant = assistant,
@@ -224,6 +267,8 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
+                menuTarget = actionTarget,
+                menuContent = actionMenu,
                 onBubbleLongPress = { target -> actionTarget = target },
                 onBubbleDoubleClick = { target -> previewTarget = target },
                 onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
@@ -246,41 +291,6 @@ fun ChatMessage(
             ChatMessageNerdLine(message = message)
         }
     }
-    actionTarget?.let { target ->
-        ChatMessageContextMenu(
-            message = message,
-            target = target,
-            isFavorite = isFavorite,
-            onCopy = {
-                context.writeClipboardText(
-                    message.textForBubbleTarget(
-                        target = target,
-                        mode = settings.assistantMessageBreakMode,
-                        maxSegments = settings.messageBreakMaxSegments,
-                    )
-                )
-            },
-            onToggleFavorite = onToggleFavorite,
-            onRegenerate = onRegenerate,
-            onReply = { onReply(target.partIndex, target.segmentIndex) },
-            onReact = { reactionTarget = target },
-            onMultiSelect = onShare,
-            onTranslate = onTranslate?.let { { showTranslateDialog = true } },
-            onEdit = {
-                if (!loading && onCorrectText != null &&
-                    target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
-                    directEditTarget = target
-                } else {
-                    onEdit()
-                }
-            },
-            onDelete = onDelete,
-            onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
-            readOnly = readOnly,
-            onDismissRequest = { actionTarget = null },
-        )
-    }
-
     reactionTarget?.let { target ->
         MessageReactionPicker(
             onSelect = { emoji ->
@@ -493,6 +503,8 @@ private fun MessagePartsBlock(
     loading: Boolean,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    menuTarget: MessageBubbleTarget?,
+    menuContent: @Composable () -> Unit,
     onBubbleLongPress: ((MessageBubbleTarget) -> Unit)?,
     onBubbleDoubleClick: ((MessageBubbleTarget) -> Unit)?,
     onBubbleSwipeReply: ((MessageBubbleTarget) -> Unit)?,
@@ -561,11 +573,13 @@ private fun MessagePartsBlock(
             }
         }
     }
-    LaunchedEffect(settings.displaySetting) {
+    val generationHaptics = loading && settings.displaySetting.enableMessageGenerationHapticEffect
+    LaunchedEffect(message.id, generationHaptics) {
+        if (!generationHaptics) return@LaunchedEffect
         snapshotFlow { partsState }
             .debounce(50.milliseconds)
             .collect { parts ->
-                if (parts.isNotEmpty() && loading && settings.displaySetting.enableMessageGenerationHapticEffect) {
+                if (parts.isNotEmpty()) {
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                 }
             }
@@ -620,18 +634,20 @@ private fun MessagePartsBlock(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
                                         onQuestionnaireLongPress = {
-                                            onBubbleLongPress?.invoke(MessageBubbleTarget(parts.indexOf(
-                                                step.tool
-                                            ).takeIf {
-                                                it >=
-                                                    0
-                                            }))
+                                            val partIndex = parts.indexOf(step.tool)
+                                            if (partIndex >=
+                                                0) {
+                                                onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
+                                            }
                                         },
                                         loading = loading && !step.tool.isExecuted,
                                         assistant = assistant,
                                         onToolApproval = onToolApproval,
                                         onToolAnswer = onToolAnswer,
                                     )
+                                    if (menuTarget != null && menuTarget.partIndex == parts.indexOf(step.tool)) {
+                                        menuContent()
+                                    }
                                 }
                             }
 
@@ -682,6 +698,7 @@ private fun MessagePartsBlock(
                                         ),
                                         onClickCitation = handleClickCitation
                                     )
+                                    if (menuTarget == bubbleTarget) menuContent()
                                 }
                             }
                         } else {
@@ -732,18 +749,18 @@ private fun MessagePartsBlock(
                                                             )
                                                         }
                                                     },
-                                                    modifier = Modifier
-                                                        .animateContentSize()
-                                                        .semantics {
-                                                            collectionItemInfo = CollectionItemInfo(
-                                                                rowIndex = segment.index,
-                                                                rowSpan = 1,
-                                                                columnIndex = 0,
-                                                                columnSpan = 1,
-                                                            )
-                                                            stateDescription =
-                                                                "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
-                                                        },
+                                                    // Measure the live tail once per update. Retargeting a size spring
+                                                    // on every token clipped the last line and moved the scroll anchor.
+                                                    modifier = Modifier.semantics {
+                                                        collectionItemInfo = CollectionItemInfo(
+                                                            rowIndex = segment.index,
+                                                            rowSpan = 1,
+                                                            columnIndex = 0,
+                                                            columnSpan = 1,
+                                                        )
+                                                        stateDescription =
+                                                            "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
+                                                    },
                                                 ) {
                                                     ChatBubbleText(
                                                         content = segment.text.replaceRegexes(
@@ -755,6 +772,11 @@ private fun MessagePartsBlock(
                                                         streamingText && segment.index == messageSegments.lastIndex,
                                                         onClickCitation = handleClickCitation,
                                                     )
+                                                    if (menuTarget != null && menuTarget.partIndex == block.index &&
+                                                        menuTarget.segmentIndex == segment.index
+                                                    ) {
+                                                        menuContent()
+                                                    }
                                                 }
                                             }
                                         }
@@ -875,6 +897,9 @@ internal fun isPlainBubbleLine(content: String): Boolean =
     content.length in 1..128 && !content.first().isWhitespace() &&
         !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)
 
+internal fun canDrawNativeBubble(content: String, streaming: Boolean): Boolean =
+    isPlainBubbleLine(if (streaming && content.length <= 129) content.removeSuffix(" ") else content)
+
 @Composable
 internal fun ChatBubbleText(
     content: String,
@@ -882,7 +907,9 @@ internal fun ChatBubbleText(
     streaming: Boolean = false,
     style: androidx.compose.ui.text.TextStyle = LocalTextStyle.current,
 ) {
-    if (!streaming && isPlainBubbleLine(content)) {
+    // A single trailing space may be the latest token. Keep the same text layout until
+    // real Markdown arrives, while still passing the unmodified text to the renderer.
+    if (canDrawNativeBubble(content, streaming)) {
         Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = style)
     } else {
         MarkdownBlock(content = content, style = style, streaming = streaming, onClickCitation = onClickCitation)
@@ -948,7 +975,7 @@ private fun Modifier.markForkBubble() = layout { measurable, constraints ->
 }
 
 @Composable
-internal fun restingBubbleCorner() = if (LocalSoftwareSurface.current) 9.dp else 24.dp
+internal fun restingBubbleCorner() = if (LocalSoftwareSurface.current) 16.dp else 24.dp
 
 @Composable
 internal fun branchBubbleFill(role: MessageRole, opacity: Float): Color {
@@ -958,7 +985,7 @@ internal fun branchBubbleFill(role: MessageRole, opacity: Float): Color {
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    return color.copy(alpha = if (paper && role == MessageRole.USER) opacity * .44f else opacity)
+    return color.copy(alpha = if (paper && role == MessageRole.USER) opacity * .72f else opacity)
 }
 
 private val BubbleCorner = 24.dp
@@ -999,11 +1026,13 @@ internal fun ChatMessageBubble(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val haptic = LocalHapticFeedback.current
-    val replyThresholdPx = with(density) { configuration.screenWidthDp.dp.toPx() / 4f }
+    val replyThresholdPx = with(density) {
+        (configuration.screenWidthDp.dp / 4f).coerceIn(64.dp, 96.dp).toPx()
+    }
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
-    val corner = lerp(restingBubbleCorner(), if (paper) 6.dp else BubblePressedCorner, pressProgress)
+    val corner = lerp(restingBubbleCorner(), BubblePressedCorner, pressProgress)
     val shape = if (showBubble) chatBubbleShape(role, corner) else RectangleShape
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {
@@ -1015,6 +1044,33 @@ internal fun ChatMessageBubble(
     // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
     val opposite = if (paper && showBubble) OppositePortraitInset else 0.dp
     val outgoing = role == MessageRole.USER
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    val edge = remember(outline, color.alpha, outgoing) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = color.alpha * if (outgoing) .34f else .22f),
+                outline.copy(alpha = color.alpha * .30f),
+                outline.copy(alpha = color.alpha * .68f),
+            )
+        )
+    }
+    val reply by rememberUpdatedState(onSwipeReply)
+    val settleImmediately by rememberUpdatedState(Infoset.env.reducedMotion || Infoset.env.lowGpu)
+    val scope = rememberCoroutineScope()
+    var returnJob by remember { mutableStateOf<Job?>(null) }
+    fun settleSwipe() {
+        thresholdHapticSent = false
+        val from = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
+        if (from == 0f || settleImmediately) {
+            horizontalDrag = 0f
+            return
+        }
+        returnJob = scope.launch {
+            animate(from, 0f, animationSpec = spring(dampingRatio = .88f, stiffness = 650f)) { value, _ ->
+                horizontalDrag = value
+            }
+        }
+    }
     Box(
         modifier = modifier
             .padding(start = if (outgoing) opposite else 0.dp, end = if (outgoing) 0.dp else opposite)
@@ -1024,29 +1080,26 @@ internal fun ChatMessageBubble(
             }
             .then(
                 if (onSwipeReply != null) {
-                    Modifier.pointerInput(onSwipeReply, replyThresholdPx) {
+                    Modifier.pointerInput(replyThresholdPx) {
                         detectHorizontalDragGestures(
                             onDragStart = {
-                                horizontalDrag = 0f
+                                returnJob?.cancel()
+                                horizontalDrag = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
                                 thresholdHapticSent = false
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
-                                horizontalDrag = (horizontalDrag + dragAmount).coerceAtMost(0f)
+                                horizontalDrag = (horizontalDrag + dragAmount).coerceIn(-replyThresholdPx, 0f)
                                 if (-horizontalDrag >= replyThresholdPx && !thresholdHapticSent) {
                                     thresholdHapticSent = true
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
                             },
                             onDragEnd = {
-                                if (-horizontalDrag >= replyThresholdPx) onSwipeReply()
-                                horizontalDrag = 0f
-                                thresholdHapticSent = false
+                                if (-horizontalDrag >= replyThresholdPx) reply?.invoke()
+                                settleSwipe()
                             },
-                            onDragCancel = {
-                                horizontalDrag = 0f
-                                thresholdHapticSent = false
-                            },
+                            onDragCancel = { settleSwipe() },
                         )
                     }
                 } else {
@@ -1060,7 +1113,7 @@ internal fun ChatMessageBubble(
             .then(if (highlighted) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .then(if (paper &&
                 showBubble) {
-                Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape)
+                Modifier.border(0.75.dp, edge, shape)
             } else {
                 Modifier
             })
@@ -1068,7 +1121,7 @@ internal fun ChatMessageBubble(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
-                        indication = ripple(),
+                        indication = if (paper) LocalIndication.current else ripple(),
                         onClick = onClick ?: {},
                         onLongClick = onLongClick,
                         onDoubleClick = onDoubleClick,

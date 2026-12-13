@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -96,6 +99,7 @@ import me.rerere.rikkahub.ui.components.message.ChatBubbleText
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
@@ -181,6 +185,10 @@ internal fun WindowBrowser(
         }
     }
     val selecting = selected.isNotEmpty()
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(searching, selecting) {
+        if (searching && !selecting) searchFocus.requestFocus()
+    }
     val windowIds = visibleWindows.map { it.id.toString() }
     val allSelected = windowSelectionIsAllSelected(selected, windowIds)
 
@@ -362,7 +370,7 @@ internal fun WindowBrowser(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                             placeholder = { Text("搜索窗口") },
                         )
                         else -> Text(if (picker) "选择窗口" else "所有窗口", maxLines = 1)
@@ -658,7 +666,13 @@ private fun WindowAction(
     onClick: () -> Unit
 ) {
     Tooltip(tooltip = { Text(label) }) {
-        IconButton(onClick = onClick, enabled = enabled) {
+        val press = remember { MutableInteractionSource() }
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.setPressFeedback(press),
+            interactionSource = press
+        ) {
             Icon(
                 icon,
                 contentDescription = label,

@@ -51,4 +51,51 @@ class UniverseCameraTest {
         assertTrue(camera.yaw == yaw)
         assertTrue(camera.pitch == pitch)
     }
+
+    @Test
+    fun releaseKeepsDirectionAcrossTouchAndFrameRates() {
+        fun coast(touchMs: Long, frameMs: Float): CameraPose {
+            val camera = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
+            val motion = OrbitMomentum()
+            motion.begin(0L)
+            for (time in touchMs..160L step touchMs) {
+                motion.sample(touchMs * .45f, touchMs * -.25f, time)
+            }
+            assertTrue(motion.release(168L, 900f))
+            var frames = 0
+            while (motion.advance(camera, frameMs, 900f)) {
+                assertTrue(++frames < 100)
+            }
+            return camera.pose()
+        }
+        val normal = coast(16L, 16f)
+        val fast = coast(8L, 8f)
+        val delayed = coast(8L, 43f)
+        assertTrue(normal.yaw > .30f && normal.pitch > .16f)
+        assertTrue(kotlin.math.abs(normal.yaw - fast.yaw) < .001f)
+        assertTrue(kotlin.math.abs(normal.pitch - delayed.pitch) < .001f)
+        assertTrue(normal.targetX == 0f && normal.targetZ == 0f && normal.zoom == 1f)
+    }
+
+    @Test
+    fun pauseOrRetouchBrakesTheDiscAndDiagonalSpeedIsBounded() {
+        val motion = OrbitMomentum()
+        val camera = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
+        motion.begin(0L)
+        motion.sample(900f, -900f, 15L)
+        assertTrue(!motion.release(150L, 900f))
+        motion.begin(160L)
+        motion.sample(900f, -900f, 175L)
+        assertTrue(motion.release(176L, 900f))
+        motion.advance(camera, 1000f, 900f)
+        assertTrue(kotlin.math.hypot(camera.yaw, camera.pitch) in 0.74f..0.76f)
+        motion.begin(200L)
+        motion.sample(-20f, 0f, 216L)
+        assertTrue(motion.release(225L, 900f))
+        motion.advance(camera, 16f, 900f)
+        val held = camera.pose()
+        motion.begin(242L)
+        assertTrue(!motion.advance(camera, 32f, 900f))
+        assertTrue(held == camera.pose())
+    }
 }

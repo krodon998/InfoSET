@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -46,6 +48,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import me.rerere.rikkahub.ui.pages.software.visual.grainTile
 import me.rerere.rikkahub.ui.pages.software.visual.metalRule
+import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import kotlin.math.roundToInt
 
 // Keep the paper blend and metal gradient on small software canvases. The window
@@ -154,23 +157,34 @@ internal fun CatalogueFilter(
     val p = Infoset.palette
     val source = remember { MutableInteractionSource() }
     val focus by source.collectIsFocusedAsState()
-    val line by animateFloatAsState(
+    val fill by animateFloatAsState(
         if (selected) 1f else 0f,
         animationSpec = if (Infoset.env.atlasMotion) tween(InfosetMotion.MICRO, easing = InfosetMotion.Std) else snap(),
-        label = "Archive filter underline",
+        label = "Archive filter selection",
     )
     Box(
         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .focusRing(focus)
+            .pressSink(source).focusRing(focus, RoundedCornerShape(50))
             .selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
             .testTag("memory.archive.filter/${filter.name.lowercase()}")
             .drawBehind {
-                if (line > 0f) {
-                    val y = size.height - 5.dp.toPx()
-                    val span = (size.width / 2f - 5.dp.toPx()) * line
-                    drawLine(p.accent, Offset(center.x - span, y), Offset(center.x + span, y), 1.25.dp.toPx())
+                if (fill > 0f) {
+                    val y = 5.dp.toPx()
+                    val height = size.height - y * 2
+                    val edge = CornerRadius(height * .5f)
+                    val bounds = Size(size.width, height)
+                    val pos = Offset(0f, y)
+                    drawRoundRect(p.accent.copy(alpha = if (p.night) .18f else .09f), pos, bounds, edge, alpha = fill)
+                    drawRoundRect(
+                        p.accent.copy(alpha = .22f),
+                        pos,
+                        bounds,
+                        edge,
+                        alpha = fill,
+                        style = Stroke(.75.dp.toPx())
+                    )
                 }
-            }.padding(horizontal = 6.dp, vertical = 9.dp),
+            }.padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         IText(archiveFilterLabel(filter), Infoset.type.label, color = if (selected) p.accent else p.ink2)

@@ -1,73 +1,73 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.clipToBounds
-import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import me.rerere.rikkahub.ui.pages.software.visual.Glyph
-import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
-import org.koin.compose.koinInject
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.zIndex
-import kotlinx.coroutines.launch
-import kotlin.math.cos
-import kotlin.math.sin
-import me.rerere.rikkahub.AppScope
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
-import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.visual.pressSink
+import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
+import org.koin.compose.koinInject
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal enum class SetAxis(val label: String) {
-    HOME("此间"), CHAT("叙说"), MEMORY("记忆之宇"), CORE("栖所"), ARMILLARY("万象")
+    HOME("此间"),
+    CHAT("叙说"),
+    MEMORY("记忆之宇"),
+    CORE("栖所"),
+    ARMILLARY("万象")
 }
 
 internal enum class SetAxisMotion { NONE, RESELECT, SWITCH }
@@ -79,15 +79,19 @@ internal fun setAxisMotion(from: SetAxis, to: SetAxis, reducedMotion: Boolean): 
 }
 
 @Composable
-internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis) -> Unit, content: @Composable () -> Unit) {
+internal fun SetAxisFrame(
+    selected: SetAxis,
+    primary: Boolean,
+    select: (SetAxis) -> Unit,
+    content: @Composable () -> Unit
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 980.dp
         val bottomRail = primary && !wide
         val chatRail = bottomRail && selected == SetAxis.CHAT
         val primaryFraction by animateFloatAsState(
             if (primary) 1f else 0f,
-            if (systemReducedMotion()) snap() else tween(InfosetMotion.SHORT,
-                delayMillis = if (primary) 0 else InfosetMotion.SHORT / 2, easing = InfosetMotion.Std),
+            if (systemReducedMotion()) snap() else tween(InfosetMotion.MICRO, easing = InfosetMotion.Std),
             label = "SET navigation chrome",
         )
         val density = LocalDensity.current
@@ -103,7 +107,9 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
                 val inset = if (!wide && primaryFraction > 0f) {
                     val rail = WindowInsets(bottom = railHeight * primaryFraction)
                     Modifier.windowInsetsPadding(if (chatRail) WindowInsets.ime.union(rail) else rail)
-                } else Modifier
+                } else {
+                    Modifier
+                }
                 // Keep the same NavDisplay and rail across tab changes so both can animate.
                 Box(Modifier.fillMaxSize().then(inset)) { content() }
                 // The keyboard covers the bottom of this edge-to-edge frame. Keep the rail
@@ -120,106 +126,41 @@ internal fun SetAxisFrame(selected: SetAxis, primary: Boolean, select: (SetAxis)
 }
 
 @Composable
-private fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean) {
-    val palette = Infoset.palette
-    val reducedMotion = Infoset.env.reducedMotion
-    val scope = rememberCoroutineScope()
-    val selectionPulse = remember { Animatable(1f) }
-    fun selectWithMotion(tab: SetAxis) {
-        if (setAxisMotion(selected, tab, reducedMotion) == SetAxisMotion.RESELECT) {
-            scope.launch {
-                selectionPulse.snapTo(1f)
-                selectionPulse.animateTo(1.45f, tween(120))
-                selectionPulse.animateTo(1f, spring(dampingRatio = .68f, stiffness = 260f))
-            }
-        }
-        select(tab)
-    }
-    val at by animateFloatAsState(selected.ordinal.toFloat(),
-        if (reducedMotion) snap() else spring(dampingRatio = .75f, stiffness = 120f),
-        label = "SET navigation axis")
-    val frame = if (wide) Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight().statusBarsPadding()
-        else Modifier.fillMaxWidth().navigationBarsPadding()
-    BoxWithConstraints(frame.background(Brush.verticalGradient(listOf(
-        palette.base, palette.sheet.copy(alpha = .35f)
-    )))) {
-        val step = if (wide) minOf(76.dp, maxHeight / SetAxis.entries.size) else 68.dp
-        val top = if (wide) minOf(92.dp, (maxHeight - step * SetAxis.entries.size).coerceAtLeast(0.dp)) else 0.dp
-        val rail = Modifier.drawWithContent {
-            drawContent()
-            val center = if (wide) Offset(28.dp.toPx(), top.toPx() + (at + .5f) * step.toPx())
-                else Offset((at + .5f) * size.width / SetAxis.entries.size, 1.dp.toPx())
-            if (wide) {
-                drawLine(palette.line, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
-                for (tab in SetAxis.entries) {
-                    val y = top.toPx() + (tab.ordinal + .5f) * step.toPx()
-                    drawLine(palette.line2, Offset(center.x, y), Offset(center.x + 10.dp.toPx(), y))
-                }
-            } else drawLine(palette.line, Offset(0f, center.y), Offset(size.width, center.y), 1.dp.toPx())
-            val halo = 14.dp.toPx() * selectionPulse.value
-            drawCircle(Brush.radialGradient(listOf(palette.accent.copy(alpha = .35f),
-                palette.accent.copy(alpha = 0f)), center, halo), halo, center)
-            drawCircle(palette.accent.copy(alpha = .10f), 8.5.dp.toPx(), center)
-            drawCircle(palette.base, 4.5.dp.toPx(), center)
-            drawCircle(palette.accent, 4.5.dp.toPx(), center, style = Stroke(1.dp.toPx()))
-            drawCircle(palette.accent, 2.dp.toPx(), center)
-        }.selectableGroup()
-        if (wide) Column(rail.fillMaxSize().padding(top = top)) {
-            SetAxis.entries.forEach { AxisItem(it, selected, ::selectWithMotion, Modifier.fillMaxWidth().height(step), true) }
-        } else Row(rail.fillMaxWidth()) {
-            SetAxis.entries.forEach { AxisItem(it, selected, ::selectWithMotion, Modifier.weight(1f).height(step), false) }
-        }
-    }
-}
-
-@Composable
-private fun AxisItem(tab: SetAxis, selected: SetAxis, select: (SetAxis) -> Unit, modifier: Modifier, wide: Boolean) {
-    val current = tab == selected
-    Column(modifier.testTag("software.axis." + tab.name.lowercase())
-        .selectable(current, role = Role.Tab) { select(tab) }.padding(start = if (wide) 46.dp else 0.dp),
-        horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        IText(tab.label, Infoset.type.bodySmall, color = if (current) Infoset.palette.ink else Infoset.palette.ink2)
-        val caption = when (tab) {
-            SetAxis.HOME -> "首页"
-            SetAxis.CHAT -> "聊天"
-            SetAxis.MEMORY -> "记忆"
-            SetAxis.CORE -> "AIRE"
-            SetAxis.ARMILLARY -> "全部"
-        }
-        IText(caption, Infoset.type.micro, color = Infoset.palette.ink2)
-    }
-}
-
-@Composable
 internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (SetAxis) -> Unit) {
     SoftwareVisualHost {
         val palette = Infoset.palette
-        val ground = if (tab == SetAxis.ARMILLARY) Modifier.drawWithCache {
-            val wash = Brush.linearGradient(listOf(palette.paper, palette.base, palette.sheet))
-            val light = Brush.radialGradient(
-                listOf(palette.accent.copy(alpha = .09f), Color.Transparent),
-                center = Offset(size.width * .78f, size.height * .42f),
-                radius = size.minDimension.coerceAtLeast(1f) * .76f,
-            )
-            val grid = 28.dp.toPx()
-            onDrawBehind {
-                drawRect(wash)
-                drawRect(light)
-                var x = grid / 2
-                while (x < size.width) {
-                    var y = grid / 2
-                    while (y < size.height) {
-                        drawCircle(palette.steel.copy(alpha = .18f), .65.dp.toPx(), Offset(x, y))
-                        y += grid
+        val ground = if (tab == SetAxis.ARMILLARY) {
+            Modifier.drawWithCache {
+                val wash = Brush.linearGradient(listOf(palette.paper, palette.base, palette.sheet))
+                val light = Brush.radialGradient(
+                    listOf(palette.accent.copy(alpha = .09f), Color.Transparent),
+                    center = Offset(size.width * .78f, size.height * .42f),
+                    radius = size.minDimension.coerceAtLeast(1f) * .76f,
+                )
+                val grid = 28.dp.toPx()
+                onDrawBehind {
+                    drawRect(wash)
+                    drawRect(light)
+                    var x = grid / 2
+                    while (x < size.width) {
+                        var y = grid / 2
+                        while (y < size.height) {
+                            drawCircle(palette.steel.copy(alpha = .18f), .65.dp.toPx(), Offset(x, y))
+                            y += grid
+                        }
+                        x += grid
                     }
-                    x += grid
                 }
             }
-        } else Modifier.background(palette.base)
-        Column(Modifier.fillMaxSize().then(ground).statusBarsPadding()
-            .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        } else {
+            Modifier.background(palette.base)
+        }
+        Column(
+            Modifier.fillMaxSize().then(ground).statusBarsPadding()
+                .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (tab == SetAxis.CORE) {
                 IText(tab.label, Infoset.type.heading)
                 IText("设置与模型", Infoset.type.section)
@@ -239,7 +180,10 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 val home = koinInject<DaddyHomeRepository>()
                 val records by remember(home) { home.observeGrants() }.collectAsStateWithLifecycle(initialValue = null)
                 IText("权限与运行记录", Infoset.type.section)
-                IText(records?.let { if (it.isEmpty()) "暂无授权记录" else "授权记录 · ${it.size}" } ?: "读取中…", Infoset.type.bodySmall)
+                IText(
+                    records?.let { if (it.isEmpty()) "暂无授权记录" else "授权记录 · ${it.size}" } ?: "读取中…",
+                    Infoset.type.bodySmall
+                )
                 DirectoryAction("查看能力与授权") { open(Screen.DaddyHome) }
                 DirectoryAction("去栖所看活动记录") { switch(SetAxis.CORE) }
                 val operations = koinInject<CrossAppOperationRepository>()
@@ -261,16 +205,12 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 BackHandler(enabled = searching) { closeSearch() }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IText(tab.label, Infoset.type.heading)
-                    IText(
-                        "Cosmos",
-                        Infoset.type.script.copy(fontSize = Infoset.type.script.fontSize * .82f),
-                        Modifier.padding(start = 10.dp),
-                        color = Infoset.palette.accent,
-                    )
                     Spacer(Modifier.weight(1f))
+                    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     androidx.compose.material3.IconButton(
+                        interactionSource = touch,
                         onClick = { if (searching) closeSearch() else searching = true },
-                        modifier = Modifier.testTag("software.armillary.searchToggle").semantics {
+                        modifier = Modifier.pressSink(touch).testTag("software.armillary.searchToggle").semantics {
                             contentDescription = if (searching) "收起搜索" else "搜索万象"
                         },
                     ) { GlyphIcon(if (searching) Glyph.Back else Glyph.Search, Infoset.palette.ink, size = 22.dp) }
@@ -292,18 +232,24 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
                         if (matches.isEmpty()) IText("没有匹配的功能入口。", Infoset.type.bodySmall)
                         matches.forEach { destination ->
-                            DirectoryAction(
-                                destination.name + projection.statusFor(destination.key)?.let { " · " + it }.orEmpty(),
-                                { closeSearch(); destination.activate() },
-                            )
+                            DirectoryAction(destination.name, projection.statusFor(destination.key)) {
+                                closeSearch()
+                                destination.activate()
+                            }
                         }
                     }
-                } else Box(Modifier.weight(1f).fillMaxWidth()) {
-                    ArmillaryInstrument(expanded, { next ->
-                        writes.launch {
-                            store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)) }
-                        }
-                    }, open, switch)
+                } else {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        ArmillaryInstrument(expanded, { next ->
+                            writes.launch {
+                                store.update {
+                                    it.copy(
+                                        infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)
+                                    )
+                                }
+                            }
+                        }, open, switch)
+                    }
                 }
             }
         }
@@ -401,7 +347,8 @@ private data class ArmillaryDestination(
 ) {
     fun matches(query: String): Boolean {
         val needle = query.trim().lowercase()
-        return needle.isNotEmpty() && (name.lowercase().contains(needle) || aliases.any { it.lowercase().contains(needle) })
+        return needle.isNotEmpty() &&
+            (name.lowercase().contains(needle) || aliases.any { it.lowercase().contains(needle) })
     }
 }
 
@@ -412,7 +359,11 @@ private fun armillaryDestinations(
 ): List<ArmillaryDestination> = listOf(
     ArmillaryDestination("chat", "叙说", listOf("聊天", "chat")) { switch(SetAxis.CHAT) },
     ArmillaryDestination("memory", "记忆之宇 / 忆脉", listOf("记忆", "忆脉", "memory")) { switch(SetAxis.MEMORY) },
-    ArmillaryDestination("runtime", "设置 / Provider / Runtime", listOf("设置", "provider", "模型", "runtime")) { open(Screen.Setting) },
+    ArmillaryDestination(
+        "runtime",
+        "设置 / Provider / Runtime",
+        listOf("设置", "provider", "模型", "runtime")
+    ) { open(Screen.Setting) },
     ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
@@ -485,7 +436,10 @@ private fun ArmillaryInstrument(
         val rowStep = minOf(38.dp, height / 16)
         val palette = Infoset.palette
         fun radius(i: Int) = androidx.compose.ui.unit.lerp(
-            outer * compactRadii[i], minOf(width, height) * (.19f + .014f * i), progress)
+            outer * compactRadii[i],
+            minOf(width, height) * (.19f + .014f * i),
+            progress
+        )
         fun centerY(i: Int) = androidx.compose.ui.unit.lerp(cy, height * ((i + .5f) / 4f), progress)
         fun radiusY(i: Int) = radius(i) * cos(1.22173f * progress)
         val faintLine = palette.lineFaint
@@ -588,8 +542,10 @@ private fun ArmillaryInstrument(
             val columnX = if (right) width - columnWidth else 0.dp
             val firstY = height * ((ring + .5f) / 4f) - rowStep * ((members.size - 1) * .5f)
             if (progress > .7f) {
-                Box(Modifier.offset(columnX, firstY - rowStep * .5f - 19.dp).width(columnWidth),
-                    contentAlignment = if (right) Alignment.CenterStart else Alignment.CenterEnd) {
+                Box(
+                    Modifier.offset(columnX, firstY - rowStep * .5f - 19.dp).width(columnWidth),
+                    contentAlignment = if (right) Alignment.CenterStart else Alignment.CenterEnd
+                ) {
                     IText(groupNames[ring], Infoset.type.label, color = palette.ink2)
                 }
             }
@@ -599,18 +555,27 @@ private fun ArmillaryInstrument(
                 val compactX = (cx + minOf(width * .42f, outer + 50.dp) * cos(bearing) - labelWidth / 2)
                     .coerceIn(0.dp, width - labelWidth)
                 val compactY = cy + minOf(height * .42f, outer + 54.dp) * sin(bearing)
-                val x = androidx.compose.ui.unit.lerp(compactX, if (right) columnX else columnWidth - labelWidth, progress)
+                val x = androidx.compose.ui.unit.lerp(
+                    compactX,
+                    if (right) columnX else columnWidth - labelWidth,
+                    progress
+                )
                 val y = androidx.compose.ui.unit.lerp(compactY, firstY + rowStep * index, progress)
                 val period = 70f + ring * 23f
                 fun angle(): Float {
                     val phase = if (reduced) 0f else clock.value % period * 6.283185f / period
                     return bearing + sin(phase) * .035f + progress * (if (ring % 2 == 0) phase else -phase)
                 }
-                val body = when (ring) { 2 -> palette.steel; 3 -> palette.gold; else -> palette.accent }
+                val body = when (ring) {
+                    2 -> palette.steel
+                    3 -> palette.gold
+                    else -> palette.accent
+                }
                 Canvas(Modifier.fillMaxSize()) {
                     val a = angle()
                     val depth = (.5f + .5f * sin(a)).coerceIn(0f, 1f)
-                    val at = Offset((cx + radius(ring) * cos(a)).toPx(), (centerY(ring) + radiusY(ring) * sin(a)).toPx())
+                    val at =
+                        Offset((cx + radius(ring) * cos(a)).toPx(), (centerY(ring) + radiusY(ring) * sin(a)).toPx())
                     val compactEnd = if (cos(bearing) > 0f) x else x + labelWidth
                     val endX = androidx.compose.ui.unit.lerp(compactEnd, if (right) x else x + labelWidth, progress)
                     val end = Offset(endX.toPx(), y.toPx())
@@ -680,15 +645,28 @@ private fun ArmillaryInstrument(
                         )
                     }
                 }
-                Box(Modifier.offset {
-                    val a = angle()
-                    IntOffset((cx + radius(ring) * cos(a) - 20.dp).roundToPx(),
-                        (centerY(ring) + radiusY(ring) * sin(a) - 20.dp).roundToPx())
-                }.size(40.dp).clickable(role = Role.Button, onClick = node.activate)
-                    .semantics { contentDescription = node.name + "节点" })
-                Box(Modifier.zIndex(1f).offset(x, y - rowStep / 2).width(labelWidth).height(rowStep)
-                    .clickable(role = Role.Button, onClick = node.activate),
-                    contentAlignment = if (progress < .5f) Alignment.Center else if (right) Alignment.CenterStart else Alignment.CenterEnd) {
+                Box(
+                    Modifier.offset {
+                        val a = angle()
+                        IntOffset(
+                            (cx + radius(ring) * cos(a) - 20.dp).roundToPx(),
+                            (centerY(ring) + radiusY(ring) * sin(a) - 20.dp).roundToPx()
+                        )
+                    }.size(40.dp).clickable(role = Role.Button, onClick = node.activate)
+                        .semantics { contentDescription = node.name + "节点" }
+                )
+                Box(
+                    Modifier.zIndex(1f).offset(x, y - rowStep / 2).width(labelWidth).height(rowStep)
+                        .clickable(role = Role.Button, onClick = node.activate),
+                    contentAlignment = if (progress <
+                        .5f) {
+                        Alignment.Center
+                    } else if (right) {
+                        Alignment.CenterStart
+                    } else {
+                        Alignment.CenterEnd
+                    }
+                ) {
                     IText(node.name, Infoset.type.body, color = palette.ink)
                 }
             }
@@ -697,7 +675,23 @@ private fun ArmillaryInstrument(
 }
 
 @Composable
-private fun DirectoryAction(label: String, action: () -> Unit) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = action),
-        contentAlignment = Alignment.CenterStart) { IText(label, Infoset.type.action) }
+private fun DirectoryAction(label: String, status: String? = null, action: () -> Unit) {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val palette = Infoset.palette
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp)
+            .heightIn(min = 52.dp)
+            .pressSink(source)
+            .background(palette.sheet, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .clickable(source, indication = null, role = Role.Button, onClick = action)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            IText(label, Infoset.type.title)
+            if (!status.isNullOrBlank()) IText(status, Infoset.type.label)
+        }
+        GlyphIcon(Glyph.Arrow, palette.accent)
+    }
 }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -21,17 +20,18 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.roundToInt
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
@@ -78,8 +78,16 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = createNewConversationOnStart,
                         onCheckedChange = { createNewConversationOnStart = it },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_create_new_conversation_on_start_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_create_new_conversation_on_start_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_create_new_conversation_on_start_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_create_new_conversation_on_start_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.sendOnEnter,
@@ -94,22 +102,46 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.showMessageJumper,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showMessageJumper = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_message_jumper_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_message_jumper_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_message_jumper_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_message_jumper_title)
+                            )
+                        },
                     )
                     if (displaySetting.showMessageJumper) {
                         switchItem(
                             checked = displaySetting.messageJumperOnLeft,
                             onCheckedChange = { updateDisplaySetting(displaySetting.copy(messageJumperOnLeft = it)) },
-                            supportingContent = { Text(stringResource(R.string.setting_display_page_message_jumper_position_desc)) },
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_message_jumper_position_title)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_message_jumper_position_desc)
+                                )
+                            },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_message_jumper_position_title)
+                                )
+                            },
                         )
                     }
                     switchItem(
                         checked = displaySetting.enableAutoScroll,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableAutoScroll = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_auto_scroll_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_enable_auto_scroll_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_enable_auto_scroll_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_enable_auto_scroll_title)
+                            )
+                        },
                     )
                 }
             }
@@ -121,8 +153,20 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         onCheckedChange = {
                             updateDisplaySetting(displaySetting.copy(enableMessageGenerationHapticEffect = it))
                         },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_message_generation_haptic_effect_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_enable_message_generation_haptic_effect_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    R.string.setting_display_page_enable_message_generation_haptic_effect_desc
+                                )
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(
+                                    R.string.setting_display_page_enable_message_generation_haptic_effect_title
+                                )
+                            )
+                        },
                     )
                 }
             }
@@ -132,21 +176,37 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.skipCropImage,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(skipCropImage = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_skip_crop_image_desc)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_skip_crop_image_desc)
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_skip_crop_image_title)) },
                     )
                     switchItem(
                         checked = displaySetting.pasteLongTextAsFile,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(pasteLongTextAsFile = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_paste_long_text_as_file_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_paste_long_text_as_file_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_paste_long_text_as_file_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_paste_long_text_as_file_title)
+                            )
+                        },
                     )
                     if (displaySetting.pasteLongTextAsFile) {
                         formItem(
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_paste_long_text_threshold_title)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_paste_long_text_threshold_title)
+                                )
+                            },
                             trailingContent = { CardGroupValue("${displaySetting.pasteLongTextThreshold}") },
                         ) {
-                            Slider(
+                            SetGlassSlider(
                                 value = displaySetting.pasteLongTextThreshold.toFloat(),
                                 onValueChange = {
                                     updateDisplaySetting(displaySetting.copy(pasteLongTextThreshold = it.toInt()))
@@ -164,15 +224,31 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.enableVolumeKeyScroll,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableVolumeKeyScroll = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_volume_key_scroll_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_volume_key_scroll_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_volume_key_scroll_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_volume_key_scroll_title)
+                            )
+                        },
                     )
                     if (displaySetting.enableVolumeKeyScroll) {
                         formItem(
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_volume_key_scroll_ratio)) },
-                            trailingContent = { CardGroupValue("${(displaySetting.volumeKeyScrollRatio * 100).toInt()}%") },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_volume_key_scroll_ratio)
+                                )
+                            },
+                            trailingContent = {
+                                CardGroupValue(
+                                    "${(displaySetting.volumeKeyScrollRatio * 100).toInt()}%"
+                                )
+                            },
                         ) {
-                            Slider(
+                            SetGlassSlider(
                                 value = displaySetting.volumeKeyScrollRatio,
                                 onValueChange = {
                                     updateDisplaySetting(displaySetting.copy(volumeKeyScrollRatio = it))
@@ -192,10 +268,14 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                 ) {
                     formItem(
                         headlineContent = { Text(stringResource(R.string.setting_tts_page_default_playback_speed)) },
-                        supportingContent = { Text(stringResource(R.string.setting_tts_page_default_playback_speed_description)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_tts_page_default_playback_speed_description)
+                            )
+                        },
                         trailingContent = { CardGroupValue("x${"%.1f".format(ttsPlaybackSpeed)}") },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = ttsPlaybackSpeed,
                             onValueChange = {
                                 ttsPlaybackSpeed = (it * 10).roundToInt() / 10f
@@ -213,26 +293,62 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.ttsOnlyReadQuoted,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(ttsOnlyReadQuoted = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_tts_only_read_quoted_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_tts_only_read_quoted_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_tts_only_read_quoted_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_tts_only_read_quoted_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.ttsOnlyReadOutsideBrackets,
-                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(ttsOnlyReadOutsideBrackets = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_tts_read_outside_brackets_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_tts_read_outside_brackets_title)) },
+                        onCheckedChange = {
+                            updateDisplaySetting(
+                                displaySetting.copy(ttsOnlyReadOutsideBrackets = it)
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_tts_read_outside_brackets_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_tts_read_outside_brackets_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.autoPlayTTSAfterGeneration,
-                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(autoPlayTTSAfterGeneration = it)) },
+                        onCheckedChange = {
+                            updateDisplaySetting(
+                                displaySetting.copy(autoPlayTTSAfterGeneration = it)
+                            )
+                        },
                         supportingContent = { Text(stringResource(R.string.setting_display_page_auto_play_tts_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_auto_play_tts_title)) },
                     )
                     switchItem(
                         checked = displaySetting.voiceModeListenWhileReplying,
-                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(voiceModeListenWhileReplying = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_voice_listen_while_replying_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_voice_listen_while_replying_title)) },
+                        onCheckedChange = {
+                            updateDisplaySetting(
+                                displaySetting.copy(voiceModeListenWhileReplying = it)
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_voice_listen_while_replying_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_voice_listen_while_replying_title)
+                            )
+                        },
                     )
                 }
             }

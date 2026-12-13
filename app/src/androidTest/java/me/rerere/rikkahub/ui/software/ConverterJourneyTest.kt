@@ -323,11 +323,16 @@ class ConverterJourneyTest {
             org.junit.Assert.assertEquals(body, atom.statement)
             awaitNode(overview)
             val archive = hasTestTag("memory.mode.archive") and hasClickAction()
-            awaitNode(archive)
-            trace("archive owner=$owner", archive)
-            compose.onNode(archive).performClick()
             val list = hasTestTag("memory.archive.list")
-            awaitNode(list)
+            // The display preference survives an owner change. In Archive the title is
+            // static, and the only mode action goes back to the sky.
+            awaitNode(archive or list)
+            if (compose.onAllNodes(list).fetchSemanticsNodes().isEmpty()) {
+                trace("archive owner=$owner", archive)
+                compose.onNode(archive).performClick()
+                awaitNode(list)
+            }
+            trace("archive list owner=$owner", list)
             val row = hasTestTag("memory.archive.atom/${atom.id}") and hasClickAction()
             compose.onNode(list).performScrollToNode(row)
             awaitNode(row)

@@ -558,13 +558,16 @@ class RouteActivity : ComponentActivity() {
         fun softwareTransition(back: Boolean): androidx.compose.animation.ContentTransform {
             if (systemReducedMotion()) return EnterTransition.None togetherWith ExitTransition.None
             val motion = InfosetMotion
-            val incoming = fadeIn(tween(motion.MID, delayMillis = motion.SHORT / 2, easing = motion.Out)) +
-                slideInVertically(tween(motion.MID, delayMillis = motion.SHORT / 2, easing = motion.Out)) {
+            // The old page clears before the new text is drawn. Keep the full transition under 240 ms.
+            val incoming = fadeIn(tween(motion.PAGE_IN, delayMillis = motion.PAGE_OUT, easing = motion.Out)) +
+                slideInVertically(tween(motion.PAGE_IN, delayMillis = motion.PAGE_OUT, easing = motion.Out)) {
                     if (back) -nearOffset else farOffset
                 }
-            val outgoing = fadeOut(tween(motion.SHORT, easing = motion.In)) +
-                slideOutVertically(tween(motion.SHORT, easing = motion.In)) { if (back) farOffset else -nearOffset } +
-                scaleOut(tween(motion.SHORT, easing = motion.In), targetScale = .985f)
+            val outgoing = fadeOut(tween(motion.PAGE_OUT, easing = motion.In)) +
+                slideOutVertically(
+                    tween(motion.PAGE_OUT, easing = motion.In)
+                ) { if (back) farOffset else -nearOffset } +
+                scaleOut(tween(motion.PAGE_OUT, easing = motion.In), targetScale = .985f)
             return incoming togetherWith outgoing
         }
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {

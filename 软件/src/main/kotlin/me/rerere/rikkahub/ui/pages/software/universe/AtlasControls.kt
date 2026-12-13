@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -76,6 +77,7 @@ internal fun Modifier.atlasAction(
     val focused by source.collectIsFocusedAsState()
     return sizeIn(minWidth = 48.dp, minHeight = 48.dp)
         .focusRing(focused)
+        .setPressFeedback(source)
         .clickable(source, indication = null, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }
 }
@@ -215,6 +217,7 @@ private fun AtlasModeTabs(mode: MemoryDisplayMode, changeMode: (MemoryDisplayMod
                 Modifier.sizeIn(minWidth = 54.dp, minHeight = 48.dp)
                     .testTag(if (tab == MemoryDisplayMode.SKY) "memory.mode.sky" else "memory.mode.archive")
                     .focusRing(focused)
+                    .setPressFeedback(source)
                     .selectable(selected, source, indication = null, role = Role.Tab) {
                         if (!selected) changeMode(tab)
                     }
@@ -279,7 +282,6 @@ internal fun ArchiveToolbar(
                 BoxWithConstraints(Modifier.weight(1f).testTag("memory.mode.archive")) {
                     val scale = Infoset.env.fontScale
                     val available = maxWidth
-                    val wide = available >= 166.dp * scale
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -287,8 +289,9 @@ internal fun ArchiveToolbar(
                         IText(if (review) "整理档案" else "记忆档案", t.section.copy(
                             fontSize = if (available >= 103.dp * scale) 23.sp else 17.sp,
                         ), color = p.ink, maxLines = 2)
-                        if (wide) IText("Archive", t.script.copy(fontSize = 20.sp), color = p.accent, maxLines = 1)
-                        if (available >= 232.dp * scale) IText(count.toString(), t.mono, color = p.ink2, maxLines = 1)
+                        if (available >= 158.dp * scale && !review) {
+                            IText("$count 条", t.label, color = p.ink2, maxLines = 1)
+                        }
                     }
                 }
                 if (onSky != null && !review) {

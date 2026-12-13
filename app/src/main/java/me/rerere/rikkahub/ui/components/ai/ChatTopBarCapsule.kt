@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -48,7 +49,11 @@ fun ChatTopBarCapsule(
                         shape = CircleShape,
                     ),
                 shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                border = BorderStroke(.8.dp, Brush.linearGradient(listOf(
+                    Color.White.copy(alpha = .55f),
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = .48f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = .18f),
+                ))),
                 color = if (displaySetting.enableBlurEffect) Color.Transparent else containerColor,
                 content = {},
             )

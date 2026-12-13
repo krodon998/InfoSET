@@ -3,12 +3,12 @@ package me.rerere.rikkahub.ui.pages.software.visual
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import kotlin.math.max
 import kotlin.math.min
 
@@ -18,6 +18,8 @@ import kotlin.math.min
  */
 object InfosetMotion {
     const val MICRO = 160
+    const val PAGE_OUT = 85
+    const val PAGE_IN = 145
     const val SHORT = 280
     const val MID = 520
     const val LONG = 900

@@ -1,0 +1,155 @@
+package me.rerere.rikkahub.ui.pages.software.visual
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** A single touch light. Click, long press, focus and scroll arbitration stay with the caller. */
+internal data class GlassPress(val still: Boolean, val tint: Color, val lift: Boolean = true) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = GlassPressNode(interactionSource, this)
+}
+
+private class GlassPressNode(
+    private val source: InteractionSource,
+    private val style: GlassPress,
+) : Modifier.Node(), DrawModifierNode, PointerInputModifierNode {
+    private val depth = Animatable(0f)
+    private var transition: Job? = null
+    private var press: PressInteraction.Press? = null
+    private var pointer: PointerId? = null
+    private var focus by mutableStateOf(false)
+    private var point by mutableStateOf(Offset.Unspecified)
+    private var origin = Offset.Unspecified
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            source.interactions.collect { event ->
+                when (event) {
+                    is FocusInteraction.Focus -> focus = true
+                    is FocusInteraction.Unfocus -> focus = false
+                    is PressInteraction.Press -> {
+                        press = event
+                        origin = event.pressPosition.takeIf { it.isSpecified } ?: Offset.Zero
+                        point = origin
+                        respond(true)
+                    }
+                    is PressInteraction.Release -> if (event.press === press) respond(false)
+                    is PressInteraction.Cancel -> if (event.press === press) respond(false)
+                }
+            }
+        }
+    }
+
+    private fun respond(down: Boolean) {
+        if (!down) press = null
+        transition?.cancel()
+        transition = coroutineScope.launch {
+            if (style.still) {
+                depth.snapTo(if (down) 1f else 0f)
+            } else if (down) {
+                depth.snapTo(maxOf(.56f, depth.value))
+                depth.animateTo(1f, spring(.76f, 860f))
+            } else {
+                // A scrollable can emit Press and Release together for a very fast tap.
+                if (depth.value < .35f) depth.snapTo(.35f)
+                depth.animateTo(0f, spring(.69f, 540f))
+            }
+        }
+    }
+
+    // Never consume changes or implement a second gesture recognizer.
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Initial || style.still) return
+        for (change in pointerEvent.changes) {
+            if (!change.previousPressed && change.pressed && pointer == null) pointer = change.id
+            if (change.id != pointer) continue
+            if (!change.pressed) {
+                pointer = null
+            } else if (press != null) {
+                point = change.position
+            }
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        pointer = null
+    }
+
+    override fun onDetach() {
+        transition?.cancel()
+        pointer = null
+        press = null
+        focus = false
+        point = Offset.Unspecified
+    }
+
+    override fun ContentDrawScope.draw() {
+        val amount = if (point.isSpecified) depth.value.coerceIn(0f, 1f) else 0f
+        val radiusLimit = if (size.width > 3f * size.height) 16.dp.toPx() else 32.dp.toPx()
+        val round = CornerRadius(minOf(size.minDimension * .5f, radiusLimit))
+        if (amount <= .001f || size.minDimension <= 0f) {
+            drawContent()
+            if (focus) drawRoundRect(style.tint, cornerRadius = round, style = Stroke(1.5.dp.toPx()))
+            return
+        }
+        val light = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
+        val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else amount
+        val dx = glassPull(point.x - origin.x, 4.dp.toPx()) * lift
+        val dy = glassPull(point.y - origin.y, 3.dp.toPx()) * lift
+        val growth = minOf(size.minDimension * .032f, 1.7.dp.toPx()) * lift
+        withTransform({
+            translate(dx, dy)
+            scale(1f + (growth + abs(dx)) / size.width, 1f + (growth + abs(dy)) / size.height, center)
+        }) {
+            this@draw.drawContent()
+            val radius = minOf(size.maxDimension, 112.dp.toPx()).coerceAtLeast(28.dp.toPx())
+            drawRoundRect(
+                Brush.radialGradient(listOf(
+                    Color.White.copy(alpha = .26f),
+                    style.tint.copy(alpha = .12f),
+                    style.tint.copy(alpha = .035f)
+                ), light, radius),
+                cornerRadius = round,
+                alpha = amount,
+            )
+            if (style.lift) {
+                drawRoundRect(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = .85f), style.tint.copy(alpha = .17f)),
+                        light,
+                        radius
+                    ),
+                    cornerRadius = round,
+                    alpha = amount,
+                    style = Stroke(.9.dp.toPx()),
+                )
+            }
+        }
+    }
+}

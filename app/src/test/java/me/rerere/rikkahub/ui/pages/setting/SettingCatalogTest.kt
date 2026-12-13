@@ -7,6 +7,22 @@ import org.junit.Test
 
 class SettingCatalogTest {
     @Test
+    fun repeatedKeystrokesReuseLabelsAndStillRankTheExactTitleFirst() {
+        var calls = 0
+        val index = SettingCatalog.SearchIndex { id ->
+            calls++
+            if (id == R.string.infoos_settings_font) "Font sample" else ""
+        }
+        val compiled = calls
+        assertTrue(compiled > 0)
+        assertTrue(index.search(" / — ").isEmpty())
+        assertTrue(index.search("Fo").isNotEmpty())
+        assertEquals(R.string.infoos_settings_font, index.search("FONT › sample").first().titleRes)
+        assertEquals("interface.font_size", index.search("字号").first().id)
+        assertEquals(compiled, calls)
+    }
+
+    @Test
     fun fontControlsAndLegacyShortcutsLeadToFontSettings() {
         val font = listOf(R.string.settings, R.string.infoos_settings_display_brightness, R.string.infoos_settings_font)
         for (word in listOf("字体大小", "文字大小", "字号", "聊天字体", "导入字体", "TTF", "text size")) {

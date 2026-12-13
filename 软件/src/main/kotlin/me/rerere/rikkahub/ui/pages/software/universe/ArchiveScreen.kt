@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -131,6 +133,14 @@ internal fun ArchiveScreen(
         return
     }
 
+    // Keep the everyday archive about records. "按星系" still inventories every empty
+    // galaxy, and an explicit entry from the sky always keeps the source in view.
+    val chapters = remember(state.preparedGroups.active, state.currentFilter, firstGalaxyId) {
+        state.preparedGroups.active.filter {
+            state.currentFilter != ArchiveFilter.ALL || it.rows.isNotEmpty() || it.galaxy.id == firstGalaxyId
+        }.sortedByDescending { it.galaxy.id == firstGalaxyId }
+    }
+    val filterScroll = rememberScrollState()
     val selectionMode = state.selectedAtomIds.isNotEmpty()
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
@@ -175,8 +185,9 @@ internal fun ArchiveScreen(
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottom),
             ) {
                 item("archive-filters") {
-                    FlowRow(
-                        Modifier.fillMaxWidth().selectableGroup(),
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(filterScroll).selectableGroup()
+                            .padding(bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         ArchiveFilter.entries.forEach { filter ->
@@ -189,7 +200,7 @@ internal fun ArchiveScreen(
                 val empty = when {
                     state.searchQuery.isNotBlank() && state.searchRows.isEmpty() -> "没有匹配的记忆"
                     state.searchQuery.isNotBlank() -> null
-                    groups.active.isNotEmpty() || groups.review.isNotEmpty() ||
+                    chapters.isNotEmpty() || groups.review.isNotEmpty() ||
                         groups.archived.isNotEmpty() || groups.drifting.isNotEmpty() -> null
                     state.currentFilter == ArchiveFilter.ALL -> "这里还没有记忆"
                     else -> "这个分类里还没有记忆"
@@ -234,7 +245,7 @@ internal fun ArchiveScreen(
                         )
                     }
                 } else {
-                    state.preparedGroups.active.sortedByDescending { it.galaxy.id == firstGalaxyId }.forEach { group ->
+                    chapters.forEach { group ->
                         item("active-header-${group.galaxy.id}") {
                             ActiveGalaxyHeader(group)
                         }
@@ -360,13 +371,6 @@ internal fun ArchiveScreen(
         )
     }
 
-    reviewDetail?.let { group ->
-        ReviewGalaxyDetail(
-            group = group,
-            onDismiss = { reviewDetail = null },
-        )
-    }
-
     galaxyPickerMode?.let { mode ->
         ArchiveGalaxyPickerDialog(
             title =
@@ -478,7 +482,7 @@ private fun ArchiveSectionHeader(
             }
             if (!large) IText(meta, t.mono, color = p.ink2)
         }
-        HorizontalDivider(thickness = .75.dp, color = p.line)
+        HorizontalDivider(thickness = .75.dp, color = p.lineFaint)
     }
 }
 
@@ -656,80 +660,7 @@ private fun ArchivedGalaxyRow(
     }
 }
 
-@Composable
-private fun ReviewGalaxyDetail(
-    group: ArchiveGalaxyGroup,
-    onDismiss: () -> Unit,
-) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    FolioDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            IText(
-                group.galaxy.name,
-                t.title,
-                color = p.ink,
-            )
-        },
-        text = {
-            Column(
-                Modifier
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                IText(
-                    "来源 · ${archiveOriginLabel(group.galaxy.origin)}",
-                    t.bodySmall,
-                    color = p.ink2,
-                )
-                IText(
-                    "建立于 ${archiveDate(group.galaxy.createdAt)} · ${group.memberCount} 颗",
-                    t.bodySmall,
-                    color = p.ink2,
-                )
-                group.nearestActiveGalaxyName?.let { name ->
-                    IText(
-                        "与最接近的 $name 重叠 ${(group.nearestActiveOverlap * 100.0).roundToInt()}%",
-                        t.bodySmall,
-                        color = p.ink2,
-                    )
-                }
-                HorizontalDivider(color = p.lineFaint)
-                group.rows.take(12).forEach { row ->
-                    IText(
-                        "· " + atomDetailTitle(row.atom),
-                        t.bodySmall,
-                        color = p.ink,
-                        maxLines = 1,
-                    )
-                }
-                if (group.rows.size > 12) {
-                    Mono(
-                        "另有 ${group.rows.size - 12} 颗",
-                        micro = true,
-                        color = p.ink2,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            FolioAction(
-                "关闭",
-                onDismiss,
-                modifier =
-                Modifier.testTag(
-                    "memory.archive.review.close"
-                ),
-            )
-        },
-    )
-}
-
-private enum class ArchiveGalaxyPickerMode {
-    ASSIGN,
-    PRIMARY,
-}
+private enum class ArchiveGalaxyPickerMode { ASSIGN, PRIMARY }
 
 @Composable
 private fun ArchiveGalaxyPickerDialog(

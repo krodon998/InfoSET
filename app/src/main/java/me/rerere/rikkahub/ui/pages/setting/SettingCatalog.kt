@@ -1462,31 +1462,46 @@ object SettingCatalog {
         query: String,
         resolveString: (Int) -> String,
     ): List<SettingSearchEntry> {
-        val tokens = normalize(query).split(' ').filter(String::isNotBlank)
-        if (tokens.isEmpty()) return emptyList()
+        if (query.isBlank()) return emptyList()
+        return SearchIndex(resolveString).search(query)
+    }
 
-        return entries.mapNotNull { entry ->
+    // Scoped to the visible settings page and its current locale. Do not retain the Activity.
+    internal class SearchIndex(resolveString: (Int) -> String) {
+        private data class Row(val entry: SettingSearchEntry, val title: String, val searchable: String)
+
+        private val rows = entries.map { entry ->
             val title = normalize(resolveString(entry.titleRes))
             val breadcrumb = entry.breadcrumbRes.joinToString(" ") { normalize(resolveString(it)) }
             val aliases = normalize(entry.aliases.joinToString(" "))
-            val searchable = "$title $breadcrumb $aliases"
-            if (tokens.all(searchable::contains)) {
-                val score = when {
-                    title == tokens.joinToString(" ") -> 0
-                    title.startsWith(tokens.first()) -> 1
-                    tokens.all(title::contains) -> 2
-                    else -> 3
+            Row(entry, title, "$title $breadcrumb $aliases")
+        }
+
+        fun search(query: String): List<SettingSearchEntry> {
+            val normalized = normalize(query)
+            if (normalized.isBlank()) return emptyList()
+            val tokens = normalized.split(' ')
+            return rows.mapNotNull { (entry, title, searchable) ->
+                if (tokens.all(searchable::contains)) {
+                    val score = when {
+                        title == normalized -> 0
+                        title.startsWith(tokens.first()) -> 1
+                        tokens.all(title::contains) -> 2
+                        else -> 3
+                    }
+                    score to entry
+                } else {
+                    null
                 }
-                score to entry
-            } else {
-                null
-            }
-        }.sortedWith(compareBy<Pair<Int, SettingSearchEntry>> { it.first }.thenBy { it.second.id })
-            .map { it.second }
+            }.sortedWith(compareBy<Pair<Int, SettingSearchEntry>> { it.first }.thenBy { it.second.id })
+                .map { it.second }
+        }
     }
+
+    private val separators = Regex("[\\s/›>·—–_-]+")
 
     private fun normalize(value: String): String = value
         .lowercase(Locale.ROOT)
-        .replace(Regex("[\\s/›>·—–_-]+"), " ")
+        .replace(separators, " ")
         .trim()
 }

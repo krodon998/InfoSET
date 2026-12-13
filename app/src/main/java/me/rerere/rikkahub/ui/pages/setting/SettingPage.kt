@@ -4,35 +4,44 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -46,16 +55,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.Alert01
+import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Bookshelf01
 import me.rerere.hugeicons.stroke.Brain02
@@ -83,25 +98,29 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.permission.LocalNetworkPermissionCard
 import me.rerere.rikkahub.ui.components.ui.permission.NotificationPermissionCard
 import me.rerere.rikkahub.ui.components.ui.permission.rememberLocalNetworkPermissionState
 import me.rerere.rikkahub.ui.components.ui.permission.rememberNotificationPermissionState
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingPage(vm: SettingVM = koinViewModel()) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val navController = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val filesManager: FilesManager = koinInject()
@@ -121,96 +140,74 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         )
     }
     val recentSearchEntries = recentSearchIds.mapNotNull(SettingCatalog::recentEntry).distinctBy { it.id }
-    val searchResults = SettingCatalog.search(searchQuery) { context.getString(it) }
+    val configuration = LocalConfiguration.current
+    val searchIndex = remember(configuration, context) {
+        lazy(LazyThreadSafetyMode.NONE) { SettingCatalog.SearchIndex { context.getString(it) } }
+    }
+    val searchResults = remember(searchQuery, searchIndex) {
+        if (searchQuery.isBlank()) emptyList() else searchIndex.value.search(searchQuery)
+    }
+    val rootList = rememberLazyListState()
+    val searchList = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    fun closeSearch() {
+        focus.clearFocus()
+        searchQuery = ""
+        searchActive = false
+    }
 
     val owner = settings.assistantId.toString()
     fun open(entry: SettingSearchEntry) {
         recentSearchIds = (listOf(entry.id) + recentSearchIds.filterNot { it == entry.id }).take(6)
         context.writeStringPreference(SETTING_RECENT_SEARCH_PREF, recentSearchIds.joinToString("|"))
         val destination = entry.destination
-        searchActive = false
-        searchQuery = ""
+        closeSearch()
         if (destination != SettingDestination.ROOT) {
             navController.navigate(destination.screen(owner))
         }
     }
 
-    LaunchedEffect(searchActive) {
-        if (searchActive) searchFocusRequester.requestFocus()
-    }
-    BackHandler(enabled = searchActive) {
-        searchQuery = ""
-        searchActive = false
-    }
+    BackHandler(enabled = searchActive) { closeSearch() }
 
     val paper = LocalSoftwareSurface.current
+    val colors = MaterialTheme.colorScheme
+    val palette = if (colors.surface.luminance() < .4f) NightPalette else DayPalette
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (LocalSoftwareSurface.current) {
-                            GlyphIcon(
-                                Glyph.Core,
-                                MaterialTheme.colorScheme.primary,
-                                size = 24.dp
-                            )
-                        }
-                        Text(text = stringResource(R.string.settings))
-                    }
-                },
-                navigationIcon = {
-                    BackButton()
-                },
-                actions = {
-                    IconButton(onClick = {
-                        if (searchActive) searchQuery = ""
-                        searchActive = !searchActive
-                    }) {
-                        Icon(
-                            if (searchActive) HugeIcons.Cancel01 else HugeIcons.Search01,
-                            contentDescription = stringResource(
-                                if (searchActive) R.string.cancel else R.string.setting_search_placeholder
-                            ),
-                        )
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors
-            )
-        },
-        modifier = Modifier.testTag("settings.root").nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+            // The search field lives outside the scrolling list. There is only one focus target,
+            // even when the list was far below the first row before the search began.
             if (searchActive) {
-                stickyHeader("settingsSearch") {
+                LaunchedEffect(Unit) { searchFocusRequester.requestFocus() }
+                Row(
+                    Modifier.fillMaxWidth().background(CustomColors.topBarColors.containerColor)
+                        .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                        .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { closeSearch() }) {
+                        Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.cancel))
+                    }
                     OutlinedTextField(
                         value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(searchFocusRequester)
-                            .onFocusChanged { state ->
-                                if (state.isFocused) {
-                                    scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
-                                }
-                            },
-                        placeholder = { Text(stringResource(R.string.setting_search_placeholder)) },
+                        onValueChange = {
+                            if (searchQuery != it) searchList.requestScrollToItem(0)
+                            searchQuery = it
+                        },
+                        modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
+                            .hairlineGlass(CircleShape, palette, elevation = 4.dp),
+                        placeholder = { Text(stringResource(R.string.setting_search_placeholder), maxLines = 1) },
                         leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
                         trailingIcon = if (searchQuery.isNotEmpty()) {
                             {
-                                IconButton(onClick = { searchQuery = "" }) {
+                                IconButton(onClick = {
+                                    searchQuery = ""
+                                    searchList.requestScrollToItem(0)
+                                    searchFocusRequester.requestFocus()
+                                }) {
                                     Icon(
                                         HugeIcons.Cancel01,
-                                        contentDescription = stringResource(R.string.setting_search_clear),
+                                        contentDescription = stringResource(R.string.setting_search_clear)
                                     )
                                 }
                             }
@@ -218,11 +215,58 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                             null
                         },
                         singleLine = true,
-                        shape = if (paper) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary.copy(alpha = .42f),
+                            unfocusedBorderColor = Color.Transparent,
+                        ),
                     )
                 }
+            } else {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (paper) GlyphIcon(Glyph.Core, colors.primary, size = 22.dp)
+                            Text(stringResource(R.string.settings))
+                        }
+                    },
+                    navigationIcon = { BackButton() },
+                    actions = {
+                        val press = remember { MutableInteractionSource() }
+                        IconButton(
+                            interactionSource = press,
+                            onClick = {
+                                searchList.requestScrollToItem(0)
+                                searchActive = true
+                            },
+                            modifier = Modifier.padding(end = 8.dp).setPressFeedback(press)
+                                .hairlineGlass(CircleShape, palette, elevation = 3.dp),
+                        ) {
+                            Icon(
+                                HugeIcons.Search01,
+                                contentDescription = stringResource(R.string.setting_search_placeholder)
+                            )
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                    colors = CustomColors.topBarColors,
+                )
             }
-
+        },
+        modifier = Modifier.testTag("settings.root").nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = CustomColors.topBarColors.containerColor
+    ) { innerPadding ->
+        LazyColumn(
+            state = if (searchActive) searchList else rootList,
+            modifier = Modifier.fillMaxSize().consumeWindowInsets(innerPadding).imePadding(),
+            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (searchQuery.isBlank()) 16.dp else 8.dp),
+        ) {
             if (searchActive && searchQuery.isBlank() && recentSearchEntries.isNotEmpty()) {
                 item("settingsRecentSearches") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -263,11 +307,15 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     }
                 } else {
                     items(searchResults, key = { "settingSearch:${it.id}" }) { result ->
+                        val press = remember { MutableInteractionSource() }
                         Surface(
+                            interactionSource = press,
                             onClick = { open(result) },
-                            modifier = Modifier.fillMaxWidth().testTag("settings.result.${result.id}"),
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth().testTag(
+                                "settings.result.${result.id}"
+                            ).setPressFeedback(press),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceBright,
                         ) {
                             ListItem(
                                 headlineContent = { OsSettingText(stringResource(result.titleRes), result.osOnly) },
@@ -276,12 +324,23 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                         context.getString(it)
                                     }, result.osOnly)
                                 },
-                                leadingContent = { CardGroupIcon(HugeIcons.Search01) },
+                                leadingContent = {
+                                    CardGroupIcon(
+                                        when (result.breadcrumbRes.getOrNull(1)) {
+                                            R.string.infoos_settings_display_brightness -> HugeIcons.Image02
+                                            R.string.infoos_settings_aire_intelligence -> HugeIcons.AiMagic
+                                            R.string.infoos_settings_apps_services -> HugeIcons.Package
+                                            R.string.infoos_settings_notifications -> HugeIcons.Megaphone01
+                                            R.string.infoos_settings_account -> HugeIcons.LookTop
+                                            else -> HugeIcons.Settings03
+                                        }
+                                    )
+                                },
                                 trailingContent = {
                                     Icon(HugeIcons.ArrowRight01, contentDescription = null)
                                 },
                                 colors = androidx.compose.material3.ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    containerColor = Color.Transparent,
                                 ),
                             )
                         }
@@ -311,152 +370,54 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 }
 
                 item("accountSettings") {
-                    val containerColor = MaterialTheme.colorScheme.primaryContainer
-                    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     CardGroup {
-                        item(
+                        section(
+                            title = R.string.infoos_settings_account,
+                            icon = HugeIcons.LookTop,
+                            description = R.string.infoos_settings_local_profile,
                             onClick = {
                                 navController.navigate(
                                     Screen.InfoOsSetting(InfoOsSettingSection.ACCOUNT.name)
                                 )
                             },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.LookTop,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            supportingContent = { Text(stringResource(R.string.infoos_settings_local_profile)) },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_account)) },
                         )
                     }
                 }
 
                 item("infoOsSystemSettings") {
-                    val containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    fun goTo(section: InfoOsSettingSection) {
+                        navController.navigate(Screen.InfoOsSetting(section.name))
+                    }
                     CardGroup {
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.GENERAL.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.Settings03,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_general)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.AIRE_INTELLIGENCE.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.AiMagic,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_aire_intelligence)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.Package,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_apps_services)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.Image02,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_display_brightness)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.NOTIFICATIONS.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.Megaphone01,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_notifications)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.HOME_DOCK.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.Package,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_home_dock)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.WALLPAPER.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.ImageUpload,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_wallpaper)) },
-                        )
-                        item(
-                            onClick = {
-                                navController.navigate(
-                                    Screen.InfoOsSetting(InfoOsSettingSection.LOGIN_SECURITY.name)
-                                )
-                            },
-                            leadingContent = {
-                                CardGroupIcon(
-                                    HugeIcons.Brain02,
-                                    containerColor = containerColor,
-                                    contentColor = contentColor
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.infoos_settings_password_fingerprint)) },
-                        )
+                        section(R.string.infoos_settings_general, HugeIcons.Settings03) {
+                            goTo(InfoOsSettingSection.GENERAL)
+                        }
+                        section(R.string.infoos_settings_aire_intelligence, HugeIcons.AiMagic) {
+                            goTo(InfoOsSettingSection.AIRE_INTELLIGENCE)
+                        }
+                        section(R.string.infoos_settings_apps_services, HugeIcons.Package) {
+                            goTo(InfoOsSettingSection.APPS_SERVICES)
+                        }
+                        section(R.string.infoos_settings_password_fingerprint, HugeIcons.Brain02) {
+                            goTo(InfoOsSettingSection.LOGIN_SECURITY)
+                        }
+                    }
+                }
+
+                item("infoOsDisplaySettings") {
+                    CardGroup {
+                        section(R.string.infoos_settings_display_brightness, HugeIcons.Image02) {
+                            navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name))
+                        }
+                        section(R.string.infoos_settings_notifications, HugeIcons.Megaphone01) {
+                            navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.NOTIFICATIONS.name))
+                        }
+                        section(R.string.infoos_settings_home_dock, HugeIcons.Package, osOnly = true) {
+                            navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.HOME_DOCK.name))
+                        }
+                        section(R.string.infoos_settings_wallpaper, HugeIcons.ImageUpload, osOnly = true) {
+                            navController.navigate(Screen.InfoOsSetting(InfoOsSettingSection.WALLPAPER.name))
+                        }
                     }
                 }
 
@@ -744,6 +705,28 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             }
         }
     }
+}
+
+private fun CardGroupScope.section(
+    @StringRes title: Int,
+    icon: ImageVector,
+    @StringRes description: Int? = null,
+    osOnly: Boolean = false,
+    onClick: () -> Unit,
+) {
+    item(
+        onClick = onClick,
+        leadingContent = { CardGroupIcon(icon) },
+        headlineContent = { OsSettingText(stringResource(title), osOnly) },
+        supportingContent = if (description == null) {
+            null
+        } else {
+            { Text(stringResource(description)) }
+        },
+        trailingContent = {
+            Icon(HugeIcons.ArrowRight01, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+    )
 }
 
 private const val SHOW_LEGACY_SETTINGS_GROUPS = false

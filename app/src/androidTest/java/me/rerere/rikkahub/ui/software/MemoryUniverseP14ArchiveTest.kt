@@ -44,7 +44,11 @@ class MemoryUniverseP14ArchiveTest {
         compose.onNodeWithTag("memory.archive.filter/review_galaxies").performScrollTo().performClick()
         compose.onNodeWithTag("memory.archive.review/review").performClick()
         shots.frame("P14-review", "memory.review.screen")
+        val choose = "memory.review.merge"
         val merge = "memory.review.merge.target/g0"
+        compose.onNodeWithTag(merge).assertDoesNotExist()
+        compose.reveal(choose)
+        compose.onNodeWithTag(choose).assertIsDisplayed().performClick()
         compose.reveal(merge)
         compose.onNodeWithTag(merge).performClick()
         compose.reveal("memory.review.merge.confirm")

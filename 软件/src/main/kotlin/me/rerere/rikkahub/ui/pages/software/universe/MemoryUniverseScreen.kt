@@ -178,6 +178,7 @@ fun MemoryUniverseScreen(
             var crossing by remember(memoryId) { mutableStateOf<AtlasTransfer?>(null) }
             val hitIndex = remember(memoryId) { HitIndex() }
             val motion = remember(memoryId) { MotionState() }
+            val pressedStar = remember(memoryId) { mutableStateOf<String?>(null) }
             val flightRuntime = remember(memoryId) { FlightRuntime() }
             val scope = rememberCoroutineScope()
             val jank = rememberJankBudgetController()
@@ -225,9 +226,11 @@ fun MemoryUniverseScreen(
             var settleAt by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var outgoing by remember(memoryId) { mutableStateOf<Pair<Scene, UniverseCamera>?>(null) }
             val dissolve = remember(memoryId) { Animatable(1f) }
-            LaunchedEffect(outgoing) {
+            LaunchedEffect(outgoing, env.atlasMotion, jank.degraded) {
                 val old = outgoing ?: return@LaunchedEffect
-                dissolve.animateTo(0f, tween(InfosetMotion.MID))
+                if (env.atlasMotion && !jank.degraded) {
+                    dissolve.animateTo(0f, tween(SKY_SETTLE_MS, easing = InfosetMotion.Std))
+                }
                 if (outgoing === old) outgoing = null
             }
             var previewGalaxyId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
@@ -416,7 +419,7 @@ fun MemoryUniverseScreen(
                     val entering = entryScale
                     val leaving = returnStart
                     if (previous != null && previous.mode != built.mode &&
-                        (entering != null || leaving != null) && env.active && !env.reducedMotion && !env.thermalSevere
+                        (entering != null || leaving != null) && env.atlasMotion && !jank.degraded
                     ) {
                         val pose = camera.pose()
                         dissolve.snapTo(1f)
@@ -790,6 +793,7 @@ fun MemoryUniverseScreen(
                 stopFlight()
                 ambientEpoch += 1
                 crossing = null
+                outgoing = null
                 val current = scene
                 passage = if (allowPassage && current != null && current.mode == sceneMode &&
                     current.sourceVersion == snapshot.version && current.focusedGalaxyId == focused
@@ -825,7 +829,7 @@ fun MemoryUniverseScreen(
                         targetZ = current.galaxyWorldZ[index],
                     )
                 focusApproach = destination
-                flyCamera(destination, 640L) {
+                flyCamera(destination, 420L) {
                     entryScale = (destination.zoom * current.galaxyExtent[index] / .96f).coerceIn(.24f, 1.35f)
                     focused = galaxyId
                     selectedId = null
@@ -834,8 +838,7 @@ fun MemoryUniverseScreen(
             }
 
             UniverseAmbientRotationEffect(
-                enabled = mode == MemoryDisplayMode.SKY && selected == null && !searchOpen && crossing == null &&
-                    !phenomenaSheetOpen && activeEventId == null,
+                enabled = clearSky && selected == null && activeEventId == null,
                 moving = motion.moving,
                 interactionEpoch = ambientEpoch,
                 onFrame = camera::ambientRotate,
@@ -878,7 +881,7 @@ fun MemoryUniverseScreen(
                 settleAt?.let { pose ->
                     settleAt = null
                     if (pendingAtomNavigation == null && pendingGalaxyEntryId == null && !motion.moving) {
-                        flyCamera(pose, InfosetMotion.MID.toLong())
+                        flyCamera(pose, SKY_SETTLE_MS.toLong())
                     }
                 }
                 val request = pendingAtomNavigation ?: return@LaunchedEffect
@@ -1068,8 +1071,10 @@ fun MemoryUniverseScreen(
                                 nebulaHitIndex = nebulaHitIndex,
                                 focusedGalaxyId = focused,
                                 enabled = selected == null && mode == MemoryDisplayMode.SKY &&
-                                    currentScene.mode == sceneMode,
-                                damped = env.atlasMotion,
+                                    currentScene.mode == sceneMode && env.active && overlappingStars.isEmpty() &&
+                                    !phenomenaSheetOpen && previewGalaxyId == null && selectedNebulaFingerprint == null &&
+                                    governanceEntry == null && managedGalaxyId == null,
+                                damped = env.atlasMotion && !jank.degraded && !searchOpen,
                                 viewportMinPx = min(width, height).toFloat(),
                                 onGalaxyHit = { index ->
                                     currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
@@ -1082,6 +1087,9 @@ fun MemoryUniverseScreen(
                                 },
                                 onZoomEnterGalaxy = { index ->
                                     currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
+                                },
+                                onStarPress = { index ->
+                                    pressedStar.value = currentScene.starAtomIds.getOrNull(index)
                                 },
                                 onStarHit = { index ->
                                     currentScene.starAtomIds.getOrNull(index)?.let(::startAtomEntry)
@@ -1129,7 +1137,9 @@ fun MemoryUniverseScreen(
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),
                                 budget = budget,
-                                selectedAtomId = { if (specimen == null) searchHighlightId ?: selectedId else null },
+                                selectedAtomId = {
+                                    if (specimen == null) pressedStar.value ?: searchHighlightId ?: selectedId else null
+                                },
                                 moving = { motion.moving },
                                 lowGpu = env.lowGpu || env.thermalSevere || jank.degraded,
                                 phenomenaHitIndex = phenomenaHitIndex,
@@ -1806,6 +1816,8 @@ fun MemoryUniverseScreen(
         }
     }
 }
+
+private const val SKY_SETTLE_MS = 360
 
 private class MotionState {
     var moving by mutableStateOf(false)

@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -66,6 +72,8 @@ internal class SpecimenFlight private constructor(
         ),
     )
 
+    val origin = project()
+
     fun aim(p: Float) {
         if (scene.mode == UniverseSceneMode.FOCUSED) {
             camera.applyPose(lens.sample((window(p, 0f, .74f) * lens.durationMs).toLong()).pose)
@@ -95,7 +103,7 @@ internal class SpecimenFlight private constructor(
             val index = scene.starAtomIds.indexOf(atomId)
             if (index < 0) return null
             val flight = SpecimenFlight(scene, index, pose)
-            val origin = flight.project()
+            val origin = flight.origin
             return flight.takeIf {
                 origin.x in 0f..scene.viewport.widthPx && origin.y in 0f..scene.viewport.heightPx
             }
@@ -105,9 +113,33 @@ internal class SpecimenFlight private constructor(
 
 internal fun Modifier.specimenReveal(flight: SpecimenFlight?, text: Boolean = false): Modifier {
     if (flight == null) return this
+    if (text) {
+        return graphicsLayer {
+            alpha = window(flight.progress.value, .52f, 1f)
+            translationY = (1f - alpha) * 8.dp.toPx()
+        }
+    }
+    // Keep the destination mark laid out at its final coordinates. Only the aperture moves,
+    // so a reversal midway closes onto the exact star and never chases a moving header.
     return graphicsLayer {
-        val p = flight.progress.value
-        alpha = if (text) window(p, .58f, 1f) else window(p, .18f, .80f)
+        alpha = window(flight.progress.value, .12f, .66f)
+    }.drawWithCache {
+        val aperture = Path()
+        val origin = flight.origin
+        val extent = kotlin.math.hypot(
+            maxOf(origin.x, size.width - origin.x),
+            maxOf(origin.y, size.height - origin.y),
+        )
+        onDrawWithContent {
+            val opened = window(flight.progress.value, .10f, .84f)
+            if (opened >= 1f) {
+                drawContent()
+            } else if (opened > 0f) {
+                aperture.reset()
+                aperture.addOval(Rect(origin, extent * opened))
+                clipPath(aperture) { this@onDrawWithContent.drawContent() }
+            }
+        }
     }
 }
 
@@ -136,7 +168,8 @@ internal fun SpecimenOverlay(flight: SpecimenFlight, onReturn: () -> Unit) {
     val back = flight.returning
     LaunchedEffect(flight, back) {
         val target = if (back) 0f else 1f
-        val duration = (kotlin.math.abs(target - flight.progress.value) * InfosetMotion.MID).roundToInt()
+        val travelMs = if (back) InfosetMotion.SHORT else 400
+        val duration = (kotlin.math.abs(target - flight.progress.value) * travelMs).roundToInt()
         flight.progress.animateTo(target, tween(duration, easing = LinearEasing)) {
             flight.aim(value)
         }
@@ -150,8 +183,10 @@ internal fun SpecimenOverlay(flight: SpecimenFlight, onReturn: () -> Unit) {
 internal fun SpecimenTrace(flight: SpecimenFlight) {
     val ink = Infoset.palette.accent
     val back = flight.returning
-    // Once return begins, a second tap must not launch an editor on the disappearing sheet.
-    val shield = if (back) {
+    // The controls are laid out before the aperture uncovers them. Keep invisible actions
+    // out of hit testing, including a quick second tap where the user just saw a star.
+    val opening by remember(flight) { derivedStateOf { flight.progress.value < .84f } }
+    val shield = if (back || opening) {
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) awaitPointerEvent().changes.forEach { it.consume() }

@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -34,13 +34,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -65,15 +68,21 @@ fun dayKey(at: Long?): String {
 
 fun relativeDay(at: Long?, now: Long = System.currentTimeMillis()): String {
     if (at == null) return "未注明"
-    val a = Calendar.getInstance().apply { timeInMillis = at }
-    val b = Calendar.getInstance().apply { timeInMillis = now }
-    val days = ((b.get(Calendar.YEAR) - a.get(Calendar.YEAR)) * 366 + b.get(Calendar.DAY_OF_YEAR) - a.get(Calendar.DAY_OF_YEAR))
+    val zone = ZoneId.systemDefault()
+    val a = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+    val b = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val days = ChronoUnit.DAYS.between(a, b).toInt()
     return when (days) {
         0 -> "今天"
         1 -> "昨天"
         2 -> "前天"
-        in 3..6 -> arrayOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")[a.get(Calendar.DAY_OF_WEEK) - 1]
-        else -> "${a.get(Calendar.MONTH) + 1} 月 ${a.get(Calendar.DAY_OF_MONTH)} 日"
+        in 3..6 -> arrayOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")[a.dayOfWeek.value % 7]
+        else -> if (a.year ==
+            b.year) {
+            "${a.monthValue} 月 ${a.dayOfMonth} 日"
+        } else {
+            "${a.year} 年 ${a.monthValue} 月 ${a.dayOfMonth} 日"
+        }
     }
 }
 
@@ -87,7 +96,12 @@ fun DayHeader(at: Long?, count: Int, modifier: Modifier = Modifier) {
                 val x = size.width / 2
                 drawLine(p.line, Offset(x, 0f), Offset(x, size.height), .75.dp.toPx())
                 drawCircle(p.base, 4.5.dp.toPx(), Offset(x, size.height - 12.dp.toPx()))
-                drawCircle(p.line2, 4.5.dp.toPx(), Offset(x, size.height - 12.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(.9.dp.toPx()))
+                drawCircle(
+                    p.line2,
+                    4.5.dp.toPx(),
+                    Offset(x, size.height - 12.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(.9.dp.toPx())
+                )
             }
         }
         IText(at?.let { dayFmt.format(Date(it)) } ?: "·", t.display, Modifier.semantics { heading() })
@@ -131,7 +145,12 @@ fun MomentSheet(
             val c = if (moment.aire) p.gold else p.accent
             halo(Offset(x, ny), 9.dp.toPx(), c.copy(alpha = .35f))
             drawCircle(p.base, 3.6.dp.toPx(), Offset(x, ny))
-            drawCircle(c, 3.6.dp.toPx(), Offset(x, ny), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            drawCircle(
+                c,
+                3.6.dp.toPx(),
+                Offset(x, ny),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+            )
             drawCircle(c, 1.6.dp.toPx(), Offset(x, ny))
         },
     ) {
@@ -147,23 +166,37 @@ fun MomentSheet(
                     .clip(shape)
                     .drawBehind {
                         drawRect(p.paper)
-                        drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.night) .03f else .7f), Color.Transparent), 0f, size.height * .4f))
+                        drawRect(Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = if (p.night) .045f else .7f), Color.Transparent),
+                            0f,
+                            size.height * .4f
+                        ))
                     }
-                    .border(.75.dp, p.line.copy(alpha = .55f), shape)
-                    .clickable(sourceI, indication = null, role = Role.Button, onClickLabel = "查看动态") { onOpen(moment.photos.firstOrNull()?.id) }
+                    .border(.75.dp, p.lineFaint, shape)
+                    .clickable(
+                        sourceI,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = "查看动态"
+                    ) { onOpen(moment.photos.firstOrNull()?.id) }
                     .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     IdentityDot(moment.aire)
-                    IText(moment.author, t.title, maxLines = 1)
-                    Mono(timeLabel(moment.publishedAt), micro = true)
-                    if (moment.demo) {
-                        Spacer(Modifier.weight(1f))
-                        DemoTag()
-                    }
+                    IText(moment.author, t.title, Modifier.weight(1f), maxLines = 1)
+                    Mono(timeLabel(moment.publishedAt), color = p.ink2)
+                    if (moment.demo) DemoTag()
                 }
-                IText(moment.body?.takeIf { it.isNotBlank() } ?: "附件动态", t.body, maxLines = 4)
+                val body = moment.body?.takeIf { it.isNotBlank() }
+                if (body != null) {
+                    IText(body, t.body, maxLines = 4)
+                } else if (moment.photos.isEmpty()) {
+                    IText("附件动态", t.bodySmall)
+                }
                 moment.photos.firstOrNull()?.let { photo ->
                     Box(
                         Modifier
@@ -176,14 +209,23 @@ fun MomentSheet(
                         painter.Paint(photo, Modifier.fillMaxWidth().aspectRatio(16f / 10f))
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     if (moment.likes > 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             GlyphIcon(Glyph.Heart, p.accent, size = 12.dp, filled = moment.liked)
-                            IText(moment.likes.toString(), t.mono)
+                            IText(moment.likes.toString(), t.mono, color = p.ink2)
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         GlyphIcon(Glyph.Reply, p.accent, size = 12.dp)
                         IText("${moment.comments} 条评论", t.label.copy(color = p.accent))
                     }
@@ -217,10 +259,13 @@ fun MomentComposer(
     val p = Infoset.palette
     val t = Infoset.type
     val shape = RoundedCornerShape(18.dp)
-    Column(modifier.fillMaxWidth().hairlineGlass(shape, p, elevation = 6.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier.fillMaxWidth().hairlineGlass(shape, p, elevation = 6.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IdentityDot(aire = false)
-            Mono("新的此刻 · 写下就会出现在两个人的时间线上", micro = true)
+            IText("新的此刻", t.title)
         }
         Box(Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
             if (draft.isEmpty()) IText("写一条动态", t.body.copy(color = p.ink3))
@@ -236,9 +281,13 @@ fun MomentComposer(
         }
         attachmentPicker()
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (failed) IText("发布失败，内容已保留，可以再试一次。", t.label.copy(color = p.signal), Modifier.weight(1f))
-            else Mono("${draft.length} 字", Modifier.weight(1f), micro = true)
-            PrimaryCapsule(if (publishing) "发布中…" else "发布", onPublish, enabled = (hasPhoto || draft.isNotBlank()) && !publishing)
+            if (failed) {
+                IText("发布失败，内容已保留，可以再试一次。", t.label.copy(color = p.signal), Modifier.weight(1f))
+            } else {
+                Mono("${draft.length} 字", Modifier.weight(1f), micro = true)
+            }
+            PrimaryCapsule(if (publishing) "发布中…" else "发布", onPublish, enabled =
+                (hasPhoto || draft.isNotBlank()) && !publishing)
         }
     }
 }
@@ -286,12 +335,10 @@ fun MomentComposerFullScreen(
         ) {
             RoundBack(onBack, label = "返回此刻")
             Spacer(Modifier.weight(1f))
-            QuietAction(
+            PrimaryCapsule(
                 if (publishing) "记下中…" else "记下此刻",
                 onPublish,
                 enabled = !publishing && (draft.isNotBlank() || hasAttachment),
-                color = p.accent,
-                leading = { GlyphIcon(Glyph.Pen, p.accent, size = 15.dp) },
             )
         }
         Column(
@@ -319,15 +366,14 @@ fun MomentComposerFullScreen(
                     }
                 },
             )
-            SectionHead("附件", "ATTACHMENTS · 可选") {
-                QuietAction(
-                    "+",
-                    { attachmentsOpen.value = true },
-                    modifier = Modifier.testTag("moment.composer.addAttachment"),
-                    enabled = !publishing,
-                )
-            }
-            if (hasAttachment) Mono("已添加附件", micro = true)
+            QuietAction(
+                if (hasAttachment) "已添加附件" else "选择附件",
+                { attachmentsOpen.value = true },
+                modifier = Modifier.testTag("moment.composer.addAttachment")
+                    .background(p.lineFaint, RoundedCornerShape(16.dp)).padding(horizontal = 6.dp),
+                enabled = !publishing,
+                leading = { GlyphIcon(if (hasAttachment) Glyph.Book else Glyph.Import, p.accent) },
+            )
             editorTools()
             if (failed) IText("没有记下，内容还在这里。", t.label.copy(color = p.signal))
         }
@@ -341,7 +387,7 @@ fun MomentComposerFullScreen(
             title = { IText("添加附件", t.title) },
             text = {
                 Column(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     attachmentPicker()
@@ -364,7 +410,11 @@ fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: 
     val shape = RoundedCornerShape(30.dp)
     Box(modifier.fillMaxWidth().height(HorizonHeight), contentAlignment = Alignment.BottomCenter) {
         Ornament(Modifier.fillMaxWidth().height(HorizonHeight)) {
-            horizon(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height + 40.dp.toPx()), p, shimmer = shimmer)
+            horizon(
+                androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height + 40.dp.toPx()),
+                p,
+                shimmer = shimmer
+            )
         }
         Row(
             Modifier
@@ -382,7 +432,14 @@ fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: 
             horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
             Ornament(Modifier.width(18.dp).height(18.dp)) {
-                aireCore(Offset(size.width / 2, size.height / 2), size.minDimension * .36f, p, spin = .5f, starAlpha = .9f, detail = .5f)
+                aireCore(
+                    Offset(size.width / 2, size.height / 2),
+                    size.minDimension * .36f,
+                    p,
+                    spin = .5f,
+                    starAlpha = .9f,
+                    detail = .5f
+                )
             }
             IText("对 Aire 说…", t.body.copy(color = p.ink2), Modifier.weight(1f))
             GlyphIcon(Glyph.Arrow, p.accent, size = 16.dp)
@@ -390,4 +447,4 @@ fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: 
     }
 }
 
-val HorizonHeight = 104.dp
+val HorizonHeight = 84.dp

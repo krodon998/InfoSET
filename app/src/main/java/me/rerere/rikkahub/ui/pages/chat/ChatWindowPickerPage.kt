@@ -1,12 +1,17 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -15,13 +20,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Pin
 import me.rerere.rikkahub.data.model.ConversationContextMode
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 
 @Composable
 fun ChatWindowPickerPage(
@@ -33,6 +43,7 @@ fun ChatWindowPickerPage(
     WindowBrowser(assistantId, currentConversationId, onBack, onSelect)
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun WindowChoiceRow(
     title: String,
@@ -47,20 +58,39 @@ internal fun WindowChoiceRow(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
+    val tone by animateColorAsState(
+        if (selected) colors.primaryContainer else colors.surfaceContainerLow,
+        label = "Selected window",
+    )
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).setPressFeedback(press),
+        border = if (selected) BorderStroke(1.dp, colors.primary.copy(alpha = .34f)) else null,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
+        color = tone,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            modifier = Modifier.fillMaxWidth().combinedClickable(
+                interactionSource = press,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+                .semantics { if (timelineHidden == false) stateDescription = "时间线可见" }
                 .heightIn(min = 68.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (pinned) Icon(HugeIcons.Pin, "已置顶", tint = colors.primary)
+                    if (pinned) {
+                        Icon(
+                            HugeIcons.Pin,
+                            "已置顶",
+                            modifier = Modifier.padding(end = 4.dp).size(16.dp),
+                            tint = colors.primary
+                        )
+                    }
                     Text(
                         title,
                         maxLines = 1,
@@ -68,24 +98,16 @@ internal fun WindowChoiceRow(
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         subtitle,
-                        Modifier.weight(1f, fill = false),
                         maxLines = if (timelineHidden == null) 3 else 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant
+                        color = colors.onSurfaceVariant,
                     )
-                    if (timelineHidden != null) {
-                        Text(
-                            if (timelineHidden) "已从时间线隐藏" else "时间线可见",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (timelineHidden) colors.onSurfaceVariant else colors.primary
-                        )
+                    if (timelineHidden == true) {
+                        Text("已从时间线隐藏", style = MaterialTheme.typography.bodySmall, color = colors.primary)
                     }
                 }
             }

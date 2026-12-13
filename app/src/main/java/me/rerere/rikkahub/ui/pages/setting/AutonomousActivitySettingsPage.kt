@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -16,18 +15,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.roundToInt
-import me.rerere.rikkahub.data.datastore.activityPolicyFor
-import me.rerere.rikkahub.data.datastore.updateActivityPolicy
 import me.rerere.rikkahub.data.datastore.AutonomousActivityKind
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
+import me.rerere.rikkahub.data.datastore.updateActivityPolicy
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import kotlin.math.roundToInt
 
 @Composable
 fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = koinViewModel()) {
@@ -86,7 +86,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         supportingContent = { Text("每次唤醒都可以选择继续休息。") },
                         trailingContent = { CardGroupValue("${policy.heartbeatIntervalMinutes} 分钟") },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.heartbeatIntervalMinutes.toFloat(),
                             onValueChange = { raw ->
                                 val value = (raw / 30f).roundToInt() * 30
@@ -102,7 +102,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         supportingContent = { Text("只统计真正开始并完成的自主活动；选择休息不扣额度。") },
                         trailingContent = { CardGroupValue("${policy.maxActivitiesPerDay} 次") },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.maxActivitiesPerDay.toFloat(),
                             onValueChange = { raw ->
                                 update { it.copy(maxActivitiesPerDay = raw.roundToInt()) }
@@ -121,7 +121,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         headlineContent = { Text("开始") },
                         trailingContent = { CardGroupValue(minutesLabel(policy.activeStartMinutes)) },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.activeStartMinutes.toFloat(),
                             onValueChange = { raw ->
                                 val value = (raw / 30f).roundToInt() * 30
@@ -141,7 +141,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         },
                         trailingContent = { CardGroupValue(minutesLabel(policy.activeEndMinutes)) },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.activeEndMinutes.toFloat(),
                             onValueChange = { raw ->
                                 val value = (raw / 30f).roundToInt() * 30

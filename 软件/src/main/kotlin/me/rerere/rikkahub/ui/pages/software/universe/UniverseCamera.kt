@@ -120,3 +120,62 @@ class UniverseCamera(
 @Composable
 fun rememberUniverseCamera(key: Any? = Unit): UniverseCamera =
     remember(key) { UniverseCamera() }
+
+/**
+ * The tracker lives with the pointer handler, not with a frame. A time-based low pass gives
+ * the same velocity for a stroke reported at 60 or 120 Hz. The exponential after release is
+ * integrated analytically, so a late display frame does not lengthen the turn.
+ */
+internal class OrbitMomentum {
+    private var lastSampleMs = 0L
+    private var velocityX = 0f
+    private var velocityY = 0f
+    private var remaining = 0f
+    private var travelX = 0f
+    private var travelY = 0f
+
+    fun begin(timeMs: Long) {
+        lastSampleMs = timeMs
+        velocityX = 0f
+        velocityY = 0f
+        remaining = 0f
+    }
+
+    fun sample(dx: Float, dy: Float, timeMs: Long) {
+        val dt = (timeMs - lastSampleMs).toFloat()
+        if (dt <= 0f || (dx == 0f && dy == 0f)) return
+        lastSampleMs = timeMs
+        val weight = 1f - kotlin.math.exp(-dt / 28f)
+        velocityX += weight * (dx / dt - velocityX)
+        velocityY += weight * (dy / dt - velocityY)
+    }
+
+    fun release(timeMs: Long, viewportPx: Float): Boolean {
+        remaining = 0f
+        val pause = timeMs - lastSampleMs
+        if (viewportPx <= 0f || pause !in 0L..80L) return false
+        val speed = kotlin.math.hypot(velocityX, velocityY)
+        if (!speed.isFinite() || speed <= 0f) return false
+        // A held finger brakes the disc. Limit the whole vector, keeping diagonal flicks circular.
+        val brake = kotlin.math.exp(-(pause - 16L).coerceAtLeast(0L).toFloat() / 20f)
+        val distance = minOf(speed * DECAY_MS, viewportPx * .12f) * brake
+        if (distance < viewportPx * .002f) return false
+        travelX = velocityX * (distance / speed)
+        travelY = velocityY * (distance / speed)
+        remaining = 1f
+        return true
+    }
+
+    fun advance(camera: UniverseCamera, dtMs: Float, viewportPx: Float): Boolean {
+        if (remaining == 0f) return false
+        val next = remaining * kotlin.math.exp(-dtMs.coerceAtLeast(0f) / DECAY_MS)
+        val step = remaining - next
+        camera.orbit(travelX * step, travelY * step, focused = true, viewportPx = viewportPx)
+        remaining = if (next < .005f) 0f else next
+        return remaining > 0f
+    }
+
+    private companion object {
+        const val DECAY_MS = 102f
+    }
+}

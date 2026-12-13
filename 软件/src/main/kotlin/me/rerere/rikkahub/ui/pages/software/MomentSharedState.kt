@@ -1,11 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,10 +11,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
@@ -28,9 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -42,6 +45,7 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.IdentityDot
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
@@ -159,7 +163,12 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
                 ).forEach { choices ->
                     Row {
                         choices.forEach { (value, label) ->
-                            QuietAction(if (durationMs == value) "· $label ·" else label, { durationMs = value }, enabled = !loading && !saving)
+                            QuietAction(if (durationMs ==
+                                value) {
+                                "· $label ·"
+                            } else {
+                                label
+                            }, { durationMs = value }, enabled = !loading && !saving)
                         }
                     }
                 }
@@ -203,7 +212,6 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
         dismissButton = { QuietAction("取消", { open = false }, enabled = !saving) },
     )
 }
-
 
 @Composable
 private fun SharedStateHistoryDialog(
@@ -258,7 +266,6 @@ private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
 private fun sharedStateHistoryTime(value: Long): String =
     java.text.SimpleDateFormat("MM.dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(value))
 
-
 @Composable
 internal fun MomentSharedStateSummary(
     userLabel: String,
@@ -266,7 +273,8 @@ internal fun MomentSharedStateSummary(
     val repo = koinInject<SharedStateRepository>()
     val settings = LocalSettings.current
     val assistantId = settings.assistantId.toString()
-    val assistantLabel = settings.assistants.firstOrNull { it.id == settings.assistantId }?.name?.ifBlank { "Aire" } ?: "Aire"
+    val assistantLabel =
+        settings.assistants.firstOrNull { it.id == settings.assistantId }?.name?.ifBlank { "Aire" } ?: "Aire"
     val userRows by remember(repo) {
         repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = 100)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -305,16 +313,19 @@ internal fun MomentSharedStateSummary(
         Modifier
             .fillMaxWidth()
             .testTag("moment.sharedState")
-            .clickable { open = true }
-            .padding(vertical = 4.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(Infoset.palette.sheet)
+            .border(.75.dp, Infoset.palette.lineFaint, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClickLabel = "查看和编辑状态") { open = true }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SharedStateSummaryActor(
-                label = "你",
-                subLabel = assistantLabel,
+                label = assistantLabel.ifBlank { "你" },
+                aire = true,
                 mood = aireMood,
                 moment = aireMoment,
                 modifier = Modifier.weight(1f),
@@ -323,16 +334,13 @@ internal fun MomentSharedStateSummary(
                 Modifier.width(1.dp).height(58.dp).background(Infoset.palette.line),
             )
             SharedStateSummaryActor(
-                label = "我",
-                subLabel = userLabel.ifBlank { "我" },
+                label = userLabel.ifBlank { "我" },
+                aire = false,
                 mood = userMood,
                 moment = userMoment,
                 modifier = Modifier.weight(1f),
             )
         }
-        androidx.compose.foundation.layout.Box(
-            Modifier.fillMaxWidth().height(1.dp).background(Infoset.palette.line),
-        )
     }
 
     if (open) {
@@ -397,8 +405,11 @@ private fun SharedStateOverviewDialog(
                 var moodChange = nextMood.takeIf { it.isNotEmpty() && it != activeMood?.value }
                 var momentChange = nextMoment.takeIf { it.isNotEmpty() && it != activeMoment?.value }
                 if (durationMs != initialDurationMs && moodChange == null && momentChange == null) {
-                    if (activeMood != null && nextMood.isNotEmpty()) moodChange = nextMood
-                    else if (activeMoment != null && nextMoment.isNotEmpty()) momentChange = nextMoment
+                    if (activeMood != null && nextMood.isNotEmpty()) {
+                        moodChange = nextMood
+                    } else if (activeMoment != null && nextMoment.isNotEmpty()) {
+                        momentChange = nextMoment
+                    }
                 }
                 if (moodChange != null || momentChange != null) {
                     repo.update(
@@ -565,25 +576,19 @@ private fun CompactStateField(
 @Composable
 private fun SharedStateSummaryActor(
     label: String,
-    subLabel: String? = null,
+    aire: Boolean,
     mood: SharedStateEventEntity?,
     moment: SharedStateEventEntity?,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IText(label, Infoset.type.title)
-            subLabel?.let { Mono(it, micro = true) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IdentityDot(aire)
+            IText(label, Infoset.type.title, maxLines = 1)
         }
-        IText(
-            mood?.let { listOfNotNull(it.emoji, it.value).joinToString(" ") } ?: "Mood · 暂无",
-            Infoset.type.bodySmall,
-            maxLines = 1,
-        )
-        IText(
-            moment?.let { "Moment · " + it.value } ?: "Moment · 暂无",
-            Infoset.type.bodySmall,
-            maxLines = 2,
-        )
+        val moodLabel = mood?.let { listOfNotNull(it.emoji, it.value).joinToString(" ").trim() }.orEmpty()
+        if (moodLabel.isNotBlank()) IText(moodLabel, Infoset.type.bodySmall, maxLines = 1)
+        if (moment != null) IText(moment.value.orEmpty(), Infoset.type.bodySmall, maxLines = 2)
+        if (moodLabel.isBlank() && moment == null) IText("暂无状态", Infoset.type.bodySmall)
     }
 }
