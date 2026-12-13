@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -198,12 +200,13 @@ internal fun SetGlassSlider(
         if (still) snap() else spring(.74f, 660f),
         label = "Slider lens",
     )
+    // Preserve the drag session across model updates. Recreate only for a different scale.
+    val sliderState = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+    SideEffect { sliderState.value = value }
     Slider(
-        value = value,
+        state = sliderState,
         onValueChange = onValueChange,
         modifier = modifier,
-        valueRange = valueRange,
-        steps = steps,
         onValueChangeFinished = onValueChangeFinished,
         interactionSource = source,
         thumb = {
