@@ -2,9 +2,9 @@ package me.rerere.rikkahub.data.runtime
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
-import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting

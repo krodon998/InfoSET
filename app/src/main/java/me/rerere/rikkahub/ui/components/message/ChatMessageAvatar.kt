@@ -3,8 +3,8 @@ package me.rerere.rikkahub.ui.components.message
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,14 +41,30 @@ internal fun ChatMessageLayout(
     val showIdentity = !message.parts.isEmptyUIMessage() || (loading && message.role == MessageRole.ASSISTANT)
     val userAvatar: @Composable () -> Unit = {
         if (user && showIdentity && settings.showUserAvatar) {
-            UIAvatar(name = settings.userNickname, value = settings.userAvatar, modifier = Modifier.size(28.dp), loading = false)
+            UIAvatar(
+                name = settings.userNickname,
+                value = settings.userAvatar,
+                modifier = Modifier.size(28.dp),
+                loading = false
+            )
         }
     }
     if (LocalSoftwareSurface.current) {
-        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+        Row(
+            modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top
+        ) {
             if (showIdentity && message.role == MessageRole.ASSISTANT &&
                 (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))) {
-                ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant, portraitOnly = true)
+                ChatMessageAssistantAvatar(
+                    message,
+                    loading,
+                    model,
+                    assistant,
+                    onDoubleTap = onTapAssistant,
+                    portraitOnly = true
+                )
             }
             Column(
                 Modifier.weight(1f),
@@ -66,8 +82,11 @@ internal fun ChatMessageLayout(
     } else {
         Column(modifier.fillMaxWidth(), horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (showIdentity) {
-                if (user) userAvatar()
-                else ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant)
+                if (user) {
+                    userAvatar()
+                } else {
+                    ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant)
+                }
             }
             content()
         }
@@ -106,12 +125,14 @@ private fun ChatMessageAssistantAvatar(
                     value = assistant.avatar,
                     loading = loading,
                 )
-                if (!portraitOnly) Text(
-                    text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (!portraitOnly) {
+                    Text(
+                        text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             } else if (model != null) {
                 if (showIcon) {
                     AutoAIIcon(
@@ -120,18 +141,20 @@ private fun ChatMessageAssistantAvatar(
                         loading = loading
                     )
                 }
-                if (!portraitOnly) Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (settings.displaySetting.showModelName) {
-                        Text(
-                            text = model.displayName,
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                if (!portraitOnly) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (settings.displaySetting.showModelName) {
+                            Text(
+                                text = model.displayName,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

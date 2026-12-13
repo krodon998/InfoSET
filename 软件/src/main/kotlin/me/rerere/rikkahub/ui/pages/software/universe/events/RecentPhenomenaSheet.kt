@@ -130,7 +130,8 @@ private fun PhenomenaRow(
             IText(item.kindLabel, t.label, Modifier.weight(1f), color = p.accent)
             if (onReplay != null) {
                 QuietAction(
-                    "回看", { onReplay(item.eventId) },
+                    "回看",
+                    { onReplay(item.eventId) },
                     Modifier.heightIn(min = 48.dp).testTag("memory.phenomena.replay." + item.eventId),
                     color = p.accent,
                 )

@@ -1,80 +1,80 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.testTag
-import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
-import me.rerere.rikkahub.ui.pages.history.ConversationItem
-import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
-import me.rerere.rikkahub.ui.pages.history.HistoryVM
-import org.koin.androidx.compose.koinViewModel
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Search01
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.filter
-import kotlinx.coroutines.flow.map
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import androidx.paging.filter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.model.Folder
-import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.archive.archiveProvenance
+import me.rerere.rikkahub.data.archive.displayTime
 import me.rerere.rikkahub.data.archive.normalizeChatGptDisplayArtifacts
 import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
-import me.rerere.rikkahub.data.archive.displayTime
+import me.rerere.rikkahub.data.model.Folder
+import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatService
-import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatBubbleText
+import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
+import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.history.ConversationItem
+import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
+import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.theme.CustomColors
+import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
@@ -168,43 +168,53 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
             }
         },
         bottomBar = {
-            if (selecting) HistorySelectionBar(
-                selectedCount = selected.size,
-                onExit = { selected = arrayListOf() },
-                onDelete = { if (!changing) confirmDelete = true },
-                deleteLabel = "删除",
-                windowActions = {
-                    TextButton(
-                        enabled = !changing,
-                        onClick = { movingWindowIds = selected.map { Uuid.parse(it) } },
-                    ) { Text("归类") }
-                    if (selected.size == 1) {
+            if (selecting) {
+                HistorySelectionBar(
+                    selectedCount = selected.size,
+                    onExit = { selected = arrayListOf() },
+                    onDelete = { if (!changing) confirmDelete = true },
+                    deleteLabel = "删除",
+                    windowActions = {
                         TextButton(
                             enabled = !changing,
-                            onClick = {
-                                val id = selected.single()
-                                windows.firstOrNull { it.id.toString() == id }?.let { target ->
-                                    renameId = id
-                                    renameTitle = target.title
-                                }
-                            },
-                        ) { Text("重命名") }
-                    }
-                },
-                timelineActions = {
-                    val canHide = selected.any { it !in hidden }
-                    val canRestore = selected.any { it in hidden }
-                    Box {
-                        TextButton(enabled = !changing, onClick = {
-                            if (canHide && canRestore) menu = true else applyVisibility(canHide)
-                        }) { Text(if (canHide && canRestore) "隐藏/恢复" else if (canHide) "隐藏" else "恢复") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
-                            DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
+                            onClick = { movingWindowIds = selected.map { Uuid.parse(it) } },
+                        ) { Text("归类") }
+                        if (selected.size == 1) {
+                            TextButton(
+                                enabled = !changing,
+                                onClick = {
+                                    val id = selected.single()
+                                    windows.firstOrNull { it.id.toString() == id }?.let { target ->
+                                        renameId = id
+                                        renameTitle = target.title
+                                    }
+                                },
+                            ) { Text("重命名") }
                         }
-                    }
-                },
-            )
+                    },
+                    timelineActions = {
+                        val canHide = selected.any { it !in hidden }
+                        val canRestore = selected.any { it in hidden }
+                        Box {
+                            TextButton(enabled = !changing, onClick = {
+                                if (canHide && canRestore) menu = true else applyVisibility(canHide)
+                            }) {
+                                Text(if (canHide && canRestore) {
+                                    "隐藏/恢复"
+                                } else if (canHide) {
+                                    "隐藏"
+                                } else {
+                                    "恢复"
+                                })
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
+                                DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
+                            }
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -225,12 +235,16 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                     onDelete = { deletingFolder = it },
                 )
             }
-            if (loadedWindows == null) item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            if (loadedWindows == null) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else if (visibleWindows.isEmpty()) item {
-                Text("这个文件夹里暂无聊天窗口", modifier = Modifier.padding(12.dp))
+            } else if (visibleWindows.isEmpty()) {
+                item {
+                    Text("这个文件夹里暂无聊天窗口", modifier = Modifier.padding(12.dp))
+                }
             }
             items(visibleWindows, key = { it.id.toString() }) { window ->
                 val id = window.id.toString()
@@ -366,11 +380,18 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
     Scaffold(topBar = { ReaderBar(route.title.ifBlank { "聊天记录" }) }) { padding ->
         val start = offset
         if (start == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            Box(
+                Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center
+            ) { CircularProgressIndicator() }
             return@Scaffold
         }
         val rows = remember(route, start) {
-            repository.readerPages(route.conversationId, start, includeSearchTarget = route.nodeId != null).map { page ->
+            repository.readerPages(
+                route.conversationId,
+                start,
+                includeSearchTarget = route.nodeId != null
+            ).map { page ->
                 page.filter { node ->
                     val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
                     val message = target ?: node.messages.getOrNull(node.selectIndex)
@@ -392,13 +413,22 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
         }
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("history.reader"),
-            state = state, contentPadding = PaddingValues(vertical = 6.dp),
+            state = state,
+            contentPadding = PaddingValues(vertical = 6.dp),
         ) {
-            if (rows.loadState.refresh is LoadState.Loading && rows.itemCount == 0) item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            if (rows.loadState.refresh is LoadState.Loading && rows.itemCount == 0) {
+                item {
+                    Box(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) { CircularProgressIndicator() }
+                }
             }
             if (rows.loadState.refresh is LoadState.Error) item { TextButton(onClick = rows::retry) { Text("重新加载") } }
-            if (rows.loadState.refresh is LoadState.NotLoading && rows.loadState.append.endOfPaginationReached && rows.itemCount == 0) item { Text("暂无消息") }
+            if (rows.loadState.refresh is LoadState.NotLoading && rows.loadState.append.endOfPaginationReached &&
+                rows.itemCount == 0) {
+                item { Text("暂无消息") }
+            }
             items(rows.itemCount, key = rows.itemKey { it.id.toString() }) { index ->
                 val node = rows[index]
                 if (node != null) {
@@ -406,8 +436,10 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
                     HistoryMessage(target ?: node.currentMessage, focused = target != null, partId = route.partId)
                 }
             }
-            if (rows.loadState.append is LoadState.Error) item {
-                TextButton(onClick = rows::retry) { Text("重新加载后续消息") }
+            if (rows.loadState.append is LoadState.Error) {
+                item {
+                    TextButton(onClick = rows::retry) { Text("重新加载后续消息") }
+                }
             }
         }
     }
@@ -416,7 +448,10 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
 @Composable
 internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: String? = null) {
     if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL || (raw.isHiddenFromTimeline && !focused)) return
-    val message = remember(raw) { raw.forOrdinaryChat().normalizeGitHubArchiveMarkdownEnvelope().normalizeChatGptDisplayArtifacts() }
+    val message =
+        remember(
+            raw
+        ) { raw.forOrdinaryChat().normalizeGitHubArchiveMarkdownEnvelope().normalizeChatGptDisplayArtifacts() }
     val settings = LocalSettings.current
     val user = raw.role == MessageRole.USER
     val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -426,7 +461,8 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
         horizontalAlignment = if (user) Alignment.End else Alignment.Start,
     ) {
         ChatMessageBubble(
-            role = raw.role, showBubble = true,
+            role = raw.role,
+            showBubble = true,
             color = fill.copy(alpha = settings.displaySetting.bubbleOpacity),
             highlighted = focused,
         ) {
@@ -441,23 +477,31 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                         is UIMessagePart.Notice -> part.text
                         else -> return@forEachIndexed
                     }
-                    val color = if (partId != null && message.partIdAt(index).toString() == partId)
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    if (part is UIMessagePart.Text) ChatBubbleText(
-                        content = content,
-                        onClickCitation = {},
-                        style = MaterialTheme.typography.bodyMedium.copy(color = color),
-                    )
-                    else Text(content, color = color)
+                    val color = if (partId != null && message.partIdAt(index).toString() == partId) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    if (part is UIMessagePart.Text) {
+                        ChatBubbleText(
+                            content = content,
+                            onClickCitation = {},
+                            style = MaterialTheme.typography.bodyMedium.copy(color = color),
+                        )
+                    } else {
+                        Text(content, color = color)
+                    }
                 }
-                Text(raw.archiveProvenance("").displayTime(), modifier = Modifier.align(Alignment.End),
+                Text(
+                    raw.archiveProvenance("").displayTime(),
+                    modifier = Modifier.align(Alignment.End),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f))
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f)
+                )
             }
         }
     }
 }
-
 
 internal fun windowSelectionIsAllSelected(selected: Collection<String>, allIds: List<String>): Boolean =
     allIds.isNotEmpty() && selected.isNotEmpty() && allIds.all { it in selected }

@@ -7,16 +7,16 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,8 +27,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -42,8 +40,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -134,19 +134,34 @@ fun HabitatScreen(
     val depth by remember {
         derivedStateOf {
             val i = list.firstVisibleItemIndex
-            val f = list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info -> -info.offset.toFloat() / info.size.coerceAtLeast(1) } ?: 0f
+            val f =
+                list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info ->
+                    -info.offset.toFloat() /
+                        info.size.coerceAtLeast(1)
+                }
+                    ?: 0f
             clamp01((i + f - .6f) / 2.2f)
         }
     }
     val ground = lerp(day.base, NightPalette.base, depth)
     Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
-        LazyColumn(Modifier.fillMaxSize().testTag("software.habitat.floors"), state = list, contentPadding = PaddingValues(bottom = 40.dp + bottomInset)) {
+        LazyColumn(Modifier.fillMaxSize().testTag(
+            "software.habitat.floors"
+        ), state = list, contentPadding = PaddingValues(bottom =
+            40.dp + bottomInset)) {
             item(key = "head") {
                 Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         if (onBack != null) RoundBack(onBack)
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 IText("栖所", t.section, Modifier.semantics { heading() })
                                 IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
                             }
@@ -156,14 +171,22 @@ fun HabitatScreen(
                             SurfaceSettingsButton("栖所设置", onOpenSettings)
                         }
                     }
-                    IText("向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+                    IText(
+                        "向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。",
+                        t.bodySmall,
+                        Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                    )
                 }
             }
             item(key = "atelier") { AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) }
             item(key = "stair1") { Stair(day, flip = false) }
             item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) }
             item(key = "stair2") {
-                Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base)))) { Stair(day, flip = true) }
+                Box(
+                    Modifier.fillMaxWidth().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base))
+                    )
+                ) { Stair(day, flip = true) }
             }
             item(key = "machine") {
                 ObservationSurface {
@@ -199,7 +222,11 @@ fun DrawScope.hatch(area: Rect, color: Color, step: Float = 5.dp.toPx()) {
 private fun FloorLabel(no: String, name: String, en: String, modifier: Modifier = Modifier) {
     val p = Infoset.palette
     val t = Infoset.type
-    Row(modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         IText(no, t.number, color = p.accent)
         IText(name, t.title, Modifier.semantics { heading() })
         Mono(en, micro = true)
@@ -231,23 +258,38 @@ internal fun AtelierFloor(
                     val wall = 18.dp.toPx()
                     val slab = 14.dp.toPx()
                     // roof line and walls (cut)
-                    val roof = Path().apply { moveTo(wall * .2f, 34.dp.toPx()); lineTo(w / 2, 6.dp.toPx()); lineTo(w - wall * .2f, 34.dp.toPx()) }
+                    val roof = Path().apply {
+                        moveTo(wall * .2f, 34.dp.toPx())
+                        lineTo(w / 2, 6.dp.toPx())
+                        lineTo(w - wall * .2f, 34.dp.toPx())
+                    }
                     drawPath(roof, p.line2, style = Stroke(1.2.dp.toPx()))
                     hatch(Rect(10.dp.toPx(), 34.dp.toPx(), 10.dp.toPx() + wall * .6f, h - slab), p.line)
                     hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
                     hatch(Rect(0f, h - slab, w, h), p.line)
                     // window with the life-surface sky, the moon fragment outside
                     val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
-                    drawRect(Brush.verticalGradient(listOf(Color(0xFFBCCBEA), Color(0xFFEAF0FB)), win.top, win.bottom), win.topLeft, win.size)
+                    drawRect(
+                        Brush.verticalGradient(listOf(Color(0xFFBCCBEA), Color(0xFFEAF0FB)), win.top, win.bottom),
+                        win.topLeft,
+                        win.size
+                    )
                     halftoneMoon(Offset(win.right - 18.dp.toPx(), win.top + 18.dp.toPx()), 11.dp.toPx(), p, .9f)
                     drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
                     drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
                     drawLine(p.line2, Offset(win.left, win.center.y), Offset(win.right, win.center.y), .75.dp.toPx())
                     // light falling from the window onto the desk
                     drawPath(Path().apply {
-                        moveTo(win.left, win.bottom); lineTo(win.right, win.bottom)
-                        lineTo(w * .74f, h - slab - 58.dp.toPx()); lineTo(w * .30f, h - slab - 58.dp.toPx()); close()
-                    }, Brush.verticalGradient(listOf(Color(0xFFFFF4DC).copy(alpha = .55f), Color.Transparent), win.bottom, h - slab - 58.dp.toPx()))
+                        moveTo(win.left, win.bottom)
+                        lineTo(win.right, win.bottom)
+                        lineTo(w * .74f, h - slab - 58.dp.toPx())
+                        lineTo(w * .30f, h - slab - 58.dp.toPx())
+                        close()
+                    }, Brush.verticalGradient(
+                        listOf(Color(0xFFFFF4DC).copy(alpha = .55f), Color.Transparent),
+                        win.bottom,
+                        h - slab - 58.dp.toPx()
+                    ))
                     // desk
                     val deskY = h - slab - 58.dp.toPx()
                     drawRect(p.ink.copy(alpha = .78f), Offset(w * .16f, deskY), Size(w * .68f, 3.dp.toPx()))
@@ -255,17 +297,40 @@ internal fun AtelierFloor(
                     drawLine(p.ink.copy(alpha = .6f), Offset(w * .8f, deskY), Offset(w * .8f, h - slab), 1.4.dp.toPx())
                     // lamp (an Aire light: it breathes a little)
                     val lampX = w * .24f
-                    drawLine(p.ink.copy(alpha = .6f), Offset(lampX, deskY), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), 1.2.dp.toPx())
-                    drawLine(p.ink.copy(alpha = .6f), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), Offset(lampX + 30.dp.toPx(), deskY - 40.dp.toPx()), 1.2.dp.toPx())
+                    drawLine(p.ink.copy(alpha = .6f), Offset(lampX, deskY), Offset(
+                        lampX + 10.dp.toPx(),
+                        deskY - 46.dp.toPx()
+                    ), 1.2.dp.toPx())
+                    drawLine(
+                        p.ink.copy(alpha = .6f),
+                        Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()),
+                        Offset(lampX + 30.dp.toPx(), deskY - 40.dp.toPx()),
+                        1.2.dp.toPx()
+                    )
                     val bulb = Offset(lampX + 31.dp.toPx(), deskY - 36.dp.toPx())
                     halo(bulb, 46.dp.toPx(), p.gold.copy(alpha = .30f + .05f * kotlin.math.sin(clock * TAU / 6f)))
                     drawCircle(p.gold, 2.6.dp.toPx(), bulb)
                     // a glass of water and a fold of paper (lived-in)
-                    drawRect(p.line2.copy(alpha = .5f), Offset(w * .72f, deskY - 16.dp.toPx()), Size(8.dp.toPx(), 16.dp.toPx()), style = Stroke(.8.dp.toPx()))
-                    drawRect(p.accent.copy(alpha = .18f), Offset(w * .72f, deskY - 8.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
+                    drawRect(
+                        p.line2.copy(alpha = .5f),
+                        Offset(w * .72f, deskY - 16.dp.toPx()),
+                        Size(8.dp.toPx(), 16.dp.toPx()),
+                        style = Stroke(.8.dp.toPx())
+                    )
+                    drawRect(
+                        p.accent.copy(alpha = .18f),
+                        Offset(w * .72f, deskY - 8.dp.toPx()),
+                        Size(8.dp.toPx(), 8.dp.toPx())
+                    )
                     // Aire's light point, at the desk
                     halo(Offset(w * .5f, deskY - 22.dp.toPx()), 20.dp.toPx(), p.glow, .9f)
-                    fourStar(Offset(w * .5f, deskY - 22.dp.toPx()), 6.dp.toPx(), Color.White, 1f, glow = p.gold.copy(alpha = .6f))
+                    fourStar(
+                        Offset(w * .5f, deskY - 22.dp.toPx()),
+                        6.dp.toPx(),
+                        Color.White,
+                        1f,
+                        glow = p.gold.copy(alpha = .6f)
+                    )
                 }
                 Row(
                     Modifier.align(Alignment.BottomCenter)
@@ -325,7 +390,13 @@ internal fun AtelierFloor(
                     }
                 }
                 traces.drop(papers).take(8 - papers).forEachIndexed { i, tr ->
-                    Annotation(String.format("%02d", i + papers + 1), tr.category, tr.title, hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "", onClick = { onOpen(tr.id) })
+                    Annotation(
+                        String.format("%02d", i + papers + 1),
+                        tr.category,
+                        tr.title,
+                        hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "",
+                        onClick = { onOpen(tr.id) }
+                    )
                 }
                 QuietAction("活动账本 · 全部痕迹", onJournal)
             }
@@ -373,9 +444,9 @@ private fun formatActivityDuration(durationMs: Long): String {
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
     return when {
-        hours == 0L -> "${minutes} 分钟"
-        minutes == 0L -> "${hours} 小时"
-        else -> "${hours} 小时 ${minutes} 分钟"
+        hours == 0L -> "$minutes 分钟"
+        minutes == 0L -> "$hours 小时"
+        else -> "$hours 小时 $minutes 分钟"
     }
 }
 
@@ -399,8 +470,18 @@ private fun Stair(p: InfosetPalette, flip: Boolean) {
         for (i in 0 until steps) {
             val y = i * size.height / steps
             val x = x0 + (if (flip) -1 else 1) * i * 10.dp.toPx()
-            drawLine(p.line2.copy(alpha = .7f), Offset(x, y), Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y), .9.dp.toPx())
-            drawLine(p.line2.copy(alpha = .7f), Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y), Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y + size.height / steps), .9.dp.toPx())
+            drawLine(
+                p.line2.copy(alpha = .7f),
+                Offset(x, y),
+                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
+                .9.dp.toPx()
+            )
+            drawLine(
+                p.line2.copy(alpha = .7f),
+                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
+                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y + size.height / steps),
+                .9.dp.toPx()
+            )
         }
         drawLine(p.line, Offset(18.dp.toPx(), 0f), Offset(18.dp.toPx(), size.height), .75.dp.toPx())
         drawLine(p.line, Offset(w - 18.dp.toPx(), 0f), Offset(w - 18.dp.toPx(), size.height), .75.dp.toPx())
@@ -433,24 +514,42 @@ private fun CollectionFloor(
                 hatch(Rect(0f, h - slab, w, h), p.line)
                 val cab = Rect(w * .12f, 16.dp.toPx(), w * .88f, h - slab - 10.dp.toPx())
                 drawRect(p.paper, cab.topLeft, cab.size)
-                for (r in 1..2) drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(cab.right, cab.top + cab.height * r / 3), 1.dp.toPx())
-                for (column in 1..3) drawLine(p.line, Offset(cab.left + cab.width * column / 4, cab.top), Offset(cab.left + cab.width * column / 4, cab.bottom), .75.dp.toPx())
-                drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
-                for (row in 0..2) for (column in 0..3) {
-                    val slot = row * 4 + column
-                    if (bySlot[slot] != null) continue
-                    val cx = cab.left + cab.width * (column + .5f) / 4
-                    val by = cab.top + cab.height * (row + 1) / 3 - 4.dp.toPx()
+                for (r in 1..2) {
+                    drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(
+                        cab.right,
+                        cab.top + cab.height * r / 3
+                    ), 1.dp.toPx())
+                }
+                for (column in 1..3) {
                     drawLine(
-                        p.line2.copy(alpha = .5f),
-                        Offset(cx - 12.dp.toPx(), by),
-                        Offset(cx + 12.dp.toPx(), by),
-                        .8.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx())),
+                        p.line,
+                        Offset(cab.left + cab.width * column / 4, cab.top),
+                        Offset(cab.left + cab.width * column / 4, cab.bottom),
+                        .75.dp.toPx()
                     )
                 }
+                drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
+                for (row in 0..2) {
+                    for (column in 0..3) {
+                        val slot = row * 4 + column
+                        if (bySlot[slot] != null) continue
+                        val cx = cab.left + cab.width * (column + .5f) / 4
+                        val by = cab.top + cab.height * (row + 1) / 3 - 4.dp.toPx()
+                        drawLine(
+                            p.line2.copy(alpha = .5f),
+                            Offset(cx - 12.dp.toPx(), by),
+                            Offset(cx + 12.dp.toPx(), by),
+                            .8.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx())),
+                        )
+                    }
+                }
                 drawLine(
-                    Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = .7f), Color.Transparent), cab.topLeft, cab.bottomRight),
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = .7f), Color.Transparent),
+                        cab.topLeft,
+                        cab.bottomRight
+                    ),
                     Offset(cab.left + cab.width * .1f, cab.bottom),
                     Offset(cab.left + cab.width * .35f, cab.top),
                     6.dp.toPx(),
@@ -474,7 +573,9 @@ private fun CollectionFloor(
                                     .then(
                                         if (item?.canOpen == true) {
                                             Modifier.clickable(role = Role.Button) { onOpen(item) }
-                                        } else Modifier
+                                        } else {
+                                            Modifier
+                                        }
                                     )
                                     .padding(horizontal = 3.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center,
@@ -541,9 +642,19 @@ private fun MachineFloor(
                 hatch(Rect(0f, h - slab, w, h), p.line)
                 // blueprint grid
                 var gx = 24.dp.toPx()
-                while (gx < w - 24.dp.toPx()) { drawLine(p.lineFaint, Offset(gx, 0f), Offset(gx, h - slab), .6.dp.toPx()); gx += 16.dp.toPx() }
+                while (gx <
+                    w - 24.dp.toPx()) {
+                    drawLine(p.lineFaint, Offset(gx, 0f), Offset(gx, h - slab), .6.dp.toPx())
+                    gx +=
+                        16.dp.toPx()
+                }
                 var gy = 8.dp.toPx()
-                while (gy < h - slab) { drawLine(p.lineFaint, Offset(24.dp.toPx(), gy), Offset(w - 24.dp.toPx(), gy), .6.dp.toPx()); gy += 16.dp.toPx() }
+                while (gy <
+                    h - slab) {
+                    drawLine(p.lineFaint, Offset(24.dp.toPx(), gy), Offset(w - 24.dp.toPx(), gy), .6.dp.toPx())
+                    gy +=
+                        16.dp.toPx()
+                }
                 // racks with blinking status lights (Runtime is alive)
                 for (k in 0..2) {
                     val rx = w * (.12f + k * .11f)
@@ -553,18 +664,40 @@ private fun MachineFloor(
                     for (j in 0 until 9) {
                         val y = rack.top + 10.dp.toPx() + j * 16.dp.toPx()
                         if (y > rack.bottom - 6.dp.toPx()) break
-                        drawLine(p.line, Offset(rack.left + 4.dp.toPx(), y), Offset(rack.right - 4.dp.toPx(), y), .7.dp.toPx())
+                        drawLine(
+                            p.line,
+                            Offset(rack.left + 4.dp.toPx(), y),
+                            Offset(rack.right - 4.dp.toPx(), y),
+                            .7.dp.toPx()
+                        )
                         val on = kotlin.math.sin(clock * (1.3f + j * .17f) + k * 2.1f + j) > .2f
-                        drawCircle(if (on) p.accent else p.line, 1.4.dp.toPx(), Offset(rack.right - 7.dp.toPx(), y - 5.dp.toPx()))
+                        drawCircle(if (on) p.accent else p.line, 1.4.dp.toPx(), Offset(
+                            rack.right - 7.dp.toPx(),
+                            y - 5.dp.toPx()
+                        ))
                     }
                 }
                 // the heavy door (metal, riveted), Daddy Home behind it
                 val door = Rect(w * .56f, 28.dp.toPx(), w * .86f, h - slab)
-                drawRect(Brush.horizontalGradient(listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)), door.left, door.right), door.topLeft, door.size)
+                drawRect(
+                    Brush.horizontalGradient(
+                        listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)),
+                        door.left,
+                        door.right
+                    ),
+                    door.topLeft,
+                    door.size
+                )
                 drawRect(p.line2, door.topLeft, door.size, style = Stroke(1.2.dp.toPx()))
                 for (j in 0..5) {
-                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(door.left + 6.dp.toPx(), door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5))
-                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(door.right - 6.dp.toPx(), door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5))
+                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(
+                        door.left + 6.dp.toPx(),
+                        door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5
+                    ))
+                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(
+                        door.right - 6.dp.toPx(),
+                        door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5
+                    ))
                 }
                 val wheel = Offset(door.center.x, door.center.y - 6.dp.toPx())
                 drawCircle(p.gold.copy(alpha = .85f), 14.dp.toPx(), wheel, style = Stroke(1.4.dp.toPx()))
@@ -638,19 +771,36 @@ private fun VaultOutline(label: String, onOpen: () -> Unit) {
     val t = Infoset.type
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    Column(Modifier.fillMaxWidth().background(p.base).padding(top = 10.dp, bottom = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier.fillMaxWidth().background(p.base).padding(top = 10.dp, bottom = 30.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Box(
             Modifier
                 .width(220.dp)
                 .height(120.dp)
                 .drawBehind {
                     val r = Rect(0f, 0f, size.width, size.height)
-                    drawRect(p.gold.copy(alpha = .55f), r.topLeft, r.size, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))))
+                    drawRect(
+                        p.gold.copy(alpha = .55f),
+                        r.topLeft,
+                        r.size,
+                        style = Stroke(
+                            1.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
+                        )
+                    )
                     surveyCorners(r, p.gold.copy(alpha = .8f))
                     // embossed ◈
                     val c = r.center
                     val g = 16.dp.toPx()
-                    drawPath(Path().apply { moveTo(c.x, c.y - g); lineTo(c.x + g, c.y); lineTo(c.x, c.y + g); lineTo(c.x - g, c.y); close() }, p.gold.copy(alpha = .8f), style = Stroke(1.2.dp.toPx()))
+                    drawPath(Path().apply {
+                        moveTo(c.x, c.y - g)
+                        lineTo(c.x + g, c.y)
+                        lineTo(c.x, c.y + g)
+                        lineTo(c.x - g, c.y)
+                        close()
+                    }, p.gold.copy(alpha = .8f), style = Stroke(1.2.dp.toPx()))
                     drawCircle(p.gold.copy(alpha = .8f), 3.dp.toPx(), c)
                 }
         )

@@ -411,7 +411,13 @@ private fun DrawScope.drawGalaxies(
                 rotate(angle, Offset.Zero)
                 scale(major, minor, Offset.Zero)
             }) {
-                val opacity = if (scene.localDisc) .30f else if (focused) .66f else .56f
+                val opacity = if (scene.localDisc) {
+                    .30f
+                } else if (focused) {
+                    .66f
+                } else {
+                    .56f
+                }
                 drawCircle(planes[galaxyIndex], 1f, Offset.Zero, alpha = layerAlpha * opacity)
             }
             val spriteSize = (glow * 2f).roundToInt().coerceAtLeast(2)
@@ -718,10 +724,14 @@ private fun DrawScope.drawDust(
             color = galaxyColor(colorBucket, palette).copy(
                 alpha = if (scene.localDisc) .18f + sizeBucket * .09f else .25f,
             ),
-            strokeWidth = if (scene.localDisc) (.48f + sizeBucket * .39f) * density else when (sizeBucket) {
-                2 -> 2.24.dp.toPx()
-                1 -> 1.52.dp.toPx()
-                else -> 0.96.dp.toPx()
+            strokeWidth = if (scene.localDisc) {
+                (.48f + sizeBucket * .39f) * density
+            } else {
+                when (sizeBucket) {
+                    2 -> 2.24.dp.toPx()
+                    1 -> 1.52.dp.toPx()
+                    else -> 0.96.dp.toPx()
+                }
             },
             cap = StrokeCap.Round,
         )

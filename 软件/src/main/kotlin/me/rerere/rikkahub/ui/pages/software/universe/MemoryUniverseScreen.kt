@@ -193,7 +193,8 @@ fun MemoryUniverseScreen(
             var selectedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             var editingId by remember { mutableStateOf<String?>(null) }
             var archiveReaderId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
-            val archiveReader = rememberSaveable(memoryId, archiveReaderId, saver = ScrollState.Saver) { ScrollState(0) }
+            val archiveReader =
+                rememberSaveable(memoryId, archiveReaderId, saver = ScrollState.Saver) { ScrollState(0) }
             var mode by
                 rememberSaveable(memoryId, initialArchive) {
                     mutableStateOf(
@@ -894,7 +895,8 @@ fun MemoryUniverseScreen(
                 val current = scene ?: return@LaunchedEffect
                 if (
                     (focused == null && current.mode != UniverseSceneMode.OVERVIEW) ||
-                    (focused != null && (current.mode != UniverseSceneMode.FOCUSED || current.focusedGalaxyId != focused))
+                    (focused != null &&
+                        (current.mode != UniverseSceneMode.FOCUSED || current.focusedGalaxyId != focused))
                 ) {
                     return@LaunchedEffect
                 }

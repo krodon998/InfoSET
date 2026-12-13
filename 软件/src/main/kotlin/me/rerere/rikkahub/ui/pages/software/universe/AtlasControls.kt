@@ -150,8 +150,20 @@ internal fun UniverseToolbar(
             Box(
                 Modifier.fillMaxWidth()
                     .padding(
-                        start = if (stacked) 12.dp else if (centered && sky) 108.dp else 62.dp,
-                        end = if (stacked) 12.dp else if (sky) 108.dp else 62.dp,
+                        start = if (stacked) {
+                            12.dp
+                        } else if (centered && sky) {
+                            108.dp
+                        } else {
+                            62.dp
+                        },
+                        end = if (stacked) {
+                            12.dp
+                        } else if (sky) {
+                            108.dp
+                        } else {
+                            62.dp
+                        },
                         top = if (stacked) 56.dp else 4.dp,
                         bottom = 4.dp,
                     ),
@@ -199,7 +211,8 @@ private fun AtlasModeTabs(mode: MemoryDisplayMode, changeMode: (MemoryDisplayMod
             ) {
                 IText(
                     if (tab == MemoryDisplayMode.SKY) "星图" else "档案",
-                    t.action, color = if (selected) p.accent else p.ink2,
+                    t.action,
+                    color = if (selected) p.accent else p.ink2,
                 )
             }
         }
@@ -281,7 +294,9 @@ internal fun UniverseSearchOverlay(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             AtlasSearchField(
-                query, onQueryChange, "搜索记忆之宇",
+                query,
+                onQueryChange,
+                "搜索记忆之宇",
                 Modifier.weight(1f).focusRequester(input).testTag("memory.universe.search.input"),
                 glass = true,
             )
@@ -352,7 +367,8 @@ internal fun ObservationReadout(
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (review > 0) {
                     QuietAction(
-                        "待整理 $review", onReview,
+                        "待整理 $review",
+                        onReview,
                         Modifier.heightIn(min = 48.dp).testTag("memory.universe.review.count"),
                     )
                 }
@@ -362,7 +378,9 @@ internal fun ObservationReadout(
                         Modifier.testTag("memory.phenomena.watch")
                             .atlasAction(watchLabel, onWatch)
                             .background(
-                                Brush.horizontalGradient(listOf(p.accent.copy(alpha = .22f), p.steel.copy(alpha = .08f))),
+                                Brush.horizontalGradient(
+                                    listOf(p.accent.copy(alpha = .22f), p.steel.copy(alpha = .08f))
+                                ),
                                 shape,
                             )
                             .border(.75.dp, p.accent.copy(alpha = .40f), shape)
@@ -376,7 +394,8 @@ internal fun ObservationReadout(
                 }
                 if (recent > 0) {
                     QuietAction(
-                        "最近天象 · $recent", onRecent,
+                        "最近天象 · $recent",
+                        onRecent,
                         Modifier.heightIn(min = 48.dp).testTag("memory.phenomena.recent"),
                         color = p.ink2,
                     )

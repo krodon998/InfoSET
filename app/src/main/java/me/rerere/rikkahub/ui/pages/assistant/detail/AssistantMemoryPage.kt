@@ -3,33 +3,18 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 import android.text.format.DateUtils
 import android.util.Log
 import android.widget.Toast
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
-import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import androidx.annotation.StringRes
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.InformationCircle
-import me.rerere.hugeicons.stroke.Brain02
-import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.Settings03
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.testTag
-import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
-import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
-import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
-import me.rerere.rikkahub.ui.pages.software.visual.SurfaceSettingsButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -42,8 +27,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -51,42 +39,49 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.InformationCircle
+import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.RecallPolicy
 import me.rerere.rikkahub.data.datastore.editRecallPolicy
-import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
-import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.model.RecallPolicy
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
@@ -96,9 +91,14 @@ import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
-import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseEntry
-import me.rerere.rikkahub.ui.pages.software.universe.GovernanceEntry
+import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
+import me.rerere.rikkahub.ui.pages.software.universe.GovernanceEntry
+import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseEntry
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.SurfaceSettingsButton
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -185,12 +185,12 @@ fun AssistantMemoryPage(
                 initialArchive = true,
                 reviewEntry = true,
                 initialGovernanceEntry =
-                    when (destination) {
-                        GalaxySettingsDestination.HISTORY -> GovernanceEntry()
-                        GalaxySettingsDestination.PROPOSALS -> GovernanceEntry(openProposals = true)
-                        GalaxySettingsDestination.SYNC -> GovernanceEntry(openSyncConflicts = true)
-                        GalaxySettingsDestination.REVIEW -> null
-                    },
+                when (destination) {
+                    GalaxySettingsDestination.HISTORY -> GovernanceEntry()
+                    GalaxySettingsDestination.PROPOSALS -> GovernanceEntry(openProposals = true)
+                    GalaxySettingsDestination.SYNC -> GovernanceEntry(openSyncConflicts = true)
+                    GalaxySettingsDestination.REVIEW -> null
+                },
                 onOpenMarkdownSource = { sourceMemoryId, path ->
                     navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                 },
@@ -216,42 +216,53 @@ fun AssistantMemoryPage(
         return
     }
 
-    if (showInfo) AlertDialog(
-        onDismissRequest = { showInfo = false },
-        title = { Text("关于忆脉") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("原文与星系", style = MaterialTheme.typography.titleSmall)
-                Text("提取模型给原文打标并生成原子。整理模型把相关原子写成段落、建立星系并添加归属。星图展示这些归属。")
-                Text("召回检查器", style = MaterialTheme.typography.titleSmall)
-                Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
-                Text(stringResource(R.string.memory_universe_context_desc))
-                Text(stringResource(R.string.memory_universe_unknown_time_desc))
-                Text("Aire 可以在叙说中维护记忆和星系，并在授权范围内调整同步设置。")
-            }
-        },
-        confirmButton = { TextButton(onClick = { showInfo = false }) { Text("关闭") } },
-    )
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text("关于忆脉") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("原文与星系", style = MaterialTheme.typography.titleSmall)
+                    Text("提取模型给原文打标并生成原子。整理模型把相关原子写成段落、建立星系并添加归属。星图展示这些归属。")
+                    Text("召回检查器", style = MaterialTheme.typography.titleSmall)
+                    Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
+                    Text(stringResource(R.string.memory_universe_context_desc))
+                    Text(stringResource(R.string.memory_universe_unknown_time_desc))
+                    Text("Aire 可以在叙说中维护记忆和星系，并在授权范围内调整同步设置。")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("关闭") } },
+        )
+    }
 
     Scaffold(
         topBar = {
-            if (management) LargeFlexibleTopAppBar(
-                title = {
-                    Text(stringResource(R.string.memory_universe_title))
-                },
-                navigationIcon = {
-                    SoftwareVisualHost {
-                        RoundBack(returnToMap, stringResource(R.string.back), Modifier.testTag("memory.management.back"))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showInfo = true }) {
-                        Icon(HugeIcons.InformationCircle, "关于忆脉")
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
+            if (management) {
+                LargeFlexibleTopAppBar(
+                    title = {
+                        Text(stringResource(R.string.memory_universe_title))
+                    },
+                    navigationIcon = {
+                        SoftwareVisualHost {
+                            RoundBack(
+                                returnToMap,
+                                stringResource(R.string.back),
+                                Modifier.testTag("memory.management.back")
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showInfo = true }) {
+                            Icon(HugeIcons.InformationCircle, "关于忆脉")
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                    colors = CustomColors.topBarColors,
+                )
+            }
         },
         // Only the settings host measures a collapsing app bar. A detached connection
         // would consume vertical pre-scroll before the archive or the reader sees it.
@@ -272,7 +283,10 @@ fun AssistantMemoryPage(
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),
                         onOpenMarkdownSource = { sourceMemoryId, path ->
-                            Log.i("MemorySource", "navigate memoryId=$sourceMemoryId path=$path vmMemoryId=${vm.memoryId}")
+                            Log.i(
+                                "MemorySource",
+                                "navigate memoryId=$sourceMemoryId path=$path vmMemoryId=${vm.memoryId}"
+                            )
                             navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                         },
                         onOpenChatSource = { conversationId, messageId ->
@@ -297,14 +311,21 @@ fun AssistantMemoryPage(
                         onDeleteAtom = vm::deleteMemoryAtom,
                         overviewChrome = {
                             Row(
-                                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 4.dp),
+                                Modifier.fillMaxWidth().align(
+                                    Alignment.TopCenter
+                                ).padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = if (isAxisRoot) Arrangement.End else Arrangement.SpaceBetween,
                             ) {
                                 if (!isAxisRoot) RoundBack(navController::popBackStack, stringResource(R.string.back))
                                 SurfaceSettingsButton(
                                     label = stringResource(R.string.settings),
-                                    onClick = { navController.navigate(Screen.AssistantMemory(id, management = true)) { launchSingleTop = true } },
+                                    onClick = {
+                                        navController.navigate(Screen.AssistantMemory(id, management = true)) {
+                                            launchSingleTop =
+                                                true
+                                        }
+                                    },
                                     modifier = Modifier.testTag("memory.galaxy.settings"),
                                 )
                             }
@@ -396,8 +417,6 @@ private fun MemoryManagementItems(
             onOrganize = onOrganizeMemory,
         )
     }
-
-
 }
 
 @Composable
@@ -582,45 +601,80 @@ private fun MemorySettingsTab(
             )
             switchItem(
                 checked = assistant.recallPolicy.current.includeAtoms,
-                onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeAtoms = enabled)) } },
+                onCheckedChange = { enabled ->
+                    onRecallEdit {
+                        it.change(
+                            it.revision,
+                            it.current.copy(includeAtoms = enabled)
+                        )
+                    }
+                },
                 headlineContent = { Text("召回原子记忆") },
             )
             switchItem(
                 checked = assistant.recallPolicy.current.includeArchive,
-                onCheckedChange = { enabled -> onRecallEdit { it.change(it.revision, it.current.copy(includeArchive = enabled)) } },
+                onCheckedChange = { enabled ->
+                    onRecallEdit {
+                        it.change(
+                            it.revision,
+                            it.current.copy(includeArchive = enabled)
+                        )
+                    }
+                },
                 headlineContent = { Text("召回聊天原文") },
                 supportingContent = { Text("允许自动浮现和主动搜索引用原始聊天记录") },
             )
             item(
                 headlineContent = { Text("召回条数") },
                 trailingContent = {
-                    TextButton(onClick = { onRecallEdit { policy ->
-                        val options = listOf(null, 1, 3, 6, 9, 12)
-                        val next = options[(options.indexOf(policy.current.topK) + 1) % options.size]
-                        policy.change(policy.revision, policy.current.copy(topK = next))
-                    } }) { Text(assistant.recallPolicy.current.topK?.toString() ?: "自动") }
+                    TextButton(onClick = {
+                        onRecallEdit { policy ->
+                            val options = listOf(null, 1, 3, 6, 9, 12)
+                            val next = options[(options.indexOf(policy.current.topK) + 1) % options.size]
+                            policy.change(policy.revision, policy.current.copy(topK = next))
+                        }
+                    }) { Text(assistant.recallPolicy.current.topK?.toString() ?: "自动") }
                 },
             )
             formItem(
                 headlineContent = { Text("事件时间对排序的影响") },
-                trailingContent = { CardGroupValue("%.0f%%".format(assistant.recallPolicy.current.weights.chronology * 100)) },
+                trailingContent = {
+                    CardGroupValue(
+                        "%.0f%%".format(assistant.recallPolicy.current.weights.chronology * 100)
+                    )
+                },
             ) {
-                Slider(value = assistant.recallPolicy.current.weights.chronology.toFloat(),
-                    onValueChange = { value -> onRecallEdit { policy ->
-                        val updated = policy.current.weights.copy(chronology = (value * 10).roundToInt() / 10.0)
-                        policy.change(policy.revision, policy.current.copy(weights = updated))
-                    } }, steps = 9)
+                Slider(
+                    value = assistant.recallPolicy.current.weights.chronology.toFloat(),
+                    onValueChange = { value ->
+                        onRecallEdit { policy ->
+                            val updated = policy.current.weights.copy(chronology = (value * 10).roundToInt() / 10.0)
+                            policy.change(policy.revision, policy.current.copy(weights = updated))
+                        }
+                    },
+                    steps = 9
+                )
             }
             if (assistant.recallPolicy.current.weights.chronology > 0.0) {
                 formItem(
                     headlineContent = { Text("更早的往事　/　近期的事") },
-                    trailingContent = { CardGroupValue("近期 %.0f%%".format(assistant.recallPolicy.current.weights.preferRecent * 100)) },
+                    trailingContent = {
+                        CardGroupValue(
+                            "近期 %.0f%%".format(assistant.recallPolicy.current.weights.preferRecent * 100)
+                        )
+                    },
                 ) {
-                    Slider(value = assistant.recallPolicy.current.weights.preferRecent.toFloat(),
-                        onValueChange = { value -> onRecallEdit { policy ->
-                            val updated = policy.current.weights.copy(preferRecent = (value * 10).roundToInt() / 10.0)
-                            policy.change(policy.revision, policy.current.copy(weights = updated))
-                        } }, steps = 9)
+                    Slider(
+                        value = assistant.recallPolicy.current.weights.preferRecent.toFloat(),
+                        onValueChange = { value ->
+                            onRecallEdit { policy ->
+                                val updated = policy.current.weights.copy(preferRecent =
+                                    (value * 10).roundToInt() / 10.0)
+                                policy.change(policy.revision, policy.current.copy(weights = updated))
+                            }
+                        },
+                        steps = 9
+                    )
                 }
             }
             formItem(
@@ -629,9 +683,14 @@ private fun MemorySettingsTab(
             ) {
                 Slider(
                     value = assistant.recallPolicy.current.threshold.toFloat(),
-                    onValueChange = { value -> onRecallEdit { policy ->
-                        policy.change(policy.revision, policy.current.copy(threshold = (value * 20).roundToInt() / 20.0))
-                    } },
+                    onValueChange = { value ->
+                        onRecallEdit { policy ->
+                            policy.change(
+                                policy.revision,
+                                policy.current.copy(threshold = (value * 20).roundToInt() / 20.0)
+                            )
+                        }
+                    },
                     steps = 19,
                 )
             }
@@ -639,19 +698,23 @@ private fun MemorySettingsTab(
                 headlineContent = { Text("召回默认预算") },
                 supportingContent = { Text("实际使用量受下方的预算上限约束") },
                 trailingContent = {
-                    TextButton(onClick = { onRecallEdit { policy ->
-                        val options = listOf(null, 500, 1000, 1500, 2000, 4000, 8000)
-                        val next = options[(options.indexOf(policy.current.tokenBudget) + 1) % options.size]
-                        policy.change(policy.revision, policy.current.copy(tokenBudget = next))
-                    } }) { Text(assistant.recallPolicy.current.tokenBudget?.toString() ?: "自动") }
+                    TextButton(onClick = {
+                        onRecallEdit { policy ->
+                            val options = listOf(null, 500, 1000, 1500, 2000, 4000, 8000)
+                            val next = options[(options.indexOf(policy.current.tokenBudget) + 1) % options.size]
+                            policy.change(policy.revision, policy.current.copy(tokenBudget = next))
+                        }
+                    }) { Text(assistant.recallPolicy.current.tokenBudget?.toString() ?: "自动") }
                 },
             )
             if (assistant.recallPolicy.previous != null) {
                 item(
                     headlineContent = { Text("撤销上次召回设置") },
-                    onClick = { onRecallEdit { live ->
-                        if (live.revision == assistant.recallPolicy.revision) live.undo(live.revision) else live
-                    } },
+                    onClick = {
+                        onRecallEdit { live ->
+                            if (live.revision == assistant.recallPolicy.revision) live.undo(live.revision) else live
+                        }
+                    },
                 )
             }
             formItem(

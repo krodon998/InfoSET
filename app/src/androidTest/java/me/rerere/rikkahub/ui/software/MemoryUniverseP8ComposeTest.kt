@@ -163,26 +163,28 @@ class MemoryUniverseP8ComposeTest {
                 }
             }
         }
-        for (fontScale in listOf(1f, 2f)) for (enter in listOf(false, true)) {
-            compose.runOnIdle {
-                scale = fontScale
-                inside = enter
-            }
-            compose.waitForIdle()
-            val tags = if (enter) {
-                listOf("memory.universe.search", "memory.galaxy.focused.name", "memory.galaxy.focused.info")
-            } else {
-                listOf("memory.mode.archive", "memory.mode.sky", "memory.universe.search", "memory.galaxy.settings")
-            }
-            val back = if (enter) "返回全部星系" else "离开星图"
-            compose.onNodeWithContentDescription(if (enter) "离开星图" else "返回全部星系").assertDoesNotExist()
-            val targets = tags.map { compose.onNodeWithTag(it) } + compose.onNodeWithContentDescription(back)
-            val bounds = targets.map { it.fetchSemanticsNode().boundsInRoot }
-            val minimum = with(compose.density) { 48.dp.roundToPx() } - 1
-            bounds.forEachIndexed { index, rect ->
-                assertTrue("small target $index at $fontScale", rect.width >= minimum && rect.height >= minimum)
-                bounds.drop(index + 1).forEach { other ->
-                    assertFalse("overlap at $fontScale: $rect / $other", rect.overlaps(other))
+        for (fontScale in listOf(1f, 2f)) {
+            for (enter in listOf(false, true)) {
+                compose.runOnIdle {
+                    scale = fontScale
+                    inside = enter
+                }
+                compose.waitForIdle()
+                val tags = if (enter) {
+                    listOf("memory.universe.search", "memory.galaxy.focused.name", "memory.galaxy.focused.info")
+                } else {
+                    listOf("memory.mode.archive", "memory.mode.sky", "memory.universe.search", "memory.galaxy.settings")
+                }
+                val back = if (enter) "返回全部星系" else "离开星图"
+                compose.onNodeWithContentDescription(if (enter) "离开星图" else "返回全部星系").assertDoesNotExist()
+                val targets = tags.map { compose.onNodeWithTag(it) } + compose.onNodeWithContentDescription(back)
+                val bounds = targets.map { it.fetchSemanticsNode().boundsInRoot }
+                val minimum = with(compose.density) { 48.dp.roundToPx() } - 1
+                bounds.forEachIndexed { index, rect ->
+                    assertTrue("small target $index at $fontScale", rect.width >= minimum && rect.height >= minimum)
+                    bounds.drop(index + 1).forEach { other ->
+                        assertFalse("overlap at $fontScale: $rect / $other", rect.overlaps(other))
+                    }
                 }
             }
         }

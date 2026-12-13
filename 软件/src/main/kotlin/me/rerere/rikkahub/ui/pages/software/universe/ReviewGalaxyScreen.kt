@@ -63,17 +63,27 @@ internal fun ReviewGalaxyScreen(
             item {
                 ReviewSection("重叠情况") {
                     group.nearestActiveGalaxyName?.let { name ->
-                        IText("最接近 · $name · ${(group.nearestActiveOverlap * 100.0).roundToInt()}%", t.bodySmall, color = p.ink)
+                        IText(
+                            "最接近 · $name · ${(group.nearestActiveOverlap * 100.0).roundToInt()}%",
+                            t.bodySmall,
+                            color = p.ink
+                        )
                     } ?: IText("当前没有可比较的使用中 Galaxy。", t.bodySmall, color = p.ink2)
                     group.activeOverlaps.forEach { overlap ->
-                        IText("${overlap.galaxyName} · ${(overlap.overlap * 100.0).roundToInt()}%", t.bodySmall, color = p.ink2)
+                        IText(
+                            "${overlap.galaxyName} · ${(overlap.overlap * 100.0).roundToInt()}%",
+                            t.bodySmall,
+                            color = p.ink2
+                        )
                     }
                 }
             }
             item {
                 ReviewSection("成员") {
                     group.rows.forEach { row ->
-                        val title = row.atom.topic?.takeIf(String::isNotBlank) ?: row.atom.statement.lineSequence().firstOrNull().orEmpty().ifBlank { "记忆" }
+                        val title =
+                            row.atom.topic?.takeIf(String::isNotBlank)
+                                ?: row.atom.statement.lineSequence().firstOrNull().orEmpty().ifBlank { "记忆" }
                         IText("· $title", t.bodySmall, color = p.ink)
                     }
                 }
@@ -81,25 +91,37 @@ internal fun ReviewGalaxyScreen(
             item {
                 ReviewSection("整理") {
                     IText("只有隐可以处理待整理 Galaxy。", t.bodySmall, color = p.ink2)
-                    QuietAction("保留", { onKeep(group.galaxy) }, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.keep"))
+                    QuietAction(
+                        "保留",
+                        { onKeep(group.galaxy) },
+                        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.keep")
+                    )
                     if (activeTargets.isNotEmpty()) {
                         IText("合并到…", t.bodySmall, color = p.ink2)
                         activeTargets.forEach { target ->
                             QuietAction(
                                 (if (mergeTarget?.id == target.id) "● " else "○ ") + target.name,
                                 { mergeTarget = target },
-                                modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.merge.target/${target.id}"),
+                                modifier = Modifier.heightIn(
+                                    min = 48.dp
+                                ).widthIn(min = 48.dp).testTag("memory.review.merge.target/${target.id}"),
                             )
                         }
                         mergeTarget?.let { target ->
                             QuietAction(
                                 "确认合并到 ${target.name}",
                                 { onMerge(group.galaxy, target) },
-                                modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.merge.confirm"),
+                                modifier = Modifier.heightIn(
+                                    min = 48.dp
+                                ).widthIn(min = 48.dp).testTag("memory.review.merge.confirm"),
                             )
                         }
                     }
-                    QuietAction("归档", { onArchive(group.galaxy) }, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.archive"))
+                    QuietAction(
+                        "归档",
+                        { onArchive(group.galaxy) },
+                        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.archive")
+                    )
                 }
             }
         }

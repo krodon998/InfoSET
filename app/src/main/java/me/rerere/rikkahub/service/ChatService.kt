@@ -42,8 +42,8 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice
-import me.rerere.ai.ui.infoSetQuestionnaireNotice
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireNotice
 import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.infoSetTapNotice
 import me.rerere.ai.ui.isEmptyInputMessage
@@ -58,7 +58,6 @@ import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.TranslationHandler
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
@@ -69,6 +68,7 @@ import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationContextMode
@@ -78,31 +78,31 @@ import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.editMessage
 import me.rerere.rikkahub.data.model.editMessageAsBranch
-import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
-import me.rerere.rikkahub.data.model.setArchiveBatchHidden
-import me.rerere.rikkahub.data.model.hideMessage
-import me.rerere.rikkahub.data.model.restoreHiddenMessage
 import me.rerere.rikkahub.data.model.fillModelSnapshots
 import me.rerere.rikkahub.data.model.fillPartIds
 import me.rerere.rikkahub.data.model.fork
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
+import me.rerere.rikkahub.data.model.hideMessage
 import me.rerere.rikkahub.data.model.insertContextCheckpoint
 import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
+import me.rerere.rikkahub.data.model.restoreHiddenMessage
 import me.rerere.rikkahub.data.model.selectBranch
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.model.toMessageNode
+import me.rerere.rikkahub.data.model.toggleMessageReaction
 import me.rerere.rikkahub.data.model.withAssistantUpdate
 import me.rerere.rikkahub.data.model.withNodeFavorite
-import me.rerere.rikkahub.data.model.toggleMessageReaction
 import me.rerere.rikkahub.data.model.withToolApproval
 import me.rerere.rikkahub.data.model.withTranslation
 import me.rerere.rikkahub.data.model.withoutConversationFields
 import me.rerere.rikkahub.data.model.withoutUnresumableToolCalls
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
@@ -321,8 +321,12 @@ class ChatService(
                                 startedAt = null,
                                 finishedAt = null,
                             )
-                        } else part
-                    } else part
+                        } else {
+                            part
+                        }
+                    } else {
+                        part
+                    }
                 })
             }
             if (changed) latest.updateCurrentMessages(updated) else latest
@@ -1068,7 +1072,9 @@ class ChatService(
                                     model = turn.model,
                                     contextTokens = message.contextTokens(),
                                     rawMessages = target.history + message,
-                                )) return@pause false
+                                )) {
+                                return@pause false
+                            }
                             if (freshReply && (message.stepCount ?: 0) <= 1) {
                                 compressionUseless = true
                                 return@pause false
@@ -1185,8 +1191,11 @@ class ChatService(
                 toolName = e.toolKey.substringAfterLast(':'),
             )
             session.processingStatus.value = context.getString(
-                if (e.autoRetryAllowed) R.string.runtime_status_waiting_tool
-                else R.string.runtime_status_waiting_confirmation
+                if (e.autoRetryAllowed) {
+                    R.string.runtime_status_waiting_tool
+                } else {
+                    R.string.runtime_status_waiting_confirmation
+                }
             )
             return TurnResult.Waiting(waiting)
         } catch (e: RuntimeExecutionWaitingException) {
@@ -1428,7 +1437,9 @@ class ChatService(
                     model = model,
                     contextTokens = conversation.lastContextTokens(),
                     rawMessages = conversation.currentMessages,
-                )) return null
+                )) {
+                return null
+            }
 
             session.autoCompressedReplyId = reply.id
             return launchCompressionJob(
@@ -1819,7 +1830,9 @@ class ChatService(
         // Opening a persisted timeline must not hydrate its history just to set a draft folder.
         val existing = sessionManager.get(conversationId)
         if (existing?.existsInDatabase == true ||
-            (existing?.isInitialized != true && conversationRepo.existsConversationById(conversationId))) return
+            (existing?.isInitialized != true && conversationRepo.existsConversationById(conversationId))) {
+            return
+        }
         val folder = folderId?.let { folderRepository.getFolderById(it) }
         withLoadedSession(conversationId) { session ->
             session.updateDraft { latest ->
@@ -1868,7 +1881,10 @@ class ChatService(
     internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
         require(ids.isNotEmpty() && ids.distinct().size == ids.size)
         conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource)
-        val previous = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
+        val previous = conversationRepo.removedWindows(
+            owner,
+            batch
+        ).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
         require(ids.containsAll(previous))
         val remaining = ids.filterNot { it in previous }
         require(remaining.all { conversationRepo.belongsToAssistant(it, owner) }) { "窗口或所属助手已变化" }
@@ -1896,15 +1912,29 @@ class ChatService(
             conversationRepo.getConversationById(conversationId)?.let { window ->
                 if (batch != null) {
                     check(window.assistantId == owner)
-                    conversationRepo.removeSelectedWindow(window.assistantId, conversationId, batch, removedWindowStore, source)
-                } else conversationRepo.deleteConversation(window)
+                    conversationRepo.removeSelectedWindow(
+                        window.assistantId,
+                        conversationId,
+                        batch,
+                        removedWindowStore,
+                        source
+                    )
+                } else {
+                    conversationRepo.deleteConversation(window)
+                }
                 val owner = window.assistantId.toString()
                 settingsStore.update { settings ->
                     val hidden = settings.timelineHiddenWindows[owner].orEmpty()
-                    if (batch != null || conversationId.toString() !in hidden) settings else {
+                    if (batch != null || conversationId.toString() !in hidden) {
+                        settings
+                    } else {
                         val remaining = hidden - conversationId.toString()
-                        settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) settings.timelineHiddenWindows - owner
-                            else settings.timelineHiddenWindows + (owner to remaining))
+                        settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) {
+                            settings.timelineHiddenWindows -
+                                owner
+                        } else {
+                            settings.timelineHiddenWindows + (owner to remaining)
+                        })
                     }
                 }
             }
@@ -2041,9 +2071,14 @@ class ChatService(
         val source = withLoadedSession(conversationId) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
         val bound = source.bindConfig(settingsStore.awaitLoaded())
-        val fork = bound.fork(messageId, existingTitles, throughPartId, beforeMessage,
+        val fork = bound.fork(
+            messageId,
+            existingTitles,
+            throughPartId,
+            beforeMessage,
             newTitle = "未命名分支",
-            copyFile = ::copyChatFile)
+            copyFile = ::copyChatFile
+        )
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
@@ -2065,8 +2100,9 @@ class ChatService(
         val source = withLoadedSession(conversationId) { it.state.value }
         val settings = settingsStore.awaitLoaded()
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.bindConfig(settings).fork(messageId, existingTitles, newTitle = "未命名分支", copyFile = ::copyChatFile)
-            ?: throw NotFoundException("Message not found")
+        val fork =
+            source.bindConfig(settings).fork(messageId, existingTitles, newTitle = "未命名分支", copyFile = ::copyChatFile)
+                ?: throw NotFoundException("Message not found")
         val edited = fork.editMessageAsBranch(
             messageId = messageId,
             parts = parts.replaceUserRegexes(settings.getStoredAssistantOf(fork)),
@@ -2135,7 +2171,11 @@ class ChatService(
     }
 
     internal suspend fun relocateArchiveNodes(
-        owner: Uuid, batch: String, destination: String, selected: Set<String>?, undo: String?,
+        owner: Uuid,
+        batch: String,
+        destination: String,
+        selected: Set<String>?,
+        undo: String?,
     ): String {
         val windows = listOf(batch, destination).map {
             val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, it))
@@ -2180,7 +2220,9 @@ class ChatService(
     }
 
     internal suspend fun changeArchivePatch(
-        owner: Uuid, reference: String, changes: List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>?,
+        owner: Uuid,
+        reference: String,
+        changes: List<me.rerere.rikkahub.data.archive.ArchiveMessagePatch>?,
     ): String {
         val receipt = requireNotNull(conversationRepo.archiveImportReceipt(owner, reference))
         val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
@@ -2197,7 +2239,14 @@ class ChatService(
         })
         val windowId = Uuid.parse(requireNotNull(receipt.targetRef))
         return sessionManager.withSession(windowId) { session ->
-            session.changeUnloadedArchive { conversationRepo.changeArchiveRollback(owner, batchId, restore, archiveSnapshots) }
+            session.changeUnloadedArchive {
+                conversationRepo.changeArchiveRollback(
+                    owner,
+                    batchId,
+                    restore,
+                    archiveSnapshots
+                )
+            }
         }
     }
 
