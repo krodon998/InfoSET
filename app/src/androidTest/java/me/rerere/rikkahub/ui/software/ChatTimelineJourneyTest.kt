@@ -7,6 +7,7 @@ import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -521,7 +522,18 @@ class ChatTimelineJourneyTest {
                 awaitNode(input)
                 compose.onNode(input).performTextInput(model.prompt)
                 compose.onNode(hasTestTag("chat_send_button")).performTouchInput { click() }
-                val timeline = compose.onNode(hasTestTag("chat.timeline"))
+                val timelineTag = hasTestTag("chat.timeline")
+                val timeline = compose.onNode(timelineTag)
+                fun scrollWhenIndexed(key: Any) {
+                    // A successful SQL query can precede the new Paging generation in Compose.
+                    // Re-read the attached list during navigation and require the exact key.
+                    compose.waitUntil(25_000) {
+                        val list = compose.onAllNodes(timelineTag).fetchSemanticsNodes().singleOrNull()
+                        val indexForKey = list?.config?.getOrNull(SemanticsProperties.IndexForKey)
+                        (indexForKey?.invoke(key) ?: -1) >= 0
+                    }
+                    timeline.performScrollToKey(key)
+                }
                 fun finalReplyNode() = runBlocking { repository.getConversationById(primary.id) }
                     ?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == model.finalText }
                 compose.waitUntil(60_000) {
@@ -529,7 +541,7 @@ class ChatTimelineJourneyTest {
                     finalReplyNode() != null
                 }
                 val finalReply = requireNotNull(finalReplyNode())
-                timeline.performScrollToKey(finalReply.id)
+                scrollWhenIndexed(finalReply.id)
                 val finalReplyFrame = hasTestTag("chat.node.${finalReply.id}")
                 awaitNode(finalReplyFrame)
                 compose.onNode(hasText(model.finalText) and hasAnyAncestor(finalReplyFrame)).assertIsDisplayed()
@@ -541,7 +553,7 @@ class ChatTimelineJourneyTest {
                 closeWindowsToChat()
                 val restoredWork = extra.messageNodes.single()
                 val restoredWorkTimelineKey = "archive-${extra.id}-${restoredWork.id}"
-                timeline.performScrollToKey(restoredWorkTimelineKey)
+                scrollWhenIndexed(restoredWorkTimelineKey)
                 val importedFrame = hasTestTag("chat.node.${restoredWork.id}")
                 awaitNode(importedFrame)
                 compose.onNode(hasText("fixtureworklog") and hasAnyAncestor(importedFrame)).assertIsDisplayed()
