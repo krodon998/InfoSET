@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -11,6 +12,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +27,7 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -214,6 +219,20 @@ class MemoryUniverseP9JourneyTest {
                 settleFlight()
                 awaitNode(hasTestTag("memory.atom.details/" + longAtomId))
                 screenshot("Memory-P9-long-detail")
+                val reader = compose.onNodeWithTag("memory.atom.detail.body", useUnmergedTree = true)
+                fun position() = reader.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                val initial = position()
+                reader.performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                val after = position()
+                assertTrue("The actual detail host must scroll", after > initial)
+                reader.performTouchInput { swipeDown() }
+                compose.waitForIdle()
+                assertTrue(position() < after)
+                compose.onNodeWithContentDescription("删除记忆").performClick()
+                compose.onNodeWithTag("memory.atom.delete.confirm").assertExists()
+                compose.onNode(hasText("取消")).performClick()
+                compose.onNodeWithTag("memory.atom.delete.confirm").assertDoesNotExist()
 
                 compose.onNodeWithContentDescription("编辑记忆").performClick()
                 awaitNode(hasTestTag("memory.atom.edit/" + longAtomId))

@@ -3,10 +3,8 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
@@ -20,12 +18,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
-import me.rerere.rikkahub.ui.components.message.chatBubbleMaxWidth
-import me.rerere.rikkahub.ui.components.message.chatBubbleShape
-import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.pages.history.ConversationItem
 import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
@@ -76,7 +70,8 @@ import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
+import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
+import me.rerere.rikkahub.ui.components.message.ChatBubbleText
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -426,24 +421,16 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
     val user = raw.role == MessageRole.USER
     val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = ChatBubbleGap / 2)
             .testTag("history.message.${raw.id}"),
         horizontalAlignment = if (user) Alignment.End else Alignment.Start,
     ) {
         ChatMessageBubble(
             role = raw.role, showBubble = true,
             color = fill.copy(alpha = settings.displaySetting.bubbleOpacity),
-            modifier = Modifier
-                .widthIn(max = chatBubbleMaxWidth(LocalConfiguration.current.screenWidthDp))
-                .then(
-                    if (focused) Modifier.border(
-                        1.dp,
-                        MaterialTheme.colorScheme.primary,
-                        chatBubbleShape(raw.role, restingBubbleCorner()),
-                    ) else Modifier
-                ),
+            highlighted = focused,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(ChatBubbleGap)) {
                 message.parts.forEachIndexed { index, part ->
                     val content = when (part) {
                         is UIMessagePart.Text -> part.text
@@ -456,7 +443,11 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                     }
                     val color = if (partId != null && message.partIdAt(index).toString() == partId)
                         MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    if (part is UIMessagePart.Text) MarkdownBlock(content, style = MaterialTheme.typography.bodyMedium.copy(color = color))
+                    if (part is UIMessagePart.Text) ChatBubbleText(
+                        content = content,
+                        onClickCitation = {},
+                        style = MaterialTheme.typography.bodyMedium.copy(color = color),
+                    )
                     else Text(content, color = color)
                 }
                 Text(raw.archiveProvenance("").displayTime(), modifier = Modifier.align(Alignment.End),

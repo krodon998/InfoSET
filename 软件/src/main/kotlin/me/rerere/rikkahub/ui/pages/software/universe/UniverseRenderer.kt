@@ -141,7 +141,9 @@ fun Modifier.universeRenderer(
         val rim = Stroke(1.25.dp.toPx())
         val penumbra = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round)
         val pointScratch = ProjectionScratch()
-        val worldScratch = WorldScratch()
+        val worldScratch = WorldScratch(scene.localDisc)
+        val starlight =
+            if (scene.localDisc && !lowGpu && scene.starAtomIds.isNotEmpty()) FocusedGalaxyLight() else null
         val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
 
         onDrawBehind {
@@ -173,6 +175,7 @@ fun Modifier.universeRenderer(
                 hairline = hairline,
                 showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selectedAtomId() == null,
             )
+            starlight?.drawSky(this, camera)
             with(NebulaLayer) {
                 draw(
                     nebulae = nebulae,
@@ -186,6 +189,7 @@ fun Modifier.universeRenderer(
                     hitIndex = nebulaHitIndex,
                 )
             }
+            starlight?.draw(this, camera, scene.galaxyExtent[0])
             drawGalaxies(
                 scene = scene,
                 projection = projection,
@@ -407,7 +411,8 @@ private fun DrawScope.drawGalaxies(
                 rotate(angle, Offset.Zero)
                 scale(major, minor, Offset.Zero)
             }) {
-                drawCircle(planes[galaxyIndex], 1f, Offset.Zero, alpha = layerAlpha * if (focused) .66f else .56f)
+                val opacity = if (scene.localDisc) .30f else if (focused) .66f else .56f
+                drawCircle(planes[galaxyIndex], 1f, Offset.Zero, alpha = layerAlpha * opacity)
             }
             val spriteSize = (glow * 2f).roundToInt().coerceAtLeast(2)
             drawImage(
@@ -460,7 +465,7 @@ private fun DrawScope.drawGalaxies(
                 }
                 val armAlpha =
                     when {
-                        scene.mode == UniverseSceneMode.FOCUSED -> .27f
+                        scene.mode == UniverseSceneMode.FOCUSED -> if (lowGpu) .15f else .045f
                         flags and GalaxySceneFlags.DORMANT != 0 -> .055f
                         morphology == GalaxyMorphologyCode.DWARF -> .10f
                         else -> .15f
@@ -594,9 +599,14 @@ private fun DrawScope.drawGalaxies(
             }
             rail.close()
             if (!lowGpu && populated) drawPath(rail, tint.copy(alpha = .033f))
-            drawPath(rail, tint.copy(alpha = .18f), style = hairline)
+            val rimColor = if (scene.localDisc) palette.gold else tint
+            drawPath(rail, rimColor.copy(alpha = if (scene.localDisc) .11f else .18f), style = hairline)
             if (!lowGpu && populated) drawPath(frontRail, tint.copy(alpha = .085f), style = penumbra)
-            drawPath(frontRail, tint.copy(alpha = .47f), style = rim)
+            if (scene.localDisc) {
+                drawPath(frontRail, rimColor.copy(alpha = .24f), style = hairline)
+            } else {
+                drawPath(frontRail, tint.copy(alpha = .47f), style = rim)
+            }
         }
 
         val core = (glow * .115f).coerceIn(2.dp.toPx(), 6.dp.toPx())
@@ -706,9 +716,9 @@ private fun DrawScope.drawDust(
             points = bucket,
             pointMode = PointMode.Points,
             color = galaxyColor(colorBucket, palette).copy(
-                alpha = if (scene.mode == UniverseSceneMode.OVERVIEW) 0.25f else 0.43f
+                alpha = if (scene.localDisc) .18f + sizeBucket * .09f else .25f,
             ),
-            strokeWidth = when (sizeBucket) {
+            strokeWidth = if (scene.localDisc) (.48f + sizeBucket * .39f) * density else when (sizeBucket) {
                 2 -> 2.24.dp.toPx()
                 1 -> 1.52.dp.toPx()
                 else -> 0.96.dp.toPx()
@@ -1170,6 +1180,12 @@ private fun localToWorld(
     localZ: Float,
     out: WorldScratch,
 ) {
+    if (out.localDisc) {
+        out.x = originX + localX
+        out.y = originY + localY
+        out.z = originZ + localZ
+        return
+    }
     val inclination = 0.48f + hash01(galaxyId, 0x2156A33) * 0.62f
     val rotation = hash01(galaxyId, 0x73B9C5D) * PI.toFloat() * 2f
     val y1 = localY * cos(inclination) - localZ * sin(inclination)
@@ -1181,7 +1197,7 @@ private fun localToWorld(
     out.z = originZ + z2
 }
 
-private class WorldScratch {
+private class WorldScratch(val localDisc: Boolean) {
     var x: Float = 0f
     var y: Float = 0f
     var z: Float = 0f

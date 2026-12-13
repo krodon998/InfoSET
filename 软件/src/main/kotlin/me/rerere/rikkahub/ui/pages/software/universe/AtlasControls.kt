@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -45,7 +47,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -84,11 +88,46 @@ internal fun UniverseToolbar(
     onInfo: () -> Unit,
     onSearch: () -> Unit,
     searchButton: FocusRequester,
+    locating: Boolean = false,
     chrome: @Composable BoxScope.() -> Unit,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val sky = mode == MemoryDisplayMode.SKY
+    if (sky && (focused || locating)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundBack(onOverview, if (locating) "返回记忆详情" else "返回全部星系")
+            val label = name ?: "记忆之宇"
+            Box(
+                Modifier.weight(1f).testTag("memory.galaxy.focused.name")
+                    .then(if (name == null) Modifier else Modifier.atlasAction(label, onInfo))
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                IText(label, t.title, color = p.ink, maxLines = 2)
+            }
+            Box(
+                Modifier.focusRequester(searchButton)
+                    .testTag("memory.universe.search")
+                    .atlasAction("搜索记忆之宇", onSearch),
+                contentAlignment = Alignment.Center,
+            ) {
+                GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
+            }
+            if (name != null) {
+                Box(
+                    Modifier.testTag("memory.galaxy.focused.info").atlasAction("星系信息", onInfo),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(Glyph.Core, p.accent, size = 21.dp)
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         // The host owns the outer 12 + 48 dp on each side. Reserve those slots even at the axis root.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -119,29 +158,6 @@ internal fun UniverseToolbar(
                 contentAlignment = Alignment.Center,
             ) {
                 AtlasModeTabs(mode, changeMode)
-            }
-        }
-        if (sky && focused) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RoundBack(onOverview, "返回全部星系")
-                if (name != null) {
-                    Box(
-                        Modifier.weight(1f).testTag("memory.galaxy.focused.name")
-                            .atlasAction(name, onInfo).padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        IText(name, t.title, color = p.ink, maxLines = 2)
-                    }
-                    Box(
-                        Modifier.testTag("memory.galaxy.focused.info").atlasAction("Galaxy 信息", onInfo),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        GlyphIcon(Glyph.Core, p.accent, size = 21.dp)
-                    }
-                }
             }
         }
     }
@@ -313,6 +329,9 @@ internal fun ObservationReadout(
     onReview: () -> Unit,
     onRecent: () -> Unit,
     modifier: Modifier = Modifier,
+    watchLabel: String? = null,
+    watchKind: UniverseEventKind? = null,
+    onWatch: () -> Unit = {},
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -336,6 +355,24 @@ internal fun ObservationReadout(
                         "待整理 $review", onReview,
                         Modifier.heightIn(min = 48.dp).testTag("memory.universe.review.count"),
                     )
+                }
+                if (watchLabel != null) {
+                    val shape = RoundedCornerShape(24.dp)
+                    Row(
+                        Modifier.testTag("memory.phenomena.watch")
+                            .atlasAction(watchLabel, onWatch)
+                            .background(
+                                Brush.horizontalGradient(listOf(p.accent.copy(alpha = .22f), p.steel.copy(alpha = .08f))),
+                                shape,
+                            )
+                            .border(.75.dp, p.accent.copy(alpha = .40f), shape)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PhenomenonGlyph(watchKind)
+                        IText(watchLabel, t.action, color = p.ink)
+                    }
                 }
                 if (recent > 0) {
                     QuietAction(

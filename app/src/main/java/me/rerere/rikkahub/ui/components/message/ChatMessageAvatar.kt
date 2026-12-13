@@ -50,7 +50,11 @@ internal fun ChatMessageLayout(
                 (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))) {
                 ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant, portraitOnly = true)
             }
-            Column(Modifier.weight(1f), horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = align,
+                verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
+            ) {
                 content()
                 if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
                     val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName

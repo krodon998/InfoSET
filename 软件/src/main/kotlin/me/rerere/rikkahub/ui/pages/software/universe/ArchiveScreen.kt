@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -23,12 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,7 +45,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +70,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ArchiveScreen(
     state: ArchiveUiState,
@@ -92,6 +94,7 @@ internal fun ArchiveScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     restoreRow: AtlasAddress? = null,
+    onReviewVisible: (Boolean) -> Unit = {},
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -102,6 +105,10 @@ internal fun ArchiveScreen(
     var deleteConfirmOpen by remember { mutableStateOf(false) }
 
     reviewDetail?.let { group ->
+        DisposableEffect(group.galaxy.id) {
+            onReviewVisible(true)
+            onDispose { onReviewVisible(false) }
+        }
         ReviewGalaxyScreen(
             group = group,
             activeTargets = state.activeGalaxyTargets,
@@ -165,18 +172,32 @@ internal fun ArchiveScreen(
             modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottom),
         ) {
-            item("archive-title") { CatalogueMasthead(state.visibleAtomIds.size) }
-            item("archive-search") {
-                AtlasSearchField(
-                    state.searchQuery,
-                    onSearchQueryChange,
-                    "搜索记忆",
-                    Modifier.testTag("memory.archive.search"),
-                )
+            item("archive-title") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (density.fontScale <= 1.3f && state.searchQuery.isEmpty()) {
+                        Column(Modifier.weight(1f)) {
+                            IText("记忆档案", t.title, color = p.ink)
+                            IText("${state.visibleAtomIds.size} 条", t.mono, color = p.ink2)
+                        }
+                    }
+                    AtlasSearchField(
+                        state.searchQuery,
+                        onSearchQueryChange,
+                        "搜索记忆",
+                        Modifier.weight(1.2f).testTag("memory.archive.search"),
+                    )
+                }
+                if (density.fontScale > 1.3f && state.searchQuery.isEmpty()) {
+                    CatalogueMasthead(state.visibleAtomIds.size)
+                }
             }
             item("archive-filters") {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+                FlowRow(
+                    Modifier.fillMaxWidth().selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ArchiveFilter.entries.forEach { filter ->
@@ -310,7 +331,7 @@ internal fun ArchiveScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IText(
-                                "已归档 Galaxy",
+                                "已归档星系",
                                 t.title,
                                 Modifier.weight(1f),
                                 color = p.ink,
@@ -430,14 +451,14 @@ internal fun ArchiveScreen(
 internal fun archiveFilterLabel(filter: ArchiveFilter): String =
     when (filter) {
         ArchiveFilter.ALL -> "全部"
-        ArchiveFilter.BY_GALAXY -> "按 Galaxy"
+        ArchiveFilter.BY_GALAXY -> "按星系"
         ArchiveFilter.DRIFTING -> "漂流星"
         ArchiveFilter.DORMANT -> "沉睡"
         ArchiveFilter.RECENT -> "最近"
         ArchiveFilter.HAS_PROPOSAL -> "有提议"
         ArchiveFilter.HISTORY -> "历史"
-        ArchiveFilter.REVIEW_GALAXIES -> "待整理 Galaxy"
-        ArchiveFilter.ARCHIVED_GALAXIES -> "已归档 Galaxy"
+        ArchiveFilter.REVIEW_GALAXIES -> "待整理星系"
+        ArchiveFilter.ARCHIVED_GALAXIES -> "已归档星系"
     }
 
 @Composable
@@ -497,7 +518,8 @@ private fun ArchiveAtomRowView(
     val date = archiveDate(row.atom.occurredAt ?: row.atom.createdAt)
     val mark = row.membershipDots.firstOrNull { it.galaxyId == row.groupGalaxyId }?.let(::archiveDotColor) ?: p.accent
     val address = AtlasAddress(row.atom.id, row.groupGalaxyId, row.anchorInGroup)
-    val restore = if (address == restoreRow) {
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    val restore = if (keyboard && address == restoreRow) {
         val requester = remember { FocusRequester() }
         LaunchedEffect(requester) { requester.requestFocus() }
         Modifier.focusRequester(requester)
@@ -513,7 +535,7 @@ private fun ArchiveAtomRowView(
     Row(
         Modifier.fillMaxWidth()
             .background(if (selected) p.accent.copy(alpha = .09f) else Color.Transparent)
-            .focusRing(focused)
+            .focusRing(focused && keyboard)
             .then(restore)
             .combinedClickable(
                 interactionSource = source,

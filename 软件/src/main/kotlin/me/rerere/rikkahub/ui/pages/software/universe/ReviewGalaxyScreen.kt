@@ -105,7 +105,7 @@ internal fun ReviewGalaxyScreen(
         }
         RoundBack(
             onBack = onBack,
-            label = "返回历史",
+            label = "返回档案",
             modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp),
         )
     }

@@ -6,10 +6,16 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
+import kotlin.math.abs
+import kotlin.math.exp
 
 @Composable
 fun Modifier.universePointerInput(
@@ -28,7 +34,11 @@ fun Modifier.universePointerInput(
     onNebulaHit: (fingerprint: String) -> Unit = {},
     onGestureStart: () -> Unit = {},
     onGestureEnd: () -> Unit = {},
+    damped: Boolean = true,
 ): Modifier {
+    if (!enabled) return this
+    val scope = rememberCoroutineScope()
+    val useDamping = rememberUpdatedState(damped)
     val focusedState = rememberUpdatedState(focusedGalaxyId)
     val enabledState = rememberUpdatedState(enabled)
     val viewportState = rememberUpdatedState(viewportMinPx)
@@ -40,22 +50,34 @@ fun Modifier.universePointerInput(
     val nebulaHitState = rememberUpdatedState(onNebulaHit)
     val gestureStartState = rememberUpdatedState(onGestureStart)
     val gestureEndState = rememberUpdatedState(onGestureEnd)
-    val runtime = remember { GestureRuntime() }
+    val runtime = remember(camera) { GestureRuntime() }
+    androidx.compose.runtime.DisposableEffect(camera, focusedGalaxyId, damped) {
+        onDispose {
+            if (runtime.glide?.isActive == true) gestureEndState.value()
+            runtime.stop()
+        }
+    }
 
     return this
-        .pointerInput(Unit) {
+        .pointerInput(camera, focusedGalaxyId) {
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
+                if (runtime.glide?.isActive == true) gestureEndState.value()
+                runtime.stop()
                 runtime.twoFinger = false
                 runtime.autoEnterTriggered = false
                 runtime.dragged = false
                 val startX = first.position.x
                 val startY = first.position.y
                 val touchSlopSquared = viewConfiguration.touchSlop * viewConfiguration.touchSlop
-                gestureStartState.value()
+                var started = false
                 do {
                     val event = awaitPointerEvent()
-                    runtime.twoFinger = event.changes.count { it.pressed } >= 2
+                    if (event.changes.count { it.pressed } >= 2) {
+                        runtime.twoFinger = true
+                        runtime.dragged = true
+                        runtime.stop()
+                    }
                     if (!runtime.dragged) {
                         event.changes
                             .firstOrNull { it.id == first.id }
@@ -67,12 +89,35 @@ fun Modifier.universePointerInput(
                                 }
                             }
                     }
+                    if (runtime.dragged && !started) {
+                        started = true
+                        gestureStartState.value()
+                    }
                 } while (event.changes.any { it.pressed })
+                val coast = !runtime.twoFinger && runtime.dragged && useDamping.value &&
+                    focusedState.value != null && android.os.SystemClock.uptimeMillis() - runtime.lastDrag < 85L
                 runtime.twoFinger = false
-                gestureEndState.value()
+                if (coast && abs(runtime.dx) + abs(runtime.dy) > .5f) {
+                    val height = size.height.toFloat()
+                    runtime.glide = scope.launch {
+                        var last = withFrameNanos { it }
+                        var remaining = 1f
+                        while (remaining > .012f && enabledState.value) {
+                            val now = withFrameNanos { it }
+                            val decay = exp(-(now - last).toFloat() / 86_000_000f)
+                            val step = remaining * (1f - decay)
+                            camera.orbit(runtime.dx * step, runtime.dy * step, true, viewportPx = height)
+                            remaining *= decay
+                            last = now
+                        }
+                        gestureEndState.value()
+                    }
+                } else if (started) {
+                    gestureEndState.value()
+                }
             }
         }
-        .pointerInput(Unit) {
+        .pointerInput(camera, focusedGalaxyId) {
             detectTransformGestures { centroid, pan, gestureZoom, rotation ->
                 if (!enabledState.value || runtime.autoEnterTriggered) {
                     return@detectTransformGestures
@@ -80,7 +125,18 @@ fun Modifier.universePointerInput(
 
                 val focused = focusedState.value != null
                 val previousZoom = camera.zoom
-                if (!focused && runtime.twoFinger) {
+                if (focused) {
+                    // Pinch is dolly only. Its centroid and twist must not turn the disk.
+                    if (!runtime.twoFinger) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val dt = (now - runtime.lastDrag).coerceIn(8L, 48L).toFloat()
+                        runtime.lastDrag = now
+                        val limit = size.height * .08f
+                        runtime.dx = (runtime.dx * .45f + pan.x * 32f / dt).coerceIn(-limit, limit)
+                        runtime.dy = (runtime.dy * .45f + pan.y * 32f / dt).coerceIn(-limit, limit)
+                        camera.orbit(pan.x, pan.y, true, viewportPx = size.height.toFloat())
+                    }
+                } else if (runtime.twoFinger) {
                     camera.panOverview(
                         panX = pan.x,
                         panY = pan.y,
@@ -110,7 +166,7 @@ fun Modifier.universePointerInput(
                 }
             }
         }
-        .pointerInput(Unit) {
+        .pointerInput(camera, focusedGalaxyId) {
             detectTapGestures(
                 onLongPress = { point ->
                     if (!enabledState.value || focusedState.value != null) return@detectTapGestures
@@ -119,6 +175,11 @@ fun Modifier.universePointerInput(
                 },
                 onTap = { point ->
                     if (!enabledState.value || runtime.dragged) return@detectTapGestures
+                    val star = hitIndex.hitStar(point.x, point.y)
+                    if (focusedState.value != null && star >= 0) {
+                        starHitState.value(star)
+                        return@detectTapGestures
+                    }
                     phenomenaHitIndex?.hit(point.x, point.y)?.let { eventId ->
                         phenomenaHitState.value(eventId)
                         return@detectTapGestures
@@ -134,7 +195,6 @@ fun Modifier.universePointerInput(
                             return@detectTapGestures
                         }
                     }
-                    val star = hitIndex.hitStar(point.x, point.y)
                     if (star >= 0) starHitState.value(star)
                 },
             )
@@ -142,6 +202,19 @@ fun Modifier.universePointerInput(
 }
 
 private class GestureRuntime {
+    var glide: Job? = null
+    var lastDrag = 0L
+    var dx = 0f
+    var dy = 0f
+
+    fun stop() {
+        glide?.cancel()
+        glide = null
+        lastDrag = 0L
+        dx = 0f
+        dy = 0f
+    }
+
     @Volatile
     var twoFinger: Boolean = false
 

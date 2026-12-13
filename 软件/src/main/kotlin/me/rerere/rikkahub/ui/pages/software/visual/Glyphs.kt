@@ -20,7 +20,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /** Hairline glyphs built from the orbit grammar's basic shapes (circle, arc, dot, star, fold). */
-enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Settings, Search, Import, Pen }
+enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Settings, Search, Import, Pen, Trash }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp, filled: Boolean = false) {
@@ -57,6 +57,18 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
             drawLine(color, p(.28f, .46f), p(.5f, .68f), k.width, StrokeCap.Round)
             drawLine(color, p(.5f, .68f), p(.72f, .46f), k.width, StrokeCap.Round)
             drawLine(color, p(.14f, .86f), p(.86f, .86f), k.width, StrokeCap.Round)
+        }
+        Glyph.Trash -> {
+            drawLine(color, p(.15f, .25f), p(.85f, .25f), k.width, StrokeCap.Round)
+            drawLine(color, p(.39f, .12f), p(.61f, .12f), k.width, StrokeCap.Round)
+            val bin = Path().apply {
+                moveTo(.23f * s, .26f * s)
+                lineTo(.28f * s, .88f * s)
+                lineTo(.72f * s, .88f * s)
+                lineTo(.77f * s, .26f * s)
+            }
+            drawPath(bin, color, style = k)
+            for (x in listOf(.42f, .58f)) drawLine(color, p(x, .41f), p(x, .71f), k.width, StrokeCap.Round)
         }
         Glyph.Pen -> {
             val nib = Path().apply {

@@ -135,6 +135,7 @@ class MemoryUniverseP8ComposeTest {
     @Test
     fun atlasToolbarKeepsHostActionsModeAndFocusedTitleApartAt360dp() {
         var scale by mutableStateOf(1f)
+        var inside by mutableStateOf(true)
         compose.setContent {
             val density = Density(LocalDensity.current.density, scale)
             CompositionLocalProvider(LocalDensity provides density) {
@@ -143,7 +144,7 @@ class MemoryUniverseP8ComposeTest {
                         UniverseToolbar(
                             mode = MemoryDisplayMode.SKY,
                             changeMode = {},
-                            focused = true,
+                            focused = inside,
                             name = "关于隐和那些跨越许多年仍然记得的事",
                             onOverview = {},
                             onInfo = {},
@@ -162,19 +163,20 @@ class MemoryUniverseP8ComposeTest {
                 }
             }
         }
-        val tags = listOf(
-            "memory.mode.archive",
-            "memory.mode.sky",
-            "memory.universe.search",
-            "memory.galaxy.settings",
-            "memory.galaxy.focused.name",
-            "memory.galaxy.focused.info",
-        )
-        for (fontScale in listOf(1f, 2f)) {
-            compose.runOnIdle { scale = fontScale }
+        for (fontScale in listOf(1f, 2f)) for (enter in listOf(false, true)) {
+            compose.runOnIdle {
+                scale = fontScale
+                inside = enter
+            }
             compose.waitForIdle()
-            val targets = tags.map { compose.onNodeWithTag(it) } +
-                listOf("离开星图", "返回全部星系").map { compose.onNodeWithContentDescription(it) }
+            val tags = if (enter) {
+                listOf("memory.universe.search", "memory.galaxy.focused.name", "memory.galaxy.focused.info")
+            } else {
+                listOf("memory.mode.archive", "memory.mode.sky", "memory.universe.search", "memory.galaxy.settings")
+            }
+            val back = if (enter) "返回全部星系" else "离开星图"
+            compose.onNodeWithContentDescription(if (enter) "离开星图" else "返回全部星系").assertDoesNotExist()
+            val targets = tags.map { compose.onNodeWithTag(it) } + compose.onNodeWithContentDescription(back)
             val bounds = targets.map { it.fetchSemanticsNode().boundsInRoot }
             val minimum = with(compose.density) { 48.dp.roundToPx() } - 1
             bounds.forEachIndexed { index, rect ->

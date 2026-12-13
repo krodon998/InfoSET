@@ -88,6 +88,7 @@ data class Scene(
     val companionOffsetX: FloatArray = floatArrayOf(),
     val companionOffsetY: FloatArray = floatArrayOf(),
     val companionGalaxyNames: Array<String> = emptyArray(),
+    val localDisc: Boolean = false,
 )
 
 object GalaxyMorphologyCode {

@@ -22,6 +22,7 @@ data class EventDirectorPlan(
     val staticMarkers: List<UniverseEvent>,
     val recent: List<UniverseEvent>,
     val markSeenNow: List<String>,
+    val replayable: List<UniverseEvent> = emptyList(),
 ) {
     val hasAnimation: Boolean get() = playing != null
 }
@@ -123,6 +124,15 @@ object EventDirector {
             playing = playing,
             queue = queue,
             staticMarkers = markers,
+            // An explicit viewing has no effect on the unread queue or its session limits.
+            replayable = visible.filter { event ->
+                when (event.kindOrNull()) {
+                    UniverseEventKind.STARBURST -> event.relatedAtomIds().any { it in input.visibleAtomIds }
+                    UniverseEventKind.COMET, UniverseEventKind.FLARE, UniverseEventKind.IGNITE ->
+                        event.subjectId in input.visibleAtomIds
+                    else -> true
+                }
+            },
             recent = recent,
             markSeenNow = expiredIds,
         )

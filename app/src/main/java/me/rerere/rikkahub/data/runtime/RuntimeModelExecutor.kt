@@ -25,7 +25,25 @@ data class RuntimePreparedModelStep(
 class RuntimeExecutionWaitingException(
     val execution: RuntimeTaskExecution,
     val failedAttempts: List<ModelAttemptFact> = emptyList(),
+    private val skippedReasons: List<String> = emptyList(),
 ) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}") {
+    val guidance: String?
+        get() {
+            val operation = when (execution.operation) {
+                ModelOperation.CHAT -> "聊天"
+                ModelOperation.MEMORY_EXTRACT -> "记忆提取"
+                ModelOperation.MEMORY_ORGANIZE -> "记忆整理"
+                else -> return null
+            }
+            return waitingGuidance(
+                operation,
+                execution.waitingReason,
+                execution.routingSnapshot.candidates.isEmpty(),
+                skippedReasons,
+                failedAttempts,
+            )
+        }
+
     val failureSummary: String?
         get() = failedAttempts
             .sortedBy(ModelAttemptFact::startedAt)
@@ -87,14 +105,14 @@ class RuntimeModelExecutor(
             initialProfile = initialProfile,
         )
         val selection = routingEngine.selectNext(taskId)
-        val attempt = selection.attempt ?: throw waitingException(selection.task)
+        val attempt = selection.attempt ?: throw waitingException(selection)
         val model = selection.model ?: run {
             routingEngine.finishAttempt(
                 attemptId = attempt.id,
                 succeeded = false,
                 failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
             )
-            throw waitingException(routingEngine.selectNext(taskId).task)
+            throw waitingException(routingEngine.selectNext(taskId))
         }
         val providerSetting = selection.providerSetting ?: run {
             routingEngine.finishAttempt(
@@ -102,7 +120,7 @@ class RuntimeModelExecutor(
                 succeeded = false,
                 failureKind = ModelFailureKind.MODEL_UNAVAILABLE,
             )
-            throw RuntimeExecutionWaitingException(routingEngine.selectNext(taskId).task)
+            throw waitingException(routingEngine.selectNext(taskId))
         }
         val provider = usageRecorder.wrap(
             providerManager.getProviderByType(providerSetting),
@@ -180,14 +198,15 @@ class RuntimeModelExecutor(
         }
     }
 
-    private fun waitingException(execution: RuntimeTaskExecution): RuntimeExecutionWaitingException {
+    private fun waitingException(selection: RuntimeModelSelection): RuntimeExecutionWaitingException {
+        val execution = selection.task
         val failedAttempts = state.value.attempts.filter { attempt ->
             attempt.taskId == execution.taskId &&
                 attempt.stepKey == execution.currentStepKey &&
                 attempt.attemptEpoch == execution.attemptEpoch &&
                 attempt.status == ModelAttemptStatus.FAILED
         }
-        return RuntimeExecutionWaitingException(execution, failedAttempts)
+        return RuntimeExecutionWaitingException(execution, failedAttempts, selection.skipped.map { it.reason })
     }
 
     suspend fun annotateAttempt(

@@ -1206,7 +1206,7 @@ class ChatService(
             if (waiting.status == RuntimeExecutionStatus.WAITING_MODEL &&
                 waiting.waitingReason in setOf("all_candidates_exhausted", "no_available_candidate")
             ) {
-                val message = when (waiting.waitingReason) {
+                val message = e.guidance ?: when (waiting.waitingReason) {
                     "all_candidates_exhausted" ->
                         "Chat 候选模型都请求失败了。点复制可带出每次 Provider / 模型尝试及失败原因。"
                     else ->

@@ -90,7 +90,7 @@ class MemoryUniverseP14ContinuityTest {
                     Box(Modifier.background(if (paper) archivePaper(Infoset.palette).sheet else Infoset.palette.base)) {
                         UniverseToolbar(
                             if (paper) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY, {}, false, null,
-                            {}, {}, {}, remember { FocusRequester() }, {},
+                            {}, {}, {}, remember { FocusRequester() }, chrome = {},
                         )
                     }
                 }

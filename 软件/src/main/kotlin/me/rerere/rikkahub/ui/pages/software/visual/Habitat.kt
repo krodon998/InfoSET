@@ -6,6 +6,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -26,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -204,7 +207,7 @@ private fun FloorLabel(no: String, name: String, en: String, modifier: Modifier 
 }
 
 @Composable
-private fun AtelierFloor(
+internal fun AtelierFloor(
     traces: List<TraceUi>,
     activitySummaries: List<HabitatActivitySummaryUi>,
     onOpen: (String) -> Unit,
@@ -213,107 +216,119 @@ private fun AtelierFloor(
     val p = Infoset.palette
     val t = Infoset.type
     val clock by rememberAmbientSeconds(0f)
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        FloorLabel("L1", "工作室", "ATELIER · 正在做的事")
-        Box(Modifier.fillMaxWidth().height(250.dp)) {
-            Ornament(Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val wall = 18.dp.toPx()
-                val slab = 14.dp.toPx()
-                // roof line and walls (cut)
-                val roof = Path().apply { moveTo(wall * .2f, 34.dp.toPx()); lineTo(w / 2, 6.dp.toPx()); lineTo(w - wall * .2f, 34.dp.toPx()) }
-                drawPath(roof, p.line2, style = Stroke(1.2.dp.toPx()))
-                hatch(Rect(10.dp.toPx(), 34.dp.toPx(), 10.dp.toPx() + wall * .6f, h - slab), p.line)
-                hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
-                hatch(Rect(0f, h - slab, w, h), p.line)
-                // window with the life-surface sky, the moon fragment outside
-                val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
-                drawRect(Brush.verticalGradient(listOf(Color(0xFFBCCBEA), Color(0xFFEAF0FB)), win.top, win.bottom), win.topLeft, win.size)
-                halftoneMoon(Offset(win.right - 18.dp.toPx(), win.top + 18.dp.toPx()), 11.dp.toPx(), p, .9f)
-                drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
-                drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
-                drawLine(p.line2, Offset(win.left, win.center.y), Offset(win.right, win.center.y), .75.dp.toPx())
-                // light falling from the window onto the desk
-                drawPath(Path().apply {
-                    moveTo(win.left, win.bottom); lineTo(win.right, win.bottom)
-                    lineTo(w * .74f, h - slab - 58.dp.toPx()); lineTo(w * .30f, h - slab - 58.dp.toPx()); close()
-                }, Brush.verticalGradient(listOf(Color(0xFFFFF4DC).copy(alpha = .55f), Color.Transparent), win.bottom, h - slab - 58.dp.toPx()))
-                // desk
-                val deskY = h - slab - 58.dp.toPx()
-                drawRect(p.ink.copy(alpha = .78f), Offset(w * .16f, deskY), Size(w * .68f, 3.dp.toPx()))
-                drawLine(p.ink.copy(alpha = .6f), Offset(w * .2f, deskY), Offset(w * .2f, h - slab), 1.4.dp.toPx())
-                drawLine(p.ink.copy(alpha = .6f), Offset(w * .8f, deskY), Offset(w * .8f, h - slab), 1.4.dp.toPx())
-                // lamp (an Aire light: it breathes a little)
-                val lampX = w * .24f
-                drawLine(p.ink.copy(alpha = .6f), Offset(lampX, deskY), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), 1.2.dp.toPx())
-                drawLine(p.ink.copy(alpha = .6f), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), Offset(lampX + 30.dp.toPx(), deskY - 40.dp.toPx()), 1.2.dp.toPx())
-                val bulb = Offset(lampX + 31.dp.toPx(), deskY - 36.dp.toPx())
-                halo(bulb, 46.dp.toPx(), p.gold.copy(alpha = .30f + .05f * kotlin.math.sin(clock * TAU / 6f)))
-                drawCircle(p.gold, 2.6.dp.toPx(), bulb)
-                // a glass of water and a fold of paper (lived-in)
-                drawRect(p.line2.copy(alpha = .5f), Offset(w * .72f, deskY - 16.dp.toPx()), Size(8.dp.toPx(), 16.dp.toPx()), style = Stroke(.8.dp.toPx()))
-                drawRect(p.accent.copy(alpha = .18f), Offset(w * .72f, deskY - 8.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
-                // Aire's light point, at the desk
-                halo(Offset(w * .5f, deskY - 22.dp.toPx()), 20.dp.toPx(), p.glow, .9f)
-                fourStar(Offset(w * .5f, deskY - 22.dp.toPx()), 6.dp.toPx(), Color.White, 1f, glow = p.gold.copy(alpha = .6f))
-            }
-            // papers on the desk = latest real activities
-            Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 70.dp).fillMaxWidth(.43f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                if (traces.isEmpty()) {
-                    IText("桌上暂时是空的", t.bodySmall.copy(color = p.ink3), Modifier.align(Alignment.CenterHorizontally))
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy((-9).dp)) {
-                        traces.take(3).forEachIndexed { i, tr -> DeskPaper(tr, i, Modifier.weight(1f)) { onOpen(tr.id) } }
-                    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Pin paper edges to the lamp and glass drawn in the same coordinate space.
+        val lampEnd = maxWidth * .24f + 44.dp
+        val glassInset = maxWidth * .28f + 6.dp
+        val room = (maxWidth - lampEnd - glassInset + 4.dp).coerceAtLeast(0.dp)
+        val papers = if (LocalDensity.current.fontScale > 1.4f) 0 else (room / 52.dp).toInt().coerceIn(0, 3)
+        Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+            FloorLabel("L1", "工作室", "ATELIER · 正在做的事")
+            Box(Modifier.fillMaxWidth().height(250.dp)) {
+                Ornament(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val wall = 18.dp.toPx()
+                    val slab = 14.dp.toPx()
+                    // roof line and walls (cut)
+                    val roof = Path().apply { moveTo(wall * .2f, 34.dp.toPx()); lineTo(w / 2, 6.dp.toPx()); lineTo(w - wall * .2f, 34.dp.toPx()) }
+                    drawPath(roof, p.line2, style = Stroke(1.2.dp.toPx()))
+                    hatch(Rect(10.dp.toPx(), 34.dp.toPx(), 10.dp.toPx() + wall * .6f, h - slab), p.line)
+                    hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
+                    hatch(Rect(0f, h - slab, w, h), p.line)
+                    // window with the life-surface sky, the moon fragment outside
+                    val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
+                    drawRect(Brush.verticalGradient(listOf(Color(0xFFBCCBEA), Color(0xFFEAF0FB)), win.top, win.bottom), win.topLeft, win.size)
+                    halftoneMoon(Offset(win.right - 18.dp.toPx(), win.top + 18.dp.toPx()), 11.dp.toPx(), p, .9f)
+                    drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
+                    drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
+                    drawLine(p.line2, Offset(win.left, win.center.y), Offset(win.right, win.center.y), .75.dp.toPx())
+                    // light falling from the window onto the desk
+                    drawPath(Path().apply {
+                        moveTo(win.left, win.bottom); lineTo(win.right, win.bottom)
+                        lineTo(w * .74f, h - slab - 58.dp.toPx()); lineTo(w * .30f, h - slab - 58.dp.toPx()); close()
+                    }, Brush.verticalGradient(listOf(Color(0xFFFFF4DC).copy(alpha = .55f), Color.Transparent), win.bottom, h - slab - 58.dp.toPx()))
+                    // desk
+                    val deskY = h - slab - 58.dp.toPx()
+                    drawRect(p.ink.copy(alpha = .78f), Offset(w * .16f, deskY), Size(w * .68f, 3.dp.toPx()))
+                    drawLine(p.ink.copy(alpha = .6f), Offset(w * .2f, deskY), Offset(w * .2f, h - slab), 1.4.dp.toPx())
+                    drawLine(p.ink.copy(alpha = .6f), Offset(w * .8f, deskY), Offset(w * .8f, h - slab), 1.4.dp.toPx())
+                    // lamp (an Aire light: it breathes a little)
+                    val lampX = w * .24f
+                    drawLine(p.ink.copy(alpha = .6f), Offset(lampX, deskY), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), 1.2.dp.toPx())
+                    drawLine(p.ink.copy(alpha = .6f), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), Offset(lampX + 30.dp.toPx(), deskY - 40.dp.toPx()), 1.2.dp.toPx())
+                    val bulb = Offset(lampX + 31.dp.toPx(), deskY - 36.dp.toPx())
+                    halo(bulb, 46.dp.toPx(), p.gold.copy(alpha = .30f + .05f * kotlin.math.sin(clock * TAU / 6f)))
+                    drawCircle(p.gold, 2.6.dp.toPx(), bulb)
+                    // a glass of water and a fold of paper (lived-in)
+                    drawRect(p.line2.copy(alpha = .5f), Offset(w * .72f, deskY - 16.dp.toPx()), Size(8.dp.toPx(), 16.dp.toPx()), style = Stroke(.8.dp.toPx()))
+                    drawRect(p.accent.copy(alpha = .18f), Offset(w * .72f, deskY - 8.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
+                    // Aire's light point, at the desk
+                    halo(Offset(w * .5f, deskY - 22.dp.toPx()), 20.dp.toPx(), p.glow, .9f)
+                    fourStar(Offset(w * .5f, deskY - 22.dp.toPx()), 6.dp.toPx(), Color.White, 1f, glow = p.gold.copy(alpha = .6f))
                 }
-            }
-        }
-        // ledger under the floor: real period summaries + the rest of today's traces
-        Column(
-            Modifier
-                .widthIn(max = 680.dp)
-                .padding(horizontal = 22.dp, vertical = 12.dp)
-                .testTag("software.habitat.activity-summary"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (activitySummaries.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IText("活动统计", t.bodySmall.copy(color = p.ink2), Modifier.weight(1f))
-                    Mono("ACTIVE TIME · COMPLETED", micro = true)
-                }
-                activitySummaries.forEach { summary ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Mono(summary.label, micro = true, color = p.accent)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            IText(
-                                "${summary.activityCount} 项 · ${formatActivityDuration(summary.activeDurationMs)}",
-                                t.bodySmall.copy(color = p.ink),
-                            )
-                            Mono(
-                                buildString {
-                                    summary.previousActiveDurationMs?.let {
-                                        append(activityDeltaLabel(summary.activeDurationMs, it))
-                                    }
-                                    summary.topCategory?.let {
-                                        if (isNotEmpty()) append(" · ")
-                                        append("最多：").append(it)
-                                    }
-                                },
-                                micro = true,
-                            )
+                Row(
+                    Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .absolutePadding(left = lampEnd, right = glassInset, bottom = 72.dp)
+                        .testTag("software.habitat.desk"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (traces.isEmpty()) {
+                        IText("桌上暂时是空的", t.bodySmall.copy(color = p.ink3))
+                    } else {
+                        traces.take(papers).forEachIndexed { i, tr ->
+                            DeskPaper(tr, i, Modifier.width(48.dp)) { onOpen(tr.id) }
                         }
                     }
                 }
             }
-            traces.drop(3).take(5).forEachIndexed { i, tr ->
-                Annotation(String.format("%02d", i + 4), tr.category, tr.title, hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "", onClick = { onOpen(tr.id) })
+            // ledger under the floor: real period summaries + the rest of today's traces
+            Column(
+                Modifier
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
+                    .testTag("software.habitat.activity-summary"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (activitySummaries.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IText("活动统计", t.bodySmall.copy(color = p.ink2), Modifier.weight(1f))
+                        Mono("ACTIVE TIME · COMPLETED", micro = true)
+                    }
+                    activitySummaries.forEach { summary ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Mono(summary.label, micro = true, color = p.accent)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                IText(
+                                    "${summary.activityCount} 项 · ${formatActivityDuration(summary.activeDurationMs)}",
+                                    t.bodySmall.copy(color = p.ink),
+                                )
+                                Mono(
+                                    buildString {
+                                        summary.previousActiveDurationMs?.let {
+                                            append(activityDeltaLabel(summary.activeDurationMs, it))
+                                        }
+                                        summary.topCategory?.let {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("最多：").append(it)
+                                        }
+                                    },
+                                    micro = true,
+                                )
+                            }
+                        }
+                    }
+                }
+                traces.drop(papers).take(8 - papers).forEachIndexed { i, tr ->
+                    Annotation(String.format("%02d", i + papers + 1), tr.category, tr.title, hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "", onClick = { onOpen(tr.id) })
+                }
+                QuietAction("活动账本 · 全部痕迹", onJournal)
             }
-            QuietAction("活动账本 · 全部痕迹", onJournal)
         }
     }
 }
@@ -327,18 +342,26 @@ private fun DeskPaper(tr: TraceUi, i: Int, modifier: Modifier, onClick: () -> Un
     val tilt = listOf(-4f, 2.5f, -1.5f)[i % 3]
     Column(
         modifier
-            .heightIn(min = 50.dp)
+            .height(48.dp)
+            .testTag("software.habitat.paper.$i")
+            .semantics { contentDescription = tr.category + " · " + tr.title + " · " + hm.format(Date(tr.at)) }
             .pressSink(source)
             .focusRing(focused, RoundedCornerShape(3.dp))
             .graphicsTilt(tilt)
             .thickSheet(RoundedCornerShape(3.dp), p, elevation = 4.dp)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Mono(tr.category, micro = true, color = if (tr.running) p.accent else p.ink3)
-        IText(tr.title, t.bodySmall.copy(color = p.ink, fontSize = t.bodySmall.fontSize * .74f), maxLines = 2)
-        Mono(hm.format(Date(tr.at)) + if (tr.running) " ●" else "", micro = true)
+        IText(
+            tr.title,
+            t.bodySmall.copy(
+                color = if (tr.running) p.accent else p.ink,
+                fontSize = t.bodySmall.fontSize * .78f,
+                lineHeight = t.bodySmall.fontSize * 1.05f,
+            ),
+            maxLines = 2,
+        )
     }
 }
 

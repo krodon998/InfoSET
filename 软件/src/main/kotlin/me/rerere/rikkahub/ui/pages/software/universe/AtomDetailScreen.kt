@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -21,8 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,20 +91,20 @@ internal fun AtomDetailScreen(
     modifier: Modifier = Modifier,
     flight: SpecimenFlight? = null,
     fromArchive: Boolean = false,
+    allowLocate: Boolean = true,
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val zone = remember { ZoneId.systemDefault() }
-    val scroll = rememberScrollState()
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val titleFocus = remember(atom.id) { FocusRequester() }
     var titleFocused by remember(atom.id) { mutableStateOf(false) }
-    LaunchedEffect(atom.id) { titleFocus.requestFocus() }
+    LaunchedEffect(atom.id) { if (keyboard && scroll.value == 0) titleFocus.requestFocus() }
     val title = remember(atom.topic, atom.statement) { atomDetailTitle(atom) }
     val date = remember(atom.occurredAt, zone) {
         atom.occurredAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() } ?: "发生时间未知"
     }
-    var moreOpen by remember { mutableStateOf(false) }
     var membershipsOpen by remember { mutableStateOf(false) }
     var provenanceOpen by remember { mutableStateOf(true) }
     var deleteConfirmOpen by remember { mutableStateOf(false) }
@@ -156,39 +155,13 @@ internal fun AtomDetailScreen(
                     onClick = onEdit,
                 )
             }
-            Box {
+            if (!atom.sourceKind.equals("MARKDOWN", ignoreCase = true) && atom.state != MemoryAtomState.TOMBSTONED) {
                 DetailGlyphAction(
-                    glyph = Glyph.Menu,
-                    label = "更多",
-                    onClick = { moreOpen = true },
+                    glyph = Glyph.Trash,
+                    label = "删除记忆",
+                    onClick = { deleteConfirmOpen = true },
+                    modifier = Modifier.testTag("memory.atom.delete"),
                 )
-                DropdownMenu(
-                    expanded = moreOpen,
-                    onDismissRequest = { moreOpen = false },
-                    containerColor = p.sheet,
-                ) {
-                    if (
-                        !atom.sourceKind.equals("MARKDOWN", ignoreCase = true) &&
-                        atom.state != MemoryAtomState.TOMBSTONED
-                    ) {
-                        DropdownMenuItem(
-                            text = { IText("删除", t.action, color = p.signal) },
-                            onClick = {
-                                moreOpen = false
-                                deleteConfirmOpen = true
-                            },
-                        )
-                    }
-                    if (atom.sourceKind.equals("MARKDOWN", ignoreCase = true)) {
-                        DropdownMenuItem(
-                            text = { IText("在文档中编辑", t.action) },
-                            onClick = {
-                                moreOpen = false
-                                atom.sourceRef?.let { onOpenMarkdownSource(memoryId, it) }
-                            },
-                        )
-                    }
-                }
             }
         }
         HorizontalDivider(color = p.lineFaint)
@@ -200,9 +173,9 @@ internal fun AtomDetailScreen(
                 .widthIn(max = 700.dp)
                 .fillMaxWidth()
                 .specimenReveal(flight, text = true)
+                .testTag("memory.atom.detail.body")
                 .verticalScroll(scroll)
-                .padding(horizontal = 20.dp, vertical = 18.dp)
-                .testTag("memory.atom.detail.body"),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FolioDatum(date)
@@ -311,7 +284,7 @@ internal fun AtomDetailScreen(
                 ?.let { source ->
                     FolioAction("↗ 来源", { onOpenMarkdownSource(memoryId, source) })
                 }
-            FolioAction("◎ 在星图中定位", onLocateInGalaxy)
+            if (allowLocate) FolioAction("◎ 在星图中定位", onLocateInGalaxy)
         }
     }
 

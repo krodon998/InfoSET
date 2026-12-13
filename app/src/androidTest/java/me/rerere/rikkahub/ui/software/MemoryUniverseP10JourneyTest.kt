@@ -2,16 +2,21 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -78,6 +83,13 @@ class MemoryUniverseP10JourneyTest {
                 val archivedSeed = active.first { it.seedKey == "long_arcs" }
                 archivedSeedId = archivedSeed.id
 
+                repeat(18) { i ->
+                    atoms.create(
+                        memoryId = owner,
+                        statement = "P10 scroll fixture $i",
+                        topic = "Scroll $i",
+                    )
+                }
                 val multi =
                     atoms.create(
                         memoryId = owner,
@@ -218,6 +230,13 @@ class MemoryUniverseP10JourneyTest {
                         .size >= 2
                 }
                 screenshot("Memory-P10-archive-multi-membership")
+                val list = compose.onNodeWithTag("memory.archive.list")
+                fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                val initial = position()
+                list.performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                assertTrue("A drag in the daily archive must move the list", position() > initial)
+                list.performScrollToIndex(0)
 
                 compose
                     .onNodeWithTag("memory.archive.filter/dormant")
@@ -298,8 +317,7 @@ class MemoryUniverseP10JourneyTest {
     }
 
     private fun captureLocatedStar(atomId: String) {
-        // The same detail sheet reopens after the highlight. Stop on the renderer’s selection
-        // while the camera is at its destination, even when reduced motion skips the flight.
+        // Stop on the real selection before verifying that Back restores the reader.
         val target = hasTestTag("memory.universe.semantic.atom/" + atomId) and isSelected()
         val clock = compose.mainClock
         val previous = clock.autoAdvance
@@ -318,9 +336,11 @@ class MemoryUniverseP10JourneyTest {
         } finally {
             clock.autoAdvance = previous
         }
-        // Preserve the journey's final assertion that the selected atom opens again.
+        // A timeout may fade the marker, never reopen the sheet while the user is exploring.
         clock.advanceTimeBy(4_000L)
         compose.waitForIdle()
+        compose.onNodeWithTag("memory.atom.details/" + atomId).assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回记忆详情").performClick()
     }
 
     private fun awaitNode(matcher: SemanticsMatcher) {

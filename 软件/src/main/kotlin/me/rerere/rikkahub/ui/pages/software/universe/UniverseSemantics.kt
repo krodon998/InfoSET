@@ -16,11 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -178,6 +180,7 @@ fun UniverseSemanticsLayer(
 ) {
     // These are semantic and keyboard targets. The existing canvas still owns gestures and
     // hit order, even when several 48 dp focus areas overlap on the sky.
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val returnFocus = remember { FocusRequester() }
     val targets = items.take(UniverseSemantics.MAX_ITEMS)
     LaunchedEffect(restoreAtom) {
@@ -224,7 +227,7 @@ fun UniverseSemanticsLayer(
                         }
                         .then(if (!galaxy && restoreAtom == item.id) Modifier.focusRequester(returnFocus) else Modifier)
                         .onFocusChanged { focused = it.isFocused }
-                        .focusRing(focused)
+                        .focusRing(focused && keyboard)
                         .onKeyEvent { event ->
                             if (event.type == KeyEventType.KeyUp &&
                                 (event.key == Key.Enter || event.key == Key.DirectionCenter || event.key == Key.Spacebar)

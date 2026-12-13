@@ -11,6 +11,7 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 object SceneBuilder {
     fun build(
@@ -520,7 +521,6 @@ private fun buildFocusedP9(
             .map(MemoryAtom::id)
             .toSet()
 
-    val origin = WorldPoint(0f, 0f, 0f)
     val extent = .96f
     val stars =
         members.map { atom ->
@@ -546,14 +546,7 @@ private fun buildFocusedP9(
             }
             StarBuild(
                 atom = atom,
-                world =
-                galaxyLocalToWorld(
-                    galaxyId = galaxy.id,
-                    origin = origin,
-                    localX = local.x * extent,
-                    localY = local.y * extent,
-                    localZ = local.z * extent,
-                ),
+                world = WorldPoint(local.x * extent, local.y * extent, local.z * extent),
                 baseRadius = appearance.size * starLocalRadiusScale(extent),
                 alpha = appearance.brightness,
                 colorBucket = galaxyColorBucket(galaxy.colorKey, galaxy.id),
@@ -628,27 +621,19 @@ private fun buildFocusedP9(
     }
 
     val dust = mutableListOf<DustBuild>()
-    val dustCount = (128 + members.size * 3).coerceAtMost(220)
+    // Keep the actual volume separate from the fine, translucent light of the arms.
+    val dustCount = if (members.isEmpty()) 0 else 1_440
+    val random = Random(galaxy.id.hashCode())
     repeat(dustCount) { dustIndex ->
-        val progress = (dustIndex + .5f) / dustCount
+        val progress = (dustIndex * .618034f) % 1f
         val branch = (dustIndex and 1) * PI.toFloat()
-        val jitter = hashSigned(galaxy.id + ":" + dustIndex, 0x42A7D31) * .28f
-        val radialJitter =
-            1f + hashSigned(galaxy.id + ":" + dustIndex, 0x19C6A13) * .18f
-        val angle = progress * ARM_TURN + branch + jitter
-        val radius = spiralRadius(progress) * extent * radialJitter
-        val yJitter =
-            hashSigned(galaxy.id + ":" + dustIndex, 0x5B82E49) * extent * .045f
+        val spread = if (dustIndex % 7 == 0) .48f else .15f
+        val angle = progress * ARM_TURN + branch + (random.nextFloat() - .5f) * spread * 3f
+        val radius = spiralRadius(progress) * extent * (1f + (random.nextFloat() - .5f) * spread)
+        val yJitter = (random.nextFloat() - .5f) * extent * spread * .55f
         dust +=
             DustBuild(
-                world =
-                galaxyLocalToWorld(
-                    galaxyId = galaxy.id,
-                    origin = origin,
-                    localX = cos(angle) * radius,
-                    localY = yJitter,
-                    localZ = sin(angle) * radius,
-                ),
+                world = WorldPoint(cos(angle) * radius, yJitter, sin(angle) * radius),
                 sizeBucket =
                 when {
                     dustIndex % 11 == 0 -> 2
@@ -665,6 +650,7 @@ private fun buildFocusedP9(
         viewport = viewport,
         mode = UniverseSceneMode.FOCUSED,
         focusedGalaxyId = galaxy.id,
+        localDisc = true,
         galaxyIds = arrayOf(galaxy.id),
         galaxyNames = arrayOf(galaxy.name),
         galaxyWorldX = floatArrayOf(0f),

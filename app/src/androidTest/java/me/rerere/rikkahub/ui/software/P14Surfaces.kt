@@ -102,7 +102,7 @@ internal fun P14Field(
             if (toolbar) {
                 UniverseToolbar(
                     MemoryDisplayMode.SKY, {}, focused != null, scene.galaxyNames.firstOrNull(),
-                    {}, {}, {}, remember { FocusRequester() }, {},
+                    {}, {}, {}, remember { FocusRequester() }, chrome = {},
                 )
             }
             ObservationReadout(

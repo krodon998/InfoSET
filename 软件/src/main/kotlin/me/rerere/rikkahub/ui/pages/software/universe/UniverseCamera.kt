@@ -35,7 +35,17 @@ class UniverseCamera(
         dragY: Float,
         focused: Boolean,
         rotationDegrees: Float = 0f,
+        viewportPx: Float = 0f,
     ) {
+        if (focused) {
+            // The focused disk lies in XZ. Move the near edge with the finger,
+            // through either pole, without changing the projection's centre.
+            val turn = PI.toFloat() * 2f
+            val radiansPerPixel = if (viewportPx > 0f) turn / viewportPx else 1f / 380f
+            yaw = (yaw + dragX * radiansPerPixel) % turn
+            pitch = (pitch - dragY * radiansPerPixel) % turn
+            return
+        }
         val orbitX = memoryGalaxyDragComponent(dragX, focused)
         val orbitY = memoryGalaxyDragComponent(dragY, focused)
         yaw =

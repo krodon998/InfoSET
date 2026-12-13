@@ -273,14 +273,14 @@ class MemoryConsolidationScheduler(
             throw e
         } catch (e: RuntimeExecutionWaitingException) {
             if (e.execution.waitingReason != "all_candidates_exhausted") {
-                diagnosticCenter?.report(e, title = "记忆整理失败")
+                diagnosticCenter?.report(e, title = e.guidance ?: "记忆整理失败")
             }
             val providerFailure = e.failureSummary
             MemoryConsolidationRun(
                 memoryId = memoryId,
                 finishedAt = System.currentTimeMillis(),
                 fullReview = fullReview,
-                error = if (e.execution.waitingReason == "all_candidates_exhausted") {
+                error = e.guidance ?: if (e.execution.waitingReason == "all_candidates_exhausted") {
                     providerFailure?.let { "模型候选均失败 · $it" } ?: "模型候选均失败"
                 } else {
                     e.message ?: e.toString()

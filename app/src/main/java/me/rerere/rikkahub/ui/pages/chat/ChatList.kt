@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +71,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
@@ -443,6 +443,8 @@ private fun ChatListNormal(
                                 loading = false,
                                 lastMessage = currentSource && node.id == conversation.messageNodes.lastOrNull()?.id,
                                 readOnly = sourceWindow == null,
+                                highlighted = current.id == focusMessageId &&
+                                    (focusPartId == null || current.partIndexOf(focusPartId) != null),
                                 onFork = { partId ->
                                     sourceWindow?.let { onTimelineFork(it, current, partId) }
                                 },
@@ -479,7 +481,7 @@ private fun ChatListNormal(
                             )
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(ChatBubbleGap))
                     }
                 }
             }
@@ -583,17 +585,7 @@ private fun ChatListNormal(
 
                                 else -> ChatMessage(
                                     node = node,
-                                    modifier = if (focused) {
-                                        Modifier
-                                            .border(
-                                                width = 1.dp,
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                                shape = MaterialTheme.shapes.large,
-                                            )
-                                            .padding(4.dp)
-                                    } else {
-                                        Modifier
-                                    },
+                                    highlighted = focused,
                                     model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                     assistant = assistant,
                                     loading = loading && !compressing && index == lastMessageIndex,
@@ -626,7 +618,7 @@ private fun ChatListNormal(
                 }
                 val joins = joinsByNode[node.id].orEmpty()
                 joins.forEach { BranchJoinRecord(it) }
-                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(6.dp))
+                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
             }
 
             } else {
@@ -653,6 +645,8 @@ private fun ChatListNormal(
                         ) {
                             ChatMessage(
                                 node = live,
+                                highlighted = current.id == focusMessageId &&
+                                    (focusPartId == null || current.partIndexOf(focusPartId) != null),
                                 model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                 assistant = assistant,
                                 loading = loading && !compressing && live.id == conversation.messageNodes.lastOrNull()?.id,
@@ -681,7 +675,7 @@ private fun ChatListNormal(
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(ChatBubbleGap))
                 }
             }
 

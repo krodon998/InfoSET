@@ -18,6 +18,23 @@ class UniverseCameraTest {
     }
 
     @Test
+    fun focusedOrbitTraversesBothPolesAndPreservesItsPivot() {
+        val camera = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
+        camera.orbit(0f, 300f, true, viewportPx = 800f)
+        assertTrue(camera.pitch < -1.57f)
+        camera.orbit(0f, -600f, true, viewportPx = 800f)
+        assertTrue(camera.pitch > 1.57f)
+        camera.orbit(800f, 0f, true, viewportPx = 800f)
+        assertTrue(kotlin.math.abs(kotlin.math.sin(camera.yaw)) < .0001f)
+        assertTrue(camera.targetX == 0f && camera.targetY == 0f && camera.targetZ == 0f)
+        val small = UniverseCamera(initialYaw = 0f)
+        val large = UniverseCamera(initialYaw = 0f)
+        small.orbit(90f, 0f, true, viewportPx = 360f)
+        large.orbit(180f, 0f, true, viewportPx = 720f)
+        assertTrue(kotlin.math.abs(small.yaw - large.yaw) < .0001f)
+    }
+
+    @Test
     fun overviewPanMovesTargetWithoutChangingOrbitDirection() {
         val camera = UniverseCamera(initialYaw = -.34f, initialPitch = .56f)
         val yaw = camera.yaw

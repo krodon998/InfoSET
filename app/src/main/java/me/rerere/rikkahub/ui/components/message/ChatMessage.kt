@@ -157,6 +157,7 @@ fun ChatMessage(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     readOnly: Boolean = false,
+    highlighted: Boolean = false,
 ) {
     val message = node.currentMessage
         .forOrdinaryChat(keepPendingApproval = true)
@@ -203,6 +204,7 @@ fun ChatMessage(
     ) {
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
+            LocalBubbleHighlight provides highlighted,
             LocalWorkspaceId provides assistant?.workspaceId?.toString(),
         ) {
             message.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().firstOrNull()?.let { reference ->
@@ -601,9 +603,8 @@ private fun MessagePartsBlock(
                                     onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
                                     onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
                                     onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
-                                    // 用户气泡不占满整行，和助手的回复错开
                                     modifier = Modifier
-                                        .padding(start = 24.dp)
+                                        .padding(start = if (LocalSoftwareSurface.current) 0.dp else 24.dp)
                                         .animateContentSize(),
                                 ) {
                                     ChatBubbleText(
@@ -620,7 +621,7 @@ private fun MessagePartsBlock(
                             val segments = messageSegments.filter { it.sourcePartIndex == block.index }
                             if (segments.isNotEmpty()) {
                                 Column(
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
                                     modifier = Modifier.semantics {
                                         collectionInfo = CollectionInfo(messageSegments.size.coerceAtLeast(1), 1)
                                     },
@@ -770,16 +771,27 @@ private fun MessagePartsBlock(
     }
 }
 
+internal val ChatBubbleGap = 6.dp
+private val LocalBubbleHighlight = androidx.compose.runtime.compositionLocalOf { false }
+
 // A single paragraph without markup can be measured and drawn by the same native Text layout.
-private val plainChatLine = Regex("""[\p{L}\p{N} ，。！？、；：]+""")
+private val plainChatLine = Regex("""[\p{L}\p{M}\p{N}\p{So} ，。！？、；：…（）～!?,]+(?:\.{2,})?""")
+
+internal fun isPlainBubbleLine(content: String): Boolean =
+    content.length in 1..128 && !content.first().isWhitespace() &&
+        !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)
 
 @Composable
-private fun ChatBubbleText(content: String, onClickCitation: (String) -> Unit, streaming: Boolean = false) {
-    if (!streaming && content.length in 1..128 && !content.first().isWhitespace() &&
-        !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)) {
-        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = LocalTextStyle.current)
+internal fun ChatBubbleText(
+    content: String,
+    onClickCitation: (String) -> Unit,
+    streaming: Boolean = false,
+    style: androidx.compose.ui.text.TextStyle = LocalTextStyle.current,
+) {
+    if (!streaming && isPlainBubbleLine(content)) {
+        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = style)
     } else {
-        MarkdownBlock(content = content, streaming = streaming, onClickCitation = onClickCitation)
+        MarkdownBlock(content = content, style = style, streaming = streaming, onClickCitation = onClickCitation)
     }
 }
 
@@ -877,6 +889,7 @@ internal fun ChatMessageBubble(
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
     onSwipeReply: (() -> Unit)? = null,
+    highlighted: Boolean = LocalBubbleHighlight.current,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -896,8 +909,13 @@ internal fun ChatMessageBubble(
         paper -> branchBubbleFill(role, color.alpha)
         else -> color
     }
+    // The row already accounts for the speaker. Leave the opposite portrait (28 dp)
+    // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
+    val opposite = if (paper && showBubble) 34.dp else 0.dp
+    val outgoing = role == MessageRole.USER
     Box(
         modifier = modifier
+            .padding(start = if (outgoing) opposite else 0.dp, end = if (outgoing) 0.dp else opposite)
             .widthIn(max = chatBubbleMaxWidth(configuration.screenWidthDp))
             .graphicsLayer {
                 translationX = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
@@ -937,6 +955,7 @@ internal fun ChatMessageBubble(
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
             .clipDrawing(shape)
             .background(fill)
+            .then(if (highlighted) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .then(if (paper && showBubble) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
             .then(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {

@@ -175,13 +175,15 @@ fun AssistantMemoryPage(
 
     if (management && galaxySettingsDestination != null) {
         val destination = requireNotNull(galaxySettingsDestination)
+        androidx.activity.compose.BackHandler { galaxySettingsDestination = null }
         Box(Modifier.fillMaxSize()) {
             MemoryUniverseEntry(
                 useV2 = true,
                 memoryId = vm.memoryId,
                 atoms = visibleMemoryAtoms,
                 modifier = Modifier.fillMaxSize(),
-                initialArchive = destination == GalaxySettingsDestination.REVIEW,
+                initialArchive = true,
+                reviewEntry = true,
                 initialGovernanceEntry =
                     when (destination) {
                         GalaxySettingsDestination.HISTORY -> GovernanceEntry()
@@ -251,7 +253,9 @@ fun AssistantMemoryPage(
                 colors = CustomColors.topBarColors,
             )
         },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        // Only the settings host measures a collapsing app bar. A detached connection
+        // would consume vertical pre-scroll before the archive or the reader sees it.
+        modifier = if (management) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
         contentWindowInsets = if (isAxisRoot) WindowInsets.statusBars else ScaffoldDefaults.contentWindowInsets,
         containerColor = if (management) CustomColors.topBarColors.containerColor else NightPalette.base,
     ) { innerPadding ->

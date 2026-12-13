@@ -3,7 +3,10 @@ package me.rerere.rikkahub.ui.pages.software.universe.events
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
@@ -328,6 +331,20 @@ object PhenomenaRenderer {
         )
     }
 
+    private fun DrawScope.radiance(point: Offset, span: Float, tint: Color, light: Float) {
+        if (light <= 0f || span <= 0f) return
+        val gradient = Brush.radialGradient(
+            0f to Color.White,
+            .09f to tint.copy(alpha = .96f),
+            .28f to tint.copy(alpha = .40f),
+            .60f to tint.copy(alpha = .10f),
+            1f to tint.copy(alpha = 0f),
+            center = point,
+            radius = span,
+        )
+        drawCircle(gradient, span, point, light.coerceIn(0f, 1f))
+    }
+
     private fun DrawScope.drawIgnite(
         event: UniverseEvent,
         t: Float,
@@ -343,6 +360,8 @@ object PhenomenaRenderer {
         val radius = mix(normalRadius * 0.18f, normalRadius, easeOut(t))
         val alpha = mix(0.12f, 0.94f, t)
         if (!simple) {
+            val gleam = sin(t * PI.toFloat()).coerceAtLeast(0f)
+            radiance(center, size.minDimension * (.04f + .15f * gleam), Color(0xFF81D7FF), gleam)
             drawCircle(
                 color = palette.accent.copy(alpha = 0.18f * t),
                 radius = radius * 3.2f,
@@ -377,7 +396,19 @@ object PhenomenaRenderer {
         if (visible.isEmpty()) return
         val center = visible.reduce { a, b -> a + b } / visible.size.toFloat()
         visible.take(8).forEachIndexed { i, point ->
-            val phase = ((t * 1.35f) - i * 0.055f).coerceIn(0f, 1f)
+            val phase = ((t * 1.4f) - i * .055f).coerceIn(0f, 1f)
+            if (!simple) {
+                val pulse = sin(phase * PI.toFloat()).coerceAtLeast(0f)
+                val hue = if (i % 2 == 0) Color(0xFFC19BFF) else Color(0xFF83CFFF)
+                val reach = size.minDimension * (.04f + .11f * easeOut(phase))
+                radiance(point, reach, hue, pulse)
+                drawCircle(hue, reach * .65f, point, pulse * .45f, style = Stroke(density))
+                for (ray in 0..5) {
+                    val a = ray * PI.toFloat() / 3f + i
+                    val d = Offset(cos(a), sin(a)) * reach
+                    drawLine(hue, point, point + d * (.45f * pulse), density, alpha = pulse * .75f)
+                }
+            }
             drawCircle(
                 color = palette.ink.copy(alpha = 0.38f + phase * 0.58f),
                 radius = 1.7f + phase * 2.2f,
@@ -524,11 +555,16 @@ object PhenomenaRenderer {
                 Offset(size.width * 0.5f, size.height * 0.5f)
             }
         val outward = destination - center
-        val length = max(52f, outward.getDistance() * 0.7f)
+        val length = max(size.minDimension * .52f, outward.getDistance() * .85f)
         val direction = normalizedOr(outward, Offset(1f, 0f))
         val normal = Offset(-direction.y, direction.x)
-        val start = destination + direction * length + normal * length * 0.32f
-        val control = destination - direction * length * 0.14f + normal * length * 0.46f
+        val sign = if (destination.x > size.width / 2f) -1f else 1f
+        val start = if (simple) {
+            destination + direction * 24f * density
+        } else {
+            destination + Offset(length * sign, length * if (destination.y < size.height / 2f) .68f else -.68f)
+        }
+        val control = (destination + start) * .5f + normal * length * .56f
         val current =
             if (simple) {
                 mix(start, destination, t)
@@ -536,31 +572,33 @@ object PhenomenaRenderer {
                 quadraticPoint(start, control, destination, easeInOut(t))
             }
         if (!simple) {
-            // Short tapered sections sample the actual arrival curve, including its slowing tip.
+            val ice = Color(0xFF87D7FF)
             var head = current
-            for (segment in 1..8) {
-                val at = (t - segment * .035f).coerceAtLeast(0f)
+            val intensity = ((1f - t) * 6f).coerceIn(0f, 1f)
+            for (segment in 1..24) {
+                val at = (t - segment * .015f).coerceAtLeast(0f)
                 val tail = quadraticPoint(start, control, destination, easeInOut(at))
-                val brightness = (9 - segment) / 8f
-                drawLine(
-                    palette.accent,
-                    tail,
-                    head,
-                    strokeWidth = (.75f + 1.25f * brightness) * density,
-                    alpha = brightness * .62f,
-                )
+                val strength = (25 - segment) / 24f
+                val light = strength * intensity
+                val width = (.25f + 1.55f * strength) * density
+                drawLine(ice, tail, head, width * 5f, StrokeCap.Round, alpha = light * .12f)
+                drawLine(ice, tail, head, width * 2f, StrokeCap.Round, alpha = light * .44f)
+                drawLine(Color.White, tail, head, width, StrokeCap.Round, alpha = light * .92f)
+                val drift = sin(segment * 8.13f + t * 12f) * (1f - strength) * 12f * density
+                drawCircle(ice, density * .75f, tail + normal * drift, light)
                 head = tail
                 if (at == 0f) break
             }
+            radiance(current, size.minDimension * .12f, ice, intensity)
+            if (t > .72f) {
+                val phase = (t - .72f) / .28f
+                val radius = size.minDimension * (.025f + easeOut(phase) * .16f)
+                val pulse = sin(phase * PI.toFloat()).coerceAtLeast(0f)
+                radiance(destination, radius, Color(0xFFFFD9A0), pulse)
+                drawCircle(ice, radius, destination, pulse * .52f, style = Stroke(density))
+            }
         }
-        drawCircle(palette.ink, 2.6f, current, .96f)
-        if (t > 0.84f) {
-            drawCircle(
-                color = palette.accent.copy(alpha = (t - 0.84f) / 0.16f * 0.24f),
-                radius = max(8f, projection.starRadius[index] * 3.8f),
-                center = destination,
-            )
-        }
+        drawCircle(palette.ink, 2.6f * density, current, .96f)
     }
 
     private fun DrawScope.drawFlare(
@@ -582,7 +620,25 @@ object PhenomenaRenderer {
             center = center,
         )
         if (!simple) {
-            val radius = base * (2.6f + pulse * 2.1f)
+            val radius = max(base * 2.6f, size.minDimension * .055f) * (1f + pulse * .9f)
+            val amber = Color(0xFFFFA25B)
+            radiance(center, radius * 2.6f, Color(0xFFFF764C), pulse * .85f)
+            for (arc in 0..6) {
+                val angle = arc * 2.4f + t * .68f
+                val radial = Offset(cos(angle), sin(angle))
+                val side = Offset(-radial.y, radial.x)
+                val inner = center + radial * radius * .25f
+                val foot = side * radius * .19f
+                val reach = radius * (.53f + .42f * sin(arc * 5f + t * 4f))
+                val apex = inner + radial * reach + side * radius * .23f
+                val loop = Path().apply {
+                    moveTo(inner.x - foot.x, inner.y - foot.y)
+                    quadraticBezierTo(apex.x, apex.y, inner.x + foot.x, inner.y + foot.y)
+                }
+                drawPath(loop, amber, alpha = .20f * pulse, style = Stroke(density * 3.8f))
+                drawPath(loop, Color(0xFFFFE8AD), alpha = .90f * pulse, style = Stroke(density * .85f))
+            }
+            radiance(center, radius * .71f, Color(0xFFFFE8B9), pulse)
             drawArc(
                 color = palette.ink.copy(alpha = 0.68f * pulse),
                 startAngle = 276f + t * 48f,

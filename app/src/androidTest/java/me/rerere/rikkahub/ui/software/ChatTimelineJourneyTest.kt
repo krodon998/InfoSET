@@ -130,7 +130,11 @@ class ChatTimelineJourneyTest {
         val previous = runBlocking { store.awaitLoaded() }
         val assistant = Assistant(name = "Fixture", avatar = Avatar.Emoji("🌙"), useAssistantAvatar = true)
         val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id).updateCurrentMessages(
-            listOf(UIMessage.user("第一句"), UIMessage.user("第二句"), UIMessage.assistant("回复")),
+            listOf(
+                UIMessage.user("嗯。明天 再聊…"),
+                UIMessage.user("嗯。 明天 再聊..."),
+                UIMessage.assistant("收到，测试正常。"),
+            ),
         )
         try {
             runBlocking { store.update { it.copy(
@@ -151,6 +155,20 @@ class ChatTimelineJourneyTest {
                     assertTrue(portrait.top < frame.bottom && frame.top < portrait.bottom)
                     assertTrue(if (incoming) portrait.right <= frame.left else frame.right <= portrait.left)
                 }
+                for (sample in listOf("嗯。明天 再聊…", "嗯。 明天 再聊...", "收到，测试正常。")) {
+                    val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                    compose.onNode(hasText(sample), useUnmergedTree = true).performSemanticsAction(
+                        androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult,
+                    ) { get -> get(lines) }
+                    assertEquals(sample, 1, lines.single().lineCount)
+                    assertTrue(!lines.single().hasVisualOverflow)
+                }
+                fun bubbleAt(index: Int) = compose.onNode(
+                    hasTestTag("chat.bubble") and hasAnyAncestor(hasTestTag("chat.node." + chat.messageNodes[index].id))
+                ).fetchSemanticsNode().boundsInRoot
+                val gapPx = 6f * compose.density.density
+                assertEquals(gapPx, bubbleAt(1).top - bubbleAt(0).bottom, 1f)
+                assertEquals(gapPx, bubbleAt(2).top - bubbleAt(1).bottom, 1f)
                 compose.onNode(hasText("隐藏的己方名称")).assertDoesNotExist()
                 runBlocking { store.update { it.copy(displaySetting = it.displaySetting.copy(showAssistantBubble = false)) } }
                 awaitNode(hasTestTag("chat.plainText"))

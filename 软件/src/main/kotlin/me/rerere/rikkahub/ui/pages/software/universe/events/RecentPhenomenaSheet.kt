@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +36,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.ledgerEntry
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import java.time.Instant
 import java.time.ZoneId
@@ -46,6 +48,8 @@ internal fun RecentPhenomenaSheet(
     onDismiss: () -> Unit,
     onOpen: (PhenomenaPresentation) -> Unit,
     modifier: Modifier = Modifier,
+    replayable: Set<String> = emptySet(),
+    onReplay: (String) -> Unit = {},
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -84,10 +88,15 @@ internal fun RecentPhenomenaSheet(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                 ) {
                     item {
-                        IText("点开任一天象，都能查看它为什么发生。", t.bodySmall, Modifier.padding(8.dp), color = p.ink2)
+                        val tip = if (replayable.isEmpty()) {
+                            "点开记录查看缘由。星体在当前视野内、动效开启时可回看。"
+                        } else {
+                            "点「回看」在星图上观看，点记录查看缘由。"
+                        }
+                        IText(tip, t.bodySmall, Modifier.padding(8.dp), color = p.ink2)
                     }
                     items(items, key = { it.eventId }) { item ->
-                        PhenomenaRow(item, zone, onOpen)
+                        PhenomenaRow(item, zone, onOpen, onReplay.takeIf { item.eventId in replayable })
                     }
                 }
             }
@@ -100,6 +109,7 @@ private fun PhenomenaRow(
     item: PhenomenaPresentation,
     zone: ZoneId,
     onOpen: (PhenomenaPresentation) -> Unit,
+    onReplay: ((String) -> Unit)?,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -118,6 +128,13 @@ private fun PhenomenaRow(
         ) {
             PhenomenonGlyph(item.kind)
             IText(item.kindLabel, t.label, Modifier.weight(1f), color = p.accent)
+            if (onReplay != null) {
+                QuietAction(
+                    "回看", { onReplay(item.eventId) },
+                    Modifier.heightIn(min = 48.dp).testTag("memory.phenomena.replay." + item.eventId),
+                    color = p.accent,
+                )
+            }
             IText(if (item.seen) "已看" else "未看", t.label, color = if (item.seen) p.ink2 else p.ink)
         }
         FolioDatum(formatTime(item.occurredAt, zone))

@@ -174,6 +174,19 @@ class EventDirectorTest {
     }
 
     @Test
+    fun replayIsExplicitVisibleAndRespectsMotionSettings() {
+        val seen = event("real", UniverseEventKind.COMET, 1L, seenAt = 2L)
+        val events = listOf(seen)
+        val director = plan(events, playedEventIds = setOf("a", "b", "c"))
+        assertNull(director.playing)
+        assertTrue(director.markSeenNow.isEmpty())
+        assertEquals(listOf(seen), director.replayable)
+        assertTrue(plan(events, visibleAtomIds = emptySet()).replayable.isEmpty())
+        assertTrue(plan(events, eventsEnabled = false).replayable.isEmpty())
+        assertTrue(plan(events, reducedMotion = true).replayable.isEmpty())
+    }
+
+    @Test
     fun sessionPlayedIdsConsumeQuota() {
         val events = (0 until 5).map { event("e$it", UniverseEventKind.IGNITE, it.toLong()) }
         val plan = plan(events, playedEventIds = setOf("e0", "e1"))
