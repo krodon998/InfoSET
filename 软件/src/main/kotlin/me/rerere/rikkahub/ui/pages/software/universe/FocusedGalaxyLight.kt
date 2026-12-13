@@ -13,7 +13,13 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** Non-interactive starlight. Cache world coordinates, never a raster of the spiral. */
-internal class FocusedGalaxyLight(private val economical: Boolean = false) {
+internal class FocusedGalaxyLight(
+    private val economical: Boolean = false,
+    galaxyId: String = "",
+    tint: Int = 0xFF6F9CFF.toInt(),
+) {
+    private val plane = GalaxyPlane(galaxyId)
+    private val hues = lightBands(tint)
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val points = FloatArray(SKY_COUNT * 2)
 
@@ -25,7 +31,7 @@ internal class FocusedGalaxyLight(private val economical: Boolean = false) {
         val sp = sin(camera.pitch)
         val halfWidth = scope.size.width * .5f
         val halfHeight = scope.size.height * .5f
-        val zoom = scope.size.minDimension * (.66f + camera.zoom * .10f)
+        val zoom = scope.size.minDimension * (.74f + camera.zoom.coerceIn(.58f, 2.4f) * .012f)
         val field = directions
         scope.drawIntoCanvas { canvas ->
             for (band in 0..2) {
@@ -81,9 +87,12 @@ internal class FocusedGalaxyLight(private val economical: Boolean = false) {
                 val xyz = populations[band]
                 var used = 0
                 for (i in xyz.indices step 3 * stride) {
-                    val x = xyz[i] * extent - ox
-                    val y = xyz[i + 1] * extent - oy
-                    val z = xyz[i + 2] * extent - oz
+                    val u = xyz[i]
+                    val v = xyz[i + 1]
+                    val w = xyz[i + 2]
+                    val x = plane.x(u, v, w) * extent - ox
+                    val y = plane.y(v, w) * extent - oy
+                    val z = plane.z(u, v, w) * extent - oz
                     val rotatedZ = z * cy - x * sy
                     val depth = y * sp + rotatedZ * cp
                     val distance = 2.75f - depth
@@ -117,16 +126,27 @@ internal class FocusedGalaxyLight(private val economical: Boolean = false) {
             }
         }
 
-        // A warm spheroid, diffuse gas, split blue arms, sparse amber giants and violet knots.
+        // A warm spheroid, diffuse gas, paired arms, sparse amber giants and light knots.
         private val counts = intArrayOf(3300, 4600, 6200, 2200, 520, 1600)
-        private val hues = intArrayOf(
-            0x43FFF0CD,
-            0x1B5481FF,
-            0x6D8DAFFF,
-            0xB3CDEBFF.toInt(),
-            0xD5FFE1A4.toInt(),
-            0x71B089FF
-        )
+
+        // Colour the gas and arms with the parent galaxy. Keep the hottest stars warm.
+        internal fun lightBands(tint: Int): IntArray {
+            fun band(alpha: Int, white: Int): Int {
+                fun channel(shift: Int): Int {
+                    val value = (tint ushr shift) and 255
+                    return (value + (255 - value) * white / 100) shl shift
+                }
+                return (alpha shl 24) or channel(16) or channel(8) or channel(0)
+            }
+            return intArrayOf(
+                0x43FFF0CD,
+                band(0x1D, 0),
+                band(0x85, 8),
+                band(0xAD, 59),
+                0xD5FFE1A4.toInt(),
+                band(0x83, 21),
+            )
+        }
         private val widths = floatArrayOf(.91f, 2.9f, .81f, .95f, 1.26f, 1.3f)
         private val populations by lazy {
             val rng = Random(97)

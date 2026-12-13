@@ -254,7 +254,7 @@ fun HomeHero(
                         .graphicsLayer { alpha = furniture },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IText("此间", t.heading, Modifier.weight(1f).semantics { heading() })
+                    PlateTitle("此间", "Here", Modifier.weight(1f))
                     if (!large) IText(dateLabel, t.label, color = p.ink2)
                 }
                 if (large) {

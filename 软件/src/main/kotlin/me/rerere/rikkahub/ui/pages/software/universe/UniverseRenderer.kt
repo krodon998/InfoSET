@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -142,8 +143,13 @@ fun Modifier.universeRenderer(
         val rim = Stroke(1.25.dp.toPx())
         val penumbra = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round)
         val pointScratch = ProjectionScratch()
-        val worldScratch = WorldScratch(scene.localDisc)
-        val starlight = FocusedGalaxyLight(economical = lowGpu)
+        val worldScratch = WorldScratch()
+        val discs = Array(scene.galaxyIds.size) { GalaxyPlane(scene.galaxyIds[it]) }
+        val starlight = FocusedGalaxyLight(
+            economical = lowGpu,
+            galaxyId = scene.focusedGalaxyId.orEmpty(),
+            tint = galaxyColor(scene.galaxyColorBuckets.firstOrNull()?.toInt() ?: 0, palette).toArgb(),
+        )
         val neighbourScratch = ProjectionScratch()
         val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
 
@@ -202,6 +208,7 @@ fun Modifier.universeRenderer(
                 palette = palette,
                 sprites = sprites,
                 planes = planes,
+                discs = discs,
                 frontRail = frontRail,
                 hairline = hairline,
                 rim = rim,
@@ -337,8 +344,11 @@ private fun DrawScope.drawNeighbours(
 ) {
     for (other in neighbours) {
         UniverseProjection.projectPoint(
-            other.x, other.y, other.z, size.width, size.height, camera.yaw, camera.pitch,
-            1.5f + .32f * camera.zoom, scratch, other.depthBias,
+            other.x - camera.targetX * other.parentScale,
+            other.y - camera.targetY * other.parentScale,
+            other.z - camera.targetZ * other.parentScale,
+            size.width, size.height, camera.yaw, camera.pitch,
+            camera.zoom / other.parentMagnification, scratch, other.depthBias,
         )
         val x = scratch.x
         val y = scratch.y
@@ -384,6 +394,7 @@ private fun DrawScope.drawGalaxies(
     palette: UniverseRenderPalette,
     sprites: StarSprites,
     planes: Array<Brush>,
+    discs: Array<GalaxyPlane>,
     frontRail: Path,
     hairline: Stroke,
     rim: Stroke,
@@ -432,10 +443,10 @@ private fun DrawScope.drawGalaxies(
         val populated = scene.galaxyMemberCounts[galaxyIndex] != 0
         val extentPx = size.minDimension * .43f * extent * zoom * projection.galaxyDepthScale[galaxyIndex]
         val glow = (extentPx * .32f).coerceIn(4.dp.toPx(), size.minDimension.coerceAtLeast(24.dp.toPx()) * .17f)
-        if (populated && !lowGpu && !scene.localDisc) {
+        if (populated && !lowGpu) {
             // Project the normal of the same inclined plane used by the arms. A face-on disc
             // rounds out, an edge-on disc keeps a narrow luminous seam through the bulge.
-            localToWorld(scene.galaxyIds[galaxyIndex], 0f, 0f, 0f, 0f, 1f, 0f, worldScratch)
+            localToWorld(discs[galaxyIndex], 0f, 0f, 0f, 0f, 1f, 0f, worldScratch)
             val nx = worldScratch.x * cos(yaw) + worldScratch.z * sin(yaw)
             val z = -worldScratch.x * sin(yaw) + worldScratch.z * cos(yaw)
             val ny = worldScratch.y * cos(pitch) - z * sin(pitch)
@@ -470,7 +481,7 @@ private fun DrawScope.drawGalaxies(
             scene.mode == UniverseSceneMode.FOCUSED ||
                 morphology == GalaxyMorphologyCode.SPIRAL ||
                 morphology == GalaxyMorphologyCode.DWARF
-        if (drawSpiral && populated && !scene.localDisc) {
+        if (drawSpiral && populated) {
             for (arm in 0..1) {
                 val path = armPaths[galaxyIndex * 2 + arm]
                 path.reset()
@@ -479,7 +490,7 @@ private fun DrawScope.drawGalaxies(
                     val localX = armCos[arm][step] * localRadius
                     val localZ = armSin[arm][step] * localRadius
                     localToWorld(
-                        scene.galaxyIds[galaxyIndex],
+                        discs[galaxyIndex],
                         scene.galaxyWorldX[galaxyIndex],
                         scene.galaxyWorldY[galaxyIndex],
                         scene.galaxyWorldZ[galaxyIndex],
@@ -542,7 +553,7 @@ private fun DrawScope.drawGalaxies(
                         else -> sin(angle) * extent * .82f
                     }
                 localToWorld(
-                    scene.galaxyIds[galaxyIndex],
+                    discs[galaxyIndex],
                     scene.galaxyWorldX[galaxyIndex],
                     scene.galaxyWorldY[galaxyIndex],
                     scene.galaxyWorldZ[galaxyIndex],
@@ -601,7 +612,7 @@ private fun DrawScope.drawGalaxies(
             for (step in 0..ARM_STEPS) {
                 val angle = step.toFloat() / ARM_STEPS * PI.toFloat() * 2f
                 localToWorld(
-                    scene.galaxyIds[galaxyIndex],
+                    discs[galaxyIndex],
                     scene.galaxyWorldX[galaxyIndex],
                     scene.galaxyWorldY[galaxyIndex],
                     scene.galaxyWorldZ[galaxyIndex],
@@ -1220,13 +1231,13 @@ private fun galaxyColor(
         1 -> Color(0xFF75B6D7)
         2 -> Color(0xFFA5B8E8)
         3 -> Color(0xFFC8AE6A)
-        4 -> Color(0xFF7FA4C4)
+        4 -> Color(0xFF586DE6)
         5 -> Color(0xFFB0A7D5)
         else -> palette.accent
     }
 
 private fun localToWorld(
-    galaxyId: String,
+    plane: GalaxyPlane,
     originX: Float,
     originY: Float,
     originZ: Float,
@@ -1235,24 +1246,12 @@ private fun localToWorld(
     localZ: Float,
     out: WorldScratch,
 ) {
-    if (out.localDisc) {
-        out.x = originX + localX
-        out.y = originY + localY
-        out.z = originZ + localZ
-        return
-    }
-    val inclination = 0.48f + hash01(galaxyId, 0x2156A33) * 0.62f
-    val rotation = hash01(galaxyId, 0x73B9C5D) * PI.toFloat() * 2f
-    val y1 = localY * cos(inclination) - localZ * sin(inclination)
-    val z1 = localY * sin(inclination) + localZ * cos(inclination)
-    val x2 = localX * cos(rotation) - z1 * sin(rotation)
-    val z2 = localX * sin(rotation) + z1 * cos(rotation)
-    out.x = originX + x2
-    out.y = originY + y1
-    out.z = originZ + z2
+    out.x = originX + plane.x(localX, localY, localZ)
+    out.y = originY + plane.y(localY, localZ)
+    out.z = originZ + plane.z(localX, localY, localZ)
 }
 
-private class WorldScratch(val localDisc: Boolean) {
+private class WorldScratch {
     var x: Float = 0f
     var y: Float = 0f
     var z: Float = 0f

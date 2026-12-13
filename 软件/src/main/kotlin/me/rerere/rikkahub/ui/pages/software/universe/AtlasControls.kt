@@ -7,6 +7,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -40,12 +43,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -142,93 +153,134 @@ internal fun UniverseToolbar(
         }
         return
     }
-    Column(Modifier.fillMaxWidth()) {
-        // The host owns the outer 12 + 48 dp on each side. Reserve those slots even at the axis root.
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val stacked = maxWidth < 294.dp || Infoset.env.fontScale > 1.5f
-            val centered = maxWidth >= 352.dp && Infoset.env.fontScale <= 1.15f
-            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                chrome()
-                if (sky) {
-                    Box(
-                        Modifier.align(Alignment.CenterEnd).padding(end = 60.dp)
-                            .focusRequester(searchButton)
-                            .testTag("memory.universe.search")
-                            .atlasAction("搜索记忆之宇", onSearch),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
-                    }
-                }
-            }
+    AtlasOverviewBar(mode, changeMode, onSearch, Modifier.focusRequester(searchButton), chrome)
+}
+
+/** One floating switch on both surfaces. Keep host Back / Settings and Search clear of the lens. */
+@Composable
+private fun AtlasOverviewBar(
+    mode: MemoryDisplayMode,
+    changeMode: (MemoryDisplayMode) -> Unit,
+    onSearch: () -> Unit,
+    searchModifier: Modifier,
+    chrome: @Composable BoxScope.() -> Unit,
+) {
+    val p = Infoset.palette
+    val sky = mode == MemoryDisplayMode.SKY
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 278.dp
+        val centered = maxWidth >= 340.dp
+        val compact = Infoset.env.fontScale > 1.36f || maxWidth < 294.dp
+        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+            chrome()
             Box(
-                Modifier.fillMaxWidth()
-                    .padding(
-                        start = if (stacked) {
-                            12.dp
-                        } else if (centered && sky) {
-                            108.dp
-                        } else {
-                            62.dp
-                        },
-                        end = if (stacked) {
-                            12.dp
-                        } else if (sky) {
-                            108.dp
-                        } else {
-                            62.dp
-                        },
-                        top = if (stacked) 56.dp else 4.dp,
-                        bottom = 4.dp,
-                    ),
+                searchModifier.align(Alignment.CenterEnd).padding(end = 60.dp)
+                    .testTag(if (sky) "memory.universe.search" else "memory.archive.search.open")
+                    .atlasAction(if (sky) "搜索记忆之宇" else "搜索记忆", onSearch),
                 contentAlignment = Alignment.Center,
             ) {
-                AtlasModeTabs(mode, changeMode)
+                GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
             }
+        }
+        Box(
+            Modifier.fillMaxWidth().padding(
+                start = when {
+                    stacked -> 12.dp
+                    centered -> 108.dp
+                    else -> 62.dp
+                },
+                end = if (stacked) 12.dp else 108.dp,
+                top = if (stacked) 56.dp else 4.dp,
+                bottom = 4.dp,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            AtlasModeTabs(mode, compact, changeMode)
         }
     }
 }
 
 @Composable
-private fun AtlasModeTabs(mode: MemoryDisplayMode, changeMode: (MemoryDisplayMode) -> Unit) {
+private fun AtlasModeTabs(
+    mode: MemoryDisplayMode,
+    compact: Boolean,
+    changeMode: (MemoryDisplayMode) -> Unit,
+) {
     val p = Infoset.palette
     val t = Infoset.type
     val sky = mode == MemoryDisplayMode.SKY
+    val transfer = LocalAtlasTransfer.current
     val position by animateFloatAsState(
         if (sky) 1f else 0f,
         animationSpec = if (Infoset.env.atlasMotion) tween(InfosetMotion.MICRO, easing = InfosetMotion.Std) else snap(),
-        label = "Atlas mode rule",
+        label = "Atlas mode lens",
     )
+    val shape = RoundedCornerShape(50)
     Row(
-        Modifier.selectableGroup().drawBehind {
-            val x = size.width * (.25f + position * .5f)
-            val y = size.height - 6.dp.toPx()
-            val half = 13.dp.toPx()
-            drawLine(p.line, Offset(0f, y), Offset(size.width, y), .75.dp.toPx())
-            drawLine(p.accent, Offset(x - half, y), Offset(x + half, y), 1.25.dp.toPx())
-            drawCircle(p.accent, 2.dp.toPx(), Offset(x, y))
-        },
+        Modifier.testTag("memory.mode.dock").selectableGroup()
+            .background(p.base.copy(alpha = .52f), shape)
+            .hairlineGlass(shape, p, tint = if (p.night) .27f else .64f, elevation = 4.dp)
+            .padding(horizontal = 3.dp)
+            .drawBehind {
+                // Read the existing reversible transition only during drawing.
+                val fraction = transfer?.let { 1f - it.progress.value } ?: position
+                val inset = 4.dp.toPx()
+                val w = size.width / 2f
+                val origin = Offset(w * fraction, inset)
+                val lens = Size(w, (size.height - 2f * inset).coerceAtLeast(0f))
+                val radius = CornerRadius(lens.height / 2f)
+                drawRoundRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            p.accent.copy(alpha = if (p.night) .30f else .19f),
+                            p.accent.copy(alpha = if (p.night) .14f else .08f),
+                        )
+                    ),
+                    origin,
+                    lens,
+                    radius,
+                )
+                drawRoundRect(
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = .50f), p.line, p.lineFaint)),
+                    origin,
+                    lens,
+                    radius,
+                    style = Stroke(.75.dp.toPx()),
+                )
+            },
     ) {
         for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
-            val selected = tab == mode
+            val active = tab == mode
+            val stars = tab == MemoryDisplayMode.SKY
+            val label = if (stars) "星图" else "档案"
             val source = remember { MutableInteractionSource() }
             val focused by source.collectIsFocusedAsState()
+            val action = if (active) {
+                // Consume taps over the active lens without exposing a redundant switch action.
+                Modifier.pointerInput(Unit) {
+                    awaitEachGesture { awaitFirstDown().consume() }
+                }.semantics(mergeDescendants = true) {
+                    selected = true
+                    role = Role.Tab
+                }
+            } else {
+                Modifier.focusRing(focused).setPressFeedback(source)
+                    .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
+            }
             Box(
-                Modifier.sizeIn(minWidth = 54.dp, minHeight = 48.dp)
-                    .testTag(if (tab == MemoryDisplayMode.SKY) "memory.mode.sky" else "memory.mode.archive")
-                    .focusRing(focused)
-                    .setPressFeedback(source)
-                    .selectable(selected, source, indication = null, role = Role.Tab) {
-                        if (!selected) changeMode(tab)
-                    }
-                    .padding(horizontal = 7.dp, vertical = 9.dp),
+                Modifier.width(if (compact) 50.dp else 58.dp).heightIn(min = 48.dp)
+                    .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
+                    .then(action),
                 contentAlignment = Alignment.Center,
             ) {
-                IText(
-                    if (tab == MemoryDisplayMode.SKY) "星图" else "档案",
-                    t.action,
-                    color = if (selected) p.accent else p.ink2,
-                )
+                val ink = if (active) p.ink else p.ink2
+                if (compact) {
+                    Box(Modifier.semantics { contentDescription = label }) {
+                        GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
+                    }
+                } else {
+                    IText(label, t.action, color = ink, maxLines = 1)
+                }
             }
         }
     }
@@ -254,12 +306,22 @@ internal fun ArchiveToolbar(
         change("")
     }
     BackHandler(enabled = expanded) { close() }
+    if (!expanded && onSky != null && !review) {
+        AtlasOverviewBar(
+            MemoryDisplayMode.ARCHIVE,
+            changeMode = { onSky() },
+            onSearch = { editing = true },
+            searchModifier = Modifier,
+            chrome = chrome,
+        )
+        return
+    }
     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
         if (!expanded) chrome()
         Row(
             Modifier.fillMaxWidth().padding(
                 start = if (axisRoot || expanded) 16.dp else 62.dp,
-                end = if (review || expanded || onSky == null) 12.dp else 60.dp,
+                end = 12.dp,
             ).heightIn(min = 56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -289,17 +351,17 @@ internal fun ArchiveToolbar(
                         IText(if (review) "整理档案" else "记忆档案", t.section.copy(
                             fontSize = if (available >= 103.dp * scale) 23.sp else 17.sp,
                         ), color = p.ink, maxLines = 2)
-                        if (available >= 158.dp * scale && !review) {
+                        if (available >= 205.dp * scale) {
+                            IText(
+                                if (review) "Review" else "Archive",
+                                t.script.copy(fontSize = 20.sp, lineHeight = 25.sp),
+                                color = p.accent,
+                                maxLines = 1
+                            )
+                        }
+                        if (available >= 266.dp * scale && !review) {
                             IText("$count 条", t.label, color = p.ink2, maxLines = 1)
                         }
-                    }
-                }
-                if (onSky != null && !review) {
-                    Box(
-                        Modifier.testTag("memory.mode.sky").atlasAction("星图", onSky),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        GlyphIcon(Glyph.Spiral, p.accent, size = 21.dp)
                     }
                 }
                 Box(
@@ -442,16 +504,13 @@ internal fun ObservationReadout(
     val p = Infoset.palette
     val t = Infoset.type
     val footer = if (scene.mode == UniverseSceneMode.OVERVIEW) {
-        buildString {
-            append("${scene.galaxyIds.size} 个星系  ·  漂流 $drifting")
-            if (hidden > 0) append("  ·  $hidden 个名称已收起")
-        }
+        "${scene.galaxyIds.size} 个星系  ·  漂流 $drifting"
     } else {
         val count = scene.galaxyMemberCounts.firstOrNull() ?: 0
         if (count == 0) "这个星系还没有记忆" else "$count 颗记忆"
     }
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.End,
     ) {
         Row(
@@ -459,7 +518,16 @@ internal fun ObservationReadout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IText(footer, t.mono, Modifier.weight(1f).testTag("memory.universe.footer"), color = p.ink2)
+            IText(
+                footer,
+                t.mono,
+                Modifier.weight(1f).testTag("memory.universe.footer").semantics {
+                    if (hidden > 0 && scene.mode == UniverseSceneMode.OVERVIEW) {
+                        contentDescription = "$footer。可用搜索查找星系"
+                    }
+                },
+                color = p.ink2,
+            )
             if (review > 0) {
                 Row(
                     Modifier.testTag("memory.universe.review.count").atlasAction("待整理星系 $review 个", onReview),

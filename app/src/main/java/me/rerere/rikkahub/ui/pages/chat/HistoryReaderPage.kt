@@ -2,19 +2,26 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,8 +49,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -309,6 +319,23 @@ internal fun WindowBrowser(
         )
     }
 
+    fun reorder(window: Conversation, position: Int, band: List<String>) {
+        if (changing) return
+        changing = true
+        scope.launch {
+            try {
+                vm.moveWindow(owner, window.id, position, band)
+                leaveSelection()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                Toast.makeText(context, "窗口列表已变动，请重新排序", Toast.LENGTH_SHORT).show()
+            } finally {
+                changing = false
+            }
+        }
+    }
+
     if (sorting && single != null) {
         val band = folderWindows.filter { it.isPinned == single.isPinned }.map { it.id.toString() }
         val index = band.indexOf(single.id.toString()) + 1
@@ -334,19 +361,7 @@ internal fun WindowBrowser(
             },
             confirmButton = {
                 TextButton(enabled = !changing && target in 1..band.size, onClick = {
-                    changing = true
-                    scope.launch {
-                        try {
-                            vm.moveWindow(owner, single.id, target, band)
-                            leaveSelection()
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (error: Exception) {
-                            Toast.makeText(context, "窗口列表已变动，请重新排序", Toast.LENGTH_SHORT).show()
-                        } finally {
-                            changing = false
-                        }
-                    }
+                    reorder(single, target, band)
                 }) { Text("移动") }
             },
             dismissButton = { TextButton(onClick = { sorting = false }) { Text("取消") } },
@@ -398,79 +413,102 @@ internal fun WindowBrowser(
         },
         bottomBar = {
             if (selecting) {
-                Surface(tonalElevation = 2.dp) {
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        WindowAction("归类", HugeIcons.Folder01, !changing) {
-                            movingWindowIds =
-                                selected.map { Uuid.parse(it) }
-                        }
-                        if (single != null) {
-                            WindowAction("重命名", HugeIcons.Edit01, !changing) {
-                                val target = single
-                                renameId = target.id.toString()
-                                renameTitle = target.title
-                            }
-                            WindowAction("快速排序", HugeIcons.ArrowUpDouble, !changing) { sorting = true }
-                        }
-                        val canHide = selected.any { it !in hidden }
-                        val canRestore = selected.any { it in hidden }
-                        Box {
-                            WindowAction(
-                                when {
-                                    canHide && canRestore -> "隐藏或恢复"
-                                    canHide -> "隐藏"
-                                    else -> "恢复"
-                                },
-                                if (canHide) HugeIcons.ViewOff else HugeIcons.View,
-                                !changing
-                            ) {
-                                if (canHide && canRestore) menu = true else applyVisibility(canHide)
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
-                                DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
-                            }
-                        }
-                        if (single != null) {
-                            Box {
-                                WindowAction("更多操作", HugeIcons.MoreVertical, !changing) { more = true }
-                                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                                    val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
-                                    DropdownMenuItem(
-                                        text = { Text(if (flowing) "切换为无限制" else "切换为忆脉流动") },
-                                        onClick = {
-                                            more = false
-                                            toggleMode(single)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(if (single.isPinned) "取消置顶" else "置顶") },
-                                        onClick = {
-                                            vm.togglePinStatus(single.id)
-                                            leaveSelection()
-                                        }
-                                    )
-                                    DropdownMenuItem(text = { Text("阅读记录") }, onClick = {
-                                        leaveSelection()
-                                        nav.navigate(Screen.HistoryReader(single.id.toString(), single.title))
-                                    })
-                                }
-                            }
-                        }
-                        WindowAction("删除", HugeIcons.Delete01, !changing, destructive = true) { confirmDelete = true }
+                WindowFloatingActions {
+                    WindowAction("归类", HugeIcons.Folder01, !changing) {
+                        movingWindowIds =
+                            selected.map { Uuid.parse(it) }
                     }
+                    if (single != null) {
+                        WindowAction("重命名", HugeIcons.Edit01, !changing) {
+                            val target = single
+                            renameId = target.id.toString()
+                            renameTitle = target.title
+                        }
+                        WindowAction("快速排序", HugeIcons.ArrowUpDouble, !changing) { sorting = true }
+                    }
+                    val canHide = selected.any { it !in hidden }
+                    val canRestore = selected.any { it in hidden }
+                    Box {
+                        WindowAction(
+                            when {
+                                canHide && canRestore -> "隐藏或恢复"
+                                canHide -> "隐藏"
+                                else -> "恢复"
+                            },
+                            if (canHide) HugeIcons.ViewOff else HugeIcons.View,
+                            !changing
+                        ) {
+                            if (canHide && canRestore) menu = true else applyVisibility(canHide)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
+                            DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
+                        }
+                    }
+                    if (single != null) {
+                        Box {
+                            WindowAction("更多操作", HugeIcons.MoreVertical, !changing) { more = true }
+                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
+                                DropdownMenuItem(
+                                    text = { Text(if (flowing) "切换为无限制" else "切换为忆脉流动") },
+                                    onClick = {
+                                        more = false
+                                        toggleMode(single)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (single.isPinned) "取消置顶" else "置顶") },
+                                    onClick = {
+                                        vm.togglePinStatus(single.id)
+                                        leaveSelection()
+                                    }
+                                )
+                                DropdownMenuItem(text = { Text("阅读记录") }, onClick = {
+                                    leaveSelection()
+                                    nav.navigate(Screen.HistoryReader(single.id.toString(), single.title))
+                                })
+                            }
+                        }
+                    }
+                    WindowAction("删除", HugeIcons.Delete01, !changing, destructive = true) { confirmDelete = true }
                 }
             }
         },
     ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        val direction = LocalLayoutDirection.current
+        WindowDragList(
+            modifier = Modifier.fillMaxSize().padding(
+                top = padding.calculateTopPadding(),
+                start = padding.calculateStartPadding(direction),
+                end = padding.calculateEndPadding(direction)
+            ),
+            bottomSpace = padding.calculateBottomPadding(),
+            windows = visibleWindows,
+            folder = folderWindows,
+            canSort = !selecting && !changing,
+            onSelect = { if (!changing) toggle(it) },
+            onDrop = ::reorder,
+            row = { window, lifted ->
+                val id = window.id.toString()
+                val title = conversationDisplayTitle(window.title, assistantName)
+                WindowChoiceRow(
+                    title = title,
+                    subtitle = folders.firstOrNull { it.id == window.folderId }?.name ?: "未归类",
+                    selected = lifted || (if (selecting) id in selected else id == currentConversationId),
+                    selecting = selecting,
+                    pinned = window.isPinned,
+                    timelineHidden = id in hidden,
+                    onClick = {
+                        when {
+                            selecting -> toggle(id)
+                            onSelect != null -> onSelect(id)
+                            else -> nav.navigate(Screen.HistoryReader(id, title))
+                        }
+                    },
+                    onLongClick = { toggle(id) },
+                )
+            }
         ) {
             item(key = "window-folder-bar") {
                 WindowFolderBar(
@@ -513,26 +551,6 @@ internal fun WindowBrowser(
                 }
             } else if (visibleWindows.isEmpty()) {
                 item { Text(if (query.isBlank()) "这个文件夹里暂无聊天窗口" else "未找到匹配的窗口", modifier = Modifier.padding(12.dp)) }
-            }
-            items(visibleWindows, key = { it.id.toString() }) { window ->
-                val id = window.id.toString()
-                val title = conversationDisplayTitle(window.title, assistantName)
-                WindowChoiceRow(
-                    title = title,
-                    subtitle = folders.firstOrNull { it.id == window.folderId }?.name ?: "未归类",
-                    selected = if (selecting) id in selected else id == currentConversationId,
-                    selecting = selecting,
-                    pinned = window.isPinned,
-                    timelineHidden = id in hidden,
-                    onClick = {
-                        when {
-                            selecting -> toggle(id)
-                            onSelect != null -> onSelect(id)
-                            else -> nav.navigate(Screen.HistoryReader(id, title))
-                        }
-                    },
-                    onLongClick = { toggle(id) },
-                )
             }
         }
     }
@@ -654,6 +672,39 @@ internal fun WindowBrowser(
             },
             dismissButton = { TextButton(onClick = { renameId = null }) { Text("取消") } },
         )
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WindowFloatingActions(actions: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 368.dp),
+            color = colors.surfaceContainerHigh.copy(alpha = .83f),
+            shape = RoundedCornerShape(32.dp),
+            shadowElevation = 9.dp,
+            border = BorderStroke(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = .76f), colors.primary.copy(alpha = .23f), colors.surface)
+                )
+            )
+        ) {
+            FlowRow(
+                modifier = Modifier.background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = .12f), Color.Transparent, colors.primary.copy(alpha = .065f))
+                    )
+                ).padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalArrangement = Arrangement.Center
+            ) { actions() }
+        }
     }
 }
 

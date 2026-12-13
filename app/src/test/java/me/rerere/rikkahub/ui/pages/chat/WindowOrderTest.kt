@@ -7,6 +7,23 @@ import org.junit.Test
 
 class WindowOrderTest {
     @Test
+    fun draggingSearchResultsUsesWindowIdsAndRejectsOtherPinBands() {
+        val all = listOf("pin", "a", "otherFolder", "notInSearch", "b")
+        val folder = listOf("a", "notInSearch", "b")
+        val position = requireNotNull(windowDropPosition(folder, "a", "b"))
+        assertEquals(3, position)
+        assertEquals(
+            listOf("pin", "notInSearch", "otherFolder", "b", "a"),
+            movedWindowOrder(all, folder, "a", position)
+        )
+        assertEquals(1, windowDropPosition(folder, "b", "a"))
+        assertEquals(null, windowDropPosition(folder, "b", "b"))
+        assertEquals(null, windowDropPosition(folder, "b", "pin"))
+        assertEquals(null, windowDropPosition(folder, "b", "otherFolder"))
+        assertEquals(null, windowDropPosition(folder, "deleted", "a"))
+    }
+
+    @Test
     fun movesRespectOtherFoldersAndPinnedSlots() {
         val rows = listOf("pin", "a", "other", "b", "c")
         val shown = listOf("a", "b", "c")

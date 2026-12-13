@@ -516,6 +516,7 @@ data class DisplaySetting(
     val conversationSortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
     // Existing installations that turned off thinking content start with the reasoning row hidden.
     val hideThinkingProcess: Boolean = !showThinkingContent,
+    val liquidGlassBubbles: Boolean = true,
 )
 
 @Serializable

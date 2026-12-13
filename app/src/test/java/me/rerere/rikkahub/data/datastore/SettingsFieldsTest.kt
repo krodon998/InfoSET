@@ -33,6 +33,24 @@ import kotlin.uuid.Uuid
 
 class SettingsFieldsTest {
     @Test
+    fun bubbleMaterialSurvivesReloadIndependentlyOfReplyModeAndInputBackground() {
+        val old = mutablePreferencesOf(SettingsStore.DISPLAY_SETTING to """{"bubbleOpacity":0.5}""").toSettings()
+        assertEquals(true, old.displaySetting.liquidGlassBubbles)
+        for (mode in AssistantMessageBreakMode.entries) {
+            for (glass in listOf(false, true)) {
+                val display = old.displaySetting.copy(
+                    assistantMessageBreakMode = mode,
+                    liquidGlassBubbles = glass,
+                    enableBlurEffect = !glass,
+                    backgroundEffectType = BackgroundEffectType.GLASS,
+                )
+                val prefs = mutablePreferencesOf().apply { putSettings(old.copy(displaySetting = display)) }
+                assertEquals(display, prefs.toSettings().displaySetting)
+            }
+        }
+    }
+
+    @Test
     fun `legacy assistant bubble booleans migrate once and all modes survive a reload`() {
         val key = SettingsStore.DISPLAY_SETTING
         val authored = AssistantMessageBreakMode.MODEL_AUTHORED

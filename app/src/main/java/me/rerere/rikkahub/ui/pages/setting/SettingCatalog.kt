@@ -807,6 +807,15 @@ object SettingCatalog {
             aliases = setOf("助手气泡", "assistant bubble")
         ),
         entry(
+            "interface.bubble_material",
+            R.string.setting_chat_bubble_material,
+            SettingDestination.INTERFACE,
+            display,
+            R.string.setting_page_preferences_ui,
+            R.string.setting_chat_appearance,
+            aliases = setOf("玻璃气泡", "聊天气泡", "液态玻璃", "普通气泡", "glass bubbles", "bubble material"),
+        ),
+        entry(
             "interface.split_bubble",
             R.string.setting_reply_bubbles_title,
             SettingDestination.INTERFACE,

@@ -5,14 +5,18 @@ import android.graphics.Typeface
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +35,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -43,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete02
@@ -53,6 +60,10 @@ import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FileUtils
+import me.rerere.rikkahub.ui.components.message.branchBubbleFill
+import me.rerere.rikkahub.ui.components.message.chatBubbleShape
+import me.rerere.rikkahub.ui.components.message.liquidBubble
+import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -103,23 +114,28 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                CardGroup(
-                    title = { Text(stringResource(R.string.setting_page_message_display_settings)) },
-                ) {
-                    switchItem(
-                        checked = displaySetting.showUserAvatar,
-                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showUserAvatar = it)) },
-                        supportingContent = {
-                            Text(
-                                stringResource(R.string.setting_display_page_show_user_avatar_desc)
+                CardGroup(title = { Text(stringResource(R.string.setting_chat_appearance)) }) {
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_chat_bubble_material)) },
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = listOf(false, true),
+                            selected = displaySetting.liquidGlassBubbles,
+                            onSelect = { updateDisplaySetting(displaySetting.copy(liquidGlassBubbles = it)) },
+                        ) { glass, selected ->
+                            ConnectedChoiceLabel(
+                                text = stringResource(
+                                    if (glass) {
+                                        R.string.setting_chat_bubble_glass
+                                    } else {
+                                        R.string.setting_chat_bubble_plain
+                                    }
+                                ),
+                                selected = selected,
                             )
-                        },
-                        headlineContent = {
-                            Text(
-                                stringResource(R.string.setting_display_page_show_user_avatar_title)
-                            )
-                        },
-                    )
+                        }
+                        BubbleMaterialPreview(displaySetting)
+                    }
                     switchItem(
                         checked = displaySetting.showAssistantBubble,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showAssistantBubble = it)) },
@@ -134,6 +150,25 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             )
                         },
                     )
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_bubble_opacity_title)) },
+                        trailingContent = { CardGroupValue("${(displaySetting.bubbleOpacity * 100).roundToInt()}%") },
+                    ) {
+                        SetGlassSlider(
+                            value = displaySetting.bubbleOpacity,
+                            onValueChange = {
+                                updateDisplaySetting(displaySetting.copy(bubbleOpacity = it))
+                            },
+                            valueRange = 0.1f..1.0f,
+                            steps = 8,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            item {
+                CardGroup(title = { Text(stringResource(R.string.setting_chat_reply_rhythm)) }) {
                     val mode = displaySetting.assistantMessageBreakMode
                     formItem(
                         headlineContent = { Text(stringResource(R.string.setting_reply_bubbles_title)) },
@@ -183,25 +218,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             )
                         }
                     }
-                    formItem(
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_bubble_opacity_title)) },
-                        trailingContent = { CardGroupValue("${(displaySetting.bubbleOpacity * 100).roundToInt()}%") },
-                    ) {
-                        SetGlassSlider(
-                            value = displaySetting.bubbleOpacity,
-                            onValueChange = {
-                                updateDisplaySetting(displaySetting.copy(bubbleOpacity = it))
-                            },
-                            valueRange = 0.1f..1.0f,
-                            steps = 8,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                 }
             }
 
             item {
-                CardGroup {
+                CardGroup(title = { Text(stringResource(R.string.setting_chat_controls)) }) {
                     switchItem(
                         checked = displaySetting.enableBlurEffect,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableBlurEffect = it)) },
@@ -247,7 +268,21 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             }
 
             item {
-                CardGroup {
+                CardGroup(title = { Text(stringResource(R.string.setting_page_message_display_settings)) }) {
+                    switchItem(
+                        checked = displaySetting.showUserAvatar,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showUserAvatar = it)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_user_avatar_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_user_avatar_title)
+                            )
+                        },
+                    )
                     switchItem(
                         checked = displaySetting.showModelIcon,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showModelIcon = it)) },
@@ -304,7 +339,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             }
 
             item {
-                CardGroup {
+                CardGroup(title = { Text(stringResource(R.string.setting_chat_reasoning)) }) {
                     switchItem(
                         checked = displaySetting.hideThinkingProcess,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(hideThinkingProcess = it)) },
@@ -333,6 +368,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             )
                         },
                     )
+                }
+            }
+
+            item {
+                CardGroup(title = { Text(stringResource(R.string.setting_chat_reading)) }) {
                     switchItem(
                         checked = displaySetting.enableLatexRendering,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableLatexRendering = it)) },
@@ -411,6 +451,62 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BubbleMaterialPreview(display: DisplaySetting) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth()
+            .background(
+                Brush.linearGradient(listOf(colors.surface, colors.primary.copy(alpha = .15f), colors.surface)),
+                RoundedCornerShape(18.dp),
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (role in listOf(MessageRole.USER, MessageRole.ASSISTANT)) {
+            val user = role == MessageRole.USER
+            val shape = chatBubbleShape(role, restingBubbleCorner())
+            val fill = branchBubbleFill(role, display.bubbleOpacity)
+            val body = when {
+                !user && !display.showAssistantBubble -> Modifier
+                display.liquidGlassBubbles -> Modifier.liquidBubble(shape, fill, user)
+                else -> Modifier.background(fill)
+            }
+            Column(
+                Modifier
+                    .align(if (user) Alignment.End else Alignment.Start)
+                    .widthIn(max = if (user) 162.dp else 208.dp)
+                    .clip(shape)
+                    .then(body)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                if (!user) {
+                    Text(
+                        stringResource(R.string.setting_chat_sample_question),
+                        modifier = Modifier
+                            .background(colors.primary.copy(alpha = .08f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    stringResource(
+                        if (user) R.string.setting_chat_sample_question else R.string.setting_chat_sample_answer
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                )
             }
         }
     }

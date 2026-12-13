@@ -7,6 +7,17 @@ import org.junit.Test
 
 class SettingCatalogTest {
     @Test
+    fun bubbleMaterialAndReplySegmentationHaveDistinctSettings() {
+        for (word in listOf("液态玻璃", "玻璃气泡", "bubble material")) {
+            val hit = SettingCatalog.search(word) { "" }.first()
+            assertEquals("interface.bubble_material", hit.id)
+            assertEquals(SettingDestination.INTERFACE, hit.destination)
+            assertEquals(R.string.setting_chat_appearance, hit.breadcrumbRes.last())
+        }
+        assertEquals("interface.split_bubble", SettingCatalog.search("前端自动") { "" }.first().id)
+    }
+
+    @Test
     fun repeatedKeystrokesReuseLabelsAndStillRankTheExactTitleFirst() {
         var calls = 0
         val index = SettingCatalog.SearchIndex { id ->

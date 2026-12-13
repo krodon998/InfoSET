@@ -23,6 +23,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -64,6 +67,9 @@ import java.util.Locale
  *   保险箱 (the Private Vault, a dotted outline under the machine room, opened through the
  *           existing protected reader).
  */
+
+/** Only the shared chrome follows the floor. The workshop retains its own palette. */
+internal val LocalHabitatNight = compositionLocalOf<MutableState<Boolean>?> { null }
 
 data class TraceUi(val id: String, val title: String, val category: String, val at: Long, val running: Boolean)
 
@@ -143,6 +149,9 @@ fun HabitatScreen(
             clamp01((i + f - .6f) / 2.2f)
         }
     }
+    val chrome = LocalHabitatNight.current
+    val below = depth > .5f
+    SideEffect { chrome?.value = below }
     val ground = lerp(day.base, NightPalette.base, depth)
     Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
         LazyColumn(Modifier.fillMaxSize().testTag(

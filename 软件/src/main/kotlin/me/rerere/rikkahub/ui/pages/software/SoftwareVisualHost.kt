@@ -133,6 +133,12 @@ private fun rememberRuntimeGpuState(context: Context): RuntimeGpuState {
 }
 
 @Composable
+internal fun dockPowerLimited(): Boolean {
+    val state = rememberRuntimeGpuState(LocalContext.current)
+    return state.powerSaver || state.thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+}
+
+@Composable
 fun SoftwareVisualHost(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle

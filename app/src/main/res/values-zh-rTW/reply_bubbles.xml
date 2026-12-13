@@ -7,4 +7,15 @@
     <string name="setting_reply_bubbles_off_hint">整則回覆顯示為一個氣泡</string>
     <string name="setting_reply_bubbles_auto_hint">依自然段落自動拆分，不額外注入提示詞</string>
     <string name="setting_reply_bubbles_aire_hint">由模型決定在哪裡換氣泡</string>
+    <string name="chat_input_address_assistant">對 %1$s 說…</string>
+    <string name="setting_chat_appearance">聊天外觀</string>
+    <string name="setting_chat_bubble_material">氣泡材質</string>
+    <string name="setting_chat_bubble_plain">一般</string>
+    <string name="setting_chat_bubble_glass">液態玻璃</string>
+    <string name="setting_chat_sample_question">看到那顆星了嗎？</string>
+    <string name="setting_chat_sample_answer">嗯，剛剛在月亮旁邊亮起來的那一顆。</string>
+    <string name="setting_chat_reply_rhythm">回覆節奏</string>
+    <string name="setting_chat_controls">輸入框與頂欄</string>
+    <string name="setting_chat_reasoning">思考過程</string>
+    <string name="setting_chat_reading">排版與閱讀</string>
 </resources>

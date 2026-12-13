@@ -76,9 +76,6 @@ fun SoftwareHomePage(
     onOpenLetter: (String) -> Unit = { onOpenMailbox() },
     onOpenActivity: (String) -> Unit = { onOpenHabitat() },
     onOpenPending: () -> Unit = onOpenDaddyHome,
-    onOpenRuntime: () -> Unit = onOpenDaddyHome,
-    onOpenArmillary: () -> Unit = onOpenDaddyHome,
-    onOpenSettings: () -> Unit = onOpenDaddyHome,
     onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
     videoPublishingEnabled: Boolean = true,
     momentsOnly: Boolean = false,
@@ -191,7 +188,7 @@ fun SoftwareHomePage(
             dateLabel = shortDate(),
             momentsOnly = momentsOnly,
             statusInset = statusInset,
-            bottomInset = navInset,
+            bottomInset = navInset + LocalSoftwareDockInset.current,
             nodes = nodes,
             annotations = annotations,
             caption = projection.lastActivityAt?.let { "Aire · 最近活动 " + timeLabel(it) }.orEmpty(),
@@ -267,9 +264,6 @@ fun SoftwareHomePage(
                     onOpenLetter = onOpenLetter,
                     onOpenActivity = onOpenActivity,
                     onOpenPending = onOpenPending,
-                    onOpenRuntime = onOpenRuntime,
-                    onOpenArmillary = onOpenArmillary,
-                    onOpenSettings = onOpenSettings,
                 )
             },
         )

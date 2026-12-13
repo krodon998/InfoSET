@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -94,6 +97,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
@@ -301,7 +305,14 @@ fun AssistantMemoryPage(
         // Only the settings host measures a collapsing app bar. A detached connection
         // would consume vertical pre-scroll before the archive or the reader sees it.
         modifier = if (management) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
-        contentWindowInsets = if (isAxisRoot) WindowInsets.statusBars else ScaffoldDefaults.contentWindowInsets,
+        // The V2 surface paints the current sky / paper all the way through the system bars.
+        contentWindowInsets = when {
+            !management && settings.memoryUniverseV2 -> WindowInsets(0, 0, 0, 0)
+            isAxisRoot -> WindowInsets.statusBars.union(
+                WindowInsets.navigationBars.add(WindowInsets(bottom = LocalSoftwareDockInset.current))
+            )
+            else -> ScaffoldDefaults.contentWindowInsets
+        },
         containerColor = if (management) CustomColors.topBarColors.containerColor else NightPalette.base,
     ) { innerPadding ->
         Column(

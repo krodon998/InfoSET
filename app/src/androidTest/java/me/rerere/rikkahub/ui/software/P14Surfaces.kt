@@ -88,7 +88,7 @@ internal fun P14Field(
             scene, camera, remember { HitIndex() }, Infoset.palette.toUniverseRenderPalette(), budget,
             selectedAtomId = { selected }, carriedStar = carried, lowGpu = env.lowGpu,
             nebulae = nebulae, nebulaHitIndex = clouds, shaders = env.shaders, night = Infoset.palette.night,
-            staticPhenomena = model.events, frameTopPx = top, frameBottomPx = bottom,
+            staticPhenomena = model.events,
         ),
     ) {
         if (tools) {

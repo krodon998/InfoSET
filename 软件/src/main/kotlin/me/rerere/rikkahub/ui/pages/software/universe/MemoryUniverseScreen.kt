@@ -14,16 +14,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.recalculateWindowInsets
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -44,6 +49,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -79,6 +87,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveActions
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveFilter
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.SAFE_FALLBACK_MESSAGE
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
@@ -95,10 +104,12 @@ import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModel
 import me.rerere.rikkahub.ui.pages.software.universe.events.RecentPhenomenaSheet
 import me.rerere.rikkahub.ui.pages.software.universe.manage.GalaxyManageSheet
+import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
@@ -156,6 +167,7 @@ fun MemoryUniverseScreen(
 
     SoftwareVisualHost {
         val archiveNight = LocalDarkMode.current || Infoset.palette.night
+        val archiveGround = archivePaper(if (archiveNight) NightPalette else DayPalette).sheet
         LaunchedEffect(memoryId, reviewEntry) {
             if (reviewEntry) {
                 vm.clearArchiveSelection()
@@ -215,13 +227,13 @@ fun MemoryUniverseScreen(
             var labels by remember(memoryId) { mutableStateOf<List<PositionedLabel>>(emptyList()) }
             var ambientEpoch by remember(memoryId) { mutableIntStateOf(0) }
             var overviewReturnPose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
-            var focusApproach by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
+            var focusLens by remember(memoryId) { mutableStateOf<GalaxyLens?>(null) }
             var neighbours by remember(memoryId) { mutableStateOf<List<SkyNeighbour>>(emptyList()) }
             val currentNeighbours = remember(neighbours, snapshot.activeGalaxies) {
                 val active = snapshot.activeGalaxies.mapTo(hashSetOf()) { it.id }
                 neighbours.filter { it.id in active }
             }
-            var entryScale by remember(memoryId) { mutableStateOf<Float?>(null) }
+            var entryPose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var returnStart by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var settleAt by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var outgoing by remember(memoryId) { mutableStateOf<Pair<Scene, UniverseCamera>?>(null) }
@@ -416,7 +428,7 @@ fun MemoryUniverseScreen(
                             }
                         }
                     val previous = value
-                    val entering = entryScale
+                    val entering = entryPose
                     val leaving = returnStart
                     if (previous != null && previous.mode != built.mode &&
                         (entering != null || leaving != null) && env.atlasMotion && !jank.degraded
@@ -427,15 +439,19 @@ fun MemoryUniverseScreen(
                     }
                     // Switch coordinate systems and camera in the same frame as the new scene.
                     if (built.localDisc && entering != null) {
-                        // Keep the direction and angular size of the approaching nucleus, then open the disc.
-                        val start = CameraPose(camera.yaw, camera.pitch, entering, 0f, 0f, 0f)
-                        val end = start.copy(pitch = if (start.pitch < 0f) -.93f else .93f, zoom = 1.03f)
-                        camera.applyPose(if (env.reducedMotion) end else start)
+                        // Keep the same bearing. The disc already carries its own physical inclination.
+                        val end = entering.copy(zoom = max(1.03f, entering.zoom))
+                        camera.applyPose(if (env.reducedMotion) end else entering)
                         settleAt = end
-                        entryScale = null
+                        entryPose = null
                     } else if (built.mode == UniverseSceneMode.OVERVIEW && leaving != null) {
-                        camera.applyPose(leaving)
-                        settleAt = overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f)
+                        val previousId = previous?.focusedGalaxyId
+                        val lens = previousId?.let { GalaxyLens.from(built, it) }
+                        focusLens = lens
+                        val destination = overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f)
+                        val start = lens?.overview(leaving) ?: destination
+                        camera.applyPose(if (env.reducedMotion) destination else start)
+                        settleAt = destination
                         returnStart = null
                     }
                     value = built
@@ -545,7 +561,7 @@ fun MemoryUniverseScreen(
                 overlappingStars.isEmpty() && mode == MemoryDisplayMode.SKY && !phenomenaSheetOpen && !searchOpen &&
                     governanceEntry == null && managedGalaxyId == null && previewGalaxyId == null &&
                     selectedNebulaFingerprint == null && crossing == null && outgoing == null &&
-                    entryScale == null && returnStart == null && settleAt == null && scene?.mode == sceneMode
+                    entryPose == null && returnStart == null && settleAt == null && scene?.mode == sceneMode
             LaunchedEffect(eventPlan.markSeenNow) {
                 eventPlan.markSeenNow.forEach(vm::markSeen)
             }
@@ -700,6 +716,14 @@ fun MemoryUniverseScreen(
                             val now = withFrameNanos { it }
                             val sample = flight.sample((now - startNanos) / 1_000_000L)
                             camera.applyPose(sample.pose)
+                            // Both levels use the same moving lens while the additional detail fades in.
+                            val layer = outgoing
+                            val lens = focusLens
+                            if (layer != null && lens != null) {
+                                layer.second.applyPose(
+                                    if (layer.first.localDisc) lens.focused(sample.pose) else lens.overview(sample.pose)
+                                )
+                            }
                             if (sample.finished) {
                                 if (flightRuntime.token == token) {
                                     flightRuntime.job = null
@@ -714,19 +738,13 @@ fun MemoryUniverseScreen(
             }
 
             fun returnToOverview() {
-                val focusedId = focused ?: return
+                if (focused == null) return
                 interruptEventForCamera()
                 stopFlight()
                 selectedId = null
-                val origin = overviewInputs.galaxyPositions[focusedId]
-                entryScale = null
+                entryPose = null
                 settleAt = null
-                returnStart = focusApproach ?: (overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f)).copy(
-                    zoom = 1.82f,
-                    targetX = origin?.x ?: 0f,
-                    targetY = 0f,
-                    targetZ = origin?.y ?: 0f,
-                )
+                returnStart = camera.pose()
                 focused = null
             }
 
@@ -771,7 +789,7 @@ fun MemoryUniverseScreen(
                 stopFlight()
                 pendingAtomNavigation = null
                 pendingGalaxyEntryId = null
-                entryScale = null
+                entryPose = null
                 returnStart = null
                 settleAt = null
                 outgoing = null
@@ -828,9 +846,10 @@ fun MemoryUniverseScreen(
                         targetY = current.galaxyWorldY[index],
                         targetZ = current.galaxyWorldZ[index],
                     )
-                focusApproach = destination
-                flyCamera(destination, 420L) {
-                    entryScale = (destination.zoom * current.galaxyExtent[index] / .96f).coerceIn(.24f, 1.35f)
+                val lens = GalaxyLens.from(current, galaxyId) ?: return
+                focusLens = lens
+                flyCamera(destination, 345L) {
+                    entryPose = lens.focused(destination)
                     focused = galaxyId
                     selectedId = null
                     labelEpoch += 1
@@ -1011,7 +1030,7 @@ fun MemoryUniverseScreen(
                     interruptEventForCamera()
                     stopFlight()
                     pendingGalaxyEntryId = null
-                    entryScale = null
+                    entryPose = null
                     returnStart = null
                     settleAt = null
                     outgoing = null
@@ -1050,9 +1069,19 @@ fun MemoryUniverseScreen(
             }
 
             val topInset = with(LocalDensity.current) { if (reviewVisible) 0.dp else toolbarHeight.toDp() }
+            // Keep the star field behind the floating dock, but never put an action under it.
+            val bottomInset = LocalSoftwareDockInset.current + with(LocalDensity.current) {
+                WindowInsets.navigationBars.getBottom(this).toDp()
+            }
+            val dockEdge = with(LocalDensity.current) { bottomInset.roundToPx() }
+            val controlsInset = Modifier.windowInsetsPadding(WindowInsets(bottom = bottomInset))
+            val ground = if (sky && selected == null) palette.base else archiveGround
             Box(
-                modifier.fillMaxSize().background(palette.base).recalculateWindowInsets()
-                    .systemBarsPadding().onSizeChanged {
+                modifier.fillMaxSize().background(ground).recalculateWindowInsets()
+                    .windowInsetsPadding(
+                        WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                    .onSizeChanged {
                         width = it.width
                         height = it.height
                     },
@@ -1132,8 +1161,8 @@ fun MemoryUniverseScreen(
                                 neighbours = currentNeighbours,
                                 camera = specimen?.camera ?: transfer?.camera ?: camera,
                                 carriedStar = specimen?.index ?: -1,
-                                frameTopPx = toolbarHeight,
-                                frameBottomPx = footerHeight,
+                                frameTopPx = 0,
+                                frameBottomPx = dockEdge,
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),
                                 budget = budget,
@@ -1157,27 +1186,18 @@ fun MemoryUniverseScreen(
                             Box(
                                 Modifier.fillMaxSize()
                                     .graphicsLayer {
-                                        val progress = 1f - dissolve.value
                                         alpha = dissolve.value
-                                        val scale = if (oldScene.localDisc) {
-                                            1f - .4f * progress
-                                        } else {
-                                            1f +
-                                                .78f * progress
-                                        }
-                                        scaleX = scale
-                                        scaleY = scale
                                     }
                                     .universeRenderer(
                                         scene = oldScene,
                                         neighbours = currentNeighbours,
-                                        lowGpu = true,
+                                        lowGpu = env.lowGpu || env.thermalSevere || jank.degraded,
                                         camera = oldCamera,
                                         hitIndex = remember(oldScene) { HitIndex() },
                                         palette = palette.toUniverseRenderPalette(),
                                         budget = budget,
-                                        frameTopPx = toolbarHeight,
-                                        frameBottomPx = footerHeight,
+                                        frameTopPx = 0,
+                                        frameBottomPx = dockEdge,
                                         night = night,
                                     ),
                             )
@@ -1241,10 +1261,9 @@ fun MemoryUniverseScreen(
                                     ambientEpoch += 1
                                     phenomenaSheetOpen = true
                                 },
-                                modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged {
-                                    footerHeight =
-                                        it.height
-                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                                    .onSizeChanged { footerHeight = it.height }
+                                    .then(controlsInset),
                             )
                         }
                     }
@@ -1257,7 +1276,7 @@ fun MemoryUniverseScreen(
                                 Modifier.fillMaxSize()
                                     .atlasLayer(transfer, paper = true, active = !sky)
                                     .background(archivePaper(Infoset.palette).sheet)
-                                    .padding(top = topInset)
+                                    .then(controlsInset)
                                     .imePadding()
                                     .pointerInput(Unit) {
                                         awaitEachGesture {
@@ -1269,6 +1288,7 @@ fun MemoryUniverseScreen(
                                 ArchiveScreen(
                                     state = archiveState,
                                     hostedToolbar = true,
+                                    toolbarInset = topInset,
                                     firstGalaxyId = firstGalaxy,
                                     listState = archiveList,
                                     restoreRow = archiveOrigin,
@@ -1544,7 +1564,7 @@ fun MemoryUniverseScreen(
                                 onOpenInspectorForAtom = { atomId ->
                                     governanceEntry = GovernanceEntry(atomId = atomId)
                                 },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().then(controlsInset),
                             )
                             specimen?.let { current ->
                                 SpecimenOverlay(current) {
@@ -1565,7 +1585,7 @@ fun MemoryUniverseScreen(
                                     editingId = null
                                     selectedId = it.id
                                 },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().then(controlsInset),
                                 service = atomEditService,
                             )
                         }
@@ -1580,75 +1600,86 @@ fun MemoryUniverseScreen(
                     }
                     InfosetVisualTheme(night = sky || archiveNight, env = env, fonts = Infoset.fonts) {
                         val surface = Infoset.palette
-                        Column(
-                            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                                .onSizeChanged { toolbarHeight = it.height }
-                                .background(if (sky) surface.base.copy(alpha = .80f) else archivePaper(surface).sheet),
-                        ) {
-                            if (!sky) {
-                                ArchiveToolbar(
-                                    query = archiveState.searchQuery,
-                                    change = { query ->
-                                        vm.updateArchiveSearchQuery(query)
-                                        scope.launch { archiveList.scrollToItem(0) }
-                                    },
-                                    count = archiveState.visibleAtomIds.size,
-                                    axisRoot = axisRoot,
-                                    review = reviewEntry,
-                                    onSky = { changeMode(MemoryDisplayMode.SKY) },
-                                    chrome = overviewChrome,
+                        val shading = if (sky) {
+                            Modifier
+                        } else {
+                            Modifier.background(
+                                Brush.verticalGradient(
+                                    listOf(archiveGround, archiveGround.copy(alpha = .88f), Color.Transparent)
                                 )
-                            } else {
-                                UniverseToolbar(
-                                    mode = mode,
-                                    changeMode = { next ->
-                                        if (next == MemoryDisplayMode.ARCHIVE && focused != null) {
-                                            firstGalaxy = focused
-                                            vm.updateArchiveSearchQuery("")
-                                            vm.updateArchiveFilter(ArchiveFilter.BY_GALAXY)
+                            )
+                        }
+                        CompositionLocalProvider(LocalAtlasTransfer provides transfer) {
+                            Column(
+                                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                    .onSizeChanged { toolbarHeight = it.height }
+                                    .then(shading),
+                            ) {
+                                if (!sky) {
+                                    ArchiveToolbar(
+                                        query = archiveState.searchQuery,
+                                        change = { query ->
+                                            vm.updateArchiveSearchQuery(query)
                                             scope.launch { archiveList.scrollToItem(0) }
-                                        }
-                                        changeMode(next)
-                                    },
-                                    focused = focused != null,
-                                    locating = archiveReaderId != null,
-                                    name = snapshot.activeGalaxies.firstOrNull { it.id == focused }?.name,
-                                    onOverview = {
-                                        crossing = null
-                                        when {
-                                            searchOpen -> closeSearch()
-                                            archiveReaderId != null -> returnToReader()
-                                            else -> returnToOverview()
-                                        }
-                                    },
-                                    onInfo = {
-                                        crossing = null
-                                        if (searchOpen) closeSearch()
-                                        previewGalaxyId = focused
-                                    },
-                                    onSearch = {
-                                        crossing = null
-                                        ambientEpoch += 1
-                                        if (searchOpen) closeSearch() else searchOpen = true
-                                    },
-                                    searchButton = searchButton,
-                                    chrome = overviewChrome,
-                                )
-                            }
-                            if (safeNotice && !sky && !reviewEntry) {
-                                Column(
-                                    Modifier.fillMaxWidth().testTag("memory.sky.safe.notice")
-                                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                                ) {
-                                    IText(SAFE_FALLBACK_MESSAGE, Infoset.type.bodySmall, color = surface.ink)
-                                    QuietAction(
-                                        "重试星图",
-                                        onClick = {
-                                            health.clearForRetry()
-                                            changeMode(MemoryDisplayMode.SKY)
                                         },
-                                        modifier = Modifier.testTag("memory.sky.safe.retry").heightIn(min = 48.dp),
+                                        count = archiveState.visibleAtomIds.size,
+                                        axisRoot = axisRoot,
+                                        review = reviewEntry,
+                                        onSky = { changeMode(MemoryDisplayMode.SKY) },
+                                        chrome = overviewChrome,
                                     )
+                                } else {
+                                    UniverseToolbar(
+                                        mode = mode,
+                                        changeMode = { next ->
+                                            if (next == MemoryDisplayMode.ARCHIVE && focused != null) {
+                                                firstGalaxy = focused
+                                                vm.updateArchiveSearchQuery("")
+                                                vm.updateArchiveFilter(ArchiveFilter.BY_GALAXY)
+                                                scope.launch { archiveList.scrollToItem(0) }
+                                            }
+                                            changeMode(next)
+                                        },
+                                        focused = focused != null,
+                                        locating = archiveReaderId != null,
+                                        name = snapshot.activeGalaxies.firstOrNull { it.id == focused }?.name,
+                                        onOverview = {
+                                            crossing = null
+                                            when {
+                                                searchOpen -> closeSearch()
+                                                archiveReaderId != null -> returnToReader()
+                                                else -> returnToOverview()
+                                            }
+                                        },
+                                        onInfo = {
+                                            crossing = null
+                                            if (searchOpen) closeSearch()
+                                            previewGalaxyId = focused
+                                        },
+                                        onSearch = {
+                                            crossing = null
+                                            ambientEpoch += 1
+                                            if (searchOpen) closeSearch() else searchOpen = true
+                                        },
+                                        searchButton = searchButton,
+                                        chrome = overviewChrome,
+                                    )
+                                }
+                                if (safeNotice && !sky && !reviewEntry) {
+                                    Column(
+                                        Modifier.fillMaxWidth().testTag("memory.sky.safe.notice")
+                                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                                    ) {
+                                        IText(SAFE_FALLBACK_MESSAGE, Infoset.type.bodySmall, color = surface.ink)
+                                        QuietAction(
+                                            "重试星图",
+                                            onClick = {
+                                                health.clearForRetry()
+                                                changeMode(MemoryDisplayMode.SKY)
+                                            },
+                                            modifier = Modifier.testTag("memory.sky.safe.retry").heightIn(min = 48.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1662,7 +1693,7 @@ fun MemoryUniverseScreen(
                                 searchResults = emptyList()
                                 searchQuery = it
                             },
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset),
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset).then(controlsInset),
                             onSelect = { result ->
                                 ambientEpoch += 1
                                 closeSearch()
@@ -1774,43 +1805,45 @@ fun MemoryUniverseScreen(
                 }
 
                 governanceEntry?.let { entry ->
-                    GovernanceOverlayHost(
-                        memoryId = memoryId,
-                        snapshot = snapshot,
-                        entry = entry,
-                        service = galaxyService,
-                        onDismiss = { governanceEntry = null },
-                        onOpenAtom = { atomId ->
-                            governanceEntry = null
-                            if (!sky) archiveReaderId = atomId
-                            selectedId = atomId
-                        },
-                        onOpenChatSource = onOpenChatSource,
-                        onOpenReview = {
-                            governanceEntry = null
-                            vm.updateArchiveSearchQuery("")
-                            vm.updateArchiveFilter(ArchiveFilter.REVIEW_GALAXIES)
-                            changeMode(MemoryDisplayMode.ARCHIVE)
-                            scope.launch { archiveList.scrollToItem(0) }
-                        },
-                        onManualRestoreRequested = { changeId ->
-                            scope.launch {
-                                val change = galaxyService.change(memoryId, changeId)
-                                val item =
-                                    change?.let {
-                                        ChangeInspectorReadModel(galaxyService).toItem(it)
+                    Box(Modifier.fillMaxSize().then(controlsInset)) {
+                        GovernanceOverlayHost(
+                            memoryId = memoryId,
+                            snapshot = snapshot,
+                            entry = entry,
+                            service = galaxyService,
+                            onDismiss = { governanceEntry = null },
+                            onOpenAtom = { atomId ->
+                                governanceEntry = null
+                                if (!sky) archiveReaderId = atomId
+                                selectedId = atomId
+                            },
+                            onOpenChatSource = onOpenChatSource,
+                            onOpenReview = {
+                                governanceEntry = null
+                                vm.updateArchiveSearchQuery("")
+                                vm.updateArchiveFilter(ArchiveFilter.REVIEW_GALAXIES)
+                                changeMode(MemoryDisplayMode.ARCHIVE)
+                                scope.launch { archiveList.scrollToItem(0) }
+                            },
+                            onManualRestoreRequested = { changeId ->
+                                scope.launch {
+                                    val change = galaxyService.change(memoryId, changeId)
+                                    val item =
+                                        change?.let {
+                                            ChangeInspectorReadModel(galaxyService).toItem(it)
+                                        }
+                                    val galaxyId =
+                                        (item?.afterGalaxies.orEmpty() + item?.beforeGalaxies.orEmpty())
+                                            .firstOrNull()
+                                            ?.id
+                                    if (galaxyId != null) {
+                                        governanceEntry = null
+                                        managedGalaxyId = galaxyId
                                     }
-                                val galaxyId =
-                                    (item?.afterGalaxies.orEmpty() + item?.beforeGalaxies.orEmpty())
-                                        .firstOrNull()
-                                        ?.id
-                                if (galaxyId != null) {
-                                    governanceEntry = null
-                                    managedGalaxyId = galaxyId
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1963,8 +1996,19 @@ internal fun GalaxyLabels(
 ) {
     val palette = Infoset.palette
     val type = Infoset.type
+    if (labels.isEmpty()) return
     val presentation = overviewLabelPresentation(fontScale)
     val density = LocalDensity.current
+    val animate = Infoset.env.atlasMotion
+    // Idle layout has one reveal for the entire layer. Offset updates do not restart it.
+    val reveal = remember { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(animate) {
+        if (animate) {
+            reveal.animateTo(1f, tween(InfosetMotion.SHORT, easing = InfosetMotion.Out))
+        } else {
+            reveal.snapTo(1f)
+        }
+    }
     labels.forEach { label ->
         val index = scene.galaxyIds.indexOf(label.id)
         if (index < 0) return@forEach
@@ -1990,6 +2034,12 @@ internal fun GalaxyLabels(
                     )
                 }
                 .width(width).height(height)
+                .graphicsLayer {
+                    // The leader extends beyond the text bounds. Do not crop it in a fade layer.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    alpha = reveal.value
+                    translationY = (1f - reveal.value) * 5.dp.toPx()
+                }
                 .clearAndSetSemantics {}
                 .drawBehind {
                     if (presentation.showLeaderLines) {

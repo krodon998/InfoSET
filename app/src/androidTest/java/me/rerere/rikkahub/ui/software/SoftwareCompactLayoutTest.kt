@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.software
 
+import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -8,20 +10,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.ui.pages.chat.WindowChoiceRow
+import me.rerere.rikkahub.ui.pages.chat.WindowDragList
 import me.rerere.rikkahub.ui.pages.software.visual.AtelierFloor
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
 import me.rerere.rikkahub.ui.pages.software.visual.TraceUi
@@ -31,6 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.uuid.Uuid
 
 @RunWith(AndroidJUnit4::class)
 class SoftwareCompactLayoutTest {
@@ -62,6 +71,62 @@ class SoftwareCompactLayoutTest {
                 compose.runOnIdle { assertEquals("item-$index", opened) }
             }
             compose.onNodeWithTag("software.habitat.paper.$count").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun windowHoldSelectsButVerticalDragOnlyCommitsOnceOnRelease() {
+        val owner = Uuid.random()
+        val windows = listOf("First", "Last").map {
+            Conversation.ofId(Uuid.random(), assistantId = owner).copy(title = it)
+        }
+        val moves = mutableListOf<Int>()
+        var opens = 0
+        var selections = 0
+        compose.setContent {
+            MaterialTheme {
+                WindowDragList(
+                    modifier = Modifier.fillMaxSize(),
+                    bottomSpace = 0.dp,
+                    windows = windows,
+                    folder = windows,
+                    canSort = true,
+                    onSelect = { selections++ },
+                    onDrop = { _, index, _ -> moves.add(index) },
+                    row = { window, lifted ->
+                        WindowChoiceRow(
+                            title = window.title,
+                            subtitle = "未归类",
+                            selected = lifted,
+                            onClick = { opens++ },
+                        )
+                    },
+                ) {}
+            }
+        }
+        val row = compose.onNodeWithText("First")
+        row.performTouchInput { click() }
+        row.performTouchInput { longClick() }
+        val distance = compose.onNodeWithText("Last").fetchSemanticsNode().boundsInRoot.center.y -
+            row.fetchSemanticsNode().boundsInRoot.center.y
+        val hold = ViewConfiguration.getLongPressTimeout().toLong() + 200L
+        row.performTouchInput {
+            down(center)
+            advanceEventTime(hold)
+            moveBy(Offset(0f, distance))
+            cancel()
+        }
+        compose.runOnIdle { assertTrue(moves.isEmpty()) }
+        row.performTouchInput {
+            down(center)
+            advanceEventTime(hold)
+            moveBy(Offset(0f, distance))
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(1, opens)
+            assertEquals(1, selections)
+            assertEquals(listOf(2), moves)
         }
     }
 

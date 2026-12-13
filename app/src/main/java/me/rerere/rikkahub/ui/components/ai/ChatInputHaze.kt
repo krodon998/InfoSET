@@ -42,32 +42,39 @@ internal fun Modifier.chatInputHaze(
             },
         )
 
-        BackgroundEffectType.GLASS -> {
-            val darkMode = LocalDarkMode.current
-            val baseStyle = GlassStyle.material3(
-                containerColor = containerColor,
-                tint = containerColor.copy(alpha = 0.3f),
-            )
-            // 2.1.0 起样式按实例比较，记住它，避免每次重组都换一个新样式
-            val style = remember(baseStyle, darkMode, shape) {
-                baseStyle.then {
-                    appearanceResponse(dark = darkMode)
-                    // Keep background text from competing with the input text.
-                    optics {
-                        copy(
-                            blurRadius = OpticalSizeValue.Fixed(16.dp),
-                            depth = OpticalSizeValue.Fixed(0.5f),
-                        )
-                    }
-                    shape(shape)
-                }
+        BackgroundEffectType.GLASS -> chatSurfaceGlass(hazeState, containerColor, shape)
+    }
+}
+
+@Composable
+internal fun Modifier.chatSurfaceGlass(
+    hazeState: HazeState,
+    containerColor: Color,
+    shape: RoundedCornerShape,
+): Modifier {
+    val darkMode = LocalDarkMode.current
+    val baseStyle = GlassStyle.material3(
+        containerColor = containerColor,
+        tint = containerColor.copy(alpha = 0.3f),
+    )
+    // 2.1.0 起样式按实例比较，记住它，避免每次重组都换一个新样式
+    val style = remember(baseStyle, darkMode, shape) {
+        baseStyle.then {
+            appearanceResponse(dark = darkMode)
+            // Keep background text from competing with the input text.
+            optics {
+                copy(
+                    blurRadius = OpticalSizeValue.Fixed(16.dp),
+                    depth = OpticalSizeValue.Fixed(0.5f),
+                )
             }
-            hazeGlass(
-                input = HazeInput.Sources(hazeState),
-                style = style,
-            )
+            shape(shape)
         }
     }
+    return hazeGlass(
+        input = HazeInput.Sources(hazeState),
+        style = style,
+    )
 }
 
 // Haze 按系统夜间模式选玻璃的明暗预设，应用内单独设置主题时会选错（深色主题下被提亮发白），

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.Animatable
@@ -12,9 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -88,6 +97,7 @@ import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.files.FileFolders
@@ -117,12 +127,16 @@ import me.rerere.rikkahub.ui.components.ai.StickerPickerSheet
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.message.ChatQuestionnaireHandler
+import me.rerere.rikkahub.ui.components.message.LocalBubbleBackdrop
 import me.rerere.rikkahub.ui.components.message.LocalChatQuestionnaireHandler
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.utils.base64Decode
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.ui.toast.ToastType
@@ -709,8 +723,33 @@ private fun ChatPageContent(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
     ) {
-        AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
+        // The composer samples the scrolling list. Bubbles must sample the wallpaper only,
+        // or a message would become part of its own refraction input.
+        val wallpaper = setting.getCurrentAssistant()
+        val bubbleSource = if (
+            setting.displaySetting.liquidGlassBubbles &&
+            Build.VERSION.SDK_INT >= 33 &&
+            !systemReducedMotion() &&
+            !Infoset.env.lowGpu && !Infoset.env.reducedMotion &&
+            (wallpaper.background != null || wallpaper.useGradientBackground)
+        ) {
+            rememberHazeState()
+        } else {
+            null
+        }
+        val background = Modifier.hazeSource(hazeState)
+        AssistantBackground(
+            setting = setting,
+            modifier = if (bubbleSource == null) background else background.hazeSource(bubbleSource),
+        )
+        val dock = LocalSoftwareDockInset.current
         Scaffold(
+            modifier = if (dock > 0.dp) {
+                val bars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+                Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets(bottom = dock).add(bars)))
+            } else {
+                Modifier
+            },
             topBar = {
                 TopBar(
                     settings = setting,
@@ -838,7 +877,10 @@ private fun ChatPageContent(
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
-            CompositionLocalProvider(LocalChatQuestionnaireHandler provides questionnaireHandler) {
+            CompositionLocalProvider(
+                LocalBubbleBackdrop provides bubbleSource,
+                LocalChatQuestionnaireHandler provides questionnaireHandler,
+            ) {
                 ChatList(
                     archive = archive,
                     assistant = assistant,

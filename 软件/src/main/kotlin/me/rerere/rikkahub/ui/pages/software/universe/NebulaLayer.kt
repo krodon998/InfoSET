@@ -258,7 +258,7 @@ internal object NebulaColorResolver {
             1 -> Color(0xFF75B6D7)
             2 -> Color(0xFFA5B8E8)
             3 -> Color(0xFFC8AE6A)
-            4 -> Color(0xFF7FA4C4)
+            4 -> Color(0xFF586DE6)
             5 -> Color(0xFFB0A7D5)
             else -> palette.accent
         }

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.components.ai
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.content.MediaType
@@ -138,6 +139,8 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.pages.chat.VoicePhase
 import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.aireCore
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
@@ -270,7 +273,19 @@ fun ChatInput(
                     ),
                 shape = containerShape,
                 tonalElevation = 0.dp,
-                border = BorderStroke(1.dp, edgeColor),
+                border = if (paper) {
+                    BorderStroke(
+                        1.dp,
+                        Brush.linearGradient(
+                            0f to Color(0xFFFF9C7A).copy(alpha = if (fieldFocused) .92f else .56f),
+                            .18f to Color.White.copy(alpha = .84f),
+                            .52f to edgeColor.copy(alpha = .36f),
+                            1f to Color(0xFF6F8BFF).copy(alpha = if (fieldFocused) .98f else .70f),
+                        ),
+                    )
+                } else {
+                    BorderStroke(1.dp, edgeColor)
+                },
                 color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else containerColor,
             ) {
                 Column(
@@ -513,7 +528,19 @@ private fun ModelHoldPickerButton(
             },
     ) {
         Box(Modifier.size(buttonSize).setPressFeedback(pressSource), contentAlignment = Alignment.Center) {
-            if (model != null) {
+            if (LocalSoftwareSurface.current) {
+                val palette = Infoset.palette
+                Canvas(Modifier.size(28.dp)) {
+                    aireCore(
+                        center,
+                        size.minDimension * .34f,
+                        palette,
+                        spin = .5f,
+                        starAlpha = .9f,
+                        detail = .65f,
+                    )
+                }
+            } else if (model != null) {
                 AutoAIIcon(
                     modifier = Modifier.size(36.dp),
                     name = model.modelId,
@@ -1035,6 +1062,11 @@ private fun TextInputRow(
                 }
             }
         }
+        val placeholder = if (LocalSoftwareSurface.current) {
+            stringResource(R.string.chat_input_address_assistant, assistant.name.trim().ifBlank { "Aire" })
+        } else {
+            stringResource(R.string.chat_input_placeholder)
+        }
         if (LocalSoftwareSurface.current) {
             val textStyle = MaterialTheme.typography.bodyLarge
             BasicTextField(
@@ -1057,7 +1089,7 @@ private fun TextInputRow(
                         ) {
                             if (state.textContent.text.isEmpty()) {
                                 Text(
-                                    stringResource(R.string.chat_input_placeholder),
+                                    placeholder,
                                     style = textStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1077,7 +1109,7 @@ private fun TextInputRow(
                 shape = MaterialTheme.shapes.largeIncreased,
                 placeholder = {
                     Text(
-                        stringResource(R.string.chat_input_placeholder),
+                        placeholder,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -1099,7 +1131,7 @@ private fun TextInputRow(
         if (isFullScreen) {
             FullScreenEditor(
                 textState = state.textContent,
-                placeholder = stringResource(R.string.chat_input_placeholder),
+                placeholder = placeholder,
                 onStickersClick = if (LocalSoftwareSurface.current) {
                     null
                 } else {

@@ -71,6 +71,7 @@ fun Modifier.universePointerInput(
                 runtime.stop()
                 runtime.twoFinger = false
                 runtime.autoEnterTriggered = false
+                runtime.alignedTarget = -1
                 runtime.dragged = false
                 runtime.momentum.begin(first.uptimeMillis)
                 val touchSlopSquared = viewConfiguration.touchSlop * viewConfiguration.touchSlop
@@ -155,18 +156,17 @@ fun Modifier.universePointerInput(
                 }
                 camera.zoomBy(gestureZoom)
 
-                if (
-                    !focused &&
-                    gestureZoom > 1f &&
-                    runtime.twoFinger &&
-                    previousZoom < OVERVIEW_AUTO_ENTER_ZOOM &&
-                    camera.zoom >= OVERVIEW_AUTO_ENTER_ZOOM
-                ) {
-                    val galaxy = if (pan.getDistance() <= 4f * density) hitIndex.alignedGalaxy(9f * density) else -1
-                    if (galaxy >= 0) {
+                if (!focused && runtime.twoFinger) {
+                    // Only a deliberate approach held on the same nucleus can enter.
+                    // Panning across a nucleus during a pinch must stay in the overview.
+                    val aligned = if (pan.getDistance() <= 4f * density) hitIndex.alignedGalaxy(9f * density) else -1
+                    if (aligned >= 0 && aligned == runtime.alignedTarget && gestureZoom > 1f &&
+                        previousZoom < OVERVIEW_AUTO_ENTER_ZOOM && camera.zoom >= OVERVIEW_AUTO_ENTER_ZOOM
+                    ) {
                         runtime.autoEnterTriggered = true
-                        zoomEnterState.value(galaxy)
+                        zoomEnterState.value(aligned)
                     }
+                    runtime.alignedTarget = aligned
                 }
             }
         }
@@ -224,6 +224,7 @@ private class GestureRuntime {
     var glide: Job? = null
     val momentum = OrbitMomentum()
     var moving = false
+    var alignedTarget = -1
 
     fun stop() {
         glide?.cancel()

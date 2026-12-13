@@ -52,6 +52,12 @@ internal fun filterWindowsByFolder(
     else -> windows.filter { it.folderId?.toString() == filterKey }
 }
 
+/** The destination comes from the folder's entire pin band, even with a title search active. */
+internal fun windowDropPosition(band: List<String>, source: String, target: String): Int? {
+    if (source == target || source !in band) return null
+    return (band.indexOf(target) + 1).takeIf { it > 0 }
+}
+
 @Composable
 internal fun WindowFolderBar(
     folders: List<Folder>,

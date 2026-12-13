@@ -197,6 +197,7 @@ import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
 import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.visual.LocalHabitatNight
 import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
@@ -529,6 +530,8 @@ class RouteActivity : ComponentActivity() {
         }
 
         val activeScreen = backStack.lastOrNull()
+        val habitatNight = remember { mutableStateOf(false) }
+        val lowerFloor = inSet && activeScreen == Screen.Habitat && habitatNight.value
         val observation = when (activeScreen) {
             is Screen.AssistantMemory, is Screen.MemoryFile, is Screen.MemoryRecallInspector -> true
             Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
@@ -540,7 +543,7 @@ class RouteActivity : ComponentActivity() {
         val useDarkIcons = when {
             activeScreen == Screen.LockScreen && openingDarkIcons != null -> openingDarkIcons == true
             activeScreen == Screen.LockScreen && lockFaceVisible -> true
-            inSet && observation -> false
+            inSet && (observation || lowerFloor) -> false
             activeScreen is Screen.WorkspaceTerminal && !settings.infoOsSettings.automaticAppearance -> false
             else -> !darkTheme
         }
@@ -570,9 +573,10 @@ class RouteActivity : ComponentActivity() {
                 scaleOut(tween(motion.PAGE_OUT, easing = motion.In), targetScale = .985f)
             return incoming togetherWith outgoing
         }
-        SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {
+        SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText, lowerFloor = lowerFloor) {
             SharedTransitionLayout {
                 CompositionLocalProvider(
+                    LocalHabitatNight provides habitatNight,
                     LocalNavController provides Navigator(backStack, onOriginPopped = { originId ->
                         lifecycleScope.launch {
                             navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
@@ -817,24 +821,6 @@ class RouteActivity : ComponentActivity() {
                                             if (backStack.lastOrNull() ==
                                                 Screen.SoftwareHome) {
                                                 backStack.add(Screen.CrossAppOperations)
-                                            }
-                                        },
-                                        onOpenRuntime = {
-                                            if (backStack.lastOrNull() ==
-                                                Screen.SoftwareHome) {
-                                                backStack.add(Screen.DaddyHome)
-                                            }
-                                        },
-                                        onOpenArmillary = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.ARMILLARY
-                                            }
-                                        },
-                                        onOpenSettings = {
-                                            if (backStack.lastOrNull() ==
-                                                Screen.SoftwareHome) {
-                                                backStack.add(Screen.Setting)
                                             }
                                         },
                                         onOpenChat = {

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.Screen
@@ -56,11 +59,16 @@ import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
 import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
 import kotlin.math.cos
 import kotlin.math.sin
+
+// Insets belong to interactive content. Never pad the whole route or its canvas.
+internal val LocalSoftwareDockInset = compositionLocalOf { 0.dp }
+internal val FloatingDockHeight = 78.dp
 
 internal enum class SetAxis(val label: String) {
     HOME("此间"),
@@ -88,14 +96,13 @@ internal fun SetAxisFrame(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 980.dp
         val bottomRail = primary && !wide
-        val chatRail = bottomRail && selected == SetAxis.CHAT
         val primaryFraction by animateFloatAsState(
             if (primary) 1f else 0f,
             if (systemReducedMotion()) snap() else tween(InfosetMotion.MICRO, easing = InfosetMotion.Std),
             label = "SET navigation chrome",
         )
-        val density = LocalDensity.current
-        val railHeight = 68.dp + with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val backdrop = rememberHazeState()
+        val glass = bottomRail && Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()
         val railClick: (SetAxis) -> Unit = { if (primary) select(it) }
         Row(Modifier.fillMaxSize()) {
             if (wide && primaryFraction > 0f) {
@@ -104,21 +111,28 @@ internal fun SetAxisFrame(
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                val inset = if (!wide && primaryFraction > 0f) {
-                    val rail = WindowInsets(bottom = railHeight * primaryFraction)
-                    Modifier.windowInsetsPadding(if (chatRail) WindowInsets.ime.union(rail) else rail)
-                } else {
-                    Modifier
+                val capture = if (glass) Modifier.hazeSource(backdrop) else Modifier
+                CompositionLocalProvider(
+                    LocalSoftwareDockInset provides if (bottomRail) FloatingDockHeight else 0.dp
+                ) {
+                    Box(Modifier.fillMaxSize().then(capture)) { content() }
                 }
-                // Keep the same NavDisplay and rail across tab changes so both can animate.
-                Box(Modifier.fillMaxSize().then(inset)) { content() }
                 // The keyboard covers the bottom of this edge-to-edge frame. Keep the rail
                 // underneath it so each uncovered pixel is already painted during IME dismissal.
                 if (!wide && primaryFraction > 0f) {
                     Box(Modifier.align(Alignment.BottomCenter).graphicsLayer {
                         translationY = size.height * (1f - primaryFraction)
                         alpha = primaryFraction
-                    }) { SoftwareVisualHost { AxisRail(selected, railClick, wide = false) } }
+                    }) {
+                        SoftwareVisualHost {
+                            AxisRail(
+                                selected,
+                                railClick,
+                                wide = false,
+                                backdrop = if (glass) backdrop else null
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -158,7 +172,10 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         Column(
             Modifier.fillMaxSize().then(ground).statusBarsPadding()
                 .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(24.dp),
+                .padding(24.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(
+                    WindowInsets(bottom = LocalSoftwareDockInset.current)
+                ).union(WindowInsets.ime)),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (tab == SetAxis.CORE) {
@@ -204,8 +221,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 }
                 BackHandler(enabled = searching) { closeSearch() }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IText(tab.label, Infoset.type.heading)
-                    Spacer(Modifier.weight(1f))
+                    PlateTitle(tab.label, "Atlas", Modifier.weight(1f))
                     val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     androidx.compose.material3.IconButton(
                         interactionSource = touch,
@@ -290,7 +306,7 @@ private data class ArmillaryProjection(
 @Composable
 private fun rememberArmillaryProjection(): ArmillaryProjection {
     val settings = LocalSettings.current
-    val home = rememberHomeProjection()
+    val home = rememberHomeProjection(includeRuntime = true)
     val posts = koinInject<DynamicPostRepository>()
     val published by remember(posts) { posts.observePublishedRows(limit = 20) }
         .collectAsStateWithLifecycle(initialValue = emptyList())

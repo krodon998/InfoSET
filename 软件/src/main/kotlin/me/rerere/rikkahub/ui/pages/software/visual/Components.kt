@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -59,6 +60,33 @@ fun IText(
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else overflow,
     )
+}
+
+/** Keep the Chinese name and date/action slots intact before fitting a script signature. */
+@Composable
+internal fun PlateTitle(title: String, signature: String, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val type = Infoset.type
+    val scale = Infoset.env.fontScale
+    val name = if (compact) type.section else type.heading
+    val script = if (compact) type.script.copy(fontSize = type.script.fontSize * .70f) else type.script
+    BoxWithConstraints(modifier) {
+        val measure =
+            (title.length * name.fontSize.value + signature.length * script.fontSize.value * .55f + 16f) * scale
+        val fits = maxWidth.value >= measure
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IText(title, name, Modifier.semantics { heading() }, maxLines = 1)
+            if (fits) {
+                Spacer(Modifier.width(9.dp))
+                IText(
+                    signature,
+                    script,
+                    Modifier.clearAndSetSemantics { },
+                    color = Infoset.palette.accent,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 /** Uppercase mono technical caption: `AIRE · ACTIVE · SINCE 08:31`. */

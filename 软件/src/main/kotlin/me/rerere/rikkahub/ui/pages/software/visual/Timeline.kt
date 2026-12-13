@@ -402,14 +402,15 @@ fun MomentComposerFullScreen(
 
 /** Bottom of 此间: the horizon and the chat capsule standing on it. */
 @Composable
-fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: Float = 0f) {
+fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: Float = 0f, clearance: Dp = 0.dp) {
     val p = Infoset.palette
     val t = Infoset.type
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val shape = RoundedCornerShape(30.dp)
-    Box(modifier.fillMaxWidth().height(HorizonHeight), contentAlignment = Alignment.BottomCenter) {
-        Ornament(Modifier.fillMaxWidth().height(HorizonHeight)) {
+    val height = HorizonHeight + clearance
+    Box(modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
+        Ornament(Modifier.fillMaxWidth().height(height)) {
             horizon(
                 androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height + 40.dp.toPx()),
                 p,
@@ -420,7 +421,7 @@ fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: 
             Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = clearance + 9.dp)
                 .heightIn(min = 52.dp)
                 .pressSink(source)
                 .focusRing(focused, shape)

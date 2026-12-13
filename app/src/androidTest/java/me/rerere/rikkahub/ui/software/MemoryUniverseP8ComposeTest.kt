@@ -16,14 +16,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
+import me.rerere.rikkahub.ui.pages.software.universe.ArchiveToolbar
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseAmbientRotationEffect
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticItem
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticKind
@@ -193,5 +196,48 @@ class MemoryUniverseP8ComposeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun compactArchiveAndSkyShareOneSwitchAndSearchIsStillReachable() {
+        var sky by mutableStateOf(false)
+        compose.setContent {
+            val density = Density(LocalDensity.current.density, 2f)
+            CompositionLocalProvider(LocalDensity provides density) {
+                InfosetVisualTheme(night = true, env = InfosetEnv(reducedMotion = true, fontScale = 2f)) {
+                    Box(Modifier.width(320.dp)) {
+                        if (sky) {
+                            UniverseToolbar(
+                                mode = MemoryDisplayMode.SKY,
+                                changeMode = { sky = it == MemoryDisplayMode.SKY },
+                                focused = false,
+                                name = null,
+                                onOverview = {},
+                                onInfo = {},
+                                onSearch = {},
+                                searchButton = remember { FocusRequester() },
+                                chrome = {},
+                            )
+                        } else {
+                            ArchiveToolbar("", {}, 3, onSky = { sky = true })
+                        }
+                    }
+                }
+            }
+        }
+        val dock = compose.onNodeWithTag("memory.mode.dock")
+        val modes = dock.fetchSemanticsNode().boundsInRoot
+        val search = compose.onNodeWithTag("memory.archive.search.open")
+        assertFalse(modes.overlaps(search.fetchSemanticsNode().boundsInRoot))
+        compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
+        compose.onNodeWithTag("memory.mode.sky").performClick()
+        compose.onNodeWithTag("memory.mode.sky").assertIsSelected()
+        assertEquals(modes, dock.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithTag("memory.mode.archive").performClick()
+        search.performClick()
+        compose.onNodeWithTag("memory.archive.search").assertExists()
+        dock.assertDoesNotExist()
+        compose.onNodeWithTag("memory.archive.search.close").performClick()
+        compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
     }
 }

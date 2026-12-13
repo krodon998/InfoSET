@@ -1,7 +1,11 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
 
 data class CameraPose(
     val yaw: Float,
@@ -72,13 +76,22 @@ class CameraFlight(
         t: Float,
     ): CameraPose =
         CameraPose(
-            yaw = mix(from.yaw, to.yaw, t),
-            pitch = mix(from.pitch, to.pitch, t),
-            zoom = mix(from.zoom, to.zoom, t),
+            yaw = turn(from.yaw, to.yaw, t),
+            pitch = turn(from.pitch, to.pitch, t),
+            zoom = if (from.zoom > 0f && to.zoom > 0f) {
+                from.zoom * (to.zoom / from.zoom).pow(t)
+            } else {
+                mix(from.zoom, to.zoom, t)
+            },
             targetX = mix(from.targetX, to.targetX, t),
             targetY = mix(from.targetY, to.targetY, t),
             targetZ = mix(from.targetZ, to.targetZ, t),
         )
+
+    private fun turn(from: Float, to: Float, t: Float): Float {
+        val delta = to - from
+        return from + atan2(sin(delta), cos(delta)) * t
+    }
 
     private fun mix(
         from: Float,
@@ -118,3 +131,51 @@ fun selectZoomGalaxyTarget(
 }
 
 const val OVERVIEW_AUTO_ENTER_ZOOM = 1.72f
+
+/**
+ * Both cameras describe the same patch of sky. Convert scale at the selected nucleus,
+ * including the overview's parallax bias, instead of scaling a frozen screen image.
+ */
+internal class GalaxyLens(
+    private val x: Float,
+    private val y: Float,
+    private val z: Float,
+    extent: Float,
+    depthBias: Float,
+) {
+    private val ratio = extent / DISC_RADIUS
+    private val magnification = magnification(extent, depthBias)
+
+    fun focused(overview: CameraPose): CameraPose = overview.copy(
+        zoom = overview.zoom * magnification,
+        targetX = (overview.targetX - x) / ratio,
+        targetY = (overview.targetY - y) / ratio,
+        targetZ = (overview.targetZ - z) / ratio,
+    )
+
+    fun overview(focused: CameraPose): CameraPose = focused.copy(
+        zoom = focused.zoom / magnification,
+        targetX = x + focused.targetX * ratio,
+        targetY = y + focused.targetY * ratio,
+        targetZ = z + focused.targetZ * ratio,
+    )
+
+    companion object {
+        const val DISC_RADIUS = .96f
+
+        fun magnification(extent: Float, depthBias: Float): Float =
+            (extent / DISC_RADIUS) * 2.75f / (2.75f - depthBias)
+
+        fun from(scene: Scene, galaxyId: String): GalaxyLens? {
+            val i = scene.galaxyIds.indexOf(galaxyId)
+            if (i < 0 || scene.localDisc || scene.galaxyExtent[i] <= 0f) return null
+            return GalaxyLens(
+                scene.galaxyWorldX[i],
+                scene.galaxyWorldY[i],
+                scene.galaxyWorldZ[i],
+                scene.galaxyExtent[i],
+                scene.galaxyDepthBias[i],
+            )
+        }
+    }
+}

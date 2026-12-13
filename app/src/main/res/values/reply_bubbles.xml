@@ -7,4 +7,15 @@
     <string name="setting_reply_bubbles_off_hint">Show the reply in one bubble.</string>
     <string name="setting_reply_bubbles_auto_hint">Split paragraphs locally without adding a prompt.</string>
     <string name="setting_reply_bubbles_aire_hint">Let the model choose where to start a new bubble.</string>
+    <string name="chat_input_address_assistant">Message %1$s…</string>
+    <string name="setting_chat_appearance">Chat appearance</string>
+    <string name="setting_chat_bubble_material">Bubble material</string>
+    <string name="setting_chat_bubble_plain">Classic</string>
+    <string name="setting_chat_bubble_glass">Liquid glass</string>
+    <string name="setting_chat_sample_question">See that star?</string>
+    <string name="setting_chat_sample_answer">Yes. It just lit up beside the moon.</string>
+    <string name="setting_chat_reply_rhythm">Reply rhythm</string>
+    <string name="setting_chat_controls">Composer and top bar</string>
+    <string name="setting_chat_reasoning">Thinking display</string>
+    <string name="setting_chat_reading">Text and reading</string>
 </resources>

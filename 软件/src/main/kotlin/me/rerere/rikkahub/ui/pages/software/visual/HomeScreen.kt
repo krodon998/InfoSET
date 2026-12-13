@@ -176,14 +176,14 @@ fun InfosetHomeScreen(
                                 }
                             } else {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    IText("此刻", t.section, Modifier.weight(1f).semantics { heading() })
+                                    PlateTitle("此刻", "Moments", Modifier.weight(1f), compact = true)
                                     composer.archive()
                                     PrimaryCapsule(action, composer.onToggle)
                                 }
                             }
                         }
                     } else {
-                        SectionHead("此刻", "") {
+                        SectionHead("此刻", "", script = "Moments") {
                             QuietAction(
                                 label = action,
                                 onClick = composer.onToggle,
@@ -276,8 +276,7 @@ fun InfosetHomeScreen(
             }
         }
         if (showHorizon) {
-            HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset))
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomInset).background(p.base))
+            HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter), clearance = bottomInset)
         }
         if (composer.composing) {
             MomentComposerFullScreen(

@@ -2,7 +2,11 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
 import android.util.Log
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -11,10 +15,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.R
@@ -53,6 +57,16 @@ class SoftwareRestartJourneyTest {
     private fun await(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    // DirectoryAction merges the title and status into one button. The query and Dock can
+    // carry the same title, so require the actual destination and its secondary text.
+    private fun directoryResult(title: String) =
+        hasClickAction() and SemanticsMatcher("directory button with title $title and status") { node ->
+            val lines = node.config.getOrNull(SemanticsProperties.Text).orEmpty()
+            node.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                lines.firstOrNull()?.text == title &&
+                !lines.getOrNull(1)?.text.isNullOrBlank()
+        }
 
     @Test
     fun reopenNineSurfacesAfterProcessStop() {
@@ -107,7 +121,7 @@ class SoftwareRestartJourneyTest {
                     val search = compose.onNode(hasTestTag("software.armillary.search"))
                     search.performTextReplacement(if (key.startsWith("设置")) "runtime" else key)
                     search.performImeAction()
-                    open(hasText("$key · ", substring = true))
+                    open(directoryResult(key))
                     restore(key, marker)
                     if (key == "此刻") {
                         compose.onNode(timeline).performScrollToKey("post:$id")

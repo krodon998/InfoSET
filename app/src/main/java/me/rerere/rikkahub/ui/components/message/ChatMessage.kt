@@ -45,10 +45,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -57,11 +59,13 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,6 +91,7 @@ import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.debounce
@@ -117,6 +122,7 @@ import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -126,6 +132,8 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
@@ -988,6 +996,62 @@ internal fun branchBubbleFill(role: MessageRole, opacity: Float): Color {
     return color.copy(alpha = if (paper && role == MessageRole.USER) opacity * .72f else opacity)
 }
 
+internal val LocalBubbleBackdrop = staticCompositionLocalOf<HazeState?> { null }
+
+// Shared by the settings sample and real bubbles. Limit optical passes to small surfaces.
+// Long Markdown and history without a wallpaper keep the same highlights with no GPU layer.
+@Composable
+internal fun Modifier.liquidBubble(
+    shape: RoundedCornerShape,
+    fill: Color,
+    outgoing: Boolean,
+): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val night = colors.surface.luminance() < .4f
+    val accent = colors.primary
+    val opacity = fill.alpha.coerceIn(0f, 1f)
+    val backdrop = LocalBubbleBackdrop.current
+    val base = if (backdrop != null) {
+        var compact by remember { mutableStateOf(false) }
+        val heightLimit = with(LocalDensity.current) { 320.dp.roundToPx() }
+        val observed = onSizeChanged { compact = it.height in 1..heightLimit }
+        if (compact) observed.chatSurfaceGlass(backdrop, fill, shape) else observed
+    } else {
+        this
+    }
+    val glint = if (night) .37f else .96f
+    val rim = remember(night, opacity, accent) {
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = glint * opacity),
+            .30f to accent.copy(alpha = .16f * opacity),
+            .56f to Color.White.copy(alpha = glint * .8f * opacity),
+            1f to Color(0xFF7197F5).copy(alpha = .59f * opacity),
+        )
+    }
+    return base
+        .background(fill.copy(alpha = opacity * if (night) .75f else .62f))
+        .drawWithCache {
+            val height = size.height.coerceAtLeast(1f)
+            val rimDepth = minOf(18.dp.toPx(), height * .38f)
+            val mist = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (night) .14f else .62f),
+                rimDepth / height to Color.White.copy(alpha = if (night) .025f else .10f),
+                1f - rimDepth / height to accent.copy(alpha = .02f),
+                1f to accent.copy(alpha = .12f),
+            )
+            val glow = Brush.radialGradient(
+                listOf(Color(0xFF8EAFFF).copy(alpha = if (outgoing) .25f else .13f), Color.Transparent),
+                center = Offset(if (outgoing) size.width else 0f, size.height),
+                radius = minOf(88.dp.toPx(), size.width.coerceAtLeast(1f)),
+            )
+            onDrawBehind {
+                drawRect(mist, alpha = opacity)
+                drawRect(glow, alpha = opacity)
+            }
+        }
+        .border(1.dp, rim, shape)
+}
+
 private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
@@ -1033,7 +1097,9 @@ internal fun ChatMessageBubble(
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
     val corner = lerp(restingBubbleCorner(), BubblePressedCorner, pressProgress)
-    val shape = if (showBubble) chatBubbleShape(role, corner) else RectangleShape
+    val bubbleShape = chatBubbleShape(role, corner)
+    val shape = if (showBubble) bubbleShape else RectangleShape
+    val glass = showBubble && LocalSettings.current.displaySetting.liquidGlassBubbles
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {
         !showBubble -> Color.Transparent
@@ -1055,7 +1121,9 @@ internal fun ChatMessageBubble(
         )
     }
     val reply by rememberUpdatedState(onSwipeReply)
-    val settleImmediately by rememberUpdatedState(Infoset.env.reducedMotion || Infoset.env.lowGpu)
+    val settleImmediately by rememberUpdatedState(
+        Infoset.env.reducedMotion || Infoset.env.lowGpu || systemReducedMotion()
+    )
     val scope = rememberCoroutineScope()
     var returnJob by remember { mutableStateOf<Job?>(null) }
     fun settleSwipe() {
@@ -1109,19 +1177,23 @@ internal fun ChatMessageBubble(
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
             .clipDrawing(shape)
-            .background(fill)
+            .then(
+                when {
+                    glass -> Modifier.liquidBubble(bubbleShape, fill, outgoing)
+                    paper && showBubble -> Modifier.background(fill).border(.75.dp, edge, shape)
+                    else -> Modifier.background(fill)
+                },
+            )
             .then(if (highlighted) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
-            .then(if (paper &&
-                showBubble) {
-                Modifier.border(0.75.dp, edge, shape)
-            } else {
-                Modifier
-            })
             .then(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
-                        indication = if (paper) LocalIndication.current else ripple(),
+                        indication = when {
+                            glass -> GlassPress(settleImmediately, MaterialTheme.colorScheme.primary, lift = false)
+                            paper -> LocalIndication.current
+                            else -> ripple()
+                        },
                         onClick = onClick ?: {},
                         onLongClick = onLongClick,
                         onDoubleClick = onDoubleClick,

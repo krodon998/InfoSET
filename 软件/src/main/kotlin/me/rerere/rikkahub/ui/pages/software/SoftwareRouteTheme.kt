@@ -61,6 +61,7 @@ internal fun SoftwareRouteTheme(
     enabled: Boolean,
     observation: Boolean,
     bold: Boolean,
+    lowerFloor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val outerDark = LocalDarkMode.current
@@ -84,7 +85,7 @@ internal fun SoftwareRouteTheme(
         }
     }
     val view = LocalView.current
-    if (enabled && observation && !outerDark && !view.isInEditMode) {
+    if (enabled && (observation || lowerFloor) && !outerDark && !view.isInEditMode) {
         val window = view.context.getActivity()?.window
         DisposableEffect(window, view) {
             val controller = window?.let { WindowCompat.getInsetsController(it, view) }

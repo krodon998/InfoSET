@@ -151,7 +151,7 @@ fun MailboxScreen(
                         tab == MailboxTab.Archive -> "已拆信件"
                         else -> strings.title
                     }
-                    IText(pageTitle, t.section, Modifier.semantics { heading() })
+                    PlateTitle(pageTitle, if (sending) "Outbox" else "Letters", Modifier.fillMaxWidth(), compact = true)
                 }
                 onSearch?.let { MailIconButton(Glyph.Search, "搜索", it) }
             }

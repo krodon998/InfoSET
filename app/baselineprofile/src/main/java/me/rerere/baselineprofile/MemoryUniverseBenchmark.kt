@@ -180,8 +180,17 @@ class MemoryUniverseBenchmark {
                         )
                     )
                 val firstListMs = (System.nanoTime() - firstStart) / 1_000_000.0
-
                 val bounds = archive.visibleBounds
+
+                // Filters are in the first lazy row. Select before scrolling it off screen.
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.res("memory.archive.filter/by_galaxy")),
+                        10_000,
+                    )
+                ).click()
+                device.waitForIdle()
+
                 device.swipe(
                     bounds.centerX(),
                     bounds.bottom - bounds.height() / 5,
@@ -193,7 +202,7 @@ class MemoryUniverseBenchmark {
 
                 checkNotNull(
                     device.wait(
-                        Until.findObject(By.res("memory.archive.filter/by_galaxy")),
+                        Until.findObject(By.res("memory.archive.search.open")),
                         10_000,
                     )
                 ).click()
@@ -209,15 +218,20 @@ class MemoryUniverseBenchmark {
                 search.click()
                 val searchStart = System.nanoTime()
                 search.text = "Benchmark synthetic atom 4999"
+                // The query itself is visible immediately. Measure the matching fixture row.
                 checkNotNull(
                     device.wait(
-                        Until.findObject(
-                            By.textContains("Benchmark synthetic atom 4999")
-                        ),
+                        Until.findObject(By.res("memory.archive.atom/bench:5000:atom:4999")),
                         10_000,
                     )
-                )
+                ) { "Expected the archive row for benchmark atom 4999" }
                 val searchMs = (System.nanoTime() - searchStart) / 1_000_000.0
+                checkNotNull(
+                    device.wait(
+                        Until.findObject(By.textContains("Benchmark synthetic atom 4999 · sector")),
+                        10_000,
+                    )
+                ) { "Expected the matching statement, not just the search field" }
 
                 val fingerprint =
                     device.executeShellCommand("getprop ro.build.fingerprint")

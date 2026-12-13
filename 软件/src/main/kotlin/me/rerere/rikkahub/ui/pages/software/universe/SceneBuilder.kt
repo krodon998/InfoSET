@@ -53,6 +53,7 @@ object SceneBuilder {
         val galaxyMorphology = ByteArray(galaxyCount) { GalaxyMorphologyCode.SPIRAL }
         val galaxyFlags = IntArray(galaxyCount)
         val galaxyColorBuckets = ByteArray(galaxyCount)
+        val planes = Array(galaxyCount) { GalaxyPlane(galaxies[it].id) }
         val galaxyMemberCounts = IntArray(galaxyCount)
         val galaxyUnreadEventCounts = IntArray(galaxyCount)
         val galaxyNames = Array(galaxyCount) { "" }
@@ -208,6 +209,7 @@ object SceneBuilder {
                         origin = origin,
                         localScale = localScale,
                         galaxy = galaxy,
+                        plane = planes[galaxyIndex],
                         galaxyIndex = galaxyIndex,
                         depthBias = depthBias,
                         alphaScale = alphaScale,
@@ -269,8 +271,7 @@ object SceneBuilder {
                         atom = atom,
                         index = index,
                         count = displayedDrifting.size,
-                        affinityGalaxy =
-                        affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxies::get),
+                        affinityPlane = planes.getOrNull(affinityGalaxyIndex),
                         affinityOrigin = affinityOrigin,
                         affinityExtent =
                         affinityGalaxyIndex.takeIf { it >= 0 }?.let(galaxyExtent::get) ?: 0f,
@@ -371,7 +372,7 @@ object SceneBuilder {
                         if (mode == UniverseSceneMode.OVERVIEW) .075f else .045f
                 val world =
                     galaxyLocalToWorld(
-                        galaxyId = galaxy.id,
+                        plane = planes[galaxyIndex],
                         origin = origin,
                         localX = cos(angle) * radius,
                         localY = yJitter,
@@ -521,7 +522,9 @@ private fun buildFocusedP9(
             .map(MemoryAtom::id)
             .toSet()
 
-    val extent = .96f
+    val extent = GalaxyLens.DISC_RADIUS
+    val plane = GalaxyPlane(galaxy.id)
+    fun world(x: Float, y: Float, z: Float) = WorldPoint(plane.x(x, y, z), plane.y(y, z), plane.z(x, y, z))
     val stars =
         members.map { atom ->
             val placement = layout.byAtomId.getValue(atom.id)
@@ -546,7 +549,7 @@ private fun buildFocusedP9(
             }
             StarBuild(
                 atom = atom,
-                world = WorldPoint(local.x * extent, local.y * extent, local.z * extent),
+                world = world(local.x * extent, local.y * extent, local.z * extent),
                 baseRadius = appearance.size * starLocalRadiusScale(extent),
                 alpha = appearance.brightness,
                 colorBucket = galaxyColorBucket(galaxy.colorKey, galaxy.id),
@@ -633,7 +636,7 @@ private fun buildFocusedP9(
         val yJitter = (random.nextFloat() - .5f) * extent * spread * .55f
         dust +=
             DustBuild(
-                world = WorldPoint(cos(angle) * radius, yJitter, sin(angle) * radius),
+                world = world(cos(angle) * radius, yJitter, sin(angle) * radius),
                 sizeBucket =
                 when {
                     dustIndex % 11 == 0 -> 2
@@ -768,6 +771,7 @@ private fun buildGalaxyStar(
     origin: WorldPoint,
     localScale: Float,
     galaxy: UniverseGalaxy,
+    plane: GalaxyPlane,
     galaxyIndex: Int,
     depthBias: Float,
     alphaScale: Float,
@@ -799,7 +803,7 @@ private fun buildGalaxyStar(
             val localZ = sin(angle) * radius
             val localY = hashSigned(jitterKey, 0x5F356495) * (.018f + radius * .045f)
             galaxyLocalToWorld(
-                galaxyId = galaxy.id,
+                plane = plane,
                 origin = origin,
                 localX = localX * localScale,
                 localY = localY * localScale,
@@ -826,20 +830,20 @@ private fun buildDriftingStar(
     atom: MemoryAtom,
     index: Int,
     count: Int,
-    affinityGalaxy: UniverseGalaxy? = null,
+    affinityPlane: GalaxyPlane? = null,
     affinityOrigin: WorldPoint? = null,
     affinityExtent: Float = 0f,
     depthBias: Float = 0f,
     reviewOnly: Boolean = false,
 ): StarBuild {
     val world =
-        if (affinityGalaxy != null && affinityOrigin != null) {
+        if (affinityPlane != null && affinityOrigin != null) {
             val angle = hash01(atom.id, 0x24A9B55D) * PI.toFloat() * 2f
             val radius =
                 affinityExtent *
                     (1.18f + hash01(atom.id, 0x6D5A56A9) * .26f)
             galaxyLocalToWorld(
-                galaxyId = affinityGalaxy.id,
+                plane = affinityPlane,
                 origin = affinityOrigin,
                 localX = cos(angle) * radius,
                 localY = hashSigned(atom.id, 0x37F4A7C1) * affinityExtent * .11f,
@@ -933,25 +937,16 @@ private fun overviewGalaxyScale(
 }
 
 private fun galaxyLocalToWorld(
-    galaxyId: String,
+    plane: GalaxyPlane,
     origin: WorldPoint,
     localX: Float,
     localY: Float,
     localZ: Float,
-): WorldPoint {
-    val inclination = .48f + hash01(galaxyId, 0x2156A33) * .62f
-    val rotation = hash01(galaxyId, 0x73B9C5D) * PI.toFloat() * 2f
-
-    val y1 = localY * cos(inclination) - localZ * sin(inclination)
-    val z1 = localY * sin(inclination) + localZ * cos(inclination)
-    val x2 = localX * cos(rotation) - z1 * sin(rotation)
-    val z2 = localX * sin(rotation) + z1 * cos(rotation)
-    return WorldPoint(
-        x = origin.x + x2,
-        y = origin.y + y1,
-        z = origin.z + z2,
-    )
-}
+): WorldPoint = WorldPoint(
+    x = origin.x + plane.x(localX, localY, localZ),
+    y = origin.y + plane.y(localY, localZ),
+    z = origin.z + plane.z(localX, localY, localZ),
+)
 
 private fun galaxyWorldCenter(
     galaxyId: String,
@@ -1024,7 +1019,8 @@ private fun galaxyColorBucket(
         "ice", "cyan", "冰" -> 1
         "violet", "purple", "紫" -> 5
         "silver", "银" -> 2
-        "blue", "cobalt", "蓝" -> 0
+        "blue", "蓝" -> 0
+        "cobalt", "钴蓝" -> 4
         else -> ((colorKey ?: fallbackKey).hashCode().ushr(1) % COLOR_BUCKET_COUNT).toByte()
     }
 }

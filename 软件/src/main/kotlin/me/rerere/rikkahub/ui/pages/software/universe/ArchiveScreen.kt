@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -96,6 +97,7 @@ internal fun ArchiveScreen(
     restoreRow: AtlasAddress? = null,
     onReviewVisible: (Boolean) -> Unit = {},
     hostedToolbar: Boolean = false,
+    toolbarInset: Dp = 0.dp,
     firstGalaxyId: String? = null,
 ) {
     val p = Infoset.palette
@@ -182,7 +184,7 @@ internal fun ArchiveScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottom),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = toolbarInset, bottom = bottom),
             ) {
                 item("archive-filters") {
                     Row(
@@ -809,7 +811,8 @@ private fun archiveGalaxyColor(
         "ice", "cyan", "冰" -> Color(0xFF75B6D7)
         "violet", "purple", "紫" -> Color(0xFFB0A7D5)
         "silver", "银" -> Color(0xFFA5B8E8)
-        "blue", "cobalt", "蓝" -> Color(0xFF6F9CFF)
+        "blue", "蓝" -> Color(0xFF6F9CFF)
+        "cobalt", "钴蓝" -> Color(0xFF586DE6)
         else -> {
             val palette =
                 listOf(
@@ -817,7 +820,7 @@ private fun archiveGalaxyColor(
                     Color(0xFF75B6D7),
                     Color(0xFFA5B8E8),
                     Color(0xFFC8AE6A),
-                    Color(0xFF7FA4C4),
+                    Color(0xFF586DE6),
                     Color(0xFFB0A7D5),
                 )
             palette[(colorKey ?: fallbackKey).hashCode().ushr(1) % palette.size]

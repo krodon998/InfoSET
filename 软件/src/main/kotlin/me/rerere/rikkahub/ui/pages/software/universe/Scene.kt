@@ -158,6 +158,8 @@ data class SkyNeighbour(
     val extent: Float,
     val color: Int,
     val populated: Boolean,
+    val parentScale: Float = 1f,
+    val parentMagnification: Float = 1f,
 )
 
 internal fun Scene.neighboursOf(focus: Int): List<SkyNeighbour> =
@@ -170,6 +172,34 @@ internal fun Scene.neighboursOf(focus: Int): List<SkyNeighbour> =
             galaxyDepthBias[i],
             galaxyExtent[i],
             galaxyColorBuckets[i].toInt(),
-            galaxyMemberCounts[i] > 0
+            galaxyMemberCounts[i] > 0,
+            galaxyExtent[focus] / GalaxyLens.DISC_RADIUS,
+            GalaxyLens.magnification(galaxyExtent[focus], galaxyDepthBias[focus]),
         )
     }
+
+/** Shared by stars, orbital rails and light, at both levels of detail. */
+internal class GalaxyPlane(id: String) {
+    private val tilt = .48f + seed(id, 0x2156A33) * .62f
+    private val rotation = seed(id, 0x73B9C5D) * kotlin.math.PI.toFloat() * 2f
+    private val ci = kotlin.math.cos(tilt)
+    private val si = kotlin.math.sin(tilt)
+    private val cr = kotlin.math.cos(rotation)
+    private val sr = kotlin.math.sin(rotation)
+
+    fun x(x: Float, y: Float, z: Float): Float = x * cr - (y * si + z * ci) * sr
+
+    fun y(y: Float, z: Float): Float = y * ci - z * si
+
+    fun z(x: Float, y: Float, z: Float): Float = x * sr + (y * si + z * ci) * cr
+
+    private fun seed(id: String, salt: Int): Float {
+        var x = id.hashCode() xor salt
+        x = x xor (x ushr 16)
+        x *= -0x7a143595
+        x = x xor (x ushr 13)
+        x *= -0x3d4d51cb
+        x = x xor (x ushr 16)
+        return (x ushr 1).toFloat() / Int.MAX_VALUE.toFloat()
+    }
+}

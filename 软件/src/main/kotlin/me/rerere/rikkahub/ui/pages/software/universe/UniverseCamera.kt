@@ -38,7 +38,7 @@ class UniverseCamera(
         viewportPx: Float = 0f,
     ) {
         if (focused) {
-            // The focused disk lies in XZ. Move the near edge with the finger,
+            // Move the near edge with the finger,
             // through either pole, without changing the projection's centre.
             val turn = PI.toFloat() * 2f
             val radiansPerPixel = if (viewportPx > 0f) turn / viewportPx else 1f / 380f
@@ -55,7 +55,9 @@ class UniverseCamera(
     }
 
     fun zoomBy(factor: Float) {
-        zoom = (zoom * factor).coerceIn(0.58f, 2.4f)
+        // Stopping an approach on a small disc can leave the lens temporarily below
+        // the manual limit. A touch must never snap that disc up to the minimum.
+        zoom = (zoom * factor).coerceIn(minOf(zoom, .58f), maxOf(zoom, 2.4f))
     }
 
     fun ambientRotate(deltaSeconds: Float) {
@@ -96,7 +98,7 @@ class UniverseCamera(
     fun applyPose(pose: CameraPose) {
         yaw = pose.yaw
         pitch = pose.pitch
-        zoom = pose.zoom.coerceIn(0.58f, 2.4f)
+        zoom = pose.zoom.coerceIn(.05f, 20f)
         targetX = pose.targetX
         targetY = pose.targetY
         targetZ = pose.targetZ

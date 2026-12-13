@@ -34,6 +34,17 @@ class GlassMotionTest {
     }
 
     @Test
+    fun dockScrubHasNoTargetOutsideTheRail() {
+        for (rtl in listOf(false, true)) {
+            for ((x, y) in listOf(-1f to 28f, 321f to 30f, 100f to -1f, 120f to 61f, Float.NaN to 40f)) {
+                assertTrue(dockPreview(x, y, 320f, 60f, 5, rtl).isNaN())
+            }
+            assertEquals(if (rtl) 3f else 1f, dockPreview(96f, 32f, 320f, 60f, 5, rtl), .0001f)
+            assertTrue(dockPreview(0f, 0f, 0f, 0f, 5, rtl).isNaN())
+        }
+    }
+
+    @Test
     fun toggleUsesReleaseVelocityAndPreservesTies() {
         assertTrue(switchDestination(.2f, 390f, false))
         assertFalse(switchDestination(.8f, -390f, true))

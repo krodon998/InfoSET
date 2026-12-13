@@ -15,6 +15,15 @@ internal fun axisLensIndex(position: Float, width: Float, count: Int, rtl: Boole
     return ((if (rtl) 1f - fraction else fraction) * count - .5f).coerceIn(0f, count - 1f)
 }
 
+/** Only live points inside the floating capsule's bounds can select a tab. */
+internal fun dockPreview(x: Float, y: Float, width: Float, height: Float, count: Int, rtl: Boolean): Float {
+    if (count <= 0 || !width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f ||
+        !x.isFinite() || !y.isFinite() || x !in 0f..width || y !in 0f..height) {
+        return Float.NaN
+    }
+    return axisLensIndex(x, width, count, rtl)
+}
+
 internal fun switchDestination(fraction: Float, velocityDp: Float, current: Boolean): Boolean = when {
     abs(velocityDp) > 220f -> velocityDp > 0f
     fraction > .5f -> true

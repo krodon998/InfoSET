@@ -71,14 +71,15 @@ private fun <T> Flow<T>.projection(): Flow<ProjectionLoad<T>> =
     }
 
 @Composable
-internal fun rememberHomeProjection(): HomeProjection {
+internal fun rememberHomeProjection(includeRuntime: Boolean = false): HomeProjection {
     val settings = LocalSettings.current
     val koin = remember { GlobalContext.getOrNull() }
     val conversations = remember { koin?.getOrNull<ConversationRepository>() }
     val mailbox = remember { koin?.getOrNull<MailboxLetterDAO>() }
     val daddy = remember { koin?.getOrNull<DaddyHomeRepository>() }
     val operations = remember { koin?.getOrNull<CrossAppOperationRepository>() }
-    val runtimeStore = remember { koin?.getOrNull<RuntimeExecutionStore>() }
+    val runtimeStore =
+        remember(includeRuntime) { if (includeRuntime) koin?.getOrNull<RuntimeExecutionStore>() else null }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val todayStart = dayStart(now)
     val from = todayStart - 6L * DAY_MS
@@ -89,13 +90,16 @@ internal fun rememberHomeProjection(): HomeProjection {
             ?: flowOf(ProjectionLoad<List<Conversation>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val readyLoad by remember(mailbox, now) {
-        mailbox?.observeReady(now)?.projection() ?: flowOf(ProjectionLoad<List<me.rerere.rikkahub.data.db.dao.ReadyLetterProjection>>(failed = true))
+        mailbox?.observeReady(now)?.projection()
+            ?: flowOf(ProjectionLoad<List<me.rerere.rikkahub.data.db.dao.ReadyLetterProjection>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val upcomingLoad by remember(mailbox, now) {
-        mailbox?.observeUpcoming(now)?.projection() ?: flowOf(ProjectionLoad<List<me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection>>(failed = true))
+        mailbox?.observeUpcoming(now)?.projection()
+            ?: flowOf(ProjectionLoad<List<me.rerere.rikkahub.data.db.dao.UpcomingLetterProjection>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val archiveLoad by remember(mailbox, now) {
-        mailbox?.observeArchived(now)?.projection() ?: flowOf(ProjectionLoad<List<ArchivedLetterProjection>>(failed = true))
+        mailbox?.observeArchived(now)?.projection()
+            ?: flowOf(ProjectionLoad<List<ArchivedLetterProjection>>(failed = true))
     }.collectAsState(ProjectionLoad())
     val activityLoad by remember(daddy, from, to) {
         daddy?.observeActivities(ActivityRange(from, to))?.projection()
@@ -105,7 +109,12 @@ internal fun rememberHomeProjection(): HomeProjection {
         operations?.observeWaitingForHumanCount()?.projection()
             ?: flowOf(ProjectionLoad<Int>(failed = true))
     }.collectAsState(ProjectionLoad())
-    val runtime by (runtimeStore?.state ?: flowOf(RuntimePersistedState())).collectAsState(RuntimePersistedState())
+    val runtime = if (runtimeStore !=
+        null) {
+        runtimeStore.state.collectAsState(RuntimePersistedState()).value
+    } else {
+        remember { RuntimePersistedState() }
+    }
 
     val nextArrival = upcomingLoad.value?.firstOrNull()?.unlockAt
     LaunchedEffect(nextArrival, now) {
@@ -119,7 +128,7 @@ internal fun rememberHomeProjection(): HomeProjection {
         if (mailbox == null || readyLoad.failed || upcomingLoad.failed || archiveLoad.failed) add("mailbox")
         if (daddy == null || activityLoad.failed) add("activity")
         if (operations == null || pendingLoad.failed) add("operations")
-        if (runtimeStore == null) add("runtime")
+        if (includeRuntime && runtimeStore == null) add("runtime")
     }
     val loading = listOf(
         conversationLoad.value,
@@ -162,46 +171,19 @@ internal fun HomeLifeHub(
     onOpenLetter: (String) -> Unit,
     onOpenActivity: (String) -> Unit,
     onOpenPending: () -> Unit,
-    onOpenRuntime: () -> Unit,
-    onOpenArmillary: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionHead("正在发生", "LIVE · REAL PROJECTIONS")
+        SectionHead("正在发生", "LIVE")
         MomentSharedStateSummary(authorLabel)
 
-        val activeTasks = projection.runtime.tasks.filterNot { it.status.isTerminal() }
-        val permissionWaiting = activeTasks.count { it.status == RuntimeExecutionStatus.WAITING_PERMISSION }
-        val modelWaiting = activeTasks.count { it.status == RuntimeExecutionStatus.WAITING_MODEL }
-        val toolWaiting = activeTasks.count { it.status == RuntimeExecutionStatus.WAITING_TOOL }
-        val readyToResume = activeTasks.count { it.status == RuntimeExecutionStatus.READY_TO_RESUME }
-        val currentAttemptIds = activeTasks.mapNotNull { it.currentAttemptId }.toSet()
-        val currentModel = projection.runtime.attempts
-            .filter { it.id in currentAttemptIds }
-            .maxByOrNull { it.startedAt }
-            ?.modelName
-        val runtimeText = when {
-            activeTasks.isEmpty() -> "Runtime · 空闲"
-            permissionWaiting > 0 -> "Runtime · $permissionWaiting 项等待权限"
-            modelWaiting > 0 -> "Runtime · $modelWaiting 项等待模型"
-            toolWaiting > 0 -> "Runtime · $toolWaiting 项等待工具"
-            readyToResume > 0 -> "Runtime · $readyToResume 项可以恢复"
-            currentModel != null -> "Runtime · ${activeTasks.size} 项进行中 · $currentModel"
-            else -> "Runtime · ${activeTasks.size} 项进行中"
-        }
-        QuietAction(runtimeText, onOpenRuntime, color = Infoset.palette.ink)
         if (projection.pendingHuman > 0) {
             QuietAction("待本人确认 · ${projection.pendingHuman}", onOpenPending)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            QuietAction("万象", onOpenArmillary, Modifier.weight(1f))
-            QuietAction("设置", onOpenSettings, Modifier.weight(1f))
-        }
 
-        SectionHead("最近发生", "RECENT · STABLE REFERENCES")
+        SectionHead("最近发生", "RECENT")
         val recent = buildRecentItems(
             projection = projection,
             moments = moments,
@@ -287,12 +269,6 @@ private fun buildRecentItems(
         )
     }
 }.sortedByDescending { it.at }.take(4)
-
-private fun RuntimeExecutionStatus.isTerminal(): Boolean = this in setOf(
-    RuntimeExecutionStatus.COMPLETED,
-    RuntimeExecutionStatus.FAILED,
-    RuntimeExecutionStatus.CANCELLED,
-)
 
 private fun activityResultLabel(result: String): String = when (result) {
     "RUNNING" -> "进行中"
