@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -150,6 +151,7 @@ fun InfoOsSettingsPage(
     val info = settings.infoOsSettings
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val resources = LocalResources.current
     val updateChecker: UpdateChecker = koinInject()
     val filesManager: FilesManager = koinInject()
     val scope = rememberCoroutineScope()
@@ -520,13 +522,13 @@ fun InfoOsSettingsPage(
                             onClick = {
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, context.getString(R.string.setting_page_share_text))
+                                    putExtra(Intent.EXTRA_TEXT, resources.getString(R.string.setting_page_share_text))
                                 }
                                 runCatching {
                                     context.startActivity(
                                         Intent.createChooser(
                                             shareIntent,
-                                            context.getString(R.string.setting_page_share)
+                                            resources.getString(R.string.setting_page_share)
                                         )
                                     )
                                 }.onFailure {
@@ -1296,7 +1298,7 @@ fun InfoOsSettingsPage(
             options = NewAppPlacement.entries,
             selected = info.newAppPlacement,
             label = {
-                context.getString(
+                resources.getString(
                     if (it == NewAppPlacement.DRAWER_ONLY) {
                         R.string.infoos_settings_drawer_only
                     } else {
@@ -1315,7 +1317,7 @@ fun InfoOsSettingsPage(
             options = DockMaterial.entries,
             selected = info.dockMaterial,
             label = {
-                context.getString(
+                resources.getString(
                     if (it == DockMaterial.FROSTED_GLASS) {
                         R.string.infoos_settings_frosted_glass
                     } else {
@@ -1333,7 +1335,7 @@ fun InfoOsSettingsPage(
             options = AutomaticUpdates.entries,
             selected = info.automaticUpdates,
             label = {
-                context.getString(
+                resources.getString(
                     if (it == AutomaticUpdates.WIFI_ONLY) {
                         R.string.infoos_settings_wifi_auto
                     } else {

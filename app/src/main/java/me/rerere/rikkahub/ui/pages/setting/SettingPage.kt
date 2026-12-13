@@ -62,6 +62,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -128,6 +129,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val notificationPermission = rememberNotificationPermissionState()
     var searchQuery by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val resources = LocalResources.current
     var searchActive by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     var recentSearchIds by remember {
@@ -141,8 +143,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     }
     val recentSearchEntries = recentSearchIds.mapNotNull(SettingCatalog::recentEntry).distinctBy { it.id }
     val configuration = LocalConfiguration.current
-    val searchIndex = remember(configuration, context) {
-        lazy(LazyThreadSafetyMode.NONE) { SettingCatalog.SearchIndex { context.getString(it) } }
+    val searchIndex = remember(configuration, resources) {
+        lazy(LazyThreadSafetyMode.NONE) { SettingCatalog.SearchIndex { resources.getString(it) } }
     }
     val searchResults = remember(searchQuery, searchIndex) {
         if (searchQuery.isBlank()) emptyList() else searchIndex.value.search(searchQuery)
@@ -321,7 +323,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 headlineContent = { OsSettingText(stringResource(result.titleRes), result.osOnly) },
                                 supportingContent = {
                                     OsSettingText(result.breadcrumbRes.joinToString(" › ") {
-                                        context.getString(it)
+                                        resources.getString(it)
                                     }, result.osOnly)
                                 },
                                 leadingContent = {
