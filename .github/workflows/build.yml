@@ -98,6 +98,7 @@ jobs:
             --tests me.rerere.rikkahub.ui.pages.software.universe.SceneBuilderTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.ProjectionParityTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.HitIndexTest \
+            --tests me.rerere.rikkahub.ui.pages.software.visual.GlassMotionTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.UniverseCameraTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.LabelLayoutTest \
             --tests me.rerere.rikkahub.ui.pages.software.universe.RenderBudgetTest \
@@ -404,6 +405,7 @@ jobs:
             --tests me.rerere.rikkahub.ui.hooks.ChatInputStateTest \
             --tests me.rerere.rikkahub.ui.floating.FloatingChatUiStateTest \
             --tests me.rerere.rikkahub.ui.components.message.ReasoningVisibilityTest \
+            --tests me.rerere.rikkahub.ui.components.message.ChatMessageQuickReactionTest \
             --tests me.rerere.rikkahub.ui.components.message.ChatMessageDetailSnapshotTest \
             --tests me.rerere.rikkahub.ui.components.ai.ChatInputHoldTargetTest \
             --tests me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest \
@@ -881,16 +883,6 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prebuild macrobenchmark APKs before emulator
-        run: |
-          chmod +x gradlew
-          ./gradlew \
-            :app:assembleGithubBenchmarkRelease \
-            :app:baselineprofile:assembleBenchmarkRelease \
-            --no-daemon \
-            --max-workers=2 \
-            -Dorg.gradle.jvmargs=-Xmx3072m
-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -1323,6 +1315,16 @@ jobs:
         run: |
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
           echo "INFOSET_VERSION_NAME=0.1.0-preview.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Prebuild macrobenchmark APKs before emulator
+        run: |
+          chmod +x gradlew
+          ./gradlew \
+            :app:assembleGithubBenchmarkRelease \
+            :app:baselineprofile:assembleBenchmarkRelease \
+            --no-daemon \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs=-Xmx3072m
 
       - name: Enable KVM
         run: |
