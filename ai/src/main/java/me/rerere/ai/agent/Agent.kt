@@ -25,6 +25,8 @@ data class AgentRequest(
     val maxSteps: Int = 256,
     val retry: RetryPolicy = RetryPolicy.NONE,
     val runtimeTaskId: String? = null,
+    /** Parser telemetry is only relevant for a turn that requested authored markers. */
+    val authoredMessageBreakLimit: Int? = null,
 )
 
 /** 调用方在循环各个节点上的介入点 */

@@ -8,6 +8,7 @@ import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.ContextConfiguration
@@ -31,6 +32,27 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class SettingsFieldsTest {
+    @Test
+    fun `legacy assistant bubble booleans migrate once and all modes survive a reload`() {
+        val key = SettingsStore.DISPLAY_SETTING
+        val authored = AssistantMessageBreakMode.MODEL_AUTHORED
+        assertEquals(authored, emptyPreferences().toSettings().displaySetting.assistantMessageBreakMode)
+        for ((old, expected) in listOf(false to AssistantMessageBreakMode.OFF, true to authored)) {
+            val raw = """{"enableAssistantMessageBreaks":$old,"messageBreakMaxSegments":5,"userNickname":"旧值"}"""
+            val loaded = mutablePreferencesOf(key to raw).toSettings()
+            assertEquals(expected, loaded.displaySetting.assistantMessageBreakMode)
+            for (mode in AssistantMessageBreakMode.entries) {
+                val changed = loaded.copy(displaySetting = loaded.displaySetting.copy(assistantMessageBreakMode = mode))
+                val prefs = mutablePreferencesOf().apply { putSettings(changed) }
+                val restored = prefs.toSettings().displaySetting
+                assertEquals(mode, restored.assistantMessageBreakMode)
+                assertEquals(5, restored.messageBreakMaxSegments)
+                assertEquals("旧值", restored.userNickname)
+                assertFalse(prefs[key].orEmpty().contains("enableAssistantMessageBreaks"))
+            }
+        }
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     @Test
     fun `every settings property has exactly one field`() {

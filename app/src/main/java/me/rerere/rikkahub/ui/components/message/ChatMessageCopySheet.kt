@@ -37,11 +37,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.derivedMessageSegments
-import me.rerere.ai.ui.parseMessageBreaks
 import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
@@ -84,21 +81,18 @@ internal fun ChatMessageCopySheet(
             ?: message.modelSnapshot?.displayName
     }
     val display = settings.displaySetting
-    val originalText = remember(message, target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments) {
-        message.textForBubbleTarget(target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments)
+    val mode = display.assistantMessageBreakMode
+    val limit = display.messageBreakMaxSegments
+    val segment = remember(message, target, mode, limit) {
+        message.segmentForBubbleTarget(target, mode, limit)
+    }
+    val originalText = remember(message, target, mode, limit) {
+        if (target.segmentIndex == null) message.textForBubbleTarget(target, mode, limit) else segment?.text.orEmpty()
     }
     val partIndex = target.partIndex
     val part = partIndex?.let { message.parts.getOrNull(it) as? UIMessagePart.Text }
-    val editRange = remember(message, target, display.enableAssistantMessageBreaks, display.messageBreakMaxSegments) {
-        if (part == null) null
-        else if (target.segmentIndex == null || message.role != MessageRole.ASSISTANT || !display.enableAssistantMessageBreaks) part.text.indices
-        else {
-            val segments = message.derivedMessageSegments(true, maxSegments = display.messageBreakMaxSegments)
-            val localIndex = segments.filter { it.sourcePartIndex == partIndex }.indexOfFirst { it.index == target.segmentIndex }
-            parseMessageBreaks(part.text, maxSegments = display.messageBreakMaxSegments, includeSourceRanges = true)
-                .sourceRanges.getOrNull(localIndex)
-        }
-    }
+    // A missing segment must never turn a partial edit into a whole-part replacement.
+    val editRange = if (target.segmentIndex == null) part?.text?.indices else segment?.sourceRange
     var showDetails by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(false) }
     var editPart by remember(message.id, target) { mutableStateOf(part.takeIf { editImmediately && editRange != null }) }
     var selectedRange by remember(message.id, target) { mutableStateOf(editRange ?: IntRange.EMPTY) }

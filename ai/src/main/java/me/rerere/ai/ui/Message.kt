@@ -86,10 +86,17 @@ data class UIMessage(
     fun getTools() = parts.filterIsInstance<UIMessagePart.Tool>()
 
     /** A compact, grapheme-safe excerpt suitable for a persisted reply-reference snapshot. */
-    fun replyPreview(partIndex: Int? = null, segmentIndex: Int? = null): String {
+    fun replyPreview(
+        partIndex: Int? = null,
+        segmentIndex: Int? = null,
+        mode: AssistantMessageBreakMode = AssistantMessageBreakMode.MODEL_AUTHORED,
+        maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+        streaming: Boolean = false,
+    ): String {
         if (segmentIndex != null) {
-            return derivedMessageSegments(enabled = true)
+            return derivedMessageSegments(mode, streaming, maxSegments)
                 .getOrNull(segmentIndex)
+                ?.takeIf { partIndex == null || it.sourcePartIndex == partIndex }
                 ?.text
                 .orEmpty()
                 .asReplyReferenceExcerpt()

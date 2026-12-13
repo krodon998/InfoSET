@@ -131,4 +131,134 @@ class MessageBreakParserTest {
         assertEquals(listOf("一", "二", "三\n四"), parsed.segments)
         assertEquals(MessageBreakWarningCode.SEGMENT_LIMIT_EXCEEDED, parsed.warnings.single().code)
     }
+
+@Test
+    fun `modes reproject one unchanged raw assistant message`() {
+        val raw = "甲\n\n乙\n$tag\n丙"
+        val message = UIMessage.assistant(raw)
+        val id = message.id
+        val parts = message.parts
+        fun texts(mode: AssistantMessageBreakMode) = message.derivedMessageSegments(mode).map { it.text }
+        assertEquals(listOf(raw), texts(AssistantMessageBreakMode.OFF))
+        assertEquals(listOf("甲", "乙\n$tag\n丙"), texts(AssistantMessageBreakMode.FRONTEND_AUTO))
+        assertEquals(listOf("甲\n\n乙", "丙"), texts(AssistantMessageBreakMode.MODEL_AUTHORED))
+        assertEquals(listOf(raw), texts(AssistantMessageBreakMode.OFF))
+        assertEquals(raw, message.toText())
+        assertEquals(parts, message.parts)
+        assertEquals(id, message.id)
+        assertEquals(listOf(raw), UIMessage.user(raw).derivedMessageSegments(auto).map { it.text })
+        assertEquals("<message_br", UIMessage.assistant("<message_br").derivedMessageSegments(
+            AssistantMessageBreakMode.OFF, streaming = true,
+        ).single().text)
+    }
+
+    @Test
+    fun `auto keeps soft line breaks and skips whitespace only paragraphs`() {
+        val raw = "\r\n第一行  \r\n第二行\r\n \t\r\n\r\n下一段\r\n"
+        assertEquals(listOf("第一行  \r\n第二行", "下一段"), autoTexts(raw))
+        assertEquals(listOf("甲", "乙"), autoTexts("甲\n\n乙"))
+        assertEquals(listOf("甲", "乙"), autoTexts("甲\r\r乙"))
+        assertTrue(autoTexts("\t\n\n \r\n").isEmpty())
+        assertEquals(raw, UIMessage.assistant(raw).messageBreakDisplayText(auto))
+    }
+
+    @Test
+    fun `auto keeps complete top level Markdown blocks and blank lines inside them`() {
+        val blocks = listOf(
+            "```kotlin\nval a = 1\n\nval b = 2\n```",
+            "~~~~lang\nfoo\n\n~~~\n\nbar\n~~~~",
+            "| A | B |\n| :--- | ---: |\n\n| 1 | 2 |\n\n| 3 | 4 |",
+            "A | B\n--- | ---\nx | y\n\nz | w",
+            "1. 一级\n\n   续行\n\n   - 嵌套\n\n     子项续行\n\n2. 第二项",
+            "- 第一项\n第二行\n\n  - 子项\n\n  后续正文\n\n- 末项",
+            "- 代码\n\n  ```txt\n  a\n\n  b\n  ```\n\n- 结束",
+            "> 引用\n>\n> 第二段\n\n> 引用续篇\n> > 内层",
+            "> ```txt\n> 一\n\n> 二\n> ```",
+            "    one\n\n    two",
+            "$$\na\n\nb\n$$",
+            "<details>\n<summary>说明</summary>\n\n细节\n</details>",
+        )
+        blocks.forEach { block ->
+            val raw = "开头\n\n$block\n\n结尾"
+            assertEquals(block, listOf("开头", block, "结尾"), autoTexts(raw))
+            assertEquals(raw, UIMessage.assistant(raw).toText())
+        }
+    }
+
+    @Test
+    fun `auto does not open a new bubble for unfinished syntax inside a structure`() {
+        for (block in listOf(
+            "```kotlin\n一\n\n二\n\n``", "~~~\n一\n\n二", "1. 第一项\n\n2",
+            "- 一\n\n  续行\n\n  - 子项", "> 引用\n\n> 下一句", "A | B\n--- | ---\n\n未完行",
+        )) {
+            assertEquals(block, listOf(block), autoTexts(block, streaming = true))
+        }
+        assertEquals(listOf("前文\n\n``"), autoTexts("前文\n\n``", streaming = true))
+        assertEquals(listOf("前文", "```\n正文\n\n未闭合"), autoTexts("前文\n\n```\n正文\n\n未闭合"))
+        val table = "A | B\n--- | ---"
+        assertEquals(listOf(table, "完"), autoTexts("$table\n\n完"))
+    }
+
+    @Test
+    fun `auto completed prefixes never change across chunk or finish boundaries`() {
+        val raw = "第一段\n\n第二段\n\n```js\nx\n\ny\n```\n\n1. 列表\n\n2. 后文\n\n尾声"
+        val message = UIMessage.assistant(raw)
+        var committed = emptyList<DerivedMessageSegment>()
+        for (end in 1..raw.length) {
+            val current = message.copy(parts = listOf(UIMessagePart.Text(raw.take(end))))
+                .derivedMessageSegments(auto, streaming = true)
+            assertEquals("prefix $end", committed, current.take(committed.size))
+            committed = current.dropLast(1)
+        }
+        val final = message.derivedMessageSegments(auto)
+        assertEquals(committed, final.take(committed.size))
+        assertEquals(5, final.size)
+        assertEquals(listOf("第一段", "第二"), autoTexts("第一段\n\n第二", streaming = true))
+        assertEquals(listOf("第一段", "第二段"), autoTexts("第一段\n\n第二段", streaming = true))
+        assertEquals(final, message.copy().derivedMessageSegments(auto))
+    }
+
+    @Test
+    fun `auto uses raw offsets for repeated text and later source parts`() {
+        val raw = "  同文\r\n \r\n  同文\r\n"
+        val message = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text("先说"), UIMessagePart.Text(raw)),
+        )
+        val segments = message.derivedMessageSegments(auto)
+        assertEquals(listOf(0, 1, 1), segments.map { it.sourcePartIndex })
+        assertEquals(listOf(0, 1, 2), segments.map { it.index })
+        assertEquals("  同文\r\n \r\n改后\r\n", raw.replaceRange(segments[2].sourceRange, "改后"))
+        assertEquals("同文", message.replyPreview(partIndex = 1, segmentIndex = 2, mode = auto))
+        assertEquals(raw, (message.parts.last() as UIMessagePart.Text).text)
+    }
+
+    @Test
+    fun `automatic budget is independent and never discards paragraphs`() {
+        val raw = (0 until 120).joinToString("\n\n") { "第${it}段" }
+        val message = UIMessage.assistant(raw)
+        val autoSegments = message.derivedMessageSegments(auto, maxSegments = 1)
+        assertTrue(autoSegments.size in 2..MessageBreakConfig.AUTO_MAX_SEGMENTS)
+        assertEquals(raw, autoSegments.joinToString("\n\n") { it.text })
+        assertEquals(autoSegments, message.derivedMessageSegments(auto, maxSegments = 5))
+        assertEquals(listOf(raw), message.derivedMessageSegments(AssistantMessageBreakMode.OFF).map { it.text })
+    }
+
+    @Test
+    fun `authored mode still protects tables quotes and lists and obeys its own limit`() {
+        for (block in listOf("> 甲\n$tag\n> 乙", "| 左 | 右 |\n$tag\n| --- | --- |", "- a\n$tag\n- b")) {
+            val result = parseMessageBreaks(block)
+            assertEquals(1, result.segments.size)
+            assertEquals(MessageBreakWarningCode.STRUCTURE_INTERRUPTED, result.warnings.single().code)
+        }
+        val mode = AssistantMessageBreakMode.MODEL_AUTHORED
+        val message = UIMessage.assistant("一\n$tag\n二\n$tag\n三\n$tag\n四")
+        assertEquals(2, message.derivedMessageSegments(mode, maxSegments = 2).size)
+        assertEquals("四", message.replyPreview(segmentIndex = 3, mode = mode, maxSegments = 4))
+    }
+
+    private val auto = AssistantMessageBreakMode.FRONTEND_AUTO
+
+    private fun autoTexts(raw: String, streaming: Boolean = false) =
+        UIMessage.assistant(raw).derivedMessageSegments(auto, streaming = streaming).map { it.text }
 }

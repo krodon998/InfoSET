@@ -36,6 +36,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +47,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.FileImport
@@ -116,15 +118,36 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_assistant_bubble_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_show_assistant_bubble_title)) },
                     )
-                    switchItem(
-                        checked = displaySetting.enableAssistantMessageBreaks,
-                        onCheckedChange = {
-                            updateDisplaySetting(displaySetting.copy(enableAssistantMessageBreaks = it))
+                    val mode = displaySetting.assistantMessageBreakMode
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_reply_bubbles_title)) },
+                        supportingContent = {
+                            val hint = when (mode) {
+                                AssistantMessageBreakMode.OFF -> R.string.setting_reply_bubbles_off_hint
+                                AssistantMessageBreakMode.FRONTEND_AUTO -> R.string.setting_reply_bubbles_auto_hint
+                                AssistantMessageBreakMode.MODEL_AUTHORED -> R.string.setting_reply_bubbles_aire_hint
+                            }
+                            Text(stringResource(hint))
                         },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_message_break_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_message_break_title)) },
-                    )
-                    if (displaySetting.enableAssistantMessageBreaks) {
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = AssistantMessageBreakMode.entries,
+                            selected = mode,
+                            onSelect = { updateDisplaySetting(displaySetting.copy(assistantMessageBreakMode = it)) },
+                        ) { option, _ ->
+                            val label = when (option) {
+                                AssistantMessageBreakMode.OFF -> R.string.setting_reply_bubbles_off
+                                AssistantMessageBreakMode.FRONTEND_AUTO -> R.string.setting_reply_bubbles_auto
+                                AssistantMessageBreakMode.MODEL_AUTHORED -> R.string.setting_reply_bubbles_aire
+                            }
+                            Text(
+                                text = stringResource(label),
+                                textAlign = TextAlign.Center,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp),
+                            )
+                        }
+                    }
+                    if (mode == AssistantMessageBreakMode.MODEL_AUTHORED) {
                         formItem(
                             headlineContent = { Text(stringResource(R.string.setting_display_page_message_break_limit)) },
                             trailingContent = { CardGroupValue(displaySetting.messageBreakMaxSegments.toString()) },

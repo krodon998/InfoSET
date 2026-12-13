@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.ai.ui.AssistantMessageBreakMode
+import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
@@ -52,7 +54,6 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.messageBreakDisplayText
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Copy01
@@ -116,7 +117,7 @@ fun ColumnScope.ChatMessageActionButtons(
             onClick = {
                 context.copyMessageToClipboard(
                     message = message,
-                    messageBreaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
+                    mode = settings.displaySetting.assistantMessageBreakMode,
                     maxSegments = settings.displaySetting.messageBreakMaxSegments,
                 )
             },
@@ -145,7 +146,7 @@ fun ColumnScope.ChatMessageActionButtons(
                     onCheckedChange = { speak ->
                         if (speak) {
                             val text = message.messageBreakDisplayText(
-                                enabled = settings.displaySetting.enableAssistantMessageBreaks,
+                                mode = settings.displaySetting.assistantMessageBreakMode,
                                 maxSegments = settings.displaySetting.messageBreakMaxSegments,
                             )
                             var textToSpeak = text
@@ -282,23 +283,29 @@ private class MessageSheetAction(
 internal data class MessageBubbleTarget(
     val partIndex: Int? = null,
     val segmentIndex: Int? = null,
+    val streaming: Boolean = false,
 )
+
+internal fun UIMessage.segmentForBubbleTarget(
+    target: MessageBubbleTarget,
+    mode: AssistantMessageBreakMode,
+    maxSegments: Int,
+) = target.segmentIndex?.let { index ->
+    derivedMessageSegments(mode, streaming = target.streaming, maxSegments = maxSegments)
+        .getOrNull(index)
+        ?.takeIf { target.partIndex == null || it.sourcePartIndex == target.partIndex }
+}
 
 internal fun UIMessage.textForBubbleTarget(
     target: MessageBubbleTarget,
-    breaksEnabled: Boolean,
+    mode: AssistantMessageBreakMode,
     maxSegments: Int,
 ): String {
-    target.segmentIndex?.let { segmentIndex ->
-        return derivedMessageSegments(enabled = breaksEnabled, maxSegments = maxSegments)
-            .firstOrNull { it.index == segmentIndex }
-            ?.text
-            .orEmpty()
-    }
+    if (target.segmentIndex != null) return segmentForBubbleTarget(target, mode, maxSegments)?.text.orEmpty()
     target.partIndex?.let { partIndex ->
         return (parts.getOrNull(partIndex) as? UIMessagePart.Text)?.text.orEmpty()
     }
-    return messageBreakDisplayText(enabled = breaksEnabled, maxSegments = maxSegments)
+    return messageBreakDisplayText(mode, maxSegments)
 }
 
 /** Compact context menu used by the QQ-style timeline. */
@@ -446,7 +453,7 @@ fun ChatMessageActionsSheet(
         val hasTextContent = message.parts.filterIsInstance<UIMessagePart.Text>()
             .any { it.text.isNotBlank() }
         val derivedSegments = message.derivedMessageSegments(
-            enabled = settings.displaySetting.enableAssistantMessageBreaks,
+            mode = settings.displaySetting.assistantMessageBreakMode,
             maxSegments = settings.displaySetting.messageBreakMaxSegments,
         )
         val actions = buildList {
@@ -463,7 +470,7 @@ fun ChatMessageActionsSheet(
                         MessageSheetAction(
                             HugeIcons.MessageAdd01,
                             stringResource(R.string.chat_page_reply_part, segment.index + 1),
-                            onClick = { onReply(null, segment.index) },
+                            onClick = { onReply(segment.sourcePartIndex, segment.index) },
                         )
                     )
                     add(

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_reply_bubbles_title">Reply bubbles</string>
+    <string name="setting_reply_bubbles_off">Off</string>
+    <string name="setting_reply_bubbles_auto">Auto</string>
+    <string name="setting_reply_bubbles_aire">Aire</string>
+    <string name="setting_reply_bubbles_off_hint">Show the reply in one bubble.</string>
+    <string name="setting_reply_bubbles_auto_hint">Split paragraphs locally without adding a prompt.</string>
+    <string name="setting_reply_bubbles_aire_hint">Let the model choose where to start a new bubble.</string>
+</resources>

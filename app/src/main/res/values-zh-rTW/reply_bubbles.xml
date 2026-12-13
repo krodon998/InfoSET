@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_reply_bubbles_title">回覆分氣泡</string>
+    <string name="setting_reply_bubbles_off">關閉</string>
+    <string name="setting_reply_bubbles_auto">前端自動</string>
+    <string name="setting_reply_bubbles_aire">Aire 主動</string>
+    <string name="setting_reply_bubbles_off_hint">整則回覆顯示為一個氣泡</string>
+    <string name="setting_reply_bubbles_auto_hint">依自然段落自動拆分，不額外注入提示詞</string>
+    <string name="setting_reply_bubbles_aire_hint">由模型決定在哪裡換氣泡</string>
+</resources>

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.utils
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.messageBreakDisplayText
 import me.rerere.rikkahub.Screen
@@ -35,10 +36,10 @@ fun navigateToChatPage(
 
 fun Context.copyMessageToClipboard(
     message: UIMessage,
-    messageBreaksEnabled: Boolean = true,
+    mode: AssistantMessageBreakMode = AssistantMessageBreakMode.MODEL_AUTHORED,
     maxSegments: Int = 3,
 ) {
-    writeClipboardText(message.messageBreakDisplayText(messageBreaksEnabled, maxSegments))
+    writeClipboardText(message.messageBreakDisplayText(mode, maxSegments))
 }
 
 private val ALLOWED_MIME_TYPES = setOf(

@@ -830,7 +830,14 @@ private fun ChatPageContent(
                         },
                         targetRole = message.role,
                         speakerSnapshot = speaker,
-                        previewSnapshot = message.replyPreview(partIndex, segmentIndex),
+                        previewSnapshot = message.replyPreview(
+                            partIndex,
+                            segmentIndex,
+                            mode = setting.displaySetting.assistantMessageBreakMode,
+                            maxSegments = setting.displaySetting.messageBreakMaxSegments,
+                            streaming = loadingJob != null &&
+                                conversation.messageNodes.lastOrNull()?.currentMessage?.id == message.id,
+                        ),
                     )
                 },
                 onOpenReplyReference = onOpenReplyReference,

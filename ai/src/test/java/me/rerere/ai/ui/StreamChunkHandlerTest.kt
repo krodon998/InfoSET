@@ -16,6 +16,29 @@ class StreamChunkHandlerTest {
     private val model = Model(modelId = "test-model")
 
     @Test
+    fun `stream chunks retain a single raw assistant turn for every display mode`() {
+        val chunks = listOf("一\r", "\n\r\n二", "\n<message_br", "eak/>\n三")
+        for (mode in AssistantMessageBreakMode.entries) {
+            var messages = listOf(UIMessage.user("原话"))
+            val handler = StreamChunkHandler(model, mode.authoredLimit(3))
+            messages = handler.handle(messages, StreamChunk.TextStart("a"))
+            val id = messages.last().id
+            var original = ""
+            chunks.forEach { delta ->
+                messages = handler.handle(messages, StreamChunk.TextDelta("a", delta))
+                original += delta
+                messages.last().derivedMessageSegments(mode, streaming = true)
+                assertEquals(original, messages.last().toText())
+            }
+            messages = handler.handle(messages, StreamChunk.TextEnd("a"))
+            messages = handler.handle(messages, StreamChunk.Finish(finishReason = "stop"))
+            assertEquals(2, messages.size)
+            assertEquals(id, messages.last().id)
+            assertEquals(original, messages.last().toText())
+        }
+    }
+
+    @Test
     fun `text lifecycle should create and update assistant message`() {
         var messages = listOf(UIMessage.user("hello"))
         val handler = StreamChunkHandler(model)

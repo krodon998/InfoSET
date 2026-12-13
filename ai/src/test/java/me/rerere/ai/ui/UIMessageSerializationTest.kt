@@ -15,6 +15,22 @@ import kotlin.uuid.Uuid
 class UIMessageSerializationTest {
 
     @Test
+    fun `derived views never change stored assistant text part identities or message count`() {
+        val raw = "甲\r\n\r\n乙\r\n<message_break/>\r\n丙"
+        val message = UIMessage.assistant(raw).withStablePartIds()
+        val original = Json.encodeToString(listOf(message))
+        for (mode in AssistantMessageBreakMode.entries) {
+            message.derivedMessageSegments(mode)
+            message.derivedMessageSegments(mode, streaming = true)
+            assertEquals(original, Json.encodeToString(listOf(message)))
+            val saved = Json.decodeFromString<List<UIMessage>>(original).single()
+            assertEquals(message.id, saved.id)
+            assertEquals(message.partIdAt(0), saved.partIdAt(0))
+            assertEquals(raw, saved.toText())
+        }
+    }
+
+    @Test
     fun `synthetic marker is not serialized`() {
         val message = UIMessage.user("internal").copy(isSynthetic = true)
 

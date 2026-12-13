@@ -46,8 +46,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
@@ -453,54 +455,88 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
             raw
         ) { raw.forOrdinaryChat().normalizeGitHubArchiveMarkdownEnvelope().normalizeChatGptDisplayArtifacts() }
     val settings = LocalSettings.current
+    val display = settings.displaySetting
+    val groups = remember(message, display.assistantMessageBreakMode, display.messageBreakMaxSegments) {
+        message.historyBubbleGroups(display.assistantMessageBreakMode, display.messageBreakMaxSegments)
+    }
     val user = raw.role == MessageRole.USER
     val fill = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = ChatBubbleGap / 2)
             .testTag("history.message.${raw.id}"),
         horizontalAlignment = if (user) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
     ) {
-        ChatMessageBubble(
-            role = raw.role,
-            showBubble = true,
-            color = fill.copy(alpha = settings.displaySetting.bubbleOpacity),
-            highlighted = focused,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(ChatBubbleGap)) {
-                message.parts.forEachIndexed { index, part ->
-                    val content = when (part) {
-                        is UIMessagePart.Text -> part.text
-                        is UIMessagePart.Image -> "图片"
-                        is UIMessagePart.Video -> "视频"
-                        is UIMessagePart.Audio -> "音频"
-                        is UIMessagePart.Document -> part.fileName
-                        is UIMessagePart.Notice -> part.text
-                        else -> return@forEachIndexed
+        groups.forEachIndexed { groupIndex, group ->
+            ChatMessageBubble(
+                role = raw.role,
+                showBubble = true,
+                color = fill.copy(alpha = display.bubbleOpacity),
+                highlighted = focused,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(ChatBubbleGap)) {
+                    group.forEach { (index, content) ->
+                        val color = if (partId != null && message.partIdAt(index).toString() == partId) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                        if (message.parts[index] is UIMessagePart.Text) {
+                            ChatBubbleText(
+                                content,
+                                onClickCitation = {},
+                                style = MaterialTheme.typography.bodyMedium.copy(color = color),
+                            )
+                        } else {
+                            Text(content, color = color)
+                        }
                     }
-                    val color = if (partId != null && message.partIdAt(index).toString() == partId) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                    if (part is UIMessagePart.Text) {
-                        ChatBubbleText(
-                            content = content,
-                            onClickCitation = {},
-                            style = MaterialTheme.typography.bodyMedium.copy(color = color),
+                    if (groupIndex == groups.lastIndex) {
+                        Text(
+                            raw.archiveProvenance("").displayTime(),
+                            modifier = Modifier.align(Alignment.End),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f),
                         )
-                    } else {
-                        Text(content, color = color)
                     }
                 }
-                Text(
-                    raw.archiveProvenance("").displayTime(),
-                    modifier = Modifier.align(Alignment.End),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f)
-                )
             }
         }
     }
+}
+
+/** Keep attachment order, source part links and one timestamp per archived message. */
+internal fun UIMessage.historyBubbleGroups(
+    mode: AssistantMessageBreakMode,
+    maxSegments: Int,
+): List<List<Pair<Int, String>>> {
+    val byPart = if (role == MessageRole.ASSISTANT && mode != AssistantMessageBreakMode.OFF) {
+        derivedMessageSegments(mode, maxSegments = maxSegments).groupBy { it.sourcePartIndex }
+    } else {
+        emptyMap()
+    }
+    val groups = mutableListOf(mutableListOf<Pair<Int, String>>())
+    parts.forEachIndexed { index, part ->
+        val segments = byPart[index]
+        if (segments != null) {
+            segments.forEach { segment ->
+                if (segment.index > 0) groups.add(mutableListOf())
+                groups.last().add(index to segment.text)
+            }
+        } else {
+            val text = when (part) {
+                is UIMessagePart.Text -> part.text
+                is UIMessagePart.Image -> "图片"
+                is UIMessagePart.Video -> "视频"
+                is UIMessagePart.Audio -> "音频"
+                is UIMessagePart.Document -> part.fileName
+                is UIMessagePart.Notice -> part.text
+                else -> return@forEachIndexed
+            }
+            groups.last().add(index to text)
+        }
+    }
+    return groups
 }
 
 internal fun windowSelectionIsAllSelected(selected: Collection<String>, allIds: List<String>): Boolean =

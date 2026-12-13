@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.datastore
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -8,8 +9,12 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.ContextConfiguration
@@ -440,6 +445,26 @@ enum class ConversationSortOrder {
     CREATE_TIME,
 }
 
+/** Read old JSON booleans in both DataStore and imported settings. Only write the enum name. */
+internal object AssistantMessageBreakModeSerializer : KSerializer<AssistantMessageBreakMode> {
+    override val descriptor = PrimitiveSerialDescriptor("AssistantMessageBreakMode", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: AssistantMessageBreakMode) = encoder.encodeString(value.name)
+
+    override fun deserialize(decoder: Decoder): AssistantMessageBreakMode {
+        val value = if (decoder is JsonDecoder) {
+            decoder.decodeJsonElement().jsonPrimitive.content
+        } else {
+            decoder.decodeString()
+        }
+        return when (value) {
+            "false", "true" -> AssistantMessageBreakMode.fromLegacy(value == "true")
+            else -> AssistantMessageBreakMode.entries.firstOrNull { it.name == value } ?: AssistantMessageBreakMode.OFF
+        }
+    }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class DisplaySetting(
     val userAvatar: Avatar = Avatar.Dummy,
@@ -447,7 +472,9 @@ data class DisplaySetting(
     val showUserAvatar: Boolean = true,
     val showAssistantBubble: Boolean = true,
     val splitAssistantBubbleByParagraph: Boolean = false,
-    val enableAssistantMessageBreaks: Boolean = true,
+    @JsonNames("enableAssistantMessageBreaks")
+    @Serializable(with = AssistantMessageBreakModeSerializer::class)
+    val assistantMessageBreakMode: AssistantMessageBreakMode = AssistantMessageBreakMode.MODEL_AUTHORED,
     val messageBreakMaxSegments: Int = 3,
     val bubbleOpacity: Float = 1.0f,
     val showModelIcon: Boolean = true,

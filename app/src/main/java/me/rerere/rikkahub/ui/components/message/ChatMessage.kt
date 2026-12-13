@@ -255,7 +255,7 @@ fun ChatMessage(
                 context.writeClipboardText(
                     message.textForBubbleTarget(
                         target = target,
-                        breaksEnabled = settings.enableAssistantMessageBreaks,
+                        mode = settings.assistantMessageBreakMode,
                         maxSegments = settings.messageBreakMaxSegments,
                     )
                 )
@@ -520,11 +520,11 @@ private fun MessagePartsBlock(
         message.id,
         parts,
         loading,
-        settings.displaySetting.enableAssistantMessageBreaks,
+        settings.displaySetting.assistantMessageBreakMode,
         settings.displaySetting.messageBreakMaxSegments,
     ) {
         message.derivedMessageSegments(
-            enabled = settings.displaySetting.enableAssistantMessageBreaks,
+            mode = settings.displaySetting.assistantMessageBreakMode,
             streaming = loading,
             maxSegments = settings.displaySetting.messageBreakMaxSegments,
         )
@@ -695,6 +695,7 @@ private fun MessagePartsBlock(
                                             val segmentTarget = MessageBubbleTarget(
                                                 partIndex = block.index,
                                                 segmentIndex = segment.index,
+                                                streaming = loading,
                                             )
                                             ReactionCorner(byTextPart[block.index].orEmpty().filter { reaction ->
                                                 reaction.segmentIndex == segment.index ||

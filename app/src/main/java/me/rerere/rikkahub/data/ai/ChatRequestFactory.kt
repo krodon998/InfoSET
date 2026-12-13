@@ -46,8 +46,8 @@ import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
 import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
 import me.rerere.rikkahub.data.ai.transformers.applyTimeReminder
-import me.rerere.rikkahub.data.ai.transformers.buildMessageBreakContract
 import me.rerere.rikkahub.data.ai.transformers.collectInjections
+import me.rerere.rikkahub.data.ai.transformers.messageBreakContract
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transformThinkTags
 import me.rerere.rikkahub.data.ai.transformers.transforms
@@ -274,6 +274,9 @@ class ChatRequestFactory(
             messages = messages,
             tools = turn.toolRegistry.tools,
             stream = turn.assistant.streamOutput,
+            authoredMessageBreakLimit = turn.settings.displaySetting.run {
+                assistantMessageBreakMode.authoredLimit(messageBreakMaxSegments)
+            },
             // Runtime fallback treats each exhausted Provider request as one ModelAttempt. Legacy
             // callers keep the existing network retry policy.
             retry = if (runtimeTaskId == null) turn.settings.retryPolicy() else RetryPolicy.NONE,
@@ -660,7 +663,8 @@ class ChatRequestFactory(
                     )
                 )
             }
-            if (turn.settings.displaySetting.enableAssistantMessageBreaks) {
+            val display = turn.settings.displaySetting
+            messageBreakContract(display.assistantMessageBreakMode, display.messageBreakMaxSegments)?.let { contract ->
                 add(
                     ContextComposer.item(
                         id = "style-message-break",
@@ -669,11 +673,7 @@ class ChatRequestFactory(
                         source = "display_settings",
                         selectionReason = "enabled response segmentation contract",
                         provenance = ContextProvenance("settings", "message_break_contract"),
-                        messages = listOf(
-                            UIMessage.system(
-                                buildMessageBreakContract(turn.settings.displaySetting.messageBreakMaxSegments)
-                            ).copy(isSynthetic = true)
-                        ),
+                        messages = listOf(UIMessage.system(contract).copy(isSynthetic = true)),
                         insertionOrder = 2,
                     )
                 )

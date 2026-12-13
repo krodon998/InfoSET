@@ -208,7 +208,7 @@ internal class AgentLoop(
             withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
                 // 每次重试都从本步开始时的消息重新合并，不会把重试的响应接在已经展示的半截回复后面；
                 // 各次尝试共用同一个消息 id，调用方直接覆盖即可。
-                val handler = StreamChunkHandler(params.model)
+                val handler = StreamChunkHandler(params.model, request.authoredMessageBreakLimit)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
                 var finish: StreamChunk.Finish? = null
