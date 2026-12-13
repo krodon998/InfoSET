@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
 import android.util.Log
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.SemanticsMatcher
@@ -9,7 +10,10 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,6 +24,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.ui.pages.software.FloatingDockHeight
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -90,12 +95,18 @@ class MemoryUniverseP7VisualTest {
         }
     }
 
+    private data class SkyCapture(
+        val image: ImageBitmap,
+        val origin: Offset,
+        val reservedBottomPx: Int,
+    )
+
     private fun capture(
         context: android.content.Context,
         store: SettingsStore,
         useV2: Boolean,
         fileSuffix: String,
-    ): ImageBitmap {
+    ): SkyCapture {
         runBlocking {
             store.update { it.copy(memoryUniverseV2 = useV2) }
         }
@@ -105,7 +116,7 @@ class MemoryUniverseP7VisualTest {
             Intent(context, RouteActivity::class.java)
                 .setAction(Intent.ACTION_VIEW)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return ActivityScenario.launch<RouteActivity>(intent).use {
+        return ActivityScenario.launch<RouteActivity>(intent).use { activity ->
             val openSoftware = hasText("打开 Infoset 软件")
             val memoryAxis = hasTestTag("software.axis.memory")
             compose.waitUntil(25_000) {
@@ -127,24 +138,47 @@ class MemoryUniverseP7VisualTest {
             }
             Thread.sleep(650)
             compose.waitForIdle()
-            val image = compose.onNode(canvas).captureToImage()
+            // V1 ends above the controls. V2 paints behind them to the bottom of the window.
+            // Measure the inset independently so a clipped or oversized canvas still fails.
+            var reservedBottomPx = 0
+            if (!useV2) {
+                val sideRail = compose.onAllNodes(hasTestTag("software.axis.rail"), useUnmergedTree = true)
+                val dockPx = if (sideRail.fetchSemanticsNodes().isEmpty()) {
+                    with(compose.density) { FloatingDockHeight.roundToPx() }
+                } else {
+                    0
+                }
+                activity.onActivity { host ->
+                    val insets = checkNotNull(ViewCompat.getRootWindowInsets(host.window.decorView))
+                    reservedBottomPx = dockPx + insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                }
+            }
+            val node = compose.onNode(canvas)
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            assertEquals("$fileSuffix sky bottom", root.bottom - reservedBottomPx, bounds.bottom, 0.5f)
+            val image = node.captureToImage()
 
             shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
             shell(
                 "screencap -p /sdcard/Download/InfoSET-native-preview/" +
                     "InfoSET-Memory-P7-$fileSuffix.png"
             )
-            image
+            SkyCapture(image, bounds.topLeft, reservedBottomPx)
         }
     }
 
     private fun assertScreenshotParity(
-        legacy: ImageBitmap,
-        next: ImageBitmap,
+        oldSky: SkyCapture,
+        newSky: SkyCapture,
     ) {
+        val legacy = oldSky.image
+        val next = newSky.image
+        assertEquals(oldSky.origin, newSky.origin)
         assertEquals(legacy.width, next.width)
-        assertEquals(legacy.height, next.height)
+        assertEquals(legacy.height + oldSky.reservedBottomPx, next.height)
 
+        // With the same origin, every legacy sample is in the shared viewport.
         val before = legacy.toPixelMap()
         val after = next.toPixelMap()
         var samples = 0

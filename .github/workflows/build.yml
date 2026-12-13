@@ -1420,7 +1420,20 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start Mesa display for navigation, media and timeline UI journeys
-        if: matrix.journey == 'axis' || matrix.journey == 'video-ui' || matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' || matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' || matrix.journey == 'archive-search' || matrix.journey == 'history-management' || matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') || matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' || matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' || matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' || matrix.journey == 'memory-p9-detail' || matrix.journey == 'memory-p10-archive' || matrix.journey == 'memory-p11-governance'
+        # Reuse the Mesa host for these UI journeys after repeated SwiftShader emulator exits.
+        if: >-
+          matrix.journey == 'converter' || matrix.journey == 'wanxiang' ||
+          matrix.journey == 'model-picker' || matrix.journey == 'github-mcp' ||
+          matrix.journey == 'axis' || matrix.journey == 'video-ui' ||
+          matrix.journey == 'moment-photo' || matrix.journey == 'moment-reply' ||
+          matrix.journey == 'surface-restart' || matrix.journey == 'chat-history' ||
+          matrix.journey == 'archive-search' || matrix.journey == 'history-management' ||
+          matrix.journey == 'context-recall' || startsWith(matrix.journey, 'branch-') ||
+          matrix.journey == 'assistant-edit' || matrix.journey == 'assistant-delete' ||
+          matrix.journey == 'vivo-long' || matrix.journey == 'memory-library' ||
+          matrix.journey == 'memory-p7-parity' || matrix.journey == 'memory-p8-overview' ||
+          matrix.journey == 'memory-p9-detail' || matrix.journey == 'memory-p10-archive' ||
+          matrix.journey == 'memory-p11-governance'
         run: |
           set -euo pipefail
           Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
