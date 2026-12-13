@@ -41,9 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.ui.toast.ToastType
-import java.io.File
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,7 +65,10 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
+import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
@@ -109,14 +109,30 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.showUserAvatar,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showUserAvatar = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_user_avatar_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_user_avatar_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_user_avatar_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_user_avatar_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.showAssistantBubble,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showAssistantBubble = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_assistant_bubble_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_assistant_bubble_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_assistant_bubble_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_assistant_bubble_title)
+                            )
+                        },
                     )
                     val mode = displaySetting.assistantMessageBreakMode
                     formItem(
@@ -149,7 +165,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     }
                     if (mode == AssistantMessageBreakMode.MODEL_AUTHORED) {
                         formItem(
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_message_break_limit)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_message_break_limit)
+                                )
+                            },
                             trailingContent = { CardGroupValue(displaySetting.messageBreakMaxSegments.toString()) },
                         ) {
                             Slider(
@@ -185,12 +205,24 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.enableBlurEffect,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableBlurEffect = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_background_effect_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_background_effect_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_background_effect_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_background_effect_title)
+                            )
+                        },
                     )
                     if (displaySetting.enableBlurEffect) {
                         formItem(
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_background_effect_type)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_background_effect_type)
+                                )
+                            },
                         ) {
                             ConnectedChoiceButtons(
                                 options = BackgroundEffectType.entries,
@@ -199,8 +231,12 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             ) { type, selected ->
                                 ConnectedChoiceLabel(
                                     text = when (type) {
-                                        BackgroundEffectType.BLUR -> stringResource(R.string.setting_display_page_background_effect_blur)
-                                        BackgroundEffectType.GLASS -> stringResource(R.string.setting_display_page_background_effect_glass)
+                                        BackgroundEffectType.BLUR -> stringResource(
+                                            R.string.setting_display_page_background_effect_blur
+                                        )
+                                        BackgroundEffectType.GLASS -> stringResource(
+                                            R.string.setting_display_page_background_effect_glass
+                                        )
                                     },
                                     selected = selected,
                                 )
@@ -215,26 +251,54 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.showModelIcon,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showModelIcon = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_chat_list_model_icon_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_chat_list_model_icon_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_chat_list_model_icon_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_chat_list_model_icon_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.showModelName,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showModelName = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_model_name_desc)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_model_name_desc)
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_show_model_name_title)) },
                     )
                     switchItem(
                         checked = displaySetting.showDateTimeInMessage,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showDateTimeInMessage = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_datetime_in_message_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_datetime_in_message_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_datetime_in_message_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_datetime_in_message_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.showTokenUsage,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showTokenUsage = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_token_usage_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_token_usage_title)
+                            )
+                        },
                     )
                 }
             }
@@ -258,20 +322,44 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         checked = displaySetting.autoCloseThinking,
                         enabled = !displaySetting.hideThinkingProcess,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(autoCloseThinking = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_auto_collapse_thinking_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.enableLatexRendering,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableLatexRendering = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_latex_rendering_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_enable_latex_rendering_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_enable_latex_rendering_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_enable_latex_rendering_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.enableQuoteHighlight,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableQuoteHighlight = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_enable_quote_highlight_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_enable_quote_highlight_title)
+                            )
+                        },
                     )
                 }
             }
@@ -283,20 +371,44 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.codeBlockAutoWrap,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(codeBlockAutoWrap = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_code_block_auto_wrap_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_code_block_auto_wrap_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_code_block_auto_wrap_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_code_block_auto_wrap_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.codeBlockAutoCollapse,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(codeBlockAutoCollapse = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_code_block_auto_collapse_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_code_block_auto_collapse_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_code_block_auto_collapse_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_code_block_auto_collapse_title)
+                            )
+                        },
                     )
                     switchItem(
                         checked = displaySetting.showLineNumbers,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showLineNumbers = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_line_numbers_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_line_numbers_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_line_numbers_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_show_line_numbers_title)
+                            )
+                        },
                     )
                 }
             }

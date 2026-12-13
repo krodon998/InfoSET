@@ -9,24 +9,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,25 +37,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
-import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
-import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.utils.writeClipboardText
-import java.util.Locale
 import org.koin.compose.koinInject
+import java.util.Locale
 
 @Composable
 internal fun ChatMessageCopySheet(
@@ -93,10 +93,24 @@ internal fun ChatMessageCopySheet(
     val part = partIndex?.let { message.parts.getOrNull(it) as? UIMessagePart.Text }
     // A missing segment must never turn a partial edit into a whole-part replacement.
     val editRange = if (target.segmentIndex == null) part?.text?.indices else segment?.sourceRange
-    var showDetails by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(false) }
-    var editPart by remember(message.id, target) { mutableStateOf(part.takeIf { editImmediately && editRange != null }) }
+    var showDetails by rememberSaveable(
+        message.id.toString(),
+        target.partIndex,
+        target.segmentIndex
+    ) { mutableStateOf(false) }
+    var editPart by remember(
+        message.id,
+        target
+    ) { mutableStateOf(part.takeIf { editImmediately && editRange != null }) }
     var selectedRange by remember(message.id, target) { mutableStateOf(editRange ?: IntRange.EMPTY) }
-    var draft by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) { mutableStateOf(if (editImmediately && editRange != null) part?.text?.substring(editRange).orEmpty() else "") }
+    var draft by rememberSaveable(message.id.toString(), target.partIndex, target.segmentIndex) {
+        mutableStateOf(if (editImmediately &&
+            editRange != null) {
+            part?.text?.substring(editRange).orEmpty()
+        } else {
+            ""
+        })
+    }
     var error by remember(message.id, target) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -111,21 +125,29 @@ internal fun ChatMessageCopySheet(
             if (editImmediately) onDismissRequest() else editPart = null
         }
         MessageEditorPage(
-            value = draft, onChange = { draft = it }, onClose = ::closeEditor,
+            value = draft,
+            onChange = { draft = it },
+            onClose = ::closeEditor,
             canSave = draft.isNotBlank() && draft != expected.text.substring(selectedRange),
-            busy = saving, error = error,
+            busy = saving,
+            error = error,
             onSave = {
                 saving = true
                 scope.launch {
                     try {
                         val replacement = expected.text.replaceRange(selectedRange, draft)
-                        if (onCorrectText(message.id, partIndex, expected, replacement)) closeEditor()
-                        else error = "原文已变化，请重新打开编辑"
+                        if (onCorrectText(message.id, partIndex, expected, replacement)) {
+                            closeEditor()
+                        } else {
+                            error = "原文已变化，请重新打开编辑"
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         error = "保存失败，请重试"
-                    } finally { saving = false }
+                    } finally {
+                        saving = false
+                    }
                 }
             },
         )
@@ -133,7 +155,10 @@ internal fun ChatMessageCopySheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ),
         sheetGesturesEnabled = false,
         dragHandle = null,
     ) {
@@ -171,13 +196,24 @@ internal fun ChatMessageCopySheet(
             if (showDetails) {
                 androidx.compose.material3.PrimaryTabRow(selectedTabIndex = if (rawTab) 1 else 0) {
                     listOf("调用详情", "原始结构").forEachIndexed { index, title ->
-                        androidx.compose.material3.Tab(selected = rawTab == (index == 1),
-                            onClick = { rawTab = index == 1 }, text = { Text(title) })
+                        androidx.compose.material3.Tab(
+                            selected = rawTab == (index == 1),
+                            onClick = { rawTab = index == 1 },
+                            text = { Text(title) }
+                        )
                     }
                 }
             }
             Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(if (!showDetails) originalScroll else if (rawTab) rawScroll else callScroll),
+                modifier = Modifier.weight(
+                    1f
+                ).fillMaxWidth().verticalScroll(if (!showDetails) {
+                    originalScroll
+                } else if (rawTab) {
+                    rawScroll
+                } else {
+                    callScroll
+                }),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) content@{
                 if (!showDetails) {
@@ -201,7 +237,10 @@ internal fun ChatMessageCopySheet(
                     }
 
                     if (originalText.isBlank()) {
-                        Text(stringResource(R.string.no_text_content_to_copy), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            stringResource(R.string.no_text_content_to_copy),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     } else {
                         SelectionContainer { Text(originalText, style = MaterialTheme.typography.bodyMedium) }
                     }
@@ -213,7 +252,10 @@ internal fun ChatMessageCopySheet(
                 if (rawTab) {
                     TextButton(onClick = { context.writeClipboardText(details.rawJson) }) { Text("复制 JSON") }
                     SelectionContainer {
-                        Text(details.rawJson, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                        Text(
+                            details.rawJson,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                        )
                     }
                     return@content
                 }
@@ -263,9 +305,11 @@ internal fun ChatMessageCopySheet(
                     MessageDetailRow("缓存写入", usage.cacheWriteTokens.toString())
                     MessageDetailRow("推理 Token", usage.reasoningTokens.toString())
                 }
-                if (details.stepCount > 1) details.totalUsage?.let { usage ->
-                    MessageDetailRow("累计输入", usage.promptTokens.toString())
-                    MessageDetailRow("累计输出", usage.completionTokens.toString())
+                if (details.stepCount > 1) {
+                    details.totalUsage?.let { usage ->
+                        MessageDetailRow("累计输入", usage.promptTokens.toString())
+                        MessageDetailRow("累计输出", usage.completionTokens.toString())
+                    }
                 }
                 details.estimatedCostMicros?.let {
                     MessageDetailRow("估算费用", "$" + "%.6f".format(Locale.US, it / 1_000_000.0).trimEnd('0').trimEnd('.'))
@@ -290,7 +334,9 @@ internal fun ChatMessageCopySheet(
                 details.contextBlocks.sortedBy { it.insertionOrder }.forEach { block ->
                     MessageDetailRow(
                         "#${block.insertionOrder} · ${block.kind}",
-                        "${block.estimatedTokens} token · ${block.source.ifBlank { "legacy" }} · ${if (block.enabled) "启用" else "停用"}",
+                        "${block.estimatedTokens} token · ${block.source.ifBlank {
+                            "legacy"
+                        }} · ${if (block.enabled) "启用" else "停用"}",
                     )
                     if (block.selectionReason.isNotBlank()) {
                         MessageDetailRow("入选原因", block.selectionReason)
@@ -386,15 +432,26 @@ internal fun ChatMessageCopySheet(
                     if (block.resolutions.isNotEmpty()) {
                         var expanded by remember(message.id, block.kind) { mutableStateOf(false) }
                         val savedTokens = block.resolutions.sumOf { it.savedTokens }
-                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("context.resolutions.${block.kind}")) {
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier.testTag("context.resolutions.${block.kind}")
+                        ) {
                             Text("语义裁决 · ${block.resolutions.size} 项 · 预计节省 $savedTokens token")
                         }
-                        if (expanded) block.resolutions.forEach { decision ->
-                            MessageDetailRow(decision.status, decision.semanticKey)
-                            MessageDetailRow("原来源", "${decision.source.sourceType} · ${decision.source.sourceId}")
-                            MessageDetailRow("保留来源", "${decision.retainedSource.sourceType} · ${decision.retainedSource.sourceId}")
-                            val sent = if (decision.retainedInRequest) "入选本轮" else "随后被预算裁剪"
-                            MessageDetailRow("裁决原因", "${decision.reason} · $sent · 预计节省 ${decision.savedTokens} token")
+                        if (expanded) {
+                            block.resolutions.forEach { decision ->
+                                MessageDetailRow(decision.status, decision.semanticKey)
+                                MessageDetailRow("原来源", "${decision.source.sourceType} · ${decision.source.sourceId}")
+                                MessageDetailRow(
+                                    "保留来源",
+                                    "${decision.retainedSource.sourceType} · ${decision.retainedSource.sourceId}"
+                                )
+                                val sent = if (decision.retainedInRequest) "入选本轮" else "随后被预算裁剪"
+                                MessageDetailRow(
+                                    "裁决原因",
+                                    "${decision.reason} · $sent · 预计节省 ${decision.savedTokens} token"
+                                )
+                            }
                         }
                     }
                 }

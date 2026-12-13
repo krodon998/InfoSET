@@ -132,7 +132,7 @@ class MessageBreakParserTest {
         assertEquals(MessageBreakWarningCode.SEGMENT_LIMIT_EXCEEDED, parsed.warnings.single().code)
     }
 
-@Test
+    @Test
     fun `modes reproject one unchanged raw assistant message`() {
         val raw = "甲\n\n乙\n$tag\n丙"
         val message = UIMessage.assistant(raw)
@@ -148,7 +148,8 @@ class MessageBreakParserTest {
         assertEquals(id, message.id)
         assertEquals(listOf(raw), UIMessage.user(raw).derivedMessageSegments(auto).map { it.text })
         assertEquals("<message_br", UIMessage.assistant("<message_br").derivedMessageSegments(
-            AssistantMessageBreakMode.OFF, streaming = true,
+            AssistantMessageBreakMode.OFF,
+            streaming = true,
         ).single().text)
     }
 
@@ -188,8 +189,12 @@ class MessageBreakParserTest {
     @Test
     fun `auto does not open a new bubble for unfinished syntax inside a structure`() {
         for (block in listOf(
-            "```kotlin\n一\n\n二\n\n``", "~~~\n一\n\n二", "1. 第一项\n\n2",
-            "- 一\n\n  续行\n\n  - 子项", "> 引用\n\n> 下一句", "A | B\n--- | ---\n\n未完行",
+            "```kotlin\n一\n\n二\n\n``",
+            "~~~\n一\n\n二",
+            "1. 第一项\n\n2",
+            "- 一\n\n  续行\n\n  - 子项",
+            "> 引用\n\n> 下一句",
+            "A | B\n--- | ---\n\n未完行",
         )) {
             assertEquals(block, listOf(block), autoTexts(block, streaming = true))
         }

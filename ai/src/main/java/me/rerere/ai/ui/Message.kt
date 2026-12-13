@@ -223,7 +223,12 @@ val UIMessage.isPermanentlyDeleted: Boolean
 fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveBatch: String? = null): UIMessage {
     val kept = annotations.filterNot { it is UIMessageAnnotation.MessageLifecycle }
     return copy(
-        annotations = if (state == null) kept else kept + UIMessageAnnotation.MessageLifecycle(state, hiddenByArchiveBatch),
+        annotations = if (state ==
+            null) {
+            kept
+        } else {
+            kept + UIMessageAnnotation.MessageLifecycle(state, hiddenByArchiveBatch)
+        },
     )
 }
 

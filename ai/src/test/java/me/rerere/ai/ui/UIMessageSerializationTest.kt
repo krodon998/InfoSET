@@ -129,7 +129,10 @@ class UIMessageSerializationTest {
 
         assertEquals(message.parts, restored.parts)
         assertEquals(listOf(reference), restored.annotations)
-        assertEquals(targetPartId, restored.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().single().targetPartId)
+        assertEquals(
+            targetPartId,
+            restored.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().single().targetPartId
+        )
     }
 
     @Test

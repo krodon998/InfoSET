@@ -7,31 +7,31 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.VAULT_UNAVAILABLE
 import me.rerere.ai.core.isProtectedVaultInvocation
-import me.rerere.ai.core.transientVaultSearchOutput
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
-import me.rerere.ai.core.ToolUnavailableException
+import me.rerere.ai.core.transientVaultSearchOutput
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
-import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.StreamChunk
+import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.estimatedCostMicros
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.util.json
+import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import java.util.UUID
 
 // 输出为空的工具会被当成没执行过，之后每一步都会再执行一次，所以换成占位文本
 private const val EMPTY_TOOL_OUTPUT = "(no output)"
@@ -50,6 +50,7 @@ internal class AgentLoop(
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
+
     // Search refs live only in this AgentLoop and are injected after context compilation.
     // Never place them in the durable message, Inspector, preview, or runtime checkpoint.
     private val transientVaultResults = mutableMapOf<String, List<UIMessagePart>>()
@@ -115,12 +116,22 @@ internal class AgentLoop(
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
             val params = if (step.toolSelectionApplied) step.params else step.params.copy(tools = request.tools)
-            val providerMessages = if (transientVaultResults.isEmpty()) step.messages else step.messages.map { item ->
-                if (item.id != current?.id) item else item.copy(parts = item.parts.map { part ->
-                    if (part is UIMessagePart.Tool && part.isExecuted) {
-                        transientVaultResults[part.toolCallId]?.let { part.copy(output = it) } ?: part
-                    } else part
-                })
+            val providerMessages = if (transientVaultResults.isEmpty()) {
+                step.messages
+            } else {
+                step.messages.map { item ->
+                    if (item.id != current?.id) {
+                        item
+                    } else {
+                        item.copy(parts = item.parts.map { part ->
+                            if (part is UIMessagePart.Tool && part.isExecuted) {
+                                transientVaultResults[part.toolCallId]?.let { part.copy(output = it) } ?: part
+                            } else {
+                                part
+                            }
+                        })
+                    }
+                }
             }
             val provider = step.provider ?: request.provider
             val providerSetting = step.providerSetting ?: request.providerSetting
@@ -321,8 +332,10 @@ internal class AgentLoop(
                 }
                 throw e
             }
-            if (runs) tool.transientVaultSearchOutput(output)?.let {
-                transientVaultResults[tool.toolCallId] = it
+            if (runs) {
+                tool.transientVaultSearchOutput(output)?.let {
+                    transientVaultResults[tool.toolCallId] = it
+                }
             }
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
@@ -377,8 +390,11 @@ internal class AgentLoop(
             autoRetryAllowed = policy?.autoRetryAllowed == true,
         )
     } catch (e: Throwable) {
-        if (tool.isProtectedVaultInvocation()) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
-        else errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+        if (tool.isProtectedVaultInvocation()) {
+            listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        } else {
+            errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+        }
     }
 
     private fun findTool(name: String) = request.tools.find { it.name == name }
@@ -459,7 +475,6 @@ private fun UIMessage.withModelCallEvidence(
 }
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-
 
 private fun UIMessage.hasVisibleProviderOutputFrom(startIndex: Int): Boolean =
     parts.drop(startIndex).any { part ->
