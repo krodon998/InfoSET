@@ -49,13 +49,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
@@ -71,6 +71,7 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
@@ -297,6 +298,11 @@ private fun ChatListNormal(
             .flatMap { it.models }
             .associateBy { it.id }
     }
+    fun precedingGap(previous: MessageRole?, current: MessageRole) = when {
+        previous == null -> 0.dp
+        previous == current -> ChatBubbleGap
+        else -> ChatSpeakerGap
+    }
     val lastMessageIndex = conversation.messageNodes.lastIndex
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
     val archiveNodeIds = loadedArchiveNodes.mapTo(hashSetOf()) { it.id }
@@ -419,12 +425,15 @@ private fun ChatListNormal(
                                 archivedNode
                             }
                             val current = node.currentMessage
-                            val previousTime = if (index == 0) {
+                            val previousMessage = if (index == 0) {
                                 null
                             } else {
-                                runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage?.createdAt
+                                runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage
                             }
-                            if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                            if (previousMessage != null) {
+                                Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
+                            }
+                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
                                 Text(
                                     text = formatChatTimelineTime(current),
                                     modifier = Modifier
@@ -505,7 +514,6 @@ private fun ChatListNormal(
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(ChatBubbleGap))
                         }
                     }
                 }
@@ -522,15 +530,18 @@ private fun ChatListNormal(
 
                         val showMessage = !deleted && (!hidden || focused)
                         if (showMessage) {
-                            val previousTime = conversation.messageNodes
+                            val previousMessage = conversation.messageNodes
                                 .subList(0, index)
                                 .asReversed()
                                 .firstOrNull {
                                     !it.currentMessage.isHiddenFromTimeline &&
                                         !it.currentMessage.isPermanentlyDeleted
                                 }
-                                ?.currentMessage?.createdAt
-                            if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
+                                ?.currentMessage
+                            if (previousMessage != null) {
+                                Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
+                            }
+                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
                                 Text(
                                     text = formatChatTimelineTime(current),
                                     modifier = Modifier
@@ -651,7 +662,7 @@ private fun ChatListNormal(
                         }
                         val joins = joinsByNode[node.id].orEmpty()
                         joins.forEach { BranchJoinRecord(it) }
-                        if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
+                        if (joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
                     }
                 } else {
                     items(
@@ -660,6 +671,10 @@ private fun ChatListNormal(
                     ) { index ->
                         val live = liveUnifiedTail[index]
                         val current = live.currentMessage
+                        val previous = liveUnifiedTail.getOrNull(index - 1) ?: loadedArchiveNodes.lastOrNull()
+                        if (previous != null) {
+                            Spacer(Modifier.height(precedingGap(previous.currentMessage.role, current.role)))
+                        }
                         ChatBranchFrame(
                             live.id,
                             current.role,
@@ -711,7 +726,6 @@ private fun ChatListNormal(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(ChatBubbleGap))
                     }
                 }
 

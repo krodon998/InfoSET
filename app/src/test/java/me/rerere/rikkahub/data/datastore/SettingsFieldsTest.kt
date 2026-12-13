@@ -127,6 +127,7 @@ class SettingsFieldsTest {
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(emptyMap<String, Set<String>>(), settings.timelineHiddenWindows)
+        assertEquals(emptyMap<String, List<String>>(), settings.windowOrder)
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
         assertEquals(emptyMap<String, MemoryUniversePolicy>(), settings.memoryUniversePolicies)
         assertEquals(emptyMap<String, List<PreviousProposalSnapshot>>(), settings.memoryUniverseAnalyzerObservations)
@@ -194,6 +195,7 @@ private fun id(n: Int) = Uuid.parse("00000000-0000-0000-0000-%012d".format(n))
 // 每个字段都取了和默认值不同的值
 private val SAMPLE = Settings(
     graphEdgeStyles = mapOf("fixture" to mapOf(graphEdgeKey("A", "B") to GraphEdgeStyle(0.75f, true))),
+    windowOrder = mapOf("fixture-assistant" to listOf("window-b", "window-a")),
     timelineHiddenWindows = mapOf("fixture-assistant" to setOf("window-a", "window-b")),
     dynamicColor = false,
     themeId = "custom",
@@ -304,6 +306,7 @@ private val STORED_KEYS = setOf(
     "memory_universe_calibration_summary_read_at",
     "memory_universe_v2",
     "memory_universe_safe_view",
+    "window_order",
     "timeline_hidden_windows",
     "graph_edge_styles",
     "habitat_setting",

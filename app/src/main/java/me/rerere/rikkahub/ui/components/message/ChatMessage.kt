@@ -589,7 +589,10 @@ private fun MessagePartsBlock(
                         maxOf(COLLAPSED_VISIBLE_STEPS, block.steps.size - firstPendingIndex)
                     }
                     ChainOfThought(
-                        modifier = Modifier.animateContentSize(),
+                        modifier = Modifier
+                            .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)
+                            .testTag("chat.toolBlock")
+                            .animateContentSize(),
                         steps = block.steps,
                         collapsedVisibleCount = collapsedVisibleCount,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
@@ -860,7 +863,9 @@ private fun MessagePartsBlock(
     }
 }
 
-internal val ChatBubbleGap = 6.dp
+internal val ChatBubbleGap = 10.dp
+internal val ChatSpeakerGap = 14.dp
+private val OppositePortraitInset = 34.dp
 private val LocalBubbleHighlight = androidx.compose.runtime.compositionLocalOf { false }
 
 // A single paragraph without markup can be measured and drawn by the same native Text layout.
@@ -1008,7 +1013,7 @@ internal fun ChatMessageBubble(
     }
     // The row already accounts for the speaker. Leave the opposite portrait (28 dp)
     // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
-    val opposite = if (paper && showBubble) 34.dp else 0.dp
+    val opposite = if (paper && showBubble) OppositePortraitInset else 0.dp
     val outgoing = role == MessageRole.USER
     Box(
         modifier = modifier

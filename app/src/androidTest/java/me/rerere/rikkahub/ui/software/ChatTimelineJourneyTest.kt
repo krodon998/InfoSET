@@ -177,9 +177,9 @@ class ChatTimelineJourneyTest {
                 fun bubbleAt(index: Int) = compose.onNode(
                     hasTestTag("chat.bubble") and hasAnyAncestor(hasTestTag("chat.node." + chat.messageNodes[index].id))
                 ).fetchSemanticsNode().boundsInRoot
-                val gapPx = 6f * compose.density.density
+                val gapPx = 10f * compose.density.density
                 assertEquals(gapPx, bubbleAt(1).top - bubbleAt(0).bottom, 1f)
-                assertEquals(gapPx, bubbleAt(2).top - bubbleAt(1).bottom, 1f)
+                assertEquals(14f * compose.density.density, bubbleAt(2).top - bubbleAt(1).bottom, 1f)
                 compose.onNode(hasText("隐藏的己方名称")).assertDoesNotExist()
                 runBlocking {
                     store.update {
@@ -548,7 +548,10 @@ class ChatTimelineJourneyTest {
                 assertEquals(0, projectedWork())
                 openWindows()
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
-                click(hasText("恢复"))
+                awaitNode(hasContentDescription("快速排序"))
+                awaitNode(hasContentDescription("更多操作"))
+                awaitNode(hasContentDescription("重命名"))
+                click(hasContentDescription("恢复"))
                 compose.waitUntil(10_000) { projectedWork() == 1 }
                 closeWindowsToChat()
                 val restoredWork = extra.messageNodes.single()
@@ -583,7 +586,7 @@ class ChatTimelineJourneyTest {
                 click(hasText(extra.title))
                 awaitNode(hasText("已选 2"))
                 assertEquals(1, projectedWork())
-                click(hasText("隐藏"))
+                click(hasContentDescription("隐藏"))
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().size == 2 }
                 assertEquals(0, projectedWork())
                 closeWindowsToChat()
@@ -593,7 +596,7 @@ class ChatTimelineJourneyTest {
                 click(back)
                 compose.onNode(hasText(old.title)).performTouchInput { longClick() }
                 click(hasText(extra.title))
-                click(hasText("恢复"))
+                click(hasContentDescription("恢复"))
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().isEmpty() }
                 assertEquals(1, projectedWork())
                 runBlocking {
@@ -621,6 +624,17 @@ class ChatTimelineJourneyTest {
                             .single { it.getValue("id").jsonPrimitive.content == extra.id.toString() }
                         assertEquals(extra.id.toString(), match.getValue("id").jsonPrimitive.content)
                         assertTrue(match.getValue("messageMatch").jsonPrimitive.boolean)
+                        val moved = execute(buildJsonObject {
+                            put("action", "move")
+                            put("windowId", extra.id.toString())
+                            put("position", 1)
+                        })
+                        assertEquals(1, moved.getValue("position").jsonPrimitive.int)
+                        assertEquals(
+                            extra.id.toString(),
+                            store.awaitLoaded().windowOrder.getValue(assistant.id.toString()).first()
+                        )
+                        assertEquals(1, projectedWork())
                         val ids = buildJsonArray {
                             add(extra.id.toString())
                             add(old.id.toString())
@@ -647,7 +661,7 @@ class ChatTimelineJourneyTest {
                 awaitNode(hasText("取消全选"))
                 click(hasText(primary.title))
                 awaitNode(hasText("全选"))
-                val remove = hasText("删除")
+                val remove = hasContentDescription("删除")
                 click(remove)
                 click(hasText("取消"))
                 awaitNode(hasText("已选 2"))
@@ -704,6 +718,8 @@ class ChatTimelineJourneyTest {
             awaitNode(firstBubble)
             compose.onNode(firstBubble).assertIsDisplayed()
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitNode(hasContentDescription("搜索窗口"))
+            compose.onNode(hasContentDescription("搜索窗口")).performClick()
             awaitNode(hasContentDescription("搜索消息"))
             compose.onNode(hasContentDescription("搜索消息")).performClick()
             val search = hasSetTextAction()

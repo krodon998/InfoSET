@@ -35,7 +35,13 @@ class HistoryVM(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     suspend fun setTimelineHidden(owner: Uuid, ids: Set<Uuid>, hidden: Boolean) =
-        me.rerere.rikkahub.data.repository.WindowTimelineVisibility(settingsStore, conversationRepo).change(owner, ids, hidden)
+        me.rerere.rikkahub.data.repository.WindowTimelineVisibility(
+            settingsStore,
+            conversationRepo
+        ).change(owner, ids, hidden)
+
+    suspend fun moveWindow(owner: Uuid, id: Uuid, position: Int, band: List<String>) =
+        me.rerere.rikkahub.data.repository.WindowOrder(settingsStore, conversationRepo).move(owner, id, position, band)
 
     fun deleteConversations(conversationIds: Collection<Uuid>) {
         val owner = assistant.value?.id ?: return

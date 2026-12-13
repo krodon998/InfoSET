@@ -191,6 +191,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(INFO_OS_SETTINGS, Settings::infoOsSettings) { copy(infoOsSettings = it) },
         json(STYLE_PROFILE, Settings::styleProfile) { copy(styleProfile = it) },
         json(GRAPH_EDGE_STYLES, Settings::graphEdgeStyles) { copy(graphEdgeStyles = it) },
+        json(WINDOW_ORDER, Settings::windowOrder) { copy(windowOrder = it) },
         json(TIMELINE_HIDDEN_WINDOWS, Settings::timelineHiddenWindows) { copy(timelineHiddenWindows = it) },
         json(MEMORY_SYNC, Settings::memorySync) { copy(memorySync = it) },
         json(MEMORY_UNIVERSE_POLICIES, Settings::memoryUniversePolicies) { copy(memoryUniversePolicies = it) },

@@ -67,7 +67,7 @@ class SoftwareCompactLayoutTest {
 
     @Test
     fun primaryWindowFitsAndModeDoesNotSelectTheWindow() {
-        val description = "总时间线 · 所有可见窗口按真实消息时间汇入"
+        val description = "主时间线"
         var scale by mutableStateOf(1f)
         var toggles = 0
         var opens = 0
@@ -77,12 +77,11 @@ class SoftwareCompactLayoutTest {
                 MaterialTheme {
                     Box(Modifier.width(320.dp)) {
                         WindowChoiceRow(
-                            title = "主时间线",
+                            title = "Aire",
                             subtitle = description,
                             selected = false,
                             mode = ConversationContextMode.FLOWING,
                             onMode = { toggles++ },
-                            onOrganize = null,
                             onClick = { opens++ },
                         )
                     }

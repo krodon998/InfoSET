@@ -1,16 +1,20 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -20,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -34,7 +39,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,28 +63,44 @@ import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.hugeicons.stroke.ArrowUpDouble
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.Folder01
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Search01
+import me.rerere.hugeicons.stroke.View
+import me.rerere.hugeicons.stroke.ViewOff
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.archive.archiveProvenance
 import me.rerere.rikkahub.data.archive.displayTime
 import me.rerere.rikkahub.data.archive.normalizeChatGptDisplayArtifacts
 import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.data.model.Folder
+import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.conversationDisplayTitle
+import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.repository.orderedWindows
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatBubbleText
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
+import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
-import me.rerere.rikkahub.ui.pages.history.ConversationItem
-import me.rerere.rikkahub.ui.pages.history.HistorySelectionBar
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
@@ -92,6 +117,26 @@ private fun ReaderBar(title: String, actions: @Composable () -> Unit = {}) {
 
 @Composable
 fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
+    val nav = LocalNavController.current
+    WindowBrowser(assistantId, onBack = nav::popBackStack, vm = vm)
+}
+
+@Composable
+internal fun WindowBrowser(
+    assistantId: String,
+    currentConversationId: String? = null,
+    onBack: () -> Unit,
+    onSelect: ((String) -> Unit)? = null,
+    vm: HistoryVM = koinViewModel(),
+) {
+    val picker = onSelect != null
+    val primary = remember(assistantId) { softwarePrimaryConversationId(Uuid.parse(assistantId)) }
+    var creating by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var searching by rememberSaveable(assistantId) { mutableStateOf(false) }
+    var query by rememberSaveable(assistantId) { mutableStateOf("") }
+    var more by remember { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
     val owner = remember(assistantId) { Uuid.parse(assistantId) }
     val repository = koinInject<ConversationRepository>()
     val folderRepository = koinInject<FolderRepository>()
@@ -123,8 +168,17 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
 
-    val visibleWindows = remember(windows, folderFilter) {
-        filterWindowsByFolder(windows, folderFilter)
+    val saved = settings.windowOrder[assistantId].orEmpty()
+    val folderWindows = remember(windows, folderFilter, saved, primary) {
+        filterWindowsByFolder(orderedWindows(windows.filterNot { it.id == primary }, saved), folderFilter)
+    }
+    val visibleWindows = remember(folderWindows, query, assistantName) {
+        folderWindows.filter {
+            conversationDisplayTitle(
+                it.title,
+                assistantName
+            ).contains(query.trim(), ignoreCase = true)
+        }
     }
     val selecting = selected.isNotEmpty()
     val windowIds = visibleWindows.map { it.id.toString() }
@@ -153,76 +207,262 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
         }
     }
 
-    BackHandler(enabled = selecting && !confirmDelete) { selected = arrayListOf() }
+    val single = selected.singleOrNull()?.let { id -> visibleWindows.firstOrNull { it.id.toString() == id } }
+    val primaryTitle = conversationDisplayTitle("", assistantName)
+    fun toggleMode(window: Conversation?) {
+        val mode = window?.config?.contextMode ?: ConversationContextMode.FLOWING
+        val next = if (mode == ConversationContextMode.FLOWING) {
+            ConversationContextMode.UNLIMITED
+        } else {
+            ConversationContextMode.FLOWING
+        }
+        scope.launch {
+            chatService.setConversationContextMode(window?.id ?: primary, next)
+            selected = arrayListOf()
+        }
+    }
+    fun leaveSelection() {
+        selected = arrayListOf()
+        more = false
+        menu = false
+        sorting = false
+    }
+    fun back() {
+        when {
+            selecting -> leaveSelection()
+            searching -> {
+                searching = false
+                query = ""
+            }
+            else -> onBack()
+        }
+    }
+    LaunchedEffect(windowIds, selected) {
+        if (loadedWindows != null && !confirmDelete) {
+            val ids = windowIds.toSet()
+            if (selected.any { it !in ids }) selected = ArrayList(selected.filter { it in ids })
+        }
+        if (selected.size != 1) sorting = false
+        if (!selecting) {
+            menu = false
+            more = false
+        }
+    }
+    BackHandler(enabled = (searching || selecting) && !confirmDelete) { back() }
+    fun selectedFolderForNewWindow(): Uuid? =
+        folderFilter.takeUnless { it == WINDOW_FOLDER_ALL || it == WINDOW_FOLDER_UNFILED }
+            ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
 
-    Scaffold(
-        topBar = {
-            ReaderBar(if (selecting) "已选 " + selected.size else "所有窗口") {
-                if (selecting) {
-                    TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
-                        Text(if (allSelected) "取消全选" else "全选")
-                    }
-                } else {
-                    IconButton(onClick = { nav.navigate(Screen.MessageSearch) }) {
-                        Icon(HugeIcons.Search01, contentDescription = "搜索消息")
+    if (creating) {
+        AlertDialog(
+            onDismissRequest = { creating = false },
+            title = { Text("创建新窗口") },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("窗口名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newName.isNotBlank(),
+                    onClick = {
+                        val title = newName.trim()
+                        val id = Uuid.random()
+                        val assistant = settings.assistants.firstOrNull { it.id == owner }
+                        val created = Conversation.ofId(
+                            id = id,
+                            assistantId = owner,
+                            newConversation = true,
+                        ).copy(
+                            title = title,
+                            folderId = selectedFolderForNewWindow(),
+                        ).updateCurrentMessages(assistant?.presetMessages.orEmpty())
+                            .bindConfig(settings)
+                        scope.launch {
+                            repository.insertConversation(created)
+                            creating = false
+                            newName = ""
+                            if (onSelect != null) {
+                                onSelect(id.toString())
+                            } else {
+                                nav.openChatSurface(Screen.Chat(id.toString()))
+                            }
+                        }
+                    },
+                ) { Text("创建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { creating = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (sorting && single != null) {
+        val band = folderWindows.filter { it.isPinned == single.isPinned }.map { it.id.toString() }
+        val index = band.indexOf(single.id.toString()) + 1
+        var place by remember(single.id, band) { mutableStateOf(index.toString()) }
+        val target = place.toIntOrNull() ?: 0
+        AlertDialog(
+            onDismissRequest = { sorting = false },
+            title = { Text(if (single.isPinned) "置顶窗口排序" else "窗口排序") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = place,
+                        onValueChange = { place = it.filter(Char::isDigit).take(8) },
+                        label = { Text("移到第几位 · 1 至 " + band.size) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { place = "1" }) { Text("最前") }
+                        TextButton(onClick = { place = band.size.toString() }) { Text("最后") }
                     }
                 }
-            }
+            },
+            confirmButton = {
+                TextButton(enabled = !changing && target in 1..band.size, onClick = {
+                    changing = true
+                    scope.launch {
+                        try {
+                            vm.moveWindow(owner, single.id, target, band)
+                            leaveSelection()
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Exception) {
+                            Toast.makeText(context, "窗口列表已变动，请重新排序", Toast.LENGTH_SHORT).show()
+                        } finally {
+                            changing = false
+                        }
+                    }
+                }) { Text("移动") }
+            },
+            dismissButton = { TextButton(onClick = { sorting = false }) { Text("取消") } },
+        )
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = { back() }) {
+                        Icon(
+                            if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
+                            stringResource(R.string.back)
+                        )
+                    }
+                },
+                title = {
+                    when {
+                        selecting -> Text("已选 " + selected.size, maxLines = 1)
+                        searching -> OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("搜索窗口") },
+                        )
+                        else -> Text(if (picker) "选择窗口" else "所有窗口", maxLines = 1)
+                    }
+                },
+                actions = {
+                    if (selecting) {
+                        if (single != null) {
+                            val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
+                            TextButton(enabled = !changing, onClick = { toggleMode(single) }) {
+                                Text(if (flowing) "忆脉流动" else "无限制", maxLines = 1)
+                            }
+                        }
+                        TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
+                            Text(if (allSelected) "取消全选" else "全选")
+                        }
+                    } else if (searching) {
+                        WindowAction("搜索消息", HugeIcons.Search01) { nav.navigate(Screen.MessageSearch) }
+                    } else {
+                        WindowAction("搜索窗口", HugeIcons.Search01) { searching = true }
+                        WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
+                    }
+                },
+            )
         },
         bottomBar = {
             if (selecting) {
-                HistorySelectionBar(
-                    selectedCount = selected.size,
-                    onExit = { selected = arrayListOf() },
-                    onDelete = { if (!changing) confirmDelete = true },
-                    deleteLabel = "删除",
-                    windowActions = {
-                        TextButton(
-                            enabled = !changing,
-                            onClick = { movingWindowIds = selected.map { Uuid.parse(it) } },
-                        ) { Text("归类") }
-                        if (selected.size == 1) {
-                            TextButton(
-                                enabled = !changing,
-                                onClick = {
-                                    val id = selected.single()
-                                    windows.firstOrNull { it.id.toString() == id }?.let { target ->
-                                        renameId = id
-                                        renameTitle = target.title
-                                    }
-                                },
-                            ) { Text("重命名") }
+                Surface(tonalElevation = 2.dp) {
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WindowAction("归类", HugeIcons.Folder01, !changing) {
+                            movingWindowIds =
+                                selected.map { Uuid.parse(it) }
                         }
-                    },
-                    timelineActions = {
+                        if (single != null) {
+                            WindowAction("重命名", HugeIcons.Edit01, !changing) {
+                                val target = single
+                                renameId = target.id.toString()
+                                renameTitle = target.title
+                            }
+                            WindowAction("快速排序", HugeIcons.ArrowUpDouble, !changing) { sorting = true }
+                        }
                         val canHide = selected.any { it !in hidden }
                         val canRestore = selected.any { it in hidden }
                         Box {
-                            TextButton(enabled = !changing, onClick = {
+                            WindowAction(
+                                when {
+                                    canHide && canRestore -> "隐藏或恢复"
+                                    canHide -> "隐藏"
+                                    else -> "恢复"
+                                },
+                                if (canHide) HugeIcons.ViewOff else HugeIcons.View,
+                                !changing
+                            ) {
                                 if (canHide && canRestore) menu = true else applyVisibility(canHide)
-                            }) {
-                                Text(if (canHide && canRestore) {
-                                    "隐藏/恢复"
-                                } else if (canHide) {
-                                    "隐藏"
-                                } else {
-                                    "恢复"
-                                })
                             }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
                                 DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
                             }
                         }
-                    },
-                )
+                        if (single != null) {
+                            Box {
+                                WindowAction("更多操作", HugeIcons.MoreVertical, !changing) { more = true }
+                                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                    val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
+                                    DropdownMenuItem(
+                                        text = { Text(if (flowing) "切换为无限制" else "切换为忆脉流动") },
+                                        onClick = {
+                                            more = false
+                                            toggleMode(single)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (single.isPinned) "取消置顶" else "置顶") },
+                                        onClick = {
+                                            vm.togglePinStatus(single.id)
+                                            leaveSelection()
+                                        }
+                                    )
+                                    DropdownMenuItem(text = { Text("阅读记录") }, onClick = {
+                                        leaveSelection()
+                                        nav.navigate(Screen.HistoryReader(single.id.toString(), single.title))
+                                    })
+                                }
+                            }
+                        }
+                        WindowAction("删除", HugeIcons.Delete01, !changing, destructive = true) { confirmDelete = true }
+                    }
+                }
             }
         },
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item(key = "window-folder-bar") {
                 WindowFolderBar(
@@ -230,42 +470,64 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                     selectedKey = folderFilter,
                     onSelect = {
                         folderFilter = it
-                        selected = arrayListOf()
+                        leaveSelection()
                     },
                     onCreate = { creatingFolder = true },
                     onRename = { renamingFolder = it },
                     onDelete = { deletingFolder = it },
                 )
             }
+            val main = windows.find { it.id == primary }
+            if (!selecting && (primaryTitle + " 主时间线").contains(query.trim(), ignoreCase = true)) {
+                item(key = "primary-window") {
+                    WindowChoiceRow(
+                        title = primaryTitle,
+                        subtitle = "主时间线",
+                        selected = currentConversationId == primary.toString(),
+                        mode = main?.config?.contextMode ?: ConversationContextMode.FLOWING,
+                        onMode = { toggleMode(main) },
+                        onClick = {
+                            if (onSelect != null) {
+                                onSelect(primary.toString())
+                            } else {
+                                nav.openChatSurface(Screen.Chat(primary.toString(), unifiedTimeline = true))
+                            }
+                        },
+                    )
+                }
+            }
             if (loadedWindows == null) {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+                    Box(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) { CircularProgressIndicator() }
                 }
             } else if (visibleWindows.isEmpty()) {
-                item {
-                    Text("这个文件夹里暂无聊天窗口", modifier = Modifier.padding(12.dp))
-                }
+                item { Text(if (query.isBlank()) "这个文件夹里暂无聊天窗口" else "未找到匹配的窗口", modifier = Modifier.padding(12.dp)) }
             }
             items(visibleWindows, key = { it.id.toString() }) { window ->
                 val id = window.id.toString()
                 val title = conversationDisplayTitle(window.title, assistantName)
-                ConversationItem(
-                    conversation = window,
+                WindowChoiceRow(
+                    title = title,
+                    subtitle = folders.firstOrNull { it.id == window.folderId }?.name ?: "未归类",
+                    selected = if (selecting) id in selected else id == currentConversationId,
+                    selecting = selecting,
+                    pinned = window.isPinned,
                     timelineHidden = id in hidden,
-                    selected = if (selecting) id in selected else null,
                     onClick = {
-                        if (selecting) toggle(id) else nav.navigate(Screen.HistoryReader(id, title))
+                        when {
+                            selecting -> toggle(id)
+                            onSelect != null -> onSelect(id)
+                            else -> nav.navigate(Screen.HistoryReader(id, title))
+                        }
                     },
                     onLongClick = { toggle(id) },
-                    onTogglePin = { vm.togglePinStatus(window.id) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 )
             }
         }
     }
-
     if (creatingFolder) {
         WindowFolderNameDialog(
             title = "新建窗口文件夹",
@@ -336,9 +598,23 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
                 TextButton(
                     modifier = Modifier.testTag("window.delete.confirm"),
                     onClick = {
-                        vm.deleteConversations(selected.map { Uuid.parse(it) })
+                        val removingCurrent = currentConversationId != null && currentConversationId in selected
+                        val ids = selected.map { Uuid.parse(it) }
                         confirmDelete = false
-                        selected = arrayListOf()
+                        changing = true
+                        scope.launch {
+                            try {
+                                chatService.deleteSelectedWindows(owner, ids, java.util.UUID.randomUUID(), "UI")
+                                leaveSelection()
+                                if (removingCurrent) onSelect?.invoke(primary.toString())
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (error: Exception) {
+                                Toast.makeText(context, "删除未完成，请检查所选窗口", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                changing = false
+                            }
+                        }
                     },
                 ) { Text("删除") }
             },
@@ -370,6 +646,25 @@ fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
             },
             dismissButton = { TextButton(onClick = { renameId = null }) { Text("取消") } },
         )
+    }
+}
+
+@Composable
+private fun WindowAction(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    Tooltip(tooltip = { Text(label) }) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
+        }
     }
 }
 
@@ -435,6 +730,12 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
                 val node = rows[index]
                 if (node != null) {
                     val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
+                    val prior = if (index == 0) null else rows.peek(index - 1)?.currentMessage
+                    if (prior != null && prior.role != (target ?: node.currentMessage).role) {
+                        androidx.compose.foundation.layout.Spacer(
+                            Modifier.padding(top = ChatSpeakerGap - ChatBubbleGap)
+                        )
+                    }
                     HistoryMessage(target ?: node.currentMessage, focused = target != null, partId = route.partId)
                 }
             }

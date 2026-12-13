@@ -119,6 +119,7 @@ data class Settings(
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
     val sponsorAlertDismissedAt: Int = 0,
     val graphEdgeStyles: Map<String, Map<String, GraphEdgeStyle>> = emptyMap(),
+    val windowOrder: Map<String, List<String>> = emptyMap(),
     val timelineHiddenWindows: Map<String, Set<String>> = emptyMap(),
 ) {
     companion object {
